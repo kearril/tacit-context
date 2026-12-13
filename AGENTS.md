@@ -25,6 +25,7 @@ HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用�
 ```bash
 dotnet test tests/TacitMemory.Core.Tests                  # 按需替换为 Host.Tests / Cli.Tests / Benchmarks.Tests
 dotnet format --verify-no-changes TacitMemory.slnx        # .NET 格式检查
+python3 -m unittest discover -s plugins/capture -v        # 参考采集插件测试
 cd web && bun run check                                   # 前端类型、ESLint、Prettier、Vitest 与构建
 just web-dev                                              # 看 Web 界面效果：独立数据的开发实例（18990）+ Vite（5199），不触碰真实记忆
 ```
@@ -40,4 +41,4 @@ just web-dev                                              # 看 Web 界面效果
 - **示例去个人化**：公开文档、源码注释、内置示例与测试夹具不得出现个人主机名、内网地址、私人路径或个人项目名，统一用通用虚构示例（如 `my-app`、`db-migration`、`dev-box`、`workstation`）。
 - **前端目标**：Web 界面面向现代桌面浏览器（Baseline Newly Available），不引入重量级 polyfill。
 - **同步文档**：合入 `main` 前同步更新受影响的 `docs/` 文档；推翻既有决定时就地改写 `docs/decisions.md`，不保留取代链。文档只保留代码里重建不出来的理由、规则与地图。
-- **提交与合并**：遵循 Conventional Commits（`<type>(<scope>): <summary>`），提交信息须自解释；特性分支合入 `main` 采用 `git merge --no-ff`，合并提交写作 `chore(merge): <summary>`。
+- **提交与合并**：遵循英文 Conventional Commits（`<type>(<scope>): <summary>`），保持简洁，仅在原因从 diff 看不出时补简短正文；特性分支合入 `main` 采用 `git merge --no-ff`，合并提交标题写作 `chore(merge): <summary>`。
