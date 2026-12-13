@@ -329,9 +329,15 @@ internal sealed class SearchIndex : IDisposable
     internal IReadOnlyList<(string Hash, string Text)> PendingEmbeds(int limit)
     {
         lock (_gate)
-            return _connection.Query<(string, string)>(
+        {
+            var list = new List<(string Hash, string Text)>();
+            using var reader = _connection.ExecuteReader(
                 "SELECT embed_hash, min(embed) FROM chunks WHERE embed_hash NOT IN (SELECT hash FROM vectors) GROUP BY embed_hash LIMIT @limit",
-                new { limit }).ToList();
+                new { limit });
+            while (reader.Read())
+                list.Add((reader.GetString(0), reader.GetString(1)));
+            return list;
+        }
     }
 
     private void StoreVectors(IReadOnlyList<(string Hash, float[] Vector)> vectors)
@@ -592,12 +598,23 @@ internal sealed class SearchIndex : IDisposable
     {
         if (fused.Count == 0)
             return [];
-        var rows = _connection.Query<(long Id, string Source, long Ordinal, string Text, long? LineFrom, long? LineTo)>(
+        var hits = new List<ChunkHit>(fused.Count);
+        using var reader = _connection.ExecuteReader(
             "SELECT id, source, ordinal, text, line_from, line_to FROM chunks WHERE id IN @ids",
             new { ids = fused.Keys.ToArray() });
+        while (reader.Read())
+        {
+            hits.Add(new ChunkHit(
+                reader.GetString(1),
+                reader.GetInt32(2),
+                reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                fused[reader.GetInt64(0)]));
+        }
+
         // Ties break by source and position, not by row id, so a rebuilt index answers in the same order.
-        return rows
-            .Select(row => new ChunkHit(row.Source, (int)row.Ordinal, row.Text, (int?)row.LineFrom, (int?)row.LineTo, fused[row.Id]))
+        return hits
             .OrderByDescending(hit => hit.Rrf)
             .ThenBy(hit => hit.Source, StringComparer.Ordinal)
             .ThenBy(hit => hit.Ordinal)
@@ -646,17 +663,10 @@ internal sealed class SearchIndex : IDisposable
         return (string.Join(" AND ", clauses), args);
     }
 
-    private IEnumerable<long> Nearest(string layer, float[] query, int count)
-    {
-        var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
-        foreach (var (id, source, ordinal, blob) in _connection.Query<(long, string, long, byte[])>(
+    private IEnumerable<long> Nearest(string layer, float[] query, int count) =>
+        ReadNearestLocked(
             "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE s.layer = @layer",
-            new { layer }))
-            if (blob.Length == query.Length * sizeof(float))
-                scored.Add((id, source, ordinal, Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
-        return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
-            .Take(count).Select(item => item.Id);
-    }
+            new { layer }, query, count);
 
     private IEnumerable<long> NearestRaw(float[] query, RawFilter filter, int count)
     {
@@ -664,10 +674,20 @@ internal sealed class SearchIndex : IDisposable
         var sql = where.Length == 0
             ? "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash"
             : $"SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE {where}";
+        return ReadNearestLocked(sql, args, query, count);
+    }
+
+    private IEnumerable<long> ReadNearestLocked(string sql, object args, float[] query, int count)
+    {
         var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
-        foreach (var (id, source, ordinal, blob) in _connection.Query<(long, string, long, byte[])>(sql, args))
+        using var reader = _connection.ExecuteReader(sql, args);
+        while (reader.Read())
+        {
+            var blob = (byte[])reader.GetValue(3);
             if (blob.Length == query.Length * sizeof(float))
-                scored.Add((id, source, ordinal, Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
+                scored.Add((reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
+        }
+
         return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
             .Take(count).Select(item => item.Id);
     }
@@ -718,15 +738,22 @@ internal sealed class SearchIndex : IDisposable
         if (slugs.Count == 0)
             return [];
         lock (_gate)
-            return _connection.Query<(string Id, string Title, string Summary, string? Updated)>(
-                    "SELECT id, title, summary, updated FROM sources WHERE layer = @layer AND id IN @slugs",
-                    new { layer = Layers.Page, slugs = slugs.ToArray() })
-                .Select(row => new PageSummary(
-                    row.Id,
-                    row.Title,
-                    row.Summary,
-                    row.Updated is { } day ? DateOnly.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null))
-                .ToList();
+        {
+            var list = new List<PageSummary>();
+            using var reader = _connection.ExecuteReader(
+                "SELECT id, title, summary, updated FROM sources WHERE layer = @layer AND id IN @slugs",
+                new { layer = Layers.Page, slugs = slugs.ToArray() });
+            while (reader.Read())
+            {
+                list.Add(new PageSummary(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : DateOnly.ParseExact(reader.GetString(3), "yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            }
+
+            return list;
+        }
     }
 
     /// <summary>Outgoing wikilinks of the given pages, in appearance order.</summary>
@@ -735,9 +762,15 @@ internal sealed class SearchIndex : IDisposable
         if (pages.Count == 0)
             return [];
         lock (_gate)
-            return _connection.Query<PageLink>(
-                "SELECT source AS \"From\", target AS \"To\" FROM links WHERE source IN @pages ORDER BY rowid",
-                new { pages = pages.ToArray() }).ToList();
+        {
+            var list = new List<PageLink>();
+            using var reader = _connection.ExecuteReader(
+                "SELECT source, target FROM links WHERE source IN @pages ORDER BY rowid",
+                new { pages = pages.ToArray() });
+            while (reader.Read())
+                list.Add(new PageLink(reader.GetString(0), reader.GetString(1)));
+            return list;
+        }
     }
 
     private string? Meta(string key) => _connection.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = @key", new { key });

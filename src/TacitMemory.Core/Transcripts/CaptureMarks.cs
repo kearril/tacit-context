@@ -23,12 +23,12 @@ internal sealed class CaptureMarks(string stateDirectory)
             if (!File.Exists(DatabasePath))
                 return new Dictionary<string, (string Cursor, string Output)>(StringComparer.Ordinal);
             using var connection = Open();
-            var rows = connection.Query<(string Key, string Cursor, string Output)>(
+            var marks = new Dictionary<string, (string Cursor, string Output)>(StringComparer.Ordinal);
+            using var reader = connection.ExecuteReader(
                 "SELECT key, cursor, output FROM capture_marks WHERE client = @client",
                 new { client });
-            var marks = new Dictionary<string, (string Cursor, string Output)>(StringComparer.Ordinal);
-            foreach (var row in rows)
-                marks[row.Key] = (row.Cursor, row.Output);
+            while (reader.Read())
+                marks[reader.GetString(0)] = (reader.GetString(1), reader.GetString(2));
             return marks;
         }
     }
