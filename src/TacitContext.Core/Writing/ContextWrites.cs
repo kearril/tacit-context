@@ -37,12 +37,6 @@ internal sealed record WorkstreamInput(
 internal sealed record WriteOp(
     string Kind,
     WorkstreamInput? Workstream = null,
-    string? Name = null,
-    string? Section = null,
-    string? Content = null,
-    string? Summary = null,
-    string? Status = null,
-    bool ConfirmNoSecret = false,
     DateOnly? Date = null,
     string? Id = null)
 {
@@ -51,18 +45,6 @@ internal sealed record WriteOp(
 
     public const string WorkstreamNew = "ws-new";
     public const string WorkstreamUpdate = "ws-update";
-
-    // Retired write kinds kept for skipping/replaying old journal entries and rendering historical activity commits.
-    public const string PageNew = "page-new";
-    public const string PageUpdate = "page-update";
-    public const string PageCorroborate = "page-corroborate";
-    public const string PageSupersede = "page-supersede";
-    public const string WorkstreamSet = "ws-set";
-    public const string WorkstreamLog = "ws-log";
-    public const string WorkstreamStatus = "ws-status";
-    public const string RuleAdd = "rule-add";
-    public const string ReviewApprove = "review-approve";
-    public const string ReviewReject = "review-reject";
 }
 
 /// <summary>
@@ -73,7 +55,7 @@ internal sealed record WriteOp(
 internal sealed record WriteHooks(Func<Func<Task<WriteResult>>, CancellationToken, Task<WriteResult>> AroundAsync, Action<WriteOp> Committed);
 
 /// <summary>
-/// The v2 writes of the main session to context/: workstreams. Each write is checked for secrets and lands as one commit.
+/// Service writes to context/: workstreams. Each write is checked for secrets and lands as one commit.
 /// Nothing here deletes a file or rewrites what the user did not ask for; a file the parser reports problems in is
 /// refused rather than re-rendered.
 /// </summary>
@@ -100,10 +82,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
     /// </summary>
     public async Task<(WriteResult Result, string? Commit)> ReplayAsync(WriteOp op, CancellationToken cancellationToken)
     {
-        if (op.Kind is WriteOp.RuleAdd or WriteOp.ReviewApprove or WriteOp.ReviewReject
-            or WriteOp.PageNew or WriteOp.PageUpdate or WriteOp.PageCorroborate or WriteOp.PageSupersede)
-            return (WriteResult.Done($"Skipped retired write: {op.Kind}."), null);
-
         _currentOpId = op.Id;
         _lastCommit = null;
         try
@@ -155,9 +133,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
     {
         WriteOp.WorkstreamNew when op.Workstream is { } ws => DoNewWorkstreamAsync(ws, cancellationToken),
         WriteOp.WorkstreamUpdate when op.Workstream is { } ws => DoUpdateWorkstreamAsync(ws, op.Date ?? Today, cancellationToken),
-        WriteOp.WorkstreamSet when op.Name is not null => DoLegacySetWorkstreamAsync(op, cancellationToken),
-        WriteOp.WorkstreamLog when op.Name is not null => DoLegacyLogWorkstreamAsync(op, cancellationToken),
-        WriteOp.WorkstreamStatus when op.Name is not null => DoLegacyWorkstreamStatusAsync(op, cancellationToken),
         _ => Task.FromResult(WriteResult.Refuse($"Not a write: {op.Kind}.")),
     };
 
@@ -237,49 +212,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
         return WriteResult.Done($"Updated workstream {input.Name}.{note}");
     }
 
-    private Task<WriteResult> DoLegacySetWorkstreamAsync(WriteOp op, CancellationToken cancellationToken)
-    {
-        var section = op.Section ?? "";
-        var content = op.Content ?? "";
-        return Heading(section) is { } refused
-            ? Task.FromResult(refused)
-            : EditLegacyWorkstreamAsync(op.Name!, op.ConfirmNoSecret ? null : section + "\n" + content + "\n" + op.Summary, $"ws: set {op.Name} {section.Trim()}",
-                body => MarkdownEdit.SetSection(body, section.Trim(), content), op.Summary, null, cancellationToken);
-    }
-
-    private Task<WriteResult> DoLegacyLogWorkstreamAsync(WriteOp op, CancellationToken cancellationToken) =>
-        EditLegacyWorkstreamAsync(op.Name!, op.ConfirmNoSecret ? null : op.Content, $"ws: log {op.Name}",
-            body => WorkstreamEdit.AppendLog(body, op.Content ?? "", op.Date ?? Today, machine), null, null, cancellationToken);
-
-    private Task<WriteResult> DoLegacyWorkstreamStatusAsync(WriteOp op, CancellationToken cancellationToken) =>
-        op.Status is { } status && WorkstreamText.Statuses.Contains(status)
-            ? EditLegacyWorkstreamAsync(op.Name!, op.Summary, $"ws: status {op.Name} {status}", body => body, op.Summary, status, cancellationToken)
-            : Task.FromResult(WriteResult.Refuse($"Status must be one of {string.Join(", ", WorkstreamText.Statuses)}."));
-
-    private async Task<WriteResult> EditLegacyWorkstreamAsync(
-        string name, string? checkedText, string message, Func<List<string>, List<string>> edit, string? newSummary, string? status,
-        CancellationToken cancellationToken)
-    {
-        if (newSummary is not null && IsMultiline(newSummary))
-            return WriteResult.Refuse("A summary is one line.");
-        if (!Markdown.IsSlug(name))
-            return WriteResult.Refuse($"\"{name}\" is not a workstream name: use a-z, 0-9 and '-'.");
-        if (checkedText is not null && Secrets([new WrittenText("text", checkedText)]) is { } secret)
-            return secret;
-        var path = WorkstreamPath(name);
-        if ((File.Exists(path) ? Read(path) : WorkstreamEdit.Skeleton()) is not { } text)
-            return Unreadable($"workstreams/{name}.md");
-        var workstream = WorkstreamText.Parse(text);
-        if (Broken(workstream.Problems, $"workstreams/{name}.md") is { } broken)
-            return broken;
-
-        var body = edit(MarkdownEdit.Body(text));
-        var lines = Markdown.Lines(text);
-        var summary = newSummary?.Trim() ?? Markdown.ReadFrontMatter(lines).Scalar("summary")?.Trim();
-        var note = await WriteAsync([(path, WorkstreamEdit.Compose(status ?? workstream.Status ?? "active", summary, body))], message, cancellationToken);
-        return WriteResult.Done($"Updated workstream {name}.{note}");
-    }
-
     private static bool IsMultiline(string value) => value.Contains('\n') || value.Contains('\r');
 
     private static WriteResult? Secrets(WorkstreamInput input) =>
@@ -292,9 +224,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
                 new WrittenText("state", input.State ?? ""),
                 new WrittenText("log", input.Log ?? ""),
             ]);
-
-    private static WriteResult? Heading(string name) =>
-        name.Trim().Length == 0 || name.Contains('\n') ? WriteResult.Refuse("A section name is one non-empty line.") : null;
 
     private static WriteResult? Secrets(IReadOnlyList<WrittenText> texts) =>
         CredentialCheck.Find(texts) is { Count: > 0 } found

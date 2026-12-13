@@ -59,11 +59,11 @@ flowchart LR
 
 ## 2. 前端工程约定（`web/`）
 
-- **契约与请求**：`web/openapi.json` 为 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`；所有请求统一经 `src/api/client.ts`（`api` / `call`）发出。
-- **路由**：今天（`/ui/`、往日 `/ui/day/YYYY-MM-DD`）、上下文浏览页、设置（配置 / 外观 / 运行日志 / 关于），集中在 `src/app/router.tsx` 与 `src/lib/routes.ts`；开发模式下含 `/ui/kit` 组件画廊（构建产物不含）。
-- **文案与结构词**：所有界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写中文硬编码。上下文文件结构词（`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`State`、`Log` 等）保持英文原文不翻译，中文说明放旁边，确保与白盒文件一致。
-- **视觉与纸面引擎**：令牌集中在 `src/styles/index.css` `@theme`，手绘组件统一由 `src/components/pen.tsx` 与 `doodles.tsx` 提供。底层纸面由原生 WebGL2 画布（`PaperCanvas.tsx`）按需渲染、静置休眠至 `0 FPS`，关闭或无 WebGL2 时无缝退回 CSS `bg-dotted`；外观偏好仅存浏览器 `localStorage`（`paper-prefs.ts`）；自运行动效限定于 `prefers-reduced-motion: no-preference`。字体全部分片自托管（WOFF2），运行时零外部域名请求。
-- **开发实例与测试**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文，日常用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 清空，局域网主机名放根目录 `.env` 的 `TACIT_DEV_HOSTS`）。Vitest 用 Node 测纯逻辑、jsdom + Testing Library 测交互；`src/test-dom-setup.ts` 补齐 popover polyfill 与简易 `<dialog>` 替身（真实模态焦点与 Esc 行为在浏览器验收）。
+- **契约与请求**：`web/openapi.json` 为 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`；所有请求统一经 `src/api/client.ts`（`api` / `call`）与 `src/api/queries.ts` 发出。
+- **路由**：概览（`/ui/`）、`Persona`（`/ui/persona`）、`Workstreams`（`/ui/workstreams/:name?`）、`Pages`（`/ui/pages/:slug?`）、`Raw`（`/ui/raw/*`）、设置（`/ui/settings` 与 `/ui/settings/logs`）、关于（`/ui/about`），集中在 `src/app/router.tsx` 与 `src/lib/routes.ts`；非首屏页面按路由懒加载。
+- **文案与结构词**：所有界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写中文硬编码。上下文文件结构词（`Persona`、`Workstreams`、`Pages`、`Raw`、`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`Conventions`、`State`、`Log` 等）保持英文原文不翻译，确保与白盒文件一致。
+- **组件与双主题系统**：基于 `shadcn/ui`（`@base-ui/react` 底座）+ Tailwind CSS v4 + `lucide-react`（客户端单色小图标来自 `@lobehub/icons-static-svg`），所有打包依赖须通过 `vite.config.ts` 中 `rollup-plugin-license` 白名单校验。浅色/深色/跟随系统语义令牌集中在 `src/styles/index.css` `@theme`，使用系统无衬线与等宽字体栈（零本地字体包），主题偏好存浏览器 `localStorage`（`src/lib/theme.ts`）并在 `index.html` 同步初始化防闪白；所有动效遵循 `prefers-reduced-motion`。
+- **开发实例与测试**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文，日常用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 清空，局域网主机名放根目录 `.env` 的 `TACIT_DEV_HOSTS`）。Vitest 用 Node 测纯逻辑、jsdom + Testing Library 测端到端页面交互（仅在 `fetch` 边界模拟服务响应）。
 
 ## 3. 测试接缝与内置措辞
 

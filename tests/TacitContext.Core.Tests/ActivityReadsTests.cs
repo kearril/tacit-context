@@ -60,24 +60,24 @@ public sealed class ActivityReadsTests : IDisposable
     [Fact]
     public async Task Only_service_writes_are_recorded_with_their_time_kind_and_target()
     {
-        Commit("pages/db-upgrade.md", "---\ntitle: Database upgrade\ntype: decision\n---\nBody.\n", "page: new db-upgrade", Utc(11, 2, 1), op: "a1");
-        Commit("pages/db-upgrade.md", "---\ntitle: Database upgrade\ntype: decision\n---\nEdited by hand.\n", "manual: pages/db-upgrade.md", Utc(11, 2, 2));
+        Commit("workstreams/db-upgrade.md", "---\nstatus: active\nsummary: Database upgrade\n---\n\n## Background\nUpgrade DB.\n", "ws: new db-upgrade", Utc(11, 2, 1), op: "a1");
+        Commit("pages/db-upgrade.md", "---\ntitle: Database upgrade\nsummary: Notes\nupdated: 2026-11-02\n---\nEdited by hand.\n", "manual: pages/db-upgrade.md", Utc(11, 2, 2));
         Commit("workstreams/my-app.md", "---\nstatus: active\n---\n", "Merge remote-tracking branch 'origin/main'", Utc(11, 2, 3));
-        Commit("workstreams/my-app.md", "---\nstatus: active\n---\n## Log\n- moved on\n", "ws: log my-app", Utc(11, 2, 4), op: "a2");
-        Commit("pages/db-upgrade.md", "---\ntitle: Database upgrade\ntype: decision\nverified: 2026-11-02\n---\nEdited by hand.\n", "page: corroborate db-upgrade", Utc(11, 2, 5), op: "a3");
-        Commit("pages/other.md", "---\ntitle: Other\n---\n", "page: new other", Utc(11, 3, 1), op: "a4");
+        Commit("workstreams/my-app.md", "---\nstatus: active\n---\n## Log\n- 2026-11-02 (workstation): moved on\n", "ws: update my-app", Utc(11, 2, 4), op: "a2");
+        Commit("pages/other.md", "---\ntitle: Other\n---\n", "page: new other", Utc(11, 2, 5), op: "a3");
+        Commit("workstreams/other.md", "---\nstatus: active\n---\n", "ws: new other", Utc(11, 3, 1), op: "a4");
 
         var day = await Reads.DayAsync(new DateOnly(2026, 11, 2), TimeZoneInfo.Utc, CancellationToken.None);
 
         Assert.Equal(
-            [(Utc(11, 2, 1), WriteOp.PageNew, "db-upgrade", "Database upgrade"), (Utc(11, 2, 4), WriteOp.WorkstreamLog, "my-app", null)],
-            day.Writes.Select(write => (write.At.ToUniversalTime(), write.Kind, write.Target, write.Title)));
+            [(Utc(11, 2, 1), WriteOp.WorkstreamNew, "db-upgrade"), (Utc(11, 2, 4), WriteOp.WorkstreamUpdate, "my-app")],
+            day.Writes.Select(write => (write.At.ToUniversalTime(), write.Kind, write.Target)));
     }
 
     [Fact]
     public async Task A_write_made_offline_and_rebased_days_later_stays_on_the_day_it_was_made()
     {
-        Commit("pages/trip-notes.md", "---\ntitle: Trip notes\n---\n", "page: new trip-notes", Utc(11, 6, 18), op: "o1", committed: Utc(11, 9, 8));
+        Commit("workstreams/trip-notes.md", "---\nstatus: active\nsummary: Trip notes\n---\n", "ws: new trip-notes", Utc(11, 6, 18), op: "o1", committed: Utc(11, 9, 8));
 
         var day = await Reads.DayAsync(new DateOnly(2026, 11, 6), TimeZoneInfo.Utc, CancellationToken.None);
 
@@ -196,64 +196,45 @@ public sealed class ActivityReadsTests : IDisposable
     }
 
     [Fact]
-    public async Task Writes_extract_clean_excerpts_for_all_write_kinds()
+    public async Task Writes_extract_clean_excerpts_for_workstream_write_kinds()
     {
-        Commit("pages/old-pool.md", "---\ntitle: Old pool\ntype: decision\n---\nOld settings.\n", "page: new old-pool", Utc(11, 1, 10), op: "w0");
-        Commit("pages/db-pool.md", "---\ntitle: DB pool\ntype: decision\nverified: 2026-11-02\n---\n\nUse `max_conns=20` with **PgBouncer**; see [[old-pool|previous config]].\n", "page: new db-pool", Utc(11, 2, 1), op: "w1");
-        Commit("pages/db-pool.md", "---\ntitle: DB pool\ntype: decision\nverified: 2026-11-02\nupdated: 2026-11-02\n---\n\nUse `max_conns=20` with **PgBouncer**; see [[old-pool|previous config]].\n\n## Limits\nCap idle timeout at 30s.\n\n## Sources\n- raw:dev-box/claude/2026-11/abc\n", "page: update db-pool", Utc(11, 2, 2), op: "w2");
-
-        // Supersede changes both old and new files in one commit; excerpt must come from the new page.
-        File.WriteAllText(Path.Combine(Context, "pages/old-pool.md"), "---\ntitle: Old pool\ntype: decision\ndeprecated: true\nreplaced_by: new-pool\n---\nOld settings.\n");
-        TestHome.Git(Context, "add", "--", "pages/old-pool.md");
-        Commit("pages/new-pool.md", "---\ntitle: New pool\ntype: decision\nsupersedes:\n  - old-pool\n---\nSwitch to transaction pooling.\n", "page: supersede old-pool with new-pool", Utc(11, 2, 3), op: "w3");
-
-        Commit("workstreams/my-app.md", "---\nstatus: active\nsummary: \"Migrate billing service\"\n---\n\n## State\nShadow reads enabled in staging.\n", "ws: set my-app State", Utc(11, 2, 4), op: "w4");
-        Commit("workstreams/my-app.md", "---\nstatus: active\nsummary: \"Migrate billing service\"\n---\n\n## State\nShadow reads enabled in staging.\n\n## Log\n- 2026-11-02 (dev-box): Verified zero diff across `10k` invoices.\n", "ws: log my-app", Utc(11, 2, 5), op: "w5");
-        Commit("workstreams/my-app.md", "---\nstatus: paused\nsummary: \"Waiting on vendor webhook\"\n---\n\n## State\nShadow reads enabled in staging.\n\n## Log\n- 2026-11-02 (dev-box): Verified zero diff across `10k` invoices.\n", "ws: status my-app paused", Utc(11, 2, 6), op: "w6");
-        Commit("persona.md", "## Must\n- Keep commit messages concise.\n\n## Domains\n\n### deploy\n> when touching deploy scripts\n\n#### Defaults\n- Dry-run migrations before applying.\n", "persona: add rule", Utc(11, 2, 7), op: "w7");
-        Commit("workstreams/next-app.md", "---\nstatus: active\nsummary: \"Launch v2 indexer\"\n---\n\n## Background\nNew index.\n", "ws: new next-app", Utc(11, 2, 8), op: "w8");
-        Commit("workstreams/next-app.md", "---\nstatus: active\nsummary: \"Launch v2 indexer\"\n---\n\n## Background\nNew index.\n\n## State\nTesting load.\n\n## Log\n- 2026-11-02 (dev-box): Indexed `5k` docs cleanly.\n", "ws: update next-app", Utc(11, 2, 9), op: "w9");
-        Commit("workstreams/next-app.md", "---\nstatus: done\nsummary: \"Launch v2 indexer\"\n---\n\n## Background\nNew index.\n\n## State\nTesting load.\n\n## Log\n- 2026-11-02 (dev-box): Indexed `5k` docs cleanly.\n", "ws: update next-app", Utc(11, 2, 10), op: "w10");
+        Commit("workstreams/next-app.md", "---\nstatus: active\nsummary: \"Launch indexer\"\n---\n\n## Background\nNew index.\n", "ws: new next-app", Utc(11, 2, 1), op: "w1");
+        Commit("workstreams/next-app.md", "---\nstatus: active\nsummary: \"Launch indexer\"\n---\n\n## Background\nNew index.\n\n## State\nShadow reads enabled in **staging**; see [[old-pool|previous config]].\n", "ws: update next-app", Utc(11, 2, 2), op: "w2");
+        Commit("workstreams/next-app.md", "---\nstatus: active\nsummary: \"Launch indexer\"\n---\n\n## Background\nNew index.\n\n## State\nShadow reads enabled in **staging**; see [[old-pool|previous config]].\n\n## Log\n- 2026-11-02 (dev-box): Indexed `5k` docs cleanly.\n", "ws: update next-app", Utc(11, 2, 3), op: "w3");
+        Commit("workstreams/next-app.md", "---\nstatus: paused\nsummary: \"Waiting on vendor webhook\"\n---\n\n## Background\nNew index.\n\n## State\nShadow reads enabled in **staging**; see [[old-pool|previous config]].\n\n## Log\n- 2026-11-02 (dev-box): Indexed `5k` docs cleanly.\n", "ws: update next-app", Utc(11, 2, 4), op: "w4");
+        Commit("workstreams/next-app.md", "---\nstatus: done\nsummary: \"Waiting on vendor webhook\"\n---\n\n## Background\nNew index.\n\n## State\nShadow reads enabled in **staging**; see [[old-pool|previous config]].\n\n## Log\n- 2026-11-02 (dev-box): Indexed `5k` docs cleanly.\n", "ws: update next-app", Utc(11, 2, 5), op: "w5");
 
         var day = await Reads.DayAsync(new DateOnly(2026, 11, 2), TimeZoneInfo.Utc, CancellationToken.None);
 
         Assert.Equal(
             [
-                (WriteOp.PageNew, "Use max_conns=20 with PgBouncer; see previous config."),
-                (WriteOp.PageUpdate, "Cap idle timeout at 30s."),
-                (WriteOp.PageSupersede, "Switch to transaction pooling."),
-                (WriteOp.WorkstreamSet, "Shadow reads enabled in staging."),
-                (WriteOp.WorkstreamLog, "Verified zero diff across 10k invoices."),
-                (WriteOp.WorkstreamStatus, "Waiting on vendor webhook"),
-                (WriteOp.RuleAdd, "Keep commit messages concise."),
-                (WriteOp.WorkstreamNew, "Launch v2 indexer"),
+                (WriteOp.WorkstreamNew, "Launch indexer"),
+                (WriteOp.WorkstreamUpdate, "Shadow reads enabled in staging; see previous config."),
                 (WriteOp.WorkstreamUpdate, "Indexed 5k docs cleanly."),
+                (WriteOp.WorkstreamUpdate, "Waiting on vendor webhook"),
                 (WriteOp.WorkstreamUpdate, "done"),
             ],
             day.Writes.Select(write => (write.Kind, write.Excerpt)));
     }
 
     [Fact]
-    public async Task Write_excerpt_handles_metadata_only_commits_status_only_and_emoji_truncation()
+    public async Task Write_excerpt_handles_prose_colons_plus_lines_status_only_and_emoji_truncation()
     {
-        Commit("pages/notes.md", "---\ntitle: Notes\ntype: reference\n---\nInitial body.\n\n## Sources\n- raw:dev-box/claude/2026-11/s1\n", "page: new notes", Utc(11, 1, 10), op: "m0");
-        Commit("pages/notes.md", "---\ntitle: Notes\ntype: reference\ntags:\n  - ops\nupdated: 2026-11-02\n---\nInitial body.\n\n## Sources\n- raw:dev-box/claude/2026-11/s1\n- raw:dev-box/claude/2026-11/s2\n", "page: update notes", Utc(11, 2, 1), op: "m1");
-        Commit("pages/prose-fields.md", "---\ntitle: Prose fields\ntype: reference\n---\nStatus: staging healthy.\n", "page: new prose-fields", Utc(11, 2, 2), op: "m2");
-        Commit("pages/code-plus.md", "---\ntitle: Plus lines\ntype: reference\n---\n++ counter\n", "page: new code-plus", Utc(11, 2, 3), op: "m3");
-        Commit("workstreams/my-app.md", "---\nstatus: active\n---\n", "ws: set my-app State", Utc(11, 1, 11), op: "m4");
-        Commit("workstreams/my-app.md", "---\nstatus: done\n---\n", "ws: status my-app done", Utc(11, 2, 4), op: "m5");
+        Commit("workstreams/prose-fields.md", "---\nstatus: active\n---\n\n## State\nStatus: staging healthy.\n", "ws: new prose-fields", Utc(11, 2, 1), op: "m1");
+        Commit("workstreams/code-plus.md", "---\nstatus: active\n---\n\n## State\n++ counter\n", "ws: new code-plus", Utc(11, 2, 2), op: "m2");
+        Commit("workstreams/my-app.md", "---\nstatus: active\n---\n", "ws: new my-app", Utc(11, 1, 11), op: "m3");
+        Commit("workstreams/my-app.md", "---\nstatus: done\n---\n", "ws: update my-app", Utc(11, 2, 3), op: "m4");
         var longNote = new string('a', ActivityReads.FirstLength - 2) + "\ud83d\ude00 trailing";
-        Commit("workstreams/my-app.md", $"---\nstatus: done\n---\n\n## Log\n- 2026-11-02 (dev-box): {longNote}\n", "ws: log my-app", Utc(11, 2, 5), op: "m6");
+        Commit("workstreams/my-app.md", $"---\nstatus: done\n---\n\n## Log\n- 2026-11-02 (dev-box): {longNote}\n", "ws: update my-app", Utc(11, 2, 4), op: "m5");
 
         var day = await Reads.DayAsync(new DateOnly(2026, 11, 2), TimeZoneInfo.Utc, CancellationToken.None);
 
         Assert.Equal(
             [
-                (WriteOp.PageUpdate, (string?)null),
-                (WriteOp.PageNew, "Status: staging healthy."),
-                (WriteOp.PageNew, "++ counter"),
-                (WriteOp.WorkstreamStatus, "done"),
-                (WriteOp.WorkstreamLog, new string('a', ActivityReads.FirstLength - 2) + "…"),
+                (WriteOp.WorkstreamNew, "Status: staging healthy."),
+                (WriteOp.WorkstreamNew, "++ counter"),
+                (WriteOp.WorkstreamUpdate, "done"),
+                (WriteOp.WorkstreamUpdate, new string('a', ActivityReads.FirstLength - 2) + "…"),
             ],
             day.Writes.Select(write => (write.Kind, write.Excerpt)));
     }

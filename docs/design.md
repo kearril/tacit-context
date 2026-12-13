@@ -101,4 +101,4 @@ TacitContext 面向单用户本机或受信任私网（局域网 / Tailscale）�
 - **直连私网白名单**：监听 `0.0.0.0:<port>`，严格基于直连套接字对端 IP 放行回环、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`、`fc00::/7`、`fe80::/10`，其余一律返回 `403 ApiSourceRefused`。不读取 `X-Forwarded-For`，禁止置于反向代理或公网负载均衡之后。
 - **CSRF、DNS 重绑定与路径边界**：所有 `/api/*` 与 `/ui/*` 请求校验 `Origin` 同源与 `Host`（回环地址、直连 IP、本机名含 `.local` / `.ts.net` 或 `server.allowedHosts`）；所有 `POST` / `PUT` 强制 `Content-Type: application/json`；所有 slug 与相对路径读取拒绝目录穿越。
 - **密钥与配置隔离**：`GET /api/settings` 永不回显 `apiKey` 明文（附 `Cache-Control: no-store`），环境变量密钥不可经网页修改；模型未配置时允许启动以便前往设置页填写，期间检索端点返回 `503 ModelsNotConfigured`，主线写入与只读接口不受影响。
-- **Web 界面边界**：托管于 `/ui`（仅响应 `GET`/`HEAD`），定位为只读白盒浏览器与轻量控制台——仅提供主线切状态、设置保存与进程内重启；顶栏搜索在细节页（`/api/pages/search`）与原始对话（`/api/raw/search`）之间切换。
+- **Web 界面边界**：托管于 `/ui`（仅响应 `GET`/`HEAD`），定位为桌面优先的只读白盒浏览器与轻量控制台——左侧固定导航平铺概览、四层上下文（`Persona`、`Workstreams`、`Pages`、`Raw`）、设置（配置与日志）及关于页；支持列表本地即时过滤、主线状态切换、配置保存、探活与常用运维动作（同步、重建索引、扫描/清空原始会话与进程内重启）；语义检索能力由 CLI/Agent 经 `/api/pages/search` 与 `/api/raw/search` 调用。

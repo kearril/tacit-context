@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Text;
-using TacitContext.Core.Documents;
 using TacitContext.Core.Git;
-using TacitContext.Core.Injection;
 using TacitContext.Core.Transcripts;
 using TacitContext.Core.Writing;
 
@@ -17,10 +15,10 @@ internal sealed record ActivityDays(DateOnly From, DateOnly To, IReadOnlyList<Da
 internal sealed record DaySession(string Id, string Machine, string Client, DateTimeOffset Started, DateTimeOffset Ended, string Title);
 
 /// <summary>
-/// A service write of the day: <see cref="Kind"/> is the write's op name, <see cref="Target"/> the page slug or
-/// workstream name it changed, and <see cref="Excerpt"/> a single-line plain excerpt of the added content when available.
+/// A service write of the day: <see cref="Kind"/> is the write's op name, <see cref="Target"/> the workstream name
+/// it changed, and <see cref="Excerpt"/> a single-line plain excerpt of the added content when available.
 /// </summary>
-internal sealed record DayWrite(DateTimeOffset At, string Kind, string? Target, string? Title, string? Excerpt);
+internal sealed record DayWrite(DateTimeOffset At, string Kind, string? Target, string? Excerpt);
 
 internal sealed record ActivityDay(
     DateOnly Date,
@@ -39,19 +37,11 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
     /// <summary>A display title or excerpt is cut to this length, as tool summaries are in raw/.</summary>
     public const int FirstLength = TranscriptFiles.TitleLength;
 
-    // The writes the day lists, by the subject the write commits with; corroborations, candidates and reviews are not
-    // something the agent wrote down.
+    // The service writes the day lists, by the subject the write commits with.
     private static readonly (string Prefix, string Kind)[] Recorded =
     [
-        ("page: new ", WriteOp.PageNew),
-        ("page: update ", WriteOp.PageUpdate),
-        ("page: supersede ", WriteOp.PageSupersede),
         ("ws: new ", WriteOp.WorkstreamNew),
         ("ws: update ", WriteOp.WorkstreamUpdate),
-        ("ws: set ", WriteOp.WorkstreamSet),
-        ("ws: log ", WriteOp.WorkstreamLog),
-        ("ws: status ", WriteOp.WorkstreamStatus),
-        ("persona: add rule", WriteOp.RuleAdd),
     ];
 
     /// <summary>How many sessions were last active on each day from <paramref name="from"/> to <paramref name="to"/>; days without any are left out.</summary>
@@ -152,8 +142,7 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
 
     private static readonly HashSet<string> FrontMatterKeys = new(StringComparer.Ordinal)
     {
-        "title", "type", "tags", "sources", "created", "updated", "verified", "corroborated",
-        "deprecated", "replaced_by", "supersedes", "status", "summary",
+        "status", "summary",
     };
 
     private async Task<IReadOnlyList<DayWrite>> WritesAsync(DateTimeOffset start, DateTimeOffset end, CancellationToken cancellationToken)
@@ -196,26 +185,13 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
             if (!subject.StartsWith(prefix, StringComparison.Ordinal))
                 continue;
             var rest = subject[prefix.Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var target = kind switch
-            {
-                WriteOp.RuleAdd => null,
-                // page: supersede <old> with <new>
-                WriteOp.PageSupersede => rest.Length >= 3 ? rest[2] : null,
-                _ => rest.FirstOrDefault(),
-            };
-            return (kind, target);
+            return (kind, rest.FirstOrDefault());
         }
         return null;
     }
 
-    private DayWrite BuildWrite(DateTimeOffset at, string kind, string? target, string? patch)
-    {
-        var title = kind is WriteOp.PageNew or WriteOp.PageUpdate or WriteOp.PageSupersede && target is not null && Markdown.IsSlug(target)
-            && Load(Path.Combine(contextPath, "pages", target + ".md")) is { } page
-            ? PageText.Parse(page).Title
-            : null;
-        return new DayWrite(at, kind, target, title, ExtractExcerpt(kind, target, patch));
-    }
+    private static DayWrite BuildWrite(DateTimeOffset at, string kind, string? target, string? patch) =>
+        new(at, kind, target, ExtractExcerpt(kind, target, patch));
 
     // Fetch patches for only the day's matching commits in one git invocation, avoiding diffing the whole log range.
     private static async Task<Dictionary<string, string>> PatchesAsync(GitCli git, IReadOnlyList<string> shas, CancellationToken cancellationToken)
@@ -245,21 +221,12 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
     {
         if (string.IsNullOrEmpty(patch))
             return null;
-        var expectedPath = kind switch
-        {
-            WriteOp.RuleAdd => "persona.md",
-            WriteOp.PageNew or WriteOp.PageUpdate or WriteOp.PageSupersede when target is not null => $"pages/{target}.md",
-            WriteOp.WorkstreamNew or WriteOp.WorkstreamUpdate or WriteOp.WorkstreamSet or WriteOp.WorkstreamLog or WriteOp.WorkstreamStatus when target is not null => $"workstreams/{target}.md",
-            _ => null,
-        };
-        var hasFrontMatter = kind != WriteOp.RuleAdd;
+        var expectedPath = target is not null ? $"workstreams/{target}.md" : null;
         var inTarget = false;
         var inHunk = false;
         var inFrontMatter = false;
         var frontMatterClosed = false;
         var seenBody = false;
-        var inFrontMatterList = false;
-        var inSources = false;
         var newLine = 0;
 
         string? addedSummary = null;
@@ -278,8 +245,6 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
                 inFrontMatter = false;
                 frontMatterClosed = false;
                 seenBody = false;
-                inFrontMatterList = false;
-                inSources = false;
                 continue;
             }
             if (!inHunk && line.StartsWith("+++ ", StringComparison.Ordinal))
@@ -291,8 +256,6 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
                 inFrontMatter = false;
                 frontMatterClosed = false;
                 seenBody = false;
-                inFrontMatterList = false;
-                inSources = false;
                 continue;
             }
             if (!inTarget)
@@ -301,7 +264,6 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
             {
                 inHunk = true;
                 newLine = ParseHunkStart(line);
-                inFrontMatterList = false;
                 continue;
             }
             if (!inHunk || !line.StartsWith('+'))
@@ -311,45 +273,35 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
             var lineNumber = newLine++;
             var trimmed = content.Trim();
 
-            if (hasFrontMatter)
+            if (lineNumber == 1 && trimmed == "---")
             {
-                if (lineNumber == 1 && trimmed == "---")
+                inFrontMatter = true;
+                continue;
+            }
+            if (inFrontMatter)
+            {
+                if (trimmed == "---")
                 {
-                    inFrontMatter = true;
+                    inFrontMatter = false;
+                    frontMatterClosed = true;
+                }
+                else if (TryFrontMatterField(content, out var key, out var value))
+                {
+                    RecordWorkstreamField(key, value, ref addedSummary, ref addedStatus);
+                }
+                continue;
+            }
+            if (!frontMatterClosed && !seenBody)
+            {
+                if (trimmed == "---")
+                {
+                    frontMatterClosed = true;
                     continue;
                 }
-                if (inFrontMatter)
+                if (TryFrontMatterField(content, out var fieldKey, out var fieldValue))
                 {
-                    if (trimmed == "---")
-                    {
-                        inFrontMatter = false;
-                        frontMatterClosed = true;
-                    }
-                    else if (TryFrontMatterField(content, out var key, out var value))
-                    {
-                        RecordWorkstreamField(key, value, ref addedSummary, ref addedStatus);
-                    }
+                    RecordWorkstreamField(fieldKey, fieldValue, ref addedSummary, ref addedStatus);
                     continue;
-                }
-                if (!frontMatterClosed && !seenBody)
-                {
-                    if (trimmed == "---")
-                    {
-                        frontMatterClosed = true;
-                        continue;
-                    }
-                    if (TryFrontMatterField(content, out var fieldKey, out var fieldValue))
-                    {
-                        RecordWorkstreamField(fieldKey, fieldValue, ref addedSummary, ref addedStatus);
-                        inFrontMatterList = fieldValue.Length == 0 && fieldKey is "tags" or "sources" or "supersedes";
-                        continue;
-                    }
-                    if (inFrontMatterList)
-                    {
-                        if (content.Length > 0 && char.IsWhiteSpace(content[0]) && trimmed.StartsWith("- ", StringComparison.Ordinal))
-                            continue;
-                        inFrontMatterList = false;
-                    }
                 }
             }
 
@@ -361,31 +313,8 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
             if (trimmed.StartsWith('#'))
             {
                 var heading = trimmed.TrimStart('#').Trim();
-                if (kind is WriteOp.PageNew or WriteOp.PageUpdate or WriteOp.PageSupersede)
-                    inSources = string.Equals(heading, "Sources", StringComparison.OrdinalIgnoreCase);
-                if (!inSources && heading.Length > 0 && headingLine is null)
+                if (heading.Length > 0 && headingLine is null)
                     headingLine = heading;
-                continue;
-            }
-
-            if (inSources)
-                continue;
-
-            if (kind == WriteOp.RuleAdd)
-            {
-                if (IsBullet(trimmed))
-                    bulletLine ??= CleanExcerpt(trimmed, stripLogPrefix: false);
-                else if (!trimmed.StartsWith('>'))
-                    bodyLine ??= CleanExcerpt(trimmed, stripLogPrefix: false);
-                continue;
-            }
-
-            if (kind == WriteOp.WorkstreamLog)
-            {
-                if (IsBullet(trimmed))
-                    bulletLine ??= CleanExcerpt(trimmed, stripLogPrefix: true);
-                else
-                    bodyLine ??= CleanExcerpt(trimmed, stripLogPrefix: true);
                 continue;
             }
 
@@ -395,21 +324,13 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
                 continue;
             }
 
-            if (kind is WriteOp.PageNew or WriteOp.PageUpdate or WriteOp.PageSupersede
-                && IsBullet(trimmed) && trimmed[2..].TrimStart().StartsWith("raw:", StringComparison.Ordinal))
-                continue;
-
             bodyLine ??= CleanExcerpt(trimmed, stripLogPrefix: false);
         }
 
         var chosen = kind switch
         {
-            WriteOp.RuleAdd => bulletLine ?? bodyLine,
             WriteOp.WorkstreamNew => CleanScalar(addedSummary) ?? bodyLine ?? CleanExcerpt(headingLine, stripLogPrefix: false),
             WriteOp.WorkstreamUpdate => bulletLine ?? bodyLine ?? CleanScalar(addedSummary) ?? CleanScalar(addedStatus) ?? CleanExcerpt(headingLine, stripLogPrefix: false),
-            WriteOp.WorkstreamLog => bulletLine ?? bodyLine,
-            WriteOp.WorkstreamStatus => CleanScalar(addedSummary) ?? CleanScalar(addedStatus),
-            WriteOp.WorkstreamSet => bodyLine ?? CleanScalar(addedSummary) ?? CleanExcerpt(headingLine, stripLogPrefix: false),
             _ => bodyLine ?? CleanExcerpt(headingLine, stripLogPrefix: false),
         };
         return string.IsNullOrEmpty(chosen) ? null : TranscriptFiles.Cut(chosen);
@@ -474,7 +395,7 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
         else if (text.StartsWith("> ", StringComparison.Ordinal))
             text = text[2..].TrimStart();
         if (stripLogPrefix)
-            text = StripWorkstreamLogPrefix(text);
+            text = StripLogDatePrefix(text);
         text = StripInlineMarkdown(text);
         text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? null : text;
@@ -483,8 +404,8 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
     private static bool HasLogDatePrefix(string text) =>
         text.Length >= 10 && DateOnly.TryParseExact(text.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
-    // Strips leading "YYYY-MM-DD (machine): " or "YYYY-MM-DD: " from ws-log entries so the card shows the note itself.
-    private static string StripWorkstreamLogPrefix(string text)
+    // Strips leading "YYYY-MM-DD (machine): " or "YYYY-MM-DD: " from log entries so activity cards show the note itself.
+    private static string StripLogDatePrefix(string text)
     {
         if (!HasLogDatePrefix(text))
             return text;
@@ -548,6 +469,4 @@ internal sealed class ActivityReads(string contextPath, string rawPath)
         }
         return output.ToString();
     }
-
-    private static string? Load(string path) => File.Exists(path) ? TextFile.Read(path)?.Text : null;
 }

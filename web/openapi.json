@@ -2098,7 +2098,6 @@
           "at",
           "kind",
           "target",
-          "title",
           "excerpt"
         ],
         "type": "object",
@@ -2111,12 +2110,6 @@
             "type": "string"
           },
           "target": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "title": {
             "type": [
               "null",
               "string"

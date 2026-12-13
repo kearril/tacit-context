@@ -1,0 +1,705 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { components } from "@/api/schema";
+import { routes } from "@/app/router";
+import { dateKey, shiftDateKey } from "@/lib/format";
+import { resetThemeForTest } from "@/lib/theme";
+
+type TacitStatus = components["schemas"]["TacitStatus"];
+type SettingsDocument = components["schemas"]["SettingsDocument"];
+
+interface MockBackend {
+  status: TacitStatus;
+  settings: SettingsDocument;
+  personaText: string;
+  workstreams: components["schemas"]["WorkstreamItem"][];
+  workstreamDocs: Record<string, components["schemas"]["WorkstreamDocument"]>;
+  pages: components["schemas"]["PageItem"][];
+  pageDocs: Record<string, components["schemas"]["PageDocument"]>;
+  rawSessions: components["schemas"]["RawItem"][];
+  rawLines: Record<string, string[]>;
+  activityByDate: Record<string, components["schemas"]["ActivityDay"]>;
+  logDays: Record<string, components["schemas"]["ServiceLogDay"]>;
+  conflictOnce: boolean;
+  markersBrokenOnce: boolean;
+  updateLatest: string;
+  lastPutWorkstream: { name: string; status: string } | null;
+  clearRawCalled: number;
+  scanCalled: number;
+}
+
+function setting<T>(value: T, def: T = value, source: "default" | "file" = "default", editable = true) {
+  return { value, default: def, source, editable };
+}
+
+function createMockBackend(): MockBackend {
+  const today = dateKey(new Date());
+  const yesterday = shiftDateKey(today, -1);
+  return {
+    status: {
+      version: "2.1.0",
+      generation: 1,
+      machine: "workstation",
+      description: "Primary dev box",
+      listener: "0.0.0.0:18888",
+      restartNeeded: false,
+      restartProblem: null,
+      embedding: { url: "http://127.0.0.1:8000/v1", model: "bge-m3", key: null },
+      decision: { url: "http://127.0.0.1:8001/v1", model: "jev-latest", key: "configFile" },
+      transcripts: 12,
+      context: {
+        pages: 7,
+        activeWorkstreams: 2,
+        totalWorkstreams: 3,
+        totalTranscripts: 12,
+        embeddedChunks: 45,
+        totalChunks: 50,
+      },
+      repos: [
+        { repo: "context", path: "/home/dev/.tacit/context", state: "synced", ahead: 0, message: null },
+        { repo: "raw", path: "/home/dev/.tacit/raw", state: "local", ahead: 0, message: null },
+      ],
+      clients: [{ name: "claude", contextFile: "~/.claude/CLAUDE.md", injected: true, captured: true }],
+      files: {
+        home: "/home/dev/.tacit",
+        config: "/home/dev/.tacit/config.yaml",
+        logs: "/home/dev/.tacit/logs",
+      },
+    },
+    settings: {
+      hash: "hash-1",
+      restartNeeded: false,
+      machineName: setting("workstation", "workstation", "file", false),
+      description: setting("Primary dev box", null as string | null, "file"),
+      port: setting(18888, 18888, "default", false),
+      allowedHosts: setting(["dev-box.local"], [] as string[], "file"),
+      contextPath: setting("/home/dev/.tacit/context", "/home/dev/.tacit/context", "default", false),
+      rawPath: setting("/home/dev/.tacit/raw", "/home/dev/.tacit/raw", "default", false),
+      pullMinutes: setting(5, 5),
+      scanMinutes: setting(15, 15),
+      idleMinutes: setting(5, 5),
+      topK: setting(5, 5),
+      abstainThreshold: setting(0.85, 0.85),
+      embedding: {
+        url: "http://127.0.0.1:8000/v1",
+        model: "bge-m3",
+        provider: "generic",
+        apiKey: { source: null, variable: "TACIT_EMBEDDING_API_KEY" },
+      },
+      decision: {
+        url: "http://127.0.0.1:8001/v1",
+        model: "jev-latest",
+        provider: "generic",
+        apiKey: { source: "configFile", variable: "TACIT_DECISION_API_KEY" },
+      },
+      clients: setting(
+        [
+          {
+            name: "claude",
+            contextFile: "~/.claude/CLAUDE.md",
+            sessionsDir: "~/.claude/projects",
+            capture: ["python3", "/opt/plugins/claude.py"],
+          },
+        ],
+        [],
+        "file",
+      ),
+      presets: [
+        { name: "claude", label: "Claude Code", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects" },
+        { name: "codex", label: "Codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: "~/.codex/sessions" },
+      ],
+    },
+    personaText: [
+      "## Must",
+      "- Reply in concise Chinese.",
+      "",
+      "## Domain: network-proxy",
+      "Trigger: When configuring local proxies",
+      "### Defaults",
+      "- Verify TLS before switching traffic.",
+    ].join("\n"),
+    workstreams: [
+      { name: "my-app", status: "active", summary: "Ship clean web UI" },
+      { name: "db-migration", status: "paused", summary: "Hold until weekend window" },
+    ],
+    workstreamDocs: {
+      "my-app": {
+        name: "my-app",
+        text: "---\nstatus: active\nsummary: Ship clean web UI\n---\n\n## State\nBuilding [[cache-choice]].\n",
+        referencedPages: [
+          {
+            slug: "cache-choice",
+            path: "pages/cache-choice.md",
+            title: "Cache Choice",
+            summary: "Use SQLite for local derived index",
+          },
+        ],
+      },
+      "db-migration": {
+        name: "db-migration",
+        text: "---\nstatus: paused\nsummary: Hold until weekend window\n---\n\n## State\nWaiting.\n",
+        referencedPages: [],
+      },
+    },
+    pages: [
+      {
+        slug: "cache-choice",
+        title: "Cache Choice",
+        summary: "Use SQLite for local derived index",
+        updated: "2026-11-05",
+        lines: 28,
+        path: "pages/cache-choice.md",
+      },
+      {
+        slug: "deploy-notes",
+        title: "Deploy Notes",
+        summary: "Release archive packaging checklist",
+        updated: "2026-11-02",
+        lines: 42,
+        path: "pages/deploy-notes.md",
+      },
+    ],
+    pageDocs: {
+      "cache-choice": {
+        slug: "cache-choice",
+        text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] for packaging.\n",
+      },
+      "deploy-notes": {
+        slug: "deploy-notes",
+        text: "---\ntitle: Deploy Notes\nsummary: Release archive packaging checklist\nupdated: 2026-11-02\n---\n\nRun smoke checks before tagging.\n",
+      },
+    },
+    rawSessions: [
+      {
+        id: "workstation/claude/2026-11/s1",
+        machine: "workstation",
+        client: "claude",
+        started: `${today}T09:00:00Z`,
+        ended: `${today}T09:30:00Z`,
+        entries: 100,
+        title: "Build new web interface",
+        cwd: "~/projects/my-app",
+        project: "my-app",
+      },
+      {
+        id: "dev-box/codex/2026-11/s2",
+        machine: "dev-box",
+        client: "codex",
+        started: `${yesterday}T14:00:00Z`,
+        ended: `${yesterday}T14:20:00Z`,
+        entries: 2,
+        title: "Debug proxy timeouts",
+        cwd: "~/infra",
+        project: "infra",
+      },
+    ],
+    rawLines: {
+      "workstation/claude/2026-11/s1": Array.from({ length: 100 }, (_, i) =>
+        JSON.stringify({
+          ts: `${today}T09:00:00Z`,
+          role: i % 2 === 0 ? "user" : "assistant",
+          text: `Turn number ${i + 1}`,
+        }),
+      ),
+      "dev-box/codex/2026-11/s2": [
+        JSON.stringify({ ts: `${yesterday}T14:00:00Z`, role: "user", text: "Check proxy logs" }),
+        JSON.stringify({ ts: `${yesterday}T14:01:00Z`, role: "tool", summary: "bash: tail -n 20 proxy.log" }),
+      ],
+    },
+    activityByDate: {
+      [today]: {
+        date: today,
+        sessions: [
+          {
+            id: "workstation/claude/2026-11/s1",
+            machine: "workstation",
+            client: "claude",
+            started: `${today}T09:00:00Z`,
+            ended: `${today}T09:30:00Z`,
+            title: "Build new web interface",
+          },
+        ],
+        writes: [
+          {
+            at: `${today}T09:40:00Z`,
+            kind: "ws-update",
+            target: "my-app",
+            excerpt: "Completed AppShell and theme tokens",
+          },
+        ],
+      },
+      [yesterday]: {
+        date: yesterday,
+        sessions: [
+          {
+            id: "dev-box/codex/2026-11/s2",
+            machine: "dev-box",
+            client: "codex",
+            started: `${yesterday}T14:00:00Z`,
+            ended: `${yesterday}T14:20:00Z`,
+            title: "Debug proxy timeouts",
+          },
+        ],
+        writes: [],
+      },
+    },
+    logDays: {
+      [today]: {
+        date: today,
+        today,
+        next: 0,
+        entries: [
+          { time: `${today}T08:15:00Z`, level: "warning", message: "Slow sync on /tmp/context" },
+          { time: `${today}T08:20:00Z`, level: "error", message: "Probe timeout reaching model" },
+        ],
+      },
+    },
+    conflictOnce: false,
+    markersBrokenOnce: false,
+    updateLatest: "2.2.0",
+    lastPutWorkstream: null,
+    clearRawCalled: 0,
+    scanCalled: 0,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function installFetchMock(backend: MockBackend) {
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl, "http://localhost");
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const pathname = url.pathname;
+
+    if (method === "GET" && pathname === "/api/status") {
+      return jsonResponse(backend.status);
+    }
+    if (method === "GET" && pathname === "/api/update-check") {
+      return jsonResponse({
+        latestVersion: backend.updateLatest,
+        releaseUrl: `https://github.com/kearril/tacit-context/releases/tag/v${backend.updateLatest}`,
+      });
+    }
+    if (method === "GET" && pathname === "/api/persona") {
+      return jsonResponse({ text: backend.personaText });
+    }
+    if (method === "GET" && pathname === "/api/workstreams") {
+      return jsonResponse({ workstreams: backend.workstreams });
+    }
+    if (method === "GET" && pathname.startsWith("/api/workstreams/")) {
+      const name = decodeURIComponent(pathname.slice("/api/workstreams/".length));
+      const doc = backend.workstreamDocs[name];
+      return doc ? jsonResponse(doc) : jsonResponse({ error: "not_found", message: "missing" }, 404);
+    }
+    if (method === "PUT" && pathname.startsWith("/api/workstreams/")) {
+      const name = decodeURIComponent(pathname.slice("/api/workstreams/".length));
+      const rawBody = init?.body ? String(init.body) : input instanceof Request ? await input.clone().text() : "{}";
+      const parsed = JSON.parse(rawBody) as { status?: string };
+      if (parsed.status) {
+        backend.lastPutWorkstream = { name, status: parsed.status };
+        backend.workstreams = backend.workstreams.map((w) => (w.name === name ? { ...w, status: parsed.status! } : w));
+        if (backend.workstreamDocs[name]) {
+          backend.workstreamDocs[name] = {
+            ...backend.workstreamDocs[name],
+            text: backend.workstreamDocs[name].text.replace(/status:\s*\w+/, `status: ${parsed.status}`),
+          };
+        }
+      }
+      return jsonResponse({ status: "written", message: "Updated." });
+    }
+    if (method === "GET" && pathname === "/api/pages") {
+      return jsonResponse({ pages: backend.pages });
+    }
+    if (method === "GET" && pathname.startsWith("/api/pages/")) {
+      const slug = decodeURIComponent(pathname.slice("/api/pages/".length));
+      const doc = backend.pageDocs[slug];
+      return doc ? jsonResponse(doc) : jsonResponse({ error: "not_found", message: "missing" }, 404);
+    }
+    if (method === "GET" && pathname === "/api/raw") {
+      return jsonResponse({ sessions: backend.rawSessions });
+    }
+    if (method === "GET" && pathname === "/api/raw/lines") {
+      const id = url.searchParams.get("id") ?? "";
+      const from = Number.parseInt(url.searchParams.get("from") ?? "1", 10);
+      const limit = Number.parseInt(url.searchParams.get("limit") ?? "80", 10);
+      const all = backend.rawLines[id] ?? [];
+      const slice = all.slice(from - 1, from - 1 + limit);
+      return jsonResponse({
+        id,
+        title: backend.rawSessions.find((s) => s.id === id)?.title ?? id,
+        cwd: backend.rawSessions.find((s) => s.id === id)?.cwd ?? null,
+        from,
+        to: from - 1 + slice.length,
+        total: all.length,
+        lines: slice,
+      });
+    }
+    if (method === "POST" && pathname === "/api/raw/scan") {
+      backend.scanCalled += 1;
+      return jsonResponse({
+        clients: [{ client: "claude", added: 1, skipped: 0, waiting: 0, error: null }],
+      });
+    }
+    if (method === "POST" && pathname === "/api/raw/clear") {
+      backend.clearRawCalled += 1;
+      return jsonResponse({ removed: 12, scope: "local" });
+    }
+    if (method === "POST" && pathname === "/api/reindex") {
+      return jsonResponse({ pages: 7, transcripts: 12 });
+    }
+    if (method === "POST" && pathname === "/api/sync") {
+      return jsonResponse({ repos: backend.status.repos });
+    }
+    if (method === "GET" && pathname === "/api/activity/days") {
+      const dates = Object.keys(backend.activityByDate).sort();
+      return jsonResponse({
+        from: dates[0] ?? "",
+        to: dates[dates.length - 1] ?? "",
+        days: dates.map((d) => ({ date: d, sessions: backend.activityByDate[d]!.sessions.length })),
+        clients: [],
+      });
+    }
+    if (method === "GET" && pathname.startsWith("/api/activity/")) {
+      const date = pathname.slice("/api/activity/".length);
+      return jsonResponse(backend.activityByDate[date] ?? { date, sessions: [], writes: [] });
+    }
+    if (method === "GET" && pathname === "/api/logs") {
+      const dates = Object.keys(backend.logDays).sort().reverse();
+      return jsonResponse({ today: dateKey(new Date()), dates });
+    }
+    if (method === "GET" && pathname.startsWith("/api/logs/")) {
+      const date = pathname.slice("/api/logs/".length);
+      const day = backend.logDays[date];
+      return jsonResponse(day ?? { date, today: dateKey(new Date()), entries: [], next: 0 });
+    }
+    if (method === "GET" && pathname === "/api/settings") {
+      return jsonResponse(backend.settings);
+    }
+    if (method === "PUT" && pathname === "/api/settings") {
+      if (backend.markersBrokenOnce) {
+        backend.markersBrokenOnce = false;
+        return jsonResponse({ error: "MarkersBroken", message: "Managed block markers are damaged" }, 409);
+      }
+      if (backend.conflictOnce) {
+        backend.conflictOnce = false;
+        backend.settings = {
+          ...backend.settings,
+          hash: "hash-2",
+          topK: setting(9, 5, "file"),
+        };
+        return jsonResponse({ error: "ConfigChanged", message: "Changed elsewhere" }, 409);
+      }
+      backend.settings = {
+        ...backend.settings,
+        hash: "hash-saved",
+        restartNeeded: true,
+      };
+      backend.status = { ...backend.status, restartNeeded: true };
+      return jsonResponse({ hash: "hash-saved", restartNeeded: true });
+    }
+    if (method === "POST" && pathname === "/api/probe") {
+      return jsonResponse({
+        results: [
+          {
+            role: "embedding",
+            model: "bge-m3",
+            outcome: "succeeded",
+            failure: null,
+            statusCode: 200,
+            responseBody: null,
+            elapsedMilliseconds: 42,
+          },
+        ],
+      });
+    }
+    if (method === "POST" && pathname === "/api/restart") {
+      backend.status = {
+        ...backend.status,
+        generation: backend.status.generation + 1,
+        restartNeeded: false,
+      };
+      backend.settings = { ...backend.settings, restartNeeded: false };
+      return jsonResponse({ restarted: true });
+    }
+    return jsonResponse({ error: "not_found", message: `Unhandled ${method} ${pathname}` }, 404);
+  });
+  return fetchSpy;
+}
+
+function renderAt(initialPath: string) {
+  const qc = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { retry: false },
+    },
+  });
+  const router = createMemoryRouter(routes, { initialEntries: [initialPath] });
+  return render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("TacitContext Web UI", () => {
+  let backend: MockBackend;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    document.documentElement.classList.remove("dark");
+    const existingMeta = document.querySelector('meta[name="color-scheme"]');
+    if (!existingMeta) {
+      const meta = document.createElement("meta");
+      meta.name = "color-scheme";
+      meta.content = "light dark";
+      document.head.appendChild(meta);
+    }
+    resetThemeForTest();
+    backend = createMockBackend();
+    installFetchMock(backend);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders overview metrics, health state, activity timeline and date switching", async () => {
+    const user = userEvent.setup();
+    renderAt("/");
+
+    expect(await screen.findByText("服务运行正常")).toBeTruthy();
+    const metrics = screen.getByLabelText("上下文统计");
+    expect(within(metrics).getByText("7")).toBeTruthy();
+    expect(within(metrics).getByText("2")).toBeTruthy();
+    expect(within(metrics).getByText("共 3 条")).toBeTruthy();
+    expect(within(metrics).getByText("12")).toBeTruthy();
+    expect(within(metrics).getByText("90%")).toBeTruthy();
+    expect(within(metrics).getByText("45/50")).toBeTruthy();
+    expect(await screen.findByText("Build new web interface")).toBeTruthy();
+    expect(screen.getByText("Completed AppShell and theme tokens")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "前一天" }));
+    expect(await screen.findByText("Debug proxy timeouts")).toBeTruthy();
+  });
+
+  it("shows model missing warning on overview when models are unconfigured", async () => {
+    backend.status = { ...backend.status, embedding: null };
+    renderAt("/");
+    expect(await screen.findByText("未配置 Embedding 模型")).toBeTruthy();
+    expect(screen.getByText("未启用嵌入")).toBeTruthy();
+  });
+
+  it("navigates persona global and domain views", async () => {
+    const user = userEvent.setup();
+    renderAt("/persona");
+
+    expect(await screen.findByText("Reply in concise Chinese.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /network-proxy/ }));
+    expect(await screen.findByText("Verify TLS before switching traffic.")).toBeTruthy();
+  });
+
+  it("filters workstreams by status and text, updates status, and follows referenced page links", async () => {
+    const user = userEvent.setup();
+    renderAt("/workstreams");
+
+    expect(await screen.findByText(/Building/)).toBeTruthy();
+
+    // Filter by status toggle group
+    await user.click(screen.getByRole("button", { name: "Paused" }));
+    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Active" }));
+    expect(screen.getByRole("link", { name: /my-app/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /db-migration/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "全部" }));
+
+    await user.type(screen.getByLabelText("过滤主线名称或摘要…"), "migration");
+    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
+
+    await user.clear(screen.getByLabelText("过滤主线名称或摘要…"));
+    await user.click(screen.getByRole("link", { name: /my-app/ }));
+
+    // Toggle workstream status via Select
+    await user.click(screen.getByRole("combobox", { name: "状态" }));
+    await user.click(await screen.findByRole("option", { name: "Paused" }));
+    await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "paused" }));
+
+    // Referenced page badge navigates directly into Pages view
+    await user.click(await screen.findByRole("link", { name: /Cache Choice/ }));
+    expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
+  });
+
+  it("filters pages locally, sanitizes unsafe markdown links, and navigates across wikilinks", async () => {
+    backend.pageDocs["cache-choice"] = {
+      slug: "cache-choice",
+      text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
+    };
+    const user = userEvent.setup();
+    renderAt("/pages");
+
+    expect(await screen.findByRole("link", { name: "Deploy Guide" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
+    expect(screen.getByText("broken")).toBeTruthy();
+
+    await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
+    expect(await screen.findByText("Run smoke checks before tagging.")).toBeTruthy();
+
+    await user.type(screen.getByLabelText("过滤标题、slug 或摘要…"), "SQLite");
+    expect(screen.getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+  });
+
+  it("filters raw sessions by machine, client and text, scans, and loads additional transcript lines", async () => {
+    const user = userEvent.setup();
+    renderAt("/raw");
+
+    expect(await screen.findByText("Turn number 1")).toBeTruthy();
+    expect(screen.queryByText("Turn number 95")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(await screen.findByText("Turn number 95")).toBeTruthy();
+
+    // Filter by machine
+    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
+    await user.click(await screen.findByRole("option", { name: "dev-box" }));
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
+    await user.click(await screen.findByRole("option", { name: "全部机器" }));
+
+    // Filter by client
+    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
+    await user.click(await screen.findByRole("option", { name: "Codex" }));
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
+    await user.click(await screen.findByRole("option", { name: "全部客户端" }));
+
+    // Filter by text
+    await user.type(screen.getByLabelText("过滤会话标题或项目目录…"), "proxy");
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "扫描新会话" }));
+    expect(await screen.findByText("新增采集 1 段会话")).toBeTruthy();
+    expect(backend.scanCalled).toBe(1);
+  });
+
+  it("handles settings edits, probe output, non-conflict 409, ConfigChanged reload, save, restart polling and log filtering", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings");
+
+    const descInput = await screen.findByLabelText("本机说明");
+    await user.clear(descInput);
+    await user.type(descInput, "Updated dev box");
+
+    // Verify topK and abstainThreshold allow free keyboard editing (clearing & decimal entry)
+    const abstainInput = screen.getByLabelText("决策弃答阈值（abstainThreshold）");
+    await user.clear(abstainInput);
+    await user.type(abstainInput, "0.75");
+    expect((abstainInput as HTMLInputElement).value).toBe("0.75");
+
+    expect(await screen.findByText("2 项未保存更改")).toBeTruthy();
+
+    // Probe embedding model and verify returned model + elapsed ms
+    const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
+    await user.click(probeButtons[0]!);
+    expect(await screen.findByText("连通正常（bge-m3，42 ms）")).toBeTruthy();
+
+    // Non-ConfigChanged 409 (e.g. MarkersBroken) must show real server error, not conflict dialog
+    backend.markersBrokenOnce = true;
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("Managed block markers are damaged")).toBeTruthy();
+    expect(screen.queryByText("配置文件已在别处被修改")).toBeNull();
+
+    // Trigger genuine ConfigChanged 409 conflict, reload, then save cleanly
+    backend.conflictOnce = true;
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("配置文件已在别处被修改")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "重载最新配置" }));
+    await waitFor(() => expect(screen.queryByText("配置文件已在别处被修改")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("部分更改需要重启服务才能生效。")).toBeTruthy();
+
+    // Trigger in-process restart and verify generation advances
+    await user.click(screen.getByRole("button", { name: "立即重启服务" }));
+    expect(await screen.findByText("服务已完成热重启。")).toBeTruthy();
+    expect(backend.status.generation).toBe(2);
+
+    // Switch to Logs tab and filter error-only
+    await user.click(screen.getByRole("tab", { name: /日志/ }));
+    expect(await screen.findByText(/Slow sync/)).toBeTruthy();
+    expect(screen.getByText(/Probe timeout/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "仅错误" }));
+    expect(screen.queryByText(/Slow sync/)).toBeNull();
+    expect(screen.getByText(/Probe timeout/)).toBeTruthy();
+  });
+
+  it("checks updates, runs reindex, copies paths, and confirms/cancels Clear Raw on About page", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderAt("/about");
+
+    expect(await screen.findByRole("heading", { name: "关于" })).toBeTruthy();
+    expect((await screen.findAllByText("v2.1.0")).length).toBeGreaterThanOrEqual(2);
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "复制 config.yaml 路径" }));
+    expect(writeText).toHaveBeenCalledWith("/home/dev/.tacit/config.yaml");
+
+    await user.click(screen.getByRole("button", { name: "重建索引" }));
+    expect(await screen.findByText("索引重建完成（7 篇 Page，12 段 Raw）")).toBeTruthy();
+
+    // Cancel Clear Raw first
+    await user.click(screen.getByRole("button", { name: "清空原始会话" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(backend.clearRawCalled).toBe(0);
+
+    // Confirm Clear Raw
+    await user.click(screen.getByRole("button", { name: "清空原始会话" }));
+    const dialog2 = await screen.findByRole("alertdialog");
+    await user.click(within(dialog2).getByRole("button", { name: "确认清空" }));
+    expect(await screen.findByText("已清空 12 个原始会话文件")).toBeTruthy();
+    expect(backend.clearRawCalled).toBe(1);
+  });
+
+  it("persists theme toggle across light, dark and system modes", async () => {
+    const user = userEvent.setup();
+    renderAt("/");
+    await screen.findByText("服务运行正常");
+
+    await user.click(screen.getByRole("button", { name: "深色" }));
+    expect(window.localStorage.getItem("tacit-theme")).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("dark");
+
+    await user.click(screen.getByRole("button", { name: "浅色" }));
+    expect(window.localStorage.getItem("tacit-theme")).toBe("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("light");
+
+    await user.click(screen.getByRole("button", { name: "跟随系统" }));
+    expect(window.localStorage.getItem("tacit-theme")).toBeNull();
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("light dark");
+  });
+});

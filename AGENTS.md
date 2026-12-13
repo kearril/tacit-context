@@ -14,7 +14,6 @@
 | `docs/capture-plugins.md` | Capture Plugin Protocol v1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
 | `docs/development.md` | 代码地图、测试接缝、内置措辞/UI 约定与易混术语速查 | 改动模块、测试、Web 界面或公开文案 |
 | `docs/benchmarks.md` | 检索召回与索引性能基准用法、语料口径与实测基线 | 改动基准工具、内置语料或更新基线 |
-| `docs/migration-v2.md` | v1 仓库迁至 v2 的手工改写规则与 `tacit check` 验收步骤 | 改动迁移格式检查或执行 v1→v2 迁移 |
 
 HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用法以 `tacit --help` 为准，给 agent 的写入指南以 `tacit guide` 为准，不另写重复文档。
 

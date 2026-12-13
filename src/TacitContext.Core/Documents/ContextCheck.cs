@@ -6,14 +6,13 @@ using TacitContext.Core.Injection;
 namespace TacitContext.Core.Documents;
 
 /// <summary>
-/// Reads a context repository as v2 does and lists everything v2 would warn about or not read: format problems of
-/// persona.md, workstreams and pages; wikilinks to pages that do not exist; high-confidence secrets; and what a v1
-/// repository leaves behind (recent/, workstreams.md, nested pages, source comments, v1 section names). It only reads.
+/// Reads a context repository and lists format problems of persona.md, workstreams and pages, wikilinks to pages that
+/// do not exist, invalid apply-tag prefixes, misplaced files and high-confidence secrets. It only reads.
 /// </summary>
 internal static partial class ContextCheck
 {
-    // Hidden entries (.obsidian, .DS_Store) and links are skipped: v2 reads neither, and a link may loop. Only Unix counts
-    // a leading dot as hidden; Windows goes by the attribute, so dot names are also skipped by name below.
+    // Hidden entries (.obsidian, .DS_Store) and links are skipped: the service reads neither, and a link may loop. Only
+    // Unix counts a leading dot as hidden; Windows goes by the attribute, so dot names are also skipped by name below.
     private static readonly EnumerationOptions Nested = new()
     {
         RecurseSubdirectories = true,
@@ -21,20 +20,16 @@ internal static partial class ContextCheck
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
     };
 
-    /// <summary>One line per problem, as <c>path: what</c>, sorted by path; empty when the repository is clean v2.</summary>
+    /// <summary>One line per problem, as <c>path: what</c>, sorted by path; empty when the repository is clean.</summary>
     public static IReadOnlyList<string> Run(string contextPath)
     {
         if (!Directory.Exists(contextPath))
             return [$"{contextPath}: " + (File.Exists(contextPath) ? "a file, not a folder." : "the folder does not exist.")];
 
         var problems = new List<string>();
-        foreach (var leftover in new[] { "recent", "workstreams.md" })
-            if (Path.Exists(Path.Combine(contextPath, leftover)))
-                problems.Add($"{leftover}: v1 only; v2 keeps work in workstreams/<name>.md and does not read this.");
-
         if (Read(contextPath, "persona.md", problems, PersonaText.Parse, persona => persona.Problems) is { } personaText)
         {
-            problems.AddRange(PersonaLeftovers(personaText.Text));
+            problems.AddRange(InvalidApplyTags(personaText.Text));
             CheckSecrets("persona.md", personaText.Text, problems);
         }
 
@@ -81,7 +76,7 @@ internal static partial class ContextCheck
             problems.Add($"{relative}: {finding}");
     }
 
-    /// <summary>The .md files v2 reads in a folder, as relative paths; nested ones and names that are not slugs are reported instead.</summary>
+    /// <summary>The .md files read in a folder, as relative paths; nested ones and names that are not slugs are reported instead.</summary>
     private static List<string> Documents(string contextPath, string folder, string rule, List<string> problems)
     {
         var path = Path.Combine(contextPath, folder);
@@ -118,24 +113,17 @@ internal static partial class ContextCheck
         return (file.Text, parsed);
     }
 
-    /// <summary>What the persona parser accepts but a v1 persona means differently.</summary>
-    private static IEnumerable<string> PersonaLeftovers(string text)
+    /// <summary>Rules whose <c>{...}</c> prefix looks like an apply-tag list but is not valid syntax.</summary>
+    private static IEnumerable<string> InvalidApplyTags(string text)
     {
         var lines = Markdown.Lines(text);
         for (var i = 0; i < lines.Length; i++)
         {
             var line = lines[i];
-            if (line.TrimStart().StartsWith("<!--", StringComparison.Ordinal))
-                yield return $"persona.md: line {i + 1}: a v1 source comment; v2 would read it as part of the rule above.";
-            else if (V1Subsection().Match(line) is { Success: true } heading)
-                yield return $"persona.md: line {i + 1}: \"### {heading.Groups[1].Value}\" is a v1 section name; use Must, Defaults, About me or Capabilities.";
-            else if (TagLike().IsMatch(line) && ApplyTags.Split(line.TrimStart()[2..].TrimStart()).Tags is null)
+            if (TagLike().IsMatch(line) && ApplyTags.Split(line.TrimStart()[2..].TrimStart()).Tags is null)
                 yield return $"persona.md: line {i + 1}: the {{...}} prefix is not a tag list (a-z, 0-9, '-', joined by ',' or '|'), so the rule would apply everywhere.";
         }
     }
-
-    [GeneratedRegex(@"^###\s+(Red lines|Working rules|Preferences|Profile)\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex V1Subsection();
 
     // A brace prefix without quotes or colons: a tag list meant, not a JSON or template example.
     [GeneratedRegex(@"^\s*-\s+\{[^{}""':\s]*\}\s")]

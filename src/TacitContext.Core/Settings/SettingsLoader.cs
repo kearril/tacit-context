@@ -9,9 +9,8 @@ using YamlDotNet.RepresentationModel;
 namespace TacitContext.Core.Settings;
 
 /// <summary>
-/// Reads the v2 config.yaml. Every problem is reported with its key path at once; an unknown key is a problem, so a key
-/// left from v1 is refused like any typo. The models may be left out: the service then starts, but refuses searches and
-/// writes until they are set.
+/// Reads config.yaml. Every problem is reported with its key path at once; any unknown key is a problem.
+/// The models may be left out: the service then starts, but refuses searches until they are set.
 /// </summary>
 internal static class SettingsLoader
 {
@@ -54,7 +53,7 @@ internal static class SettingsLoader
             : throw new TacitException(TacitError.ConfigInvalid, $"{path} has problems:\n" + string.Join('\n', reader.Problems.Select(problem => "- " + problem)));
     }
 
-    /// <summary>The context folder alone, so `tacit check` also works beside a config v2 does not accept yet, such as v1's.</summary>
+    /// <summary>The context folder alone, so `tacit check` can still locate context/ beside a config with other errors.</summary>
     public static string ContextPath(TacitOptions options)
     {
         var path = PathOf(options.TacitHome);

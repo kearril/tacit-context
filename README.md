@@ -203,10 +203,6 @@ tacit restart                                # Reload config.yaml in place and w
 
 </details>
 
-## Upgrading from v1
-
-v2 is a major architectural release (pure CLI + managed blocks, dual Git repositories, two auxiliary models, removing MCP and built-in Skills). Follow [`docs/migration-v2.md`](docs/migration-v2.md) for the one-time migration and `tacit check` verification.
-
 ## Documentation
 
 > Note: Detailed reference docs under `docs/` are written in Simplified Chinese; `tacit --help`, `tacit guide`, and `/api/openapi.json` are in English.
@@ -219,7 +215,6 @@ v2 is a major architectural release (pure CLI + managed blocks, dual Git reposit
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 specification, official reference plugins (`plugins/capture/`), and debugging
 - [`docs/development.md`](docs/development.md) — Codebase map, testing seams, capture plugin conventions, Web conventions, and glossary
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval regression and local index performance benchmark guide and baselines
-- [`docs/migration-v2.md`](docs/migration-v2.md) — v1 → v2 manual migration guide and `tacit check` verification
 - [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history
 
 ## License & Feedback
