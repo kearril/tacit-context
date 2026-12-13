@@ -21,6 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { clientDisplayName, copy } from "@/copy";
 import { formatClock, formatDateTime, formatShortDate } from "@/lib/format";
 import { rawSessionPath } from "@/lib/routes";
+import { useTransientMessage } from "@/lib/use-transient-message";
 import { cn } from "@/lib/utils";
 
 const t = copy.raw;
@@ -55,12 +56,12 @@ function parseJsonlLine(line: string): ParsedTurn {
 
 export function RawPage() {
   const params = useParams();
-  const selectedId = params["*"] ? decodeURIComponent(params["*"]) : null;
+  const selectedId = params["*"] || null;
 
   const [filterText, setFilterText] = useState("");
   const [machineFilter, setMachineFilter] = useState("all");
   const [clientFilter, setClientFilter] = useState("all");
-  const [scanNote, setScanNote] = useState<string | null>(null);
+  const scanNotice = useTransientMessage();
 
   const sessionsQuery = useQuery({
     queryKey: queryKeys.rawSessions,
@@ -117,13 +118,17 @@ export function RawPage() {
   useDocumentTitle(activeSession?.title ? `${activeSession.title} · ${t.title}` : t.title);
 
   const linesQuery = useInfiniteQuery({
-    queryKey: ["raw-transcript", activeId],
-    queryFn: ({ pageParam }) =>
-      call(
+    queryKey: queryKeys.rawTranscript(activeId),
+    queryFn: ({ pageParam }) => {
+      if (!activeId) {
+        return Promise.reject(new Error("Missing session id"));
+      }
+      return call(
         api.GET("/api/raw/lines", {
-          params: { query: { id: activeId!, from: pageParam, limit: PAGE_SIZE } },
+          params: { query: { id: activeId, from: pageParam, limit: PAGE_SIZE } },
         }),
-      ),
+      );
+    },
     initialPageParam: 1,
     getNextPageParam: (lastPage) => (lastPage.to < lastPage.total ? lastPage.to + 1 : undefined),
     enabled: activeId !== null,
@@ -140,15 +145,14 @@ export function RawPage() {
   const loadedLines = linesQuery.data?.pages.reduce((sum, p) => sum + p.lines.length, 0) ?? 0;
 
   function handleScan() {
-    setScanNote(null);
+    scanNotice.clear();
     scanMutation.mutate(undefined, {
       onSuccess: (res) => {
         const added = res.clients.reduce((sum, c) => sum + c.added, 0);
-        setScanNote(t.scanDone(added));
-        setTimeout(() => setScanNote(null), 3000);
+        scanNotice.show(t.scanDone(added), 3000);
       },
       onError: (err) => {
-        setScanNote(err instanceof Error ? err.message : String(err));
+        scanNotice.show(err instanceof Error ? err.message : String(err), 4000);
       },
     });
   }
@@ -182,7 +186,11 @@ export function RawPage() {
         </Tooltip>
       </div>
 
-      {scanNote && <p className="text-xs text-muted-foreground">{scanNote}</p>}
+      {scanNotice.message && (
+        <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
+          {scanNotice.message}
+        </p>
+      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -317,7 +325,7 @@ export function RawPage() {
           <h1 className="text-lg font-semibold tracking-[-0.02em]">
             {firstPage?.title || activeSession?.title || activeId}
           </h1>
-          <CopyButton value={activeId} label="复制会话 ID" variant="outline" size="sm" showText />
+          <CopyButton value={activeId} label={t.copyId} variant="outline" size="sm" showText />
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {activeSession && (

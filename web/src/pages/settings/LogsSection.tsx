@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, AlertTriangle, RefreshCw } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { api, call } from "@/api/client";
@@ -35,6 +35,7 @@ function formatMessage(message: string): ReactNode {
 }
 
 export function LogsSection() {
+  const qc = useQueryClient();
   const [filter, setFilter] = useState<LogFilter>("all");
   const today = dateKey(new Date());
 
@@ -47,7 +48,7 @@ export function LogsSection() {
   const dates = datesQuery.data?.dates ?? [];
 
   const logsQuery = useInfiniteQuery<ServiceLogDay | null, Error>({
-    queryKey: ["service-logs", dates],
+    queryKey: queryKeys.serviceLogs(dates),
     queryFn: async ({ pageParam }) => {
       const idx = typeof pageParam === "number" ? pageParam : 0;
       const date = dates[idx];
@@ -89,7 +90,7 @@ export function LogsSection() {
         <p className="text-sm text-muted-foreground">{t.lead}</p>
         <div className="flex items-center gap-2">
           <ToggleGroup
-            aria-label="日志级别过滤"
+            aria-label={t.filterLabel}
             value={[filter]}
             onValueChange={(vals) => {
               const next = vals[0] as LogFilter | undefined;
@@ -115,6 +116,7 @@ export function LogsSection() {
             onClick={() => {
               void datesQuery.refetch();
               void logsQuery.refetch();
+              void qc.invalidateQueries({ queryKey: queryKeys.todayWarnings });
             }}
           >
             {isFetching ? <Spinner /> : <RefreshCw />}
@@ -132,48 +134,55 @@ export function LogsSection() {
           <AlertTriangle />
           <AlertTitle>{copy.common.loadFailed(error.message)}</AlertTitle>
         </Alert>
-      ) : allDays.length === 0 ? (
-        <Empty className="py-12">
-          <EmptyHeader>
-            <EmptyTitle>{t.empty}</EmptyTitle>
-          </EmptyHeader>
-        </Empty>
-      ) : shownDays.length === 0 ? (
-        <Empty className="py-12">
-          <EmptyHeader>
-            <EmptyTitle>{t.noErrors}</EmptyTitle>
-          </EmptyHeader>
-        </Empty>
       ) : (
-        <div className="flex flex-col gap-6">
-          {shownDays.map((day) => (
-            <section key={day.date} className="flex flex-col gap-2">
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-sm font-semibold">{formatDayHeading(day.date, today)}</h3>
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">{day.date}</span>
-              </div>
-              <ul className="divide-y divide-border rounded-lg border border-border bg-surface/40">
-                {day.entries.map((entry, idx) => (
-                  <li key={`${day.date}-${idx}`} className="flex items-start gap-3 px-3.5 py-2.5">
-                    {entry.level === "error" ? (
-                      <AlertCircle aria-label={t.levels.error} className="mt-0.5 size-4 shrink-0 text-status-error" />
-                    ) : (
-                      <AlertTriangle
-                        aria-label={t.levels.warning}
-                        className="mt-0.5 size-4 shrink-0 text-status-warn"
-                      />
-                    )}
-                    <span className="w-11 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-                      {formatClock(entry.time)}
-                    </span>
-                    <span className="min-w-0 flex-1 text-[13.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/90">
-                      {formatMessage(entry.message)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+        <>
+          {allDays.length === 0 ? (
+            <Empty className="py-12">
+              <EmptyHeader>
+                <EmptyTitle>{t.empty}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          ) : shownDays.length === 0 ? (
+            <Empty className="py-12">
+              <EmptyHeader>
+                <EmptyTitle>{t.noErrors}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <div className="flex flex-col gap-6">
+              {shownDays.map((day) => (
+                <section key={day.date} className="flex flex-col gap-2">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className="text-sm font-semibold">{formatDayHeading(day.date, today)}</h3>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">{day.date}</span>
+                  </div>
+                  <ul className="divide-y divide-border rounded-lg border border-border bg-surface/40">
+                    {day.entries.map((entry, idx) => (
+                      <li key={`${day.date}-${idx}`} className="flex items-start gap-3 px-3.5 py-2.5">
+                        {entry.level === "error" ? (
+                          <AlertCircle
+                            aria-label={t.levels.error}
+                            className="mt-0.5 size-4 shrink-0 text-status-error"
+                          />
+                        ) : (
+                          <AlertTriangle
+                            aria-label={t.levels.warning}
+                            className="mt-0.5 size-4 shrink-0 text-status-warn"
+                          />
+                        )}
+                        <span className="w-11 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatClock(entry.time)}
+                        </span>
+                        <span className="min-w-0 flex-1 text-[13.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/90">
+                          {formatMessage(entry.message)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
 
           {logsQuery.hasNextPage && (
             <div className="flex justify-center pt-1">
@@ -188,7 +197,7 @@ export function LogsSection() {
               </Button>
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

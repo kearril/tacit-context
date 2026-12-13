@@ -37,8 +37,8 @@ export interface SettingsForm {
   readonly clients: readonly ClientForm[];
   readonly embedding: ModelForm;
   readonly decision: ModelForm;
-  readonly topK: number;
-  readonly abstainThreshold: number;
+  readonly topK: string;
+  readonly abstainThreshold: string;
 }
 
 export function parseCapture(text: string): readonly string[] | null {
@@ -56,7 +56,7 @@ const MINUTES = {
 } as const;
 
 export type MinutesKey = keyof typeof MINUTES;
-export const TOP_K = { min: 1, max: 16 } as const;
+const TOP_K = { min: 1, max: 16 } as const;
 
 function modelForm(model: ModelSetting): ModelForm {
   return { url: model.url ?? "", model: model.model ?? "", provider: model.provider, key: { kind: "keep" } };
@@ -85,8 +85,8 @@ export function formOf(doc: SettingsDocument): SettingsForm {
     clients: (doc.clients.value ?? []).map((client) => clientForm(client, `saved-${client.name}`)),
     embedding: modelForm(doc.embedding),
     decision: modelForm(doc.decision),
-    topK: doc.topK.value,
-    abstainThreshold: doc.abstainThreshold.value,
+    topK: String(doc.topK.value),
+    abstainThreshold: String(doc.abstainThreshold.value),
   };
 }
 
@@ -163,11 +163,11 @@ export function changesOf(doc: SettingsDocument, form: SettingsForm): SettingsCh
       changes[role] = change;
     }
   }
-  if (form.topK !== saved.topK) {
-    changes.topK = form.topK;
+  if (Number(form.topK) !== Number(saved.topK)) {
+    changes.topK = Number(form.topK);
   }
-  if (form.abstainThreshold !== saved.abstainThreshold) {
-    changes.abstainThreshold = form.abstainThreshold;
+  if (Number(form.abstainThreshold) !== Number(saved.abstainThreshold)) {
+    changes.abstainThreshold = Number(form.abstainThreshold);
   }
   return changes;
 }
@@ -233,6 +233,7 @@ export function changeCount(changes: SettingsChanges): number {
 export type Problem =
   | { readonly kind: "required" }
   | { readonly kind: "range"; readonly min: number; readonly max: number }
+  | { readonly kind: "decimalRange"; readonly min: number; readonly max: number }
   | { readonly kind: "url" }
   | { readonly kind: "clientName" }
   | { readonly kind: "duplicateName" }
@@ -253,6 +254,18 @@ export function problemsOf(form: SettingsForm): Problems {
     if (text === "" || !Number.isInteger(value) || value < min || value > max) {
       problems[key] = { kind: "range", min, max };
     }
+  }
+
+  const topKText = form.topK.trim();
+  const topKValue = Number(topKText);
+  if (topKText === "" || !Number.isInteger(topKValue) || topKValue < TOP_K.min || topKValue > TOP_K.max) {
+    problems.topK = { kind: "range", min: TOP_K.min, max: TOP_K.max };
+  }
+
+  const abstainText = form.abstainThreshold.trim();
+  const abstainValue = Number(abstainText);
+  if (abstainText === "" || !Number.isFinite(abstainValue) || abstainValue < 0 || abstainValue > 1) {
+    problems.abstainThreshold = { kind: "decimalRange", min: 0, max: 1 };
   }
 
   for (const role of ["embedding", "decision"] as const) {

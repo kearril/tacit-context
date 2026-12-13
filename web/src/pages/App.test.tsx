@@ -24,6 +24,7 @@ interface MockBackend {
   activityByDate: Record<string, components["schemas"]["ActivityDay"]>;
   logDays: Record<string, components["schemas"]["ServiceLogDay"]>;
   conflictOnce: boolean;
+  markersBrokenOnce: boolean;
   updateLatest: string;
   lastPutWorkstream: { name: string; status: string } | null;
   clearRawCalled: number;
@@ -257,6 +258,7 @@ function createMockBackend(): MockBackend {
       },
     },
     conflictOnce: false,
+    markersBrokenOnce: false,
     updateLatest: "2.2.0",
     lastPutWorkstream: null,
     clearRawCalled: 0,
@@ -383,6 +385,10 @@ function installFetchMock(backend: MockBackend) {
       return jsonResponse(backend.settings);
     }
     if (method === "PUT" && pathname === "/api/settings") {
+      if (backend.markersBrokenOnce) {
+        backend.markersBrokenOnce = false;
+        return jsonResponse({ error: "MarkersBroken", message: "Managed block markers are damaged" }, 409);
+      }
       if (backend.conflictOnce) {
         backend.conflictOnce = false;
         backend.settings = {
@@ -390,7 +396,7 @@ function installFetchMock(backend: MockBackend) {
           hash: "hash-2",
           topK: setting(9, 5, "file"),
         };
-        return jsonResponse({ error: "settings_changed", message: "Changed elsewhere" }, 409);
+        return jsonResponse({ error: "ConfigChanged", message: "Changed elsewhere" }, 409);
       }
       backend.settings = {
         ...backend.settings,
@@ -471,8 +477,13 @@ describe("TacitContext Web UI", () => {
     renderAt("/");
 
     expect(await screen.findByText("服务运行正常")).toBeTruthy();
-    expect(screen.getByText("90%")).toBeTruthy();
-    expect(screen.getByText("45/50")).toBeTruthy();
+    const metrics = screen.getByLabelText("上下文统计");
+    expect(within(metrics).getByText("7")).toBeTruthy();
+    expect(within(metrics).getByText("2")).toBeTruthy();
+    expect(within(metrics).getByText("共 3 条")).toBeTruthy();
+    expect(within(metrics).getByText("12")).toBeTruthy();
+    expect(within(metrics).getByText("90%")).toBeTruthy();
+    expect(within(metrics).getByText("45/50")).toBeTruthy();
     expect(await screen.findByText("Build new web interface")).toBeTruthy();
     expect(screen.getByText("Completed AppShell and theme tokens")).toBeTruthy();
 
@@ -496,11 +507,20 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("Verify TLS before switching traffic.")).toBeTruthy();
   });
 
-  it("filters workstreams, updates status, and follows referenced page links", async () => {
+  it("filters workstreams by status and text, updates status, and follows referenced page links", async () => {
     const user = userEvent.setup();
     renderAt("/workstreams");
 
     expect(await screen.findByText(/Building/)).toBeTruthy();
+
+    // Filter by status toggle group
+    await user.click(screen.getByRole("button", { name: "Paused" }));
+    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Active" }));
+    expect(screen.getByRole("link", { name: /my-app/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /db-migration/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "全部" }));
 
     await user.type(screen.getByLabelText("过滤主线名称或摘要…"), "migration");
     expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
@@ -519,11 +539,18 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
   });
 
-  it("filters pages locally and navigates across wikilinks", async () => {
+  it("filters pages locally, sanitizes unsafe markdown links, and navigates across wikilinks", async () => {
+    backend.pageDocs["cache-choice"] = {
+      slug: "cache-choice",
+      text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
+    };
     const user = userEvent.setup();
     renderAt("/pages");
 
     expect(await screen.findByRole("link", { name: "Deploy Guide" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
+    expect(screen.getByText("broken")).toBeTruthy();
+
     await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
     expect(await screen.findByText("Run smoke checks before tagging.")).toBeTruthy();
 
@@ -532,7 +559,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
   });
 
-  it("scans raw sessions and loads additional transcript lines", async () => {
+  it("filters raw sessions by machine, client and text, scans, and loads additional transcript lines", async () => {
     const user = userEvent.setup();
     renderAt("/raw");
 
@@ -542,12 +569,33 @@ describe("TacitContext Web UI", () => {
     await user.click(screen.getByRole("button", { name: "加载更多" }));
     expect(await screen.findByText("Turn number 95")).toBeTruthy();
 
+    // Filter by machine
+    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
+    await user.click(await screen.findByRole("option", { name: "dev-box" }));
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
+    await user.click(await screen.findByRole("option", { name: "全部机器" }));
+
+    // Filter by client
+    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
+    await user.click(await screen.findByRole("option", { name: "Codex" }));
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
+    await user.click(await screen.findByRole("option", { name: "全部客户端" }));
+
+    // Filter by text
+    await user.type(screen.getByLabelText("过滤会话标题或项目目录…"), "proxy");
+    expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+
     await user.click(screen.getByRole("button", { name: "扫描新会话" }));
     expect(await screen.findByText("新增采集 1 段会话")).toBeTruthy();
     expect(backend.scanCalled).toBe(1);
   });
 
-  it("handles settings edits, probe output, 409 conflict reload, save, restart polling and log filtering", async () => {
+  it("handles settings edits, probe output, non-conflict 409, ConfigChanged reload, save, restart polling and log filtering", async () => {
     const user = userEvent.setup();
     renderAt("/settings");
 
@@ -555,14 +603,26 @@ describe("TacitContext Web UI", () => {
     await user.clear(descInput);
     await user.type(descInput, "Updated dev box");
 
-    expect(await screen.findByText("1 项未保存更改")).toBeTruthy();
+    // Verify topK and abstainThreshold allow free keyboard editing (clearing & decimal entry)
+    const abstainInput = screen.getByLabelText("决策弃答阈值（abstainThreshold）");
+    await user.clear(abstainInput);
+    await user.type(abstainInput, "0.75");
+    expect((abstainInput as HTMLInputElement).value).toBe("0.75");
+
+    expect(await screen.findByText("2 项未保存更改")).toBeTruthy();
 
     // Probe embedding model and verify returned model + elapsed ms
     const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
     await user.click(probeButtons[0]!);
     expect(await screen.findByText("连通正常（bge-m3，42 ms）")).toBeTruthy();
 
-    // Trigger 409 conflict, reload, then save cleanly
+    // Non-ConfigChanged 409 (e.g. MarkersBroken) must show real server error, not conflict dialog
+    backend.markersBrokenOnce = true;
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("Managed block markers are damaged")).toBeTruthy();
+    expect(screen.queryByText("配置文件已在别处被修改")).toBeNull();
+
+    // Trigger genuine ConfigChanged 409 conflict, reload, then save cleanly
     backend.conflictOnce = true;
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByText("配置文件已在别处被修改")).toBeTruthy();

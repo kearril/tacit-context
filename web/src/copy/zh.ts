@@ -1,6 +1,7 @@
 export const zh = {
   brand: "TacitContext",
   tagline: "跨客户端本地个人上下文层",
+  skipToContent: "跳至正文",
   nav: {
     label: "主导航",
     overview: "概览",
@@ -10,12 +11,17 @@ export const zh = {
     raw: "Raw",
     settings: "设置",
     about: "关于",
+    todayWarningsAria: (count: number) => `${count} 条今日日志告警`,
   },
   theme: {
     label: "主题",
     system: "跟随系统",
     light: "浅色",
     dark: "深色",
+  },
+  date: {
+    today: "今天",
+    yesterday: "昨天",
   },
   common: {
     loading: "正在加载…",
@@ -59,6 +65,7 @@ export const zh = {
     syncNow: "同步仓库",
     syncing: "同步中…",
     syncDone: "同步完成",
+    metricsLabel: "上下文统计",
     metrics: {
       pages: "Pages",
       workstreams: "活跃 Workstreams",
@@ -69,12 +76,15 @@ export const zh = {
     },
     activity: {
       heading: "近期活动",
+      pickDate: "选择日期",
       prevDay: "前一天",
       nextDay: "后一天",
       today: "今天",
       sessions: (count: number) => `${count} 段会话`,
       writes: (count: number) => `${count} 次主线写入`,
       empty: "这一天没有会话或主线写入记录。",
+      emptyTodayDesc: "今日暂未采集到新会话或主线写入。",
+      emptyDateDesc: (date: string) => `${date} 无活动记录。`,
       wsNew: "新建主线",
       wsUpdate: "更新主线",
     },
@@ -113,6 +123,7 @@ export const zh = {
   workstreams: {
     title: "Workstreams",
     filterPlaceholder: "过滤主线名称或摘要…",
+    statusFilterLabel: "状态筛选",
     empty: "暂无 Workstreams。",
     emptyFiltered: "没有匹配的主线。",
     pickPrompt: "从左侧选择一条主线查看详情。",
@@ -129,6 +140,7 @@ export const zh = {
   pages: {
     title: "Pages",
     filterPlaceholder: "过滤标题、slug 或摘要…",
+    sortLabel: "排序方式",
     sortUpdated: "按更新时间",
     sortTitle: "按标题",
     empty: "暂无 Pages。",
@@ -150,6 +162,7 @@ export const zh = {
     empty: "暂无原始会话记录。",
     emptyFiltered: "没有匹配的会话。",
     pickPrompt: "从左侧选择一段会话查看对话流。",
+    copyId: "复制会话 ID",
     entries: (count: number) => `${count} 条`,
     loadMore: "加载更多",
     loadingMore: "加载中…",
@@ -187,6 +200,7 @@ export const zh = {
       allowedHosts: "允许访问的主机名",
       allowedHostsPlaceholder: "输入域名或内网主机名后回车添加",
       addHost: "添加",
+      removeHostAria: (host: string) => `移除 ${host}`,
       envLocked: "由环境变量覆盖（只读）",
       provider: "提供方",
       providers: {
@@ -199,6 +213,7 @@ export const zh = {
       apiKeyConfigured: "已配置（留空保持不变）",
       apiKeyEmpty: "未配置（本地无鉴权模型可留空）",
       apiKeyEnv: "已由环境变量提供",
+      apiKeyClearing: "保存后将移除已存密钥",
       clearKey: "清除密钥",
       undoClearKey: "撤销清除",
       probe: "探活测试",
@@ -224,6 +239,7 @@ export const zh = {
     problems: {
       required: "此项不能为空。",
       range: (min: number, max: number) => `请输入 ${min} 到 ${max} 之间的整数。`,
+      decimalRange: (min: number, max: number) => `请输入 ${min} 到 ${max} 之间的数值。`,
       url: "请输入有效的 http:// 或 https:// 地址。",
       clientName: "仅支持小写字母、数字和连字符（1–32 字符）。",
       duplicateName: "客户端标识重复。",
@@ -231,9 +247,11 @@ export const zh = {
       invalidHost: "请输入裸主机名（不含协议、端口或路径）。",
     },
     saveBar: {
+      regionLabel: "未保存的配置更改",
       changes: (count: number) => `${count} 项未保存更改`,
       saving: "保存中…",
       saved: "配置已保存",
+      validationFailed: "保存未通过校验",
       conflictTitle: "配置文件已在别处被修改",
       conflictBody: "是否重新加载最新配置，并保留当前编辑的字段？",
       reload: "重载最新配置",
@@ -248,6 +266,7 @@ export const zh = {
     },
     logs: {
       lead: "服务近期警告与错误日志（最新优先）。",
+      filterLabel: "日志级别过滤",
       all: "全部告警",
       errorOnly: "仅错误",
       empty: "近期没有任何警告或错误。",
@@ -270,6 +289,7 @@ export const zh = {
     checkFailed: (msg: string) => `检查失败：${msg}`,
     github: "GitHub 仓库",
     pathsHeading: "数据与文件路径",
+    copyPathAria: (label: string) => `复制 ${label} 路径`,
     paths: {
       config: "config.yaml",
       context: "context/",

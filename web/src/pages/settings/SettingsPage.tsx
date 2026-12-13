@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, call } from "@/api/client";
 import { queryKeys, restartAndWait, useStatus, useTodayWarnings } from "@/api/queries";
@@ -12,6 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copy } from "@/copy";
 import { paths } from "@/lib/routes";
+import { useTransientMessage } from "@/lib/use-transient-message";
 import { ConfigSection } from "./ConfigSection";
 import {
   changeCount,
@@ -47,12 +48,15 @@ export function SettingsPage() {
   const [serverFieldProblems, setServerFieldProblems] = useState<Problems>({});
   const [serverOtherErrors, setServerOtherErrors] = useState<readonly string[]>([]);
   const [conflict, setConflict] = useState(false);
-  const [savedToast, setSavedToast] = useState<string | null>(null);
+  const savedNotice = useTransientMessage();
+  const restartAbortRef = useRef<AbortController | null>(null);
   const [restartState, setRestartState] = useState<{
     readonly running: boolean;
     readonly message: string | null;
     readonly error: boolean;
   }>({ running: false, message: null, error: false });
+
+  useEffect(() => () => restartAbortRef.current?.abort(), []);
 
   const doc = settingsQuery.data ?? null;
   const activeForm = useMemo(() => {
@@ -89,24 +93,27 @@ export function SettingsPage() {
   }, [dirtyCount]);
 
   const saveMutation = useMutation({
-    mutationFn: () =>
-      call(
+    mutationFn: () => {
+      if (!doc) {
+        return Promise.reject(new Error("Settings document unavailable"));
+      }
+      return call(
         api.PUT("/api/settings", {
-          body: { hash: doc!.hash, changes },
+          body: { hash: doc.hash, changes },
         }),
-      ),
-    onSuccess: () => {
-      setEdited(null);
+      );
+    },
+    onSuccess: async () => {
       setServerFieldProblems({});
       setServerOtherErrors([]);
       setConflict(false);
-      void qc.invalidateQueries({ queryKey: queryKeys.settings });
+      await qc.refetchQueries({ queryKey: queryKeys.settings });
+      setEdited(null);
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      setSavedToast(t.saveBar.saved);
-      setTimeout(() => setSavedToast(null), 2500);
+      savedNotice.show(t.saveBar.saved);
     },
     onError: (err) => {
-      if (err instanceof ApiError && (err.status === 409 || err.code === "settings_changed")) {
+      if (err instanceof ApiError && err.code === "ConfigChanged") {
         setConflict(true);
         return;
       }
@@ -131,9 +138,15 @@ export function SettingsPage() {
     if (!status.data || restartState.running) {
       return;
     }
+    restartAbortRef.current?.abort();
+    const controller = new AbortController();
+    restartAbortRef.current = controller;
     setRestartState({ running: true, message: t.restart.waiting, error: false });
     try {
-      const outcome = await restartAndWait(status.data.generation);
+      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
+      if (outcome.aborted) {
+        return;
+      }
       if (outcome.ok) {
         await Promise.all([
           qc.invalidateQueries({ queryKey: queryKeys.status }),
@@ -148,6 +161,9 @@ export function SettingsPage() {
         });
       }
     } catch (err) {
+      if (controller.signal.aborted) {
+        return;
+      }
       setRestartState({
         running: false,
         message: t.restart.failed(err instanceof Error ? err.message : String(err)),
@@ -165,14 +181,14 @@ export function SettingsPage() {
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
-            {savedToast && (
+            {savedNotice.message && (
               <span
                 role="status"
                 aria-live="polite"
                 className="inline-flex items-center gap-1.5 text-xs text-status-ok"
               >
-                <CheckCircle2 className="size-3.5" />
-                {savedToast}
+                <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                {savedNotice.message}
               </span>
             )}
           </header>
@@ -202,7 +218,7 @@ export function SettingsPage() {
 
           {!needsRestart && restartState.message && (
             <Alert variant={restartState.error ? "destructive" : "default"}>
-              <CheckCircle2 />
+              {restartState.error ? <AlertTriangle /> : <CheckCircle2 />}
               <AlertTitle>{restartState.message}</AlertTitle>
             </Alert>
           )}
@@ -254,7 +270,7 @@ export function SettingsPage() {
                   {serverOtherErrors.length > 0 && (
                     <Alert variant="destructive" className="mb-5">
                       <AlertTriangle />
-                      <AlertTitle>保存未通过校验</AlertTitle>
+                      <AlertTitle>{t.saveBar.validationFailed}</AlertTitle>
                       <AlertDescription>
                         {serverOtherErrors.map((line, i) => (
                           <p key={i}>{line}</p>
@@ -288,7 +304,7 @@ export function SettingsPage() {
       {tab === "config" && dirtyCount > 0 && (
         <div
           role="region"
-          aria-label="未保存的配置更改"
+          aria-label={t.saveBar.regionLabel}
           className="float-bar-enter pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-6"
         >
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-popover/95 px-4 py-2.5 shadow-lg backdrop-blur-sm">

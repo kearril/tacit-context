@@ -73,16 +73,18 @@ describe("settings draft helpers", () => {
     const edited = {
       ...form,
       description: "Main workstation",
-      topK: 8,
+      topK: "8",
+      abstainThreshold: "0.75",
       decision: { ...form.decision, model: "jev-v2", key: { kind: "clear" as const } },
     };
     const diff = changesOf(doc, edited);
     expect(diff).toEqual({
       description: "Main workstation",
       topK: 8,
+      abstainThreshold: 0.75,
       decision: { model: "jev-v2", clearApiKey: true },
     });
-    expect(changeCount(diff)).toBe(4);
+    expect(changeCount(diff)).toBe(5);
   });
 
   it("rebases user edits onto a newer document without losing edits", () => {
@@ -96,7 +98,7 @@ describe("settings draft helpers", () => {
 
     const merged = rebaseForm(base, edited, latest);
     expect(merged.description).toBe("My new desc");
-    expect(merged.topK).toBe(9);
+    expect(merged.topK).toBe("9");
   });
 
   it("validates ranges, urls, duplicate client names and shared context files", () => {
@@ -104,11 +106,15 @@ describe("settings draft helpers", () => {
     const bad = {
       ...formOf(doc),
       pullMinutes: "-1",
+      topK: "99",
+      abstainThreshold: "1.5",
       embedding: { ...formOf(doc).embedding, url: "ftp://bad", model: "" },
       clients: [...formOf(doc).clients, { ...newClient(), name: "claude", contextFile: "~/.claude/CLAUDE.md" }],
     };
     const probs = problemsOf(bad);
     expect(probs.pullMinutes?.kind).toBe("range");
+    expect(probs.topK?.kind).toBe("range");
+    expect(probs.abstainThreshold?.kind).toBe("decimalRange");
     expect(probs["embedding.url"]?.kind).toBe("url");
     expect(probs["embedding.model"]?.kind).toBe("required");
     expect(probs["clients[1].name"]?.kind).toBe("duplicateName");

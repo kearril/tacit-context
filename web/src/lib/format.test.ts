@@ -27,12 +27,20 @@ describe("format utilities", () => {
     expect(parsed.domains[1]?.markdown).toContain("Avoid nested cards.");
   });
 
-  it("strips YAML frontmatter cleanly", () => {
+  it("strips YAML frontmatter cleanly including empty headers and header-only files", () => {
     const md = '---\ntitle: "Cache Choice"\nsummary: Pick SQLite\nupdated: 2026-11-02\n---\n\nBody line.\n';
     const result = stripFrontMatter(md);
     expect(result.frontMatter.title).toBe("Cache Choice");
     expect(result.frontMatter.updated).toBe("2026-11-02");
     expect(result.body).toBe("Body line.\n");
+
+    const empty = stripFrontMatter("---\n---\nBody only.");
+    expect(empty.frontMatter).toEqual({});
+    expect(empty.body).toBe("Body only.");
+
+    const headerOnly = stripFrontMatter("---\nstatus: paused\n---");
+    expect(headerOnly.frontMatter.status).toBe("paused");
+    expect(headerOnly.body).toBe("");
   });
 
   it("rewrites wikilinks outside inline and fenced code blocks", () => {

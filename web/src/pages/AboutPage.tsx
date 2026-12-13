@@ -9,7 +9,7 @@ import {
   ScanSearch,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, call } from "@/api/client";
 import {
   queryKeys,
@@ -55,6 +55,9 @@ export function AboutPage() {
   const [opMessage, setOpMessage] = useState<string | null>(null);
   const [opTone, setOpTone] = useState<"ok" | "error">("ok");
   const [restarting, setRestarting] = useState(false);
+  const restartAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => restartAbortRef.current?.abort(), []);
 
   const updateCheck = useMutation({
     mutationFn: () => call(api.GET("/api/update-check", { params: { query: { refresh: true } } })),
@@ -70,10 +73,16 @@ export function AboutPage() {
     if (!status.data || restarting) {
       return;
     }
+    restartAbortRef.current?.abort();
+    const controller = new AbortController();
+    restartAbortRef.current = controller;
     setRestarting(true);
     setOpMessage(null);
     try {
-      const outcome = await restartAndWait(status.data.generation);
+      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
+      if (outcome.aborted) {
+        return;
+      }
       if (outcome.ok) {
         await qc.invalidateQueries({ queryKey: queryKeys.status });
         showResult(copy.settings.restart.done, "ok");
@@ -86,9 +95,13 @@ export function AboutPage() {
         );
       }
     } catch (err) {
-      showResult(copy.settings.restart.failed(err instanceof Error ? err.message : String(err)), "error");
+      if (!controller.signal.aborted) {
+        showResult(copy.settings.restart.failed(err instanceof Error ? err.message : String(err)), "error");
+      }
     } finally {
-      setRestarting(false);
+      if (!controller.signal.aborted) {
+        setRestarting(false);
+      }
     }
   }
 
@@ -191,7 +204,7 @@ export function AboutPage() {
                 <li key={row.label} className="flex items-center gap-3 px-3.5 py-2.5">
                   <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground">{row.label}</span>
                   <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{row.value}</code>
-                  <CopyButton value={row.value} label={`复制 ${row.label} 路径`} size="icon-sm" variant="ghost" />
+                  <CopyButton value={row.value} label={t.copyPathAria(row.label)} size="icon-sm" variant="ghost" />
                 </li>
               ))}
             </ul>

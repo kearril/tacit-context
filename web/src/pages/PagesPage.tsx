@@ -62,7 +62,12 @@ export function PagesPage() {
 
   const detailQuery = useQuery({
     queryKey: queryKeys.page(activeSlug ?? ""),
-    queryFn: () => call(api.GET("/api/pages/{slug}", { params: { path: { slug: activeSlug! } } })),
+    queryFn: () => {
+      if (!activeSlug) {
+        return Promise.reject(new Error("Missing page slug"));
+      }
+      return call(api.GET("/api/pages/{slug}", { params: { path: { slug: activeSlug } } }));
+    },
     enabled: activeSlug !== null,
     staleTime: 15_000,
   });
@@ -91,7 +96,7 @@ export function PagesPage() {
         />
       </div>
       <ToggleGroup
-        aria-label="排序方式"
+        aria-label={t.sortLabel}
         value={[sortBy]}
         onValueChange={(vals) => {
           const next = vals[0] as SortBy | undefined;
@@ -147,8 +152,12 @@ export function PagesPage() {
               <span className="truncate text-[13.5px] font-medium">{item.title || item.slug}</span>
               {item.summary && <span className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</span>}
               <span className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {item.updated && <span>{item.updated}</span>}
-                <span>·</span>
+                {item.updated && (
+                  <>
+                    <span>{item.updated}</span>
+                    <span>·</span>
+                  </>
+                )}
                 <span>{t.lines(item.lines)}</span>
               </span>
             </Link>

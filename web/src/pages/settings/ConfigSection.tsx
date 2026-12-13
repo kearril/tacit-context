@@ -23,7 +23,6 @@ import {
   type Problems,
   type SettingsDocument,
   type SettingsForm,
-  TOP_K,
 } from "./draft";
 
 const f = copy.settings.fields;
@@ -38,6 +37,8 @@ function problemMessage(problem: Problem | undefined): string | null {
       return copy.settings.problems.required;
     case "range":
       return copy.settings.problems.range(problem.min, problem.max);
+    case "decimalRange":
+      return copy.settings.problems.decimalRange(problem.min, problem.max);
     case "url":
       return copy.settings.problems.url;
     case "clientName":
@@ -97,6 +98,7 @@ function ModelEditor({
 
   const urlErr = problemMessage(problems[`${role}.url`]);
   const modelErr = problemMessage(problems[`${role}.model`]);
+  const keyErr = problemMessage(problems[`${role}.apiKey`]);
   const keyFromEnv = setting.apiKey.source === "environment";
   const hasSavedKey = setting.apiKey.source === "configFile";
   const canProbe = value.url.trim() !== "" && value.model.trim() !== "" && !urlErr && !modelErr;
@@ -174,7 +176,7 @@ function ModelEditor({
           </Field>
         </div>
 
-        <Field data-disabled={keyFromEnv ? true : undefined}>
+        <Field data-disabled={keyFromEnv ? true : undefined} data-invalid={keyErr ? true : undefined}>
           <div className="flex items-center justify-between gap-2">
             <FieldLabel htmlFor={`${role}-key`}>{f.apiKey}</FieldLabel>
             {hasSavedKey && !keyFromEnv && (
@@ -198,11 +200,12 @@ function ModelEditor({
             type="password"
             disabled={keyFromEnv || value.key.kind === "clear"}
             value={value.key.kind === "replace" ? value.key.value : ""}
+            aria-invalid={keyErr ? true : undefined}
             placeholder={
               keyFromEnv
                 ? f.apiKeyEnv
                 : value.key.kind === "clear"
-                  ? "保存后将移除已存密钥"
+                  ? f.apiKeyClearing
                   : hasSavedKey
                     ? f.apiKeyConfigured
                     : f.apiKeyEmpty
@@ -217,6 +220,7 @@ function ModelEditor({
               {f.envLocked} ({setting.apiKey.variable})
             </FieldDescription>
           )}
+          {keyErr && <FieldError>{keyErr}</FieldError>}
         </Field>
       </FieldGroup>
 
@@ -362,7 +366,7 @@ export function ConfigSection({
                     <span>{host}</span>
                     <button
                       type="button"
-                      aria-label={`移除 ${host}`}
+                      aria-label={f.removeHostAria(host)}
                       onClick={() => onChange({ ...form, allowedHosts: form.allowedHosts.filter((h) => h !== host) })}
                       className="rounded-full p-0.5 hover:bg-foreground/10"
                     >
@@ -448,6 +452,7 @@ export function ConfigSection({
             {form.clients.map((client, i) => {
               const nameErr = problemMessage(problems[`clients[${i}].name`]);
               const fileErr = problemMessage(problems[`clients[${i}].contextFile`]);
+              const sessionsErr = problemMessage(problems[`clients[${i}].sessionsDir`]);
               const capErr = problemMessage(problems[`clients[${i}].capture`]);
               return (
                 <div key={client.id} className="flex flex-col gap-3 rounded-lg border border-border bg-surface/40 p-4">
@@ -498,14 +503,18 @@ export function ConfigSection({
                       </Field>
                     </div>
 
-                    <Field>
+                    <Field data-invalid={sessionsErr ? true : undefined}>
                       <FieldLabel htmlFor={`client-sessions-${client.id}`}>{f.sessionsDir}</FieldLabel>
                       <Input
                         id={`client-sessions-${client.id}`}
+                        spellCheck={false}
+                        autoComplete="off"
                         value={client.sessionsDir}
                         placeholder="~/.claude/projects"
+                        aria-invalid={sessionsErr ? true : undefined}
                         onChange={(e) => updateClient(i, { sessionsDir: e.target.value })}
                       />
+                      {sessionsErr && <FieldError>{sessionsErr}</FieldError>}
                     </Field>
 
                     <Field data-invalid={capErr ? true : undefined}>
@@ -577,39 +586,28 @@ export function ConfigSection({
         </FieldGroup>
 
         <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field>
+          <Field data-invalid={problems.topK ? true : undefined}>
             <FieldLabel htmlFor="top-k">{f.topK}</FieldLabel>
             <Input
               id="top-k"
-              type="number"
-              min={TOP_K.min}
-              max={TOP_K.max}
+              inputMode="numeric"
               value={form.topK}
-              onChange={(e) => {
-                const n = Number.parseInt(e.target.value, 10);
-                if (!Number.isNaN(n)) {
-                  onChange({ ...form, topK: Math.min(TOP_K.max, Math.max(TOP_K.min, n)) });
-                }
-              }}
+              aria-invalid={problems.topK ? true : undefined}
+              onChange={(e) => onChange({ ...form, topK: e.target.value })}
             />
+            {problems.topK && <FieldError>{problemMessage(problems.topK)}</FieldError>}
           </Field>
 
-          <Field>
+          <Field data-invalid={problems.abstainThreshold ? true : undefined}>
             <FieldLabel htmlFor="abstain-threshold">{f.abstainThreshold}</FieldLabel>
             <Input
               id="abstain-threshold"
-              type="number"
-              min={0}
-              max={1}
-              step={0.05}
+              inputMode="decimal"
               value={form.abstainThreshold}
-              onChange={(e) => {
-                const n = Number.parseFloat(e.target.value);
-                if (!Number.isNaN(n)) {
-                  onChange({ ...form, abstainThreshold: Math.min(1, Math.max(0, n)) });
-                }
-              }}
+              aria-invalid={problems.abstainThreshold ? true : undefined}
+              onChange={(e) => onChange({ ...form, abstainThreshold: e.target.value })}
             />
+            {problems.abstainThreshold && <FieldError>{problemMessage(problems.abstainThreshold)}</FieldError>}
           </Field>
         </FieldGroup>
       </section>

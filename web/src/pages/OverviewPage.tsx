@@ -10,7 +10,7 @@ import {
   RefreshCw,
   RotateCw,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, call } from "@/api/client";
 import { queryKeys, restartAndWait, useStatus, useSyncMutation } from "@/api/queries";
@@ -26,6 +26,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { clientDisplayName, copy } from "@/copy";
 import { dateKey, formatClock, formatDayHeading, shiftDateKey, type TacitStatus } from "@/lib/format";
 import { paths, rawSessionPath, workstreamPath } from "@/lib/routes";
+import { useTransientMessage } from "@/lib/use-transient-message";
 import { cn } from "@/lib/utils";
 
 const t = copy.overview;
@@ -111,7 +112,10 @@ export function OverviewPage() {
   const [selectedDate, setSelectedDate] = useState(today);
   const [restarting, setRestarting] = useState(false);
   const [restartMsg, setRestartMsg] = useState<string | null>(null);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const syncNotice = useTransientMessage();
+  const restartAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => restartAbortRef.current?.abort(), []);
 
   const status = useStatus();
   const syncMutation = useSyncMutation();
@@ -177,10 +181,16 @@ export function OverviewPage() {
     if (!status.data || restarting) {
       return;
     }
+    restartAbortRef.current?.abort();
+    const controller = new AbortController();
+    restartAbortRef.current = controller;
     setRestarting(true);
     setRestartMsg(null);
     try {
-      const outcome = await restartAndWait(status.data.generation);
+      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
+      if (outcome.aborted) {
+        return;
+      }
       if (outcome.ok) {
         await qc.invalidateQueries({ queryKey: queryKeys.status });
       } else {
@@ -191,22 +201,21 @@ export function OverviewPage() {
         );
       }
     } catch (err) {
-      setRestartMsg(copy.settings.restart.failed(err instanceof Error ? err.message : String(err)));
+      if (!controller.signal.aborted) {
+        setRestartMsg(copy.settings.restart.failed(err instanceof Error ? err.message : String(err)));
+      }
     } finally {
-      setRestarting(false);
+      if (!controller.signal.aborted) {
+        setRestarting(false);
+      }
     }
   }
 
   function handleSync() {
-    setSyncMessage(null);
+    syncNotice.clear();
     syncMutation.mutate("all", {
-      onSuccess: () => {
-        setSyncMessage(t.syncDone);
-        setTimeout(() => setSyncMessage(null), 2500);
-      },
-      onError: (err) => {
-        setSyncMessage(err instanceof Error ? err.message : String(err));
-      },
+      onSuccess: () => syncNotice.show(t.syncDone),
+      onError: (err) => syncNotice.show(err instanceof Error ? err.message : String(err), 4000),
     });
   }
 
@@ -230,9 +239,9 @@ export function OverviewPage() {
             )}
           </div>
           <div className="flex items-center gap-2.5">
-            {syncMessage && (
+            {syncNotice.message && (
               <span role="status" aria-live="polite" className="text-xs text-muted-foreground">
-                {syncMessage}
+                {syncNotice.message}
               </span>
             )}
             <Button
@@ -306,7 +315,7 @@ export function OverviewPage() {
         {/* Four context metrics in a flat horizontal strip */}
         {ctx && (
           <section
-            aria-label="上下文统计"
+            aria-label={t.metricsLabel}
             className="grid grid-cols-2 divide-y divide-border rounded-lg border border-border bg-surface/40 sm:grid-cols-4 sm:divide-x sm:divide-y-0"
           >
             <Link to={paths.pages} className="flex flex-col gap-1 px-4 py-3.5 transition-colors hover:bg-muted/60">
@@ -368,7 +377,7 @@ export function OverviewPage() {
                 </Button>
                 <input
                   type="date"
-                  aria-label="选择日期"
+                  aria-label={t.activity.pickDate}
                   max={today}
                   value={selectedDate}
                   onChange={(event) => {
@@ -433,7 +442,7 @@ export function OverviewPage() {
                 <EmptyHeader>
                   <EmptyTitle>{t.activity.empty}</EmptyTitle>
                   <EmptyDescription>
-                    {selectedDate === today ? "今日暂未采集到新会话或主线写入。" : `${selectedDate} 无活动记录。`}
+                    {selectedDate === today ? t.activity.emptyTodayDesc : t.activity.emptyDateDesc(selectedDate)}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>

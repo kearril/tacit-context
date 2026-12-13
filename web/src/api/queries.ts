@@ -3,23 +3,28 @@ import { api, call } from "./client";
 import type { components } from "./schema";
 
 export type ServiceLogDay = components["schemas"]["ServiceLogDay"];
-export type ServiceLogEntry = components["schemas"]["ServiceLogEntry"];
 
 export const queryKeys = {
   status: ["status"] as const,
   updateCheck: ["update-check"] as const,
   persona: ["persona"] as const,
   workstreams: ["workstreams"] as const,
+  workstreamPrefix: ["workstream"] as const,
   workstream: (name: string) => ["workstream", name] as const,
   pages: ["pages"] as const,
+  pagePrefix: ["page"] as const,
   page: (slug: string) => ["page", slug] as const,
   rawSessions: ["raw-sessions"] as const,
-  rawLines: (id: string, from: number, limit: number) => ["raw-lines", id, from, limit] as const,
+  rawTranscriptPrefix: ["raw-transcript"] as const,
+  rawTranscript: (id: string | null) => ["raw-transcript", id] as const,
+  activityDaysPrefix: ["activity-days"] as const,
   activityDays: (from: string, to: string) => ["activity-days", from, to] as const,
+  activityDayPrefix: ["activity-day"] as const,
   activityDay: (date: string) => ["activity-day", date] as const,
   settings: ["settings"] as const,
   logs: ["logs"] as const,
-  logDay: (date: string) => ["log-day", date] as const,
+  serviceLogs: (dates: readonly string[]) => ["service-logs", dates] as const,
+  todayWarnings: ["today-warnings"] as const,
 };
 
 export function useStatus() {
@@ -30,26 +35,9 @@ export function useStatus() {
   });
 }
 
-export function useLatestRelease() {
-  return useQuery({
-    queryKey: queryKeys.updateCheck,
-    queryFn: () => call(api.GET("/api/update-check")),
-    staleTime: 60 * 60 * 1000,
-    retry: false,
-  });
-}
-
-export function useLogDays() {
-  return useQuery({
-    queryKey: queryKeys.logs,
-    queryFn: () => call(api.GET("/api/logs")),
-    staleTime: 30_000,
-  });
-}
-
 export function useTodayWarnings() {
   return useQuery({
-    queryKey: ["today-warnings"],
+    queryKey: queryKeys.todayWarnings,
     queryFn: async () => {
       const days = await call(api.GET("/api/logs"));
       const latest = days.dates[0];
@@ -74,9 +62,15 @@ export function useSyncMutation() {
     mutationFn: (repo: components["schemas"]["SyncTarget"] = "all") => call(api.POST("/api/sync", { body: { repo } })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
+      void qc.invalidateQueries({ queryKey: queryKeys.persona });
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
+      void qc.invalidateQueries({ queryKey: queryKeys.workstreamPrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.pages });
+      void qc.invalidateQueries({ queryKey: queryKeys.pagePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }
@@ -98,6 +92,9 @@ export function useRawScanMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }
@@ -109,6 +106,9 @@ export function useClearRawMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }
@@ -116,21 +116,47 @@ export function useClearRawMutation() {
 export interface RestartOutcome {
   readonly ok: boolean;
   readonly problem: string | null;
+  readonly aborted?: boolean;
 }
 
-/** Triggers in-process restart and polls `/api/status` until generation increments or timeout elapses. */
+function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Triggers in-process restart and polls `/api/status` until generation increments, aborted, or timeout elapses. */
 export async function restartAndWait(
   previousGeneration: number,
-  options?: { readonly timeoutMs?: number; readonly pollMs?: number },
+  options?: { readonly timeoutMs?: number; readonly pollMs?: number; readonly signal?: AbortSignal },
 ): Promise<RestartOutcome> {
   const timeoutMs = options?.timeoutMs ?? 20_000;
   const pollMs = options?.pollMs ?? 300;
-  await call(api.POST("/api/restart"));
+  const signal = options?.signal;
+  await call(api.POST("/api/restart", { signal }));
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    if (signal?.aborted) {
+      return { ok: false, problem: null, aborted: true };
+    }
+    await waitMs(pollMs, signal);
+    if (signal?.aborted) {
+      return { ok: false, problem: null, aborted: true };
+    }
     try {
-      const status = await call(api.GET("/api/status"));
+      const status = await call(api.GET("/api/status", { signal }));
       if (status.restartProblem) {
         return { ok: false, problem: status.restartProblem };
       }

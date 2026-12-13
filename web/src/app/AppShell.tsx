@@ -28,7 +28,7 @@ export function AppShell() {
           href="#content"
           className="sr-only z-50 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
         >
-          跳至正文
+          {copy.skipToContent}
         </a>
         <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
           <div className="flex h-14 items-center px-4">
@@ -59,7 +59,7 @@ export function AppShell() {
                 <span className="flex-1 truncate">{label}</span>
                 {to === paths.settings && warningCount > 0 && (
                   <span
-                    aria-label={`${warningCount} 条今日日志告警`}
+                    aria-label={copy.nav.todayWarningsAria(warningCount)}
                     className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-warn/15 px-1.5 font-mono text-[11px] font-medium text-status-warn tabular-nums"
                   >
                     {warningCount}

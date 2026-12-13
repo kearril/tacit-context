@@ -1,4 +1,5 @@
 import type { components } from "@/api/schema";
+import { copy } from "@/copy";
 
 export type TacitStatus = components["schemas"]["TacitStatus"];
 export type WorkstreamItem = components["schemas"]["WorkstreamItem"];
@@ -54,15 +55,16 @@ export function formatDateTime(iso: string | null | undefined): string {
 
 export function formatDayHeading(key: string, today: string): string {
   if (key === today) {
-    return "今天";
+    return copy.date.today;
   }
   if (key === shiftDateKey(today, -1)) {
-    return "昨天";
+    return copy.date.yesterday;
   }
   const [y, m, d] = key.split("-").map(Number);
+  const [todayYear] = today.split("-").map(Number);
   const date = new Date(y, (m ?? 1) - 1, d ?? 1);
   return date.toLocaleDateString("zh-CN", {
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    year: date.getFullYear() === todayYear ? undefined : "numeric",
     month: "long",
     day: "numeric",
     weekday: "short",
@@ -165,22 +167,23 @@ export function splitPersona(markdown: string): PersonaSections {
   };
 }
 
-/** Strips YAML frontmatter (`--- ... ---`) from a Markdown document for clean reading. */
+/** Strips YAML frontmatter (`--- ... ---`), including empty headers or files without trailing body. */
 export function stripFrontMatter(markdown: string): {
   readonly frontMatter: Record<string, string>;
   readonly body: string;
 } {
   const normalized = markdown.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
+  const lines = normalized.split("\n");
+  if (lines[0] !== "---") {
     return { frontMatter: {}, body: normalized };
   }
-  const end = normalized.indexOf("\n---\n", 4);
-  if (end < 0) {
+  const closingIndex = lines.indexOf("---", 1);
+  if (closingIndex < 0) {
     return { frontMatter: {}, body: normalized };
   }
-  const header = normalized.slice(4, end);
   const frontMatter: Record<string, string> = {};
-  for (const line of header.split("\n")) {
+  for (let i = 1; i < closingIndex; i++) {
+    const line = lines[i] ?? "";
     const colon = line.indexOf(":");
     if (colon > 0) {
       const key = line.slice(0, colon).trim();
@@ -195,7 +198,10 @@ export function stripFrontMatter(markdown: string): {
   }
   return {
     frontMatter,
-    body: normalized.slice(end + 5).replace(/^\n+/, ""),
+    body: lines
+      .slice(closingIndex + 1)
+      .join("\n")
+      .replace(/^\n+/, ""),
   };
 }
 
