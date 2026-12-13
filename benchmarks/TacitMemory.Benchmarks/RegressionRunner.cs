@@ -210,7 +210,7 @@ internal static partial class RegressionRunner
                     else
                     {
                         var answer = await search.SearchRawAsync(query.Query, TopK, cancellationToken);
-                        returned = answer.Items.Select(item => item.Chunk.Source).Distinct(StringComparer.Ordinal).ToList();
+                        returned = answer.Items.Select(item => item.Source).Distinct(StringComparer.Ordinal).ToList();
                         notes = answer.Notes;
                     }
                     outcomes[threshold].Add(new QueryOutcome(query.Id, query.Category, query.Negative, query.Targets, returned, notes));

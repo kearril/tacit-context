@@ -21,8 +21,13 @@ export function testDocument(overrides: Partial<SettingsDocument> = {}): Setting
     pullMinutes: setting(5),
     clients: {
       value: [
-        { name: "claude", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects", format: null },
-        { name: "codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: null, format: null },
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          sessionsDir: "~/.claude/projects",
+          capture: ["python3", "~/.tacit/plugins/claude.py"],
+        },
+        { name: "codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: null, capture: null },
       ],
       default: [],
       source: "file",
@@ -48,17 +53,15 @@ export function testDocument(overrides: Partial<SettingsDocument> = {}): Setting
         label: "Claude Code",
         contextFile: "/home/me/.claude/CLAUDE.md",
         sessionsDir: "/home/me/.claude/projects",
-        format: "claude",
       },
-      { name: "codex", label: "Codex", contextFile: "/home/me/.codex/AGENTS.md", sessionsDir: null, format: null },
+      { name: "codex", label: "Codex", contextFile: "/home/me/.codex/AGENTS.md", sessionsDir: null },
       {
         name: "omp",
         label: "Oh My Pi",
         contextFile: "/home/me/.omp/agent/AGENTS.md",
         sessionsDir: "/home/me/.omp/agent/sessions",
-        format: "omp",
       },
-      { name: "hermes", label: "Hermes", contextFile: "/home/me/.hermes/SOUL.md", sessionsDir: null, format: null },
+      { name: "hermes", label: "Hermes", contextFile: "/home/me/.hermes/SOUL.md", sessionsDir: null },
     ],
     ...overrides,
   };

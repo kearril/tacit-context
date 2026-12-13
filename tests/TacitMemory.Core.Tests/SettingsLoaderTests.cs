@@ -93,7 +93,7 @@ public sealed class SettingsLoaderTests
     }
 
     [Fact]
-    public void Clients_are_read_with_their_formats_and_checked()
+    public void Clients_are_read_with_capture_commands_and_checked()
     {
         var settings = Read(Models + """
 
@@ -101,26 +101,44 @@ public sealed class SettingsLoaderTests
               - name: claude
                 contextFile: ~/.claude/CLAUDE.md
                 sessionsDir: ~/.claude/projects
-              - name: agy
-                contextFile: ~/.gemini/config/AGENTS.md
-                sessionsDir: ~/.gemini/antigravity/brain
+                capture: [python3, --flag, ~/plugins/claude.py]
+              - name: custom-db
+                contextFile: ~/.custom/AGENTS.md
+                capture: [nonexistent-bin-xyz, ~/scripts/export.py]
               - name: my-agent
                 contextFile: ~/my-agent/AGENTS.md
             """);
 
-        Assert.Equal(
-            [
-                new ClientSettings("claude", At(".claude/CLAUDE.md"), At(".claude/projects"), "claude"),
-                new ClientSettings("agy", At(".gemini/config/AGENTS.md"), At(".gemini/antigravity/brain"), "antigravity"),
-                new ClientSettings("my-agent", At("my-agent/AGENTS.md"), null, null),
-            ],
-            settings.Clients);
+        Assert.Equal(3, settings.Clients.Count);
+        Assert.Equal("claude", settings.Clients[0].Name);
+        Assert.Equal(At(".claude/CLAUDE.md"), settings.Clients[0].ContextFile);
+        Assert.Equal(At(".claude/projects"), settings.Clients[0].SessionsDir);
+        // Only leading ~ arguments expand home; bare command names and flags stay verbatim (no Path.GetFullPath).
+        Assert.Equal(["python3", "--flag", Path.Combine(Home, "plugins/claude.py")], settings.Clients[0].Capture);
+
+        // sessionsDir is optional and capture is syntax-checked only (no disk/PATH existence check).
+        Assert.Equal("custom-db", settings.Clients[1].Name);
+        Assert.Null(settings.Clients[1].SessionsDir);
+        Assert.Equal(["nonexistent-bin-xyz", Path.Combine(Home, "scripts/export.py")], settings.Clients[1].Capture);
+
+        Assert.Equal("my-agent", settings.Clients[2].Name);
+        Assert.Null(settings.Clients[2].SessionsDir);
+        Assert.Null(settings.Clients[2].Capture);
 
         var shared = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/AGENTS.md\n  - name: omp\n    contextFile: ~/AGENTS.md\n");
         Assert.Contains("share the context file", shared, StringComparison.Ordinal);
 
-        var noFormat = Problems(Models + "\nclients:\n  - name: my-agent\n    contextFile: ~/A.md\n    sessionsDir: ~/sessions\n");
-        Assert.Contains("clients[0].format", noFormat, StringComparison.Ordinal);
+        var retiredFormat = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    format: claude\n");
+        Assert.Contains("clients[0].format: Unknown key.", retiredFormat, StringComparison.Ordinal);
+
+        var emptyCapture = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    capture: []\n");
+        Assert.Contains("clients[0].capture:", emptyCapture, StringComparison.Ordinal);
+
+        var blankCaptureItem = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    capture: [python3, '   ']\n");
+        Assert.Contains("clients[0].capture[1]:", blankCaptureItem, StringComparison.Ordinal);
+
+        var scalarCapture = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    capture: python3\n");
+        Assert.Contains("clients[0].capture:", scalarCapture, StringComparison.Ordinal);
     }
 
     [Fact]

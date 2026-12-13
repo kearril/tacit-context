@@ -27,8 +27,8 @@ TacitMemory separates personal memory from any single tool and turns it into a l
 
 - **Built around the person, not a single repo or coding task**: Most rules and memory tools are tied to one repository or coding session. TacitMemory organizes memory around you and all of your ongoing workstreams—research, planning, ops, writing, or software engineering—working equally well with general personal agents (such as Hermes) and developer clients.
 - **Pure CLI + managed blocks, zero protocol glue**: No local MCP server inflating every turn with bulky tool schemas, and no brittle per-client Skill symlinks. Any agent that can run shell commands and read a context file integrates cleanly; a single persona supports `{machine,client|client}` scope expressions so each client sees only the rules that apply to it.
-- **White-box dual Git repos + automatic transcript fallback**: Curated long-term memory (`memory/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; even when a session ends without explicit note-taking, raw transcripts are archived in the background (with built-in support for Claude Code, Oh My Pi, and Antigravity, and an upcoming external plugin protocol to support any client) so past details remain searchable down to exact line ranges across clients.
-- **Zero background generative LLMs, independent Pages/Raw decision-gated search**: No hidden background LLM ever summarizes or silently rewrites your memory, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate hybrid FTS5 + SIMD vector pipelines, each scoring up to 16 full chunks alongside `none` in a single call to a lightweight probability-based decision model—eliminating a separate reranker and returning compact line-referenced cards.
+- **White-box dual Git repos + pluginized transcript capture**: Curated long-term memory (`memory/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; transcript capture runs through a thin `stdin`/`stdout` plugin protocol (`clients[].capture`, with zero-dependency Python 3 reference plugins under `plugins/capture/` for Claude Code, Oh My Pi, and Antigravity) while the host enforces redaction, validation, and Git sync—so any client can be archived and searched down to exact line ranges.
+- **Zero background generative LLMs, independent Pages/Raw search with `--fast` lexical mode**: No hidden background LLM ever summarizes or silently rewrites your memory, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate pipelines: Raw adds SQL metadata pre-filtering (`--machine`, `--client`, `--cwd`, `--since`, `--until`), a zero-model `--fast` FTS5 mode, and dated excerpts with temporal-preference decision scoring; `tacit raw show` renders clean Markdown dialogue with consecutive tool calls folded by default.
 - **Single-process with no external database, ready for private networks**: Bundles an embedded SQLite FTS5 + zero-copy SIMD vector index (strictly a disposable cache) and syncs both repos over your own private Git remotes with automatic write replay on rebase conflicts. Accessible password-free on localhost and trusted private networks (LAN / Tailscale), backed by `tacit check` secret validation, pre-write secret blocking on workstreams, and automatic transcript redaction.
 - **White-box paper-desk Web UI**: Turns your memory folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, browse evergreen pages and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
 
@@ -56,7 +56,7 @@ See [`docs/benchmarks.md`](docs/benchmarks.md) for per-category breakdowns, thre
 | **Persona** | `memory/persona.md` | Hard rules (`Must`), preferences (`Defaults`), background (`About me`), tooling (`Capabilities`), and triggered `Domain` blocks | Filtered by current machine and client into the managed block; `Domain` blocks inject triggers only and load on demand via `tacit persona <domain>` |
 | **Workstreams** | `memory/workstreams/<slug>.md` | Ongoing efforts (`Background`, `Conventions`, `State`, rolling 4-line `Log`) with `active \| paused \| done` status | One-line summaries of `active` workstreams stay resident; full handoff and referenced page summaries load via `tacit ws show` |
 | **Pages** | `memory/pages/<slug>.md` | Flat evergreen Markdown handbook notes (`title`, `summary`, `updated`) with `[[slug]]` links; edited directly as files | Retrieved on demand via `tacit page search` / `tacit page list`, returning compact cards with relative paths and chunk line ranges |
-| **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | Redacted primary conversation archives with native titles and single-line tool intents | Never injected; searched independently via `tacit raw search`, returning exact line-range citations (`raw:<id>#L<from>-<to>`) |
+| **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | Redacted 4-role primary conversation archives captured via external plugins | Never injected; searched independently via `tacit raw search` (with SQL filters & `--fast` mode) and read as clean folded-tool Markdown via `tacit raw show` |
 
 ### Architecture Flow
 
@@ -185,11 +185,13 @@ Agents can run `tacit guide` anytime for the full writing manual, or `tacit <com
 ```bash
 tacit page search "cache ttl jitter"         # Search curated pages (compact cards with line ranges)
 tacit page list --limit 20                   # List pages by updated date with line counts and summaries
-tacit raw search "systemd oom"               # Search captured transcripts independently
-tacit ws show <name>                         # Read a workstream handoff and referenced page summaries
-tacit persona <domain> --client claude       # Load on-demand domain rules
-tacit raw list --limit 10                    # Inspect recently active captured transcripts
-tacit raw scan --force && tacit sync         # Capture active sessions & sync before switching devices
+tacit raw search "sqlite lock" --cwd my-app --since 7d  # Filtered raw search (or add --fast for zero-model FTS5)
+tacit raw show <id>#L40-52                              # Read clean Markdown dialogue with folded tools (--tools expands)
+tacit ws show <name>                                    # Read a workstream handoff and referenced page summaries
+tacit persona <domain> --client claude                  # Load on-demand domain rules
+tacit raw list --cwd my-app --limit 10                  # Inspect recently active captured transcripts
+tacit raw scan --force && tacit sync                    # Capture active sessions & sync before switching devices
+tacit raw clear --client claude --yes                   # Clear this machine's archives/watermarks for one client
 tacit check                                  # Validate persona, workstreams, pages, links, and secrets
 tacit status                                 # Check version, sync state, models, and clients
 ```
@@ -213,7 +215,8 @@ v2 is a major architectural release (pure CLI + managed blocks, dual Git reposit
 - [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`, environment variables, `config.yaml` validation, and Web Settings scope
 - [`docs/memory-files.md`](docs/memory-files.md) — `memory/` Markdown and `raw/` JSONL file formats
 - [`docs/operations.md`](docs/operations.md) — Data layout, dual-repo Git sync, transcript capture, background services, troubleshooting, and packaging
-- [`docs/development.md`](docs/development.md) — Codebase map, testing seams, adding new transcript formats, Web conventions, and glossary
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 specification, official reference plugins (`plugins/capture/`), and debugging
+- [`docs/development.md`](docs/development.md) — Codebase map, testing seams, capture plugin conventions, Web conventions, and glossary
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval regression and local index performance benchmark guide and baselines
 - [`docs/migration-v2.md`](docs/migration-v2.md) — v1 → v2 manual migration guide and `tacit check` verification
 - [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history

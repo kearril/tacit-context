@@ -12,6 +12,9 @@ using TacitMemory.Core.Writing;
 
 namespace TacitMemory.Core.Service;
 
+/// <summary>Result of clearing captured raw transcripts for this machine.</summary>
+internal sealed record RawClearResult(int Removed, string Scope);
+
 /// <summary>Which repositories `tacit sync` covers.</summary>
 internal enum SyncTarget
 {
@@ -38,7 +41,6 @@ internal sealed class TacitService : IAsyncDisposable
     private readonly List<ITimer> _timers = [];
     private readonly ITimer _handEditTimer;
     private readonly Background _memoryChanged;
-    private readonly Background _rawChanged;
     private readonly Background _handEdits;
     private readonly Background _pushMemory;
     private readonly Background _pushRaw;
@@ -66,14 +68,13 @@ internal sealed class TacitService : IAsyncDisposable
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
         Writes = new MemoryWrites(settings.MemoryPath, settings.Machine.Name, time,
             new WriteHooks((write, ct) => Memory.WriteAsync(write, ct), OnCommitted));
-        Search = new MemorySearch(Index, embed, decide, settings.AbstainThreshold);
-        Reads = new MemoryReads(settings.MemoryPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList());
+        Search = new MemorySearch(Index, embed, decide, settings.AbstainThreshold, time);
+        Reads = new MemoryReads(settings.MemoryPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList(), Index, time);
         Activity = new ActivityReads(settings.MemoryPath, settings.RawPath);
 
         _vectors = new Background("Embedding", logger,
             () => settings.Embedding is null ? Task.CompletedTask : Index.FillVectorsAsync(embed.Invoke, _stopping.Token));
         _memoryChanged = new Background("Refreshing after a change to memory/", logger, OnMemoryChangedAsync);
-        _rawChanged = new Background("Indexing raw/", logger, OnRawChangedAsync);
         _pushMemory = new Background("Syncing memory/", logger, () => Memory.SyncAsync(manual: false, _stopping.Token));
         _pushRaw = new Background("Syncing raw/", logger, () => Raw.SyncAsync(manual: false, _stopping.Token));
         _handEdits = new Background("Committing hand edits", logger, CommitHandEditsAsync);
@@ -135,7 +136,7 @@ internal sealed class TacitService : IAsyncDisposable
             ModelStatusOf(_settings.Decision),
             Directory.Exists(transcripts) ? Directory.EnumerateFiles(transcripts, "*.jsonl", SearchOption.AllDirectories).Count() : 0,
             _settings.Clients.Select(client => new ClientStatus(
-                client.Name, client.ContextFile, HasBlock(client.ContextFile), client is { SessionsDir: not null, Format: not null })).ToList(),
+                client.Name, client.ContextFile, HasBlock(client.ContextFile), client.Capture is { Count: > 0 })).ToList(),
             ListenerProblem,
             RestartNeeded(),
             RestartProblem);
@@ -223,22 +224,154 @@ internal sealed class TacitService : IAsyncDisposable
         return statuses;
     }
 
-    /// <summary>Captures client sessions into raw/ and indexes them; a dry run only counts.</summary>
-    public async Task<TranscriptScan> ScanAsync(bool dryRun, CancellationToken cancellationToken, bool force = false)
+    /// <summary>Captures client sessions into raw/ and synchronously indexes them; a dry run only counts.</summary>
+    public async Task<TranscriptScan> ScanAsync(
+        bool dryRun, CancellationToken cancellationToken, bool force = false, bool rescan = false, string? client = null)
     {
-        var sources = _settings.Clients
-            .Select(client => client is { SessionsDir: { } sessions, Format: { } format } ? new TranscriptSource(client.Name, format, sessions) : null)
-            .OfType<TranscriptSource>()
-            .ToList();
+        List<TranscriptSource> sources;
+        if (!string.IsNullOrWhiteSpace(client))
+        {
+            var trimmed = client.Trim();
+            var match = _settings.Clients.FirstOrDefault(item => string.Equals(item.Name, trimmed, StringComparison.Ordinal));
+            if (match is not { Capture.Count: > 0 })
+                throw new TacitException(TacitError.RequestInvalid, $"Client \"{trimmed}\" is not configured with a capture plugin.");
+            sources = [new TranscriptSource(match.Name, match.SessionsDir, match.Capture)];
+        }
+        else
+        {
+            sources = _settings.Clients
+                .Where(item => item.Capture is { Count: > 0 })
+                .Select(item => new TranscriptSource(item.Name, item.SessionsDir, item.Capture!))
+                .ToList();
+        }
+
         if (dryRun)
-            return await _collector.ScanAsync(sources, dryRun: true, cancellationToken, force);
-        var scan = await Raw.WriteAsync(() => _collector.ScanAsync(sources, dryRun: false, cancellationToken, force), cancellationToken);
+            return await _collector.ScanAsync(sources, dryRun: true, cancellationToken, force, rescan);
+        var scan = await Raw.WriteAsync(() => _collector.ScanAsync(sources, dryRun: false, cancellationToken, force, rescan), cancellationToken);
         if (scan.Added + scan.Updated > 0)
         {
-            _rawChanged.Request();
+            Index.SyncLayer(Layers.Raw);
+            _vectors.Request();
             _pushRaw.Request();
         }
         return scan;
+    }
+
+    /// <summary>
+    /// Clears captured transcripts belonging strictly to this machine: one session by id, one client folder, or all of
+    /// this machine's raw archives. Commits deletions to git, updates state/capture.db and synchronously updates the index.
+    /// </summary>
+    public async Task<RawClearResult> ClearRawAsync(string? id, string? client, CancellationToken cancellationToken)
+    {
+        var hasId = !string.IsNullOrWhiteSpace(id);
+        var hasClient = !string.IsNullOrWhiteSpace(client);
+        if (hasId && hasClient)
+            throw new TacitException(TacitError.RequestInvalid, "Specify either id or client, not both.");
+
+        if (hasId)
+        {
+            var bare = id!.Trim();
+            if (bare.StartsWith("raw:", StringComparison.Ordinal))
+                bare = bare[4..];
+            var parts = bare.Split('/');
+            if (parts.Length != 4 || !parts.All(part => TranscriptCollector.SafeId().IsMatch(part)))
+                throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id.");
+            if (!string.Equals(parts[0], _settings.Machine.Name, StringComparison.Ordinal))
+                throw new TacitException(TacitError.RequestInvalid, $"Cannot clear transcripts from machine \"{parts[0]}\"; only \"{_settings.Machine.Name}\" can be cleared here.");
+
+            var relPath = bare + ".jsonl";
+            var fullPath = Path.Combine(_settings.RawPath, relPath);
+            await Raw.WriteAsync(async () =>
+            {
+                if (!File.Exists(fullPath))
+                    throw new TacitException(TacitError.MemoryNotFound, $"No transcript raw:{bare}.");
+                File.Delete(fullPath);
+                PruneEmptyDirectories(Path.GetDirectoryName(fullPath), _settings.RawPath);
+                await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
+                _collector.Marks.ClearOutput(relPath);
+                Index.SyncLayer(Layers.Raw);
+                return 0;
+            }, cancellationToken);
+            _pushRaw.Request();
+            return new RawClearResult(1, "session");
+        }
+
+        if (hasClient)
+        {
+            var trimmedClient = client!.Trim();
+            if (!TranscriptCollector.SafeId().IsMatch(trimmedClient))
+                throw new TacitException(TacitError.RequestInvalid, $"\"{client}\" is not a valid client name.");
+
+            var relTarget = $"{_settings.Machine.Name}/{trimmedClient}";
+            var removed = await Raw.WriteAsync(async () =>
+            {
+                var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name, trimmedClient));
+                await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
+                _collector.Marks.DeleteClient(trimmedClient);
+                Index.SyncLayer(Layers.Raw);
+                return count;
+            }, cancellationToken);
+            if (removed > 0)
+                _pushRaw.Request();
+            return new RawClearResult(removed, "client");
+        }
+
+        var machineRemoved = await Raw.WriteAsync(async () =>
+        {
+            var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name));
+            await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
+            _collector.Marks.ClearAll();
+            Index.SyncLayer(Layers.Raw);
+            return count;
+        }, cancellationToken);
+        if (machineRemoved > 0)
+            _pushRaw.Request();
+        return new RawClearResult(machineRemoved, "machine");
+    }
+
+    private int DeleteTranscriptsUnder(string folder)
+    {
+        if (!Directory.Exists(folder))
+            return 0;
+        var files = Directory.EnumerateFiles(folder, "*.jsonl", SearchOption.AllDirectories).ToList();
+        foreach (var file in files)
+        {
+            File.Delete(file);
+            PruneEmptyDirectories(Path.GetDirectoryName(file), _settings.RawPath);
+        }
+        PruneEmptyDirectories(folder, _settings.RawPath);
+        return files.Count;
+    }
+
+    private static void PruneEmptyDirectories(string? directory, string root)
+    {
+        var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        while (directory is not null)
+        {
+            var currentFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (string.Equals(currentFull, rootFull, comparison) || !currentFull.StartsWith(rootFull + Path.DirectorySeparatorChar, comparison))
+                break;
+            if (!Directory.Exists(currentFull) || Directory.EnumerateFileSystemEntries(currentFull).Any())
+                break;
+            Directory.Delete(currentFull);
+            directory = Path.GetDirectoryName(currentFull);
+        }
+    }
+
+    private async Task CommitRawDeletionAsync(string target, string message)
+    {
+        var git = new GitCli(_settings.RawPath);
+        if (!git.IsRepositoryRoot())
+            return;
+        var fullTarget = Path.Combine(_settings.RawPath, target);
+        var tracked = await git.TryRunAsync(CancellationToken.None, "ls-files", "--", target);
+        if (!File.Exists(fullTarget) && !Directory.Exists(fullTarget) && string.IsNullOrWhiteSpace(tracked.Output))
+            return;
+        await git.RunAsync(CancellationToken.None, "add", "-A", "--", target);
+        if ((await git.TryRunAsync(CancellationToken.None, "diff", "--cached", "--quiet", "--", target)).ExitCode == 0)
+            return;
+        await git.RunAsync(CancellationToken.None, "commit", "--quiet", "-m", message, "--", target);
     }
 
     public async ValueTask DisposeAsync()
@@ -262,7 +395,7 @@ internal sealed class TacitService : IAsyncDisposable
             await Task.WhenAll(running);
     }
 
-    private Background[] AllWork => [_handEdits, _memoryChanged, _rawChanged, _pushMemory, _pushRaw, _pull, _scan, _vectors];
+    private Background[] AllWork => [_handEdits, _memoryChanged, _pushMemory, _pushRaw, _pull, _scan, _vectors];
 
     private Task<(WriteResult Result, string? Commit)> ReplayAsync(WriteOp op, CancellationToken cancellationToken) =>
         Writes.ReplayAsync(op, cancellationToken);
@@ -271,13 +404,6 @@ internal sealed class TacitService : IAsyncDisposable
     {
         Index.SyncLayer(Layers.Page);
         Refresh();
-        _vectors.Request();
-        return Task.CompletedTask;
-    }
-
-    private Task OnRawChangedAsync()
-    {
-        Index.SyncLayer(Layers.Raw);
         _vectors.Request();
         return Task.CompletedTask;
     }
@@ -303,7 +429,11 @@ internal sealed class TacitService : IAsyncDisposable
         _memoryChanged.Request();
     }
 
-    private void OnRawPulled() => _rawChanged.Request();
+    private void OnRawPulled()
+    {
+        Index.SyncLayer(Layers.Raw);
+        _vectors.Request();
+    }
 
     // Runs under the write lock; the push it asks for waits for that lock, so it follows the write.
     private void OnCommitted(WriteOp op)

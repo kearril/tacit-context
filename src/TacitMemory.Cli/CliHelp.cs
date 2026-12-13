@@ -47,7 +47,7 @@ internal static class CliHelp
             ("page", "List and search knowledge pages (list, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Search, browse and capture transcripts (search, list, show, scan)"),
+            ("raw", "Search, browse, capture and clear transcripts (search, list, show, scan, clear)"),
         ]),
         ("Service & Setup", [
             ("serve", "Run the background HTTP API, watcher, sync and capture"),
@@ -76,8 +76,8 @@ internal static class CliHelp
             ["list", "show", "new", "update"]),
         new(
             "raw",
-            "Search captured transcripts, list sessions, read transcript lines and trigger an immediate scan.",
-            ["search", "list", "show", "scan"]),
+            "Search captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
+            ["search", "list", "show", "scan", "clear"]),
         new(
             "probe",
             "Send one fixed request to each configured model and report latency without running `tacit serve`. Running `tacit probe` alone probes both models.",
@@ -197,68 +197,98 @@ internal static class CliHelp
         new(
             "raw search",
             "Search captured transcripts",
-            "Search captured transcripts in raw/ through the running service.",
+            "Search captured transcripts in raw/ with optional SQL pre-filters, or use --fast for pure full-text FTS5 search without calling models.",
             "tacit raw search <query> [options]",
             [new("<query>", "Search query text")],
             [
+                new("--machine", "<name>", "Filter by machine name"),
+                new("--client", "<name>", "Filter by client name"),
+                new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
+                new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--limit", "<n>", "Maximum number of results to return"),
+                new("--fast", null, "Pure full-text FTS5 search (skips embedding and decision models)"),
                 JsonOption,
             ],
             [
-                "tacit raw search \"systemd oom\"",
-                "tacit raw search \"playwright flake\" --limit 5",
+                "tacit raw search \"sqlite lock\" --cwd my-app --since 7d",
+                "tacit raw search \"systemd oom\" --fast --limit 10",
             ],
             RequiresArguments: true),
 
         new(
             "raw list",
             "List captured transcripts",
-            "List captured sessions newest active first, with id, last active time, entry count and title.",
+            "List captured sessions newest active first, showing id, local active time, line count, project and title.",
             "tacit raw list [options]",
             [],
             [
                 new("--machine", "<name>", "Filter by machine name"),
                 new("--client", "<name>", "Filter by client name"),
                 new("--month", "<YYYY-MM>", "Filter by active month"),
+                new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
+                new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--limit", "<n>", "Maximum number of sessions to list"),
                 JsonOption,
             ],
             [
-                "tacit raw list --month 2026-12 --limit 20",
-                "tacit raw list --machine workstation --client claude",
+                "tacit raw list --cwd my-app --since 14d --limit 20",
+                "tacit raw list --machine workstation --client claude --month 2026-12",
             ]),
 
         new(
             "raw show",
-            "Print transcript lines",
-            "Print entries from a captured session. Append #L<from>-<to> to the id to read an exact line range.",
+            "Print transcript dialogue",
+            "Print a captured session as readable dialogue with consecutive tool calls folded by default. Append #L<from>-<to> to the id to read an exact line range.",
             "tacit raw show <id> [options]",
             [new("<id>", "Transcript id (raw:machine/client/YYYY-MM/session, optional #Lfrom-to)")],
             [
-                new("--from", "<line>", "First line to print (1-based)"),
-                new("--limit", "<n>", "Maximum number of lines to print"),
+                new("--from", "<line>", "First line to read (1-based)"),
+                new("--to", "<line>", "Last line to read, inclusive (1-based)"),
+                new("--limit", "<n>", "Maximum number of lines to read"),
+                new("--tail", "<n>", "Read the last N lines of the session"),
+                new("--tools", null, "Expand tool summary lines instead of folding consecutive tools"),
                 JsonOption,
             ],
             [
                 "tacit raw show raw:workstation/claude/2026-12/s1#L40-52",
-                "tacit raw show workstation/claude/2026-12/s1 --from 1 --limit 20",
+                "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
             ],
             RequiresArguments: true),
 
         new(
             "raw scan",
             "Scan and capture sessions now",
-            "Scan configured client session directories and capture sessions into raw/. Pair with `tacit sync` when switching machines immediately.",
+            "Invoke configured client capture plugins and write normalized sessions into raw/. Exits 1 if any client plugin fails.",
             "tacit raw scan [options]",
             [],
             [
-                new("--dry-run", null, "Report what would be captured without writing"),
+                new("--client", "<name>", "Scan only this configured client"),
                 new("--force", null, "Capture active sessions immediately without waiting for the idle window"),
+                new("--rescan", null, "Ignore saved cursors and re-parse all source sessions without deleting old archives"),
+                new("--dry-run", null, "Report what would be captured without writing"),
                 JsonOption,
             ],
             [
-                "tacit raw scan --dry-run",
+                "tacit raw scan --client claude --dry-run --rescan",
                 "tacit raw scan --force",
+            ]),
+
+        new(
+            "raw clear",
+            "Clear captured transcripts on this machine",
+            "Delete captured transcripts belonging strictly to this machine (one session by id, one client, or all of this machine's archives), commit deletions to git, and update state/capture.db and the search index.",
+            "tacit raw clear [<id>] [options]",
+            [new("[<id>]", "Optional single transcript id to clear (mutually exclusive with --client)")],
+            [
+                new("--client", "<name>", "Clear all transcripts and watermarks for this client on this machine"),
+                new("--yes", null, "Confirm destructive deletion on this machine", Required: true),
+                JsonOption,
+            ],
+            [
+                "tacit raw clear raw:workstation/claude/2026-12/s1 --yes",
+                "tacit raw clear --client claude --yes",
+                "tacit raw clear --yes",
             ]),
 
         new(

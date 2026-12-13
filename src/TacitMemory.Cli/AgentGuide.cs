@@ -77,9 +77,9 @@ internal static class AgentGuide
           tacit persona <domain> [--client <name>]
 
         Transcripts:
-          tacit raw search "<query>" [--limit <n>]
-          tacit raw list [--machine <name>] [--client <name>] [--month YYYY-MM] [--limit <n>]
-          tacit raw show <id>[#L<from>-<to>] [--from <line>] [--limit <n>]
+          tacit raw search "<query>" [--machine <name>] [--client <name>] [--cwd <text>] [--since <time>] [--until <time>] [--limit <n>] [--fast]
+          tacit raw list [--machine <name>] [--client <name>] [--month YYYY-MM] [--cwd <text>] [--since <time>] [--limit <n>]
+          tacit raw show <id>[#L<from>-<to>] [--from <line>] [--to <line>] [--limit <n>] [--tail <n>] [--tools]
 
         ## Diagnostics & user commands
 
@@ -92,7 +92,8 @@ internal static class AgentGuide
           tacit init [--memory <path>] [--raw <path>] [--memory-remote <url>] [--raw-remote <url>]
           tacit serve
           tacit sync [--repo memory|raw|all]
-          tacit raw scan [--dry-run] [--force]   # pair with `tacit sync` when switching machines
+          tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]   # pair with `tacit sync` when switching machines
+          tacit raw clear [<id>] [--client <name>] --yes
           tacit reindex
 
         ## Output & exit codes

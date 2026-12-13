@@ -157,7 +157,7 @@ export function fakeMemory(): FakeMemory {
     ],
     transcripts: new Map([["box/claude/2026-11/s1", transcript(2000)]]),
     pageSearch: () => ({ items: [], totalMatches: 0, notes: [], text: "No relevant memory.\n" }),
-    rawSearch: () => ({ items: [], notes: [], text: "No relevant memory.\n" }),
+    rawSearch: () => ({ items: [], totalMatches: 0, notes: [], text: "No relevant memory.\n" }),
     held: new Map(),
     sent: [],
     sentTo: (method, path) => memory.sent.filter((item) => item.method === method && item.path === path),

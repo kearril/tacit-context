@@ -18,8 +18,6 @@ export function problemText(problem: Problem): string {
       return text.duplicateName;
     case "sharedFile":
       return text.sharedFile;
-    case "format":
-      return text.format;
     case "server":
       return copy.settings.serviceSaid(problem.message);
   }

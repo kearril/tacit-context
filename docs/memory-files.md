@@ -113,8 +113,8 @@ Use Valkey with key-level TTL jitter and singleflight fill.
 {"ts":"2026-10-30T09:00:05.000Z","role":"assistant","text":"The fixture hash was outdated."}
 ```
 
-- **可选首行 `meta`**：存在原生标题或工作目录时写入（`ts` 取首条对话时间，`title` 与 `~` 缩短后的 `cwd` 均经脱敏与单行规整）；缺失时展示层回退至首句 `user` 发言截断。
-- **角色与摘要**：`user` / `assistant` 含 `text`，`tool` 含单行 `summary`（优先原生意图 + 短路径，脱敏后截断至 `160` 字符）。
-- **双时间口径**：目录 `<YYYY-MM>` 按首条已提取消息定月（跨月续聊原位更新）；列表排序、活跃月过滤与首页归天按最后一条真实记录的 `ts`。
-- **脱敏边界**：落盘前替换 PEM 私钥、Authorization 头、URL 账密、JWT、常见 API Key 前缀及敏感键值赋值为 `[REDACTED]`；不对通用长 Base64 字符串做正则替换，避免误伤 commit hash 与路径。
-- **片段引用格式**：`raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`（可直接传给 `tacit raw show`）。
+- **可选首行 `meta`**：存在原生标题或工作目录时写入（`ts` 取首条对话时间，`title` 与 `~` 缩短后的 `cwd` 均经脱敏与单行规整）；缺失时索引与展示层回退至首句 `user` 发言截断。
+- **角色与摘要**：宿主仅接受 `user` / `assistant`（含 `text`）与可选 `tool`（含单行 `summary`，脱敏后截断至 `160` 字符），且每场有效会话至少包含 1 条对话消息；所有时间戳统一归一化为定宽 UTC ISO-8601（`yyyy-MM-dd'T'HH:mm:ss.fff'Z'`）。具体采集粒度由外部插件决定（官方参考插件默认仅留行动类工具，见 [`capture-plugins.md`](capture-plugins.md)）。
+- **双时间口径**：目录 `<YYYY-MM>` 按首条已提取消息定月（跨月续聊原位更新）；`raw_sessions` 元数据表、`raw list` 排序、活跃月过滤与首页归天按最后一条非 `meta` 记录的 `ts`。
+- **脱敏边界**：落盘前由宿主强制替换 PEM 私钥、Authorization 头、URL 账密、JWT、常见 API Key 前缀及敏感键值赋值为 `[REDACTED]`；不对通用长 Base64 字符串做正则替换，避免误伤 commit hash 与路径。
+- **片段引用格式**：`raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`（可直接传给 `tacit raw show`，默认渲染为干净可读对话并折叠连续工具）。

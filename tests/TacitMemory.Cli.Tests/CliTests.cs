@@ -344,23 +344,50 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Raw_show_reads_a_page_of_lines_or_a_line_range()
+    public async Task Raw_show_renders_readable_dialogue_folds_tools_and_handles_ranges()
     {
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
-            string.Join('\n', Enumerable.Range(1, 60).Select(n => $$"""{"ts":"2026-10-30T09:{{n % 60:00}}:00Z","role":"user","text":"line {{n}}"}""")) + "\n");
+        var lines = new List<string>
+        {
+            """{"ts":"2026-10-30T09:00:00Z","role":"meta","title":"Fix sqlite lock","cwd":"~/work/my-app"}""",
+            """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"Line one\nwith real newline."}""",
+            """{"ts":"2026-10-30T09:00:05Z","role":"tool","summary":"Edit: src/db.cs"}""",
+            """{"ts":"2026-10-30T09:00:06Z","role":"tool","summary":"Bash: dotnet test"}""",
+            """{"ts":"2026-10-30T09:01:00Z","role":"assistant","text":"Fixed with WAL."}""",
+        };
+        for (var n = 6; n <= 60; n++)
+            lines.Add($$"""{"ts":"2026-10-30T09:{{n % 60:00}}:00Z","role":"user","text":"line {{n}}"}""");
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl", string.Join('\n', lines) + "\n");
         await _cli.StartServiceAsync();
 
-        var first = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "10")).Stdout;
-        var range = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1#L40-52")).Stdout;
-        var missing = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/none");
+        var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "5")).Stdout;
+        Assert.Contains("raw:workstation/claude/2026-10/s1  lines 1-5 of 60  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
+        Assert.Contains("L2 [09:00] user:\nLine one\nwith real newline.", folded, StringComparison.Ordinal);
+        Assert.Contains("[L3-L4: 2 tools — pass --tools to expand]", folded, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit: src/db.cs", folded, StringComparison.Ordinal);
+        Assert.Contains("L5 [09:01] assistant:\nFixed with WAL.", folded, StringComparison.Ordinal);
 
-        Assert.Equal(11, first.TrimEnd().Split('\n').Length);
-        Assert.Contains("L10: ", first, StringComparison.Ordinal);
-        Assert.DoesNotContain("L11: ", first, StringComparison.Ordinal);
-        Assert.Contains("lines 40-52 of 60", range, StringComparison.Ordinal);
-        Assert.Contains("\"line 52\"", range, StringComparison.Ordinal);
+        var expanded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--from", "2", "--to", "5", "--tools")).Stdout;
+        Assert.Contains("L3 [09:00] tool: Edit: src/db.cs", expanded, StringComparison.Ordinal);
+        Assert.Contains("L4 [09:00] tool: Bash: dotnet test", expanded, StringComparison.Ordinal);
+
+        var range = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1#L40-52")).Stdout;
+        Assert.Contains("lines 40-52 of 60  (my-app)  Fix sqlite lock", range, StringComparison.Ordinal);
+        Assert.Contains("L52 [09:52] user:\nline 52", range, StringComparison.Ordinal);
+
+        var tail = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--tail", "2")).Stdout;
+        Assert.Contains("lines 59-60 of 60", tail, StringComparison.Ordinal);
+        Assert.Contains("L60", tail, StringComparison.Ordinal);
+
+        var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--from", "100")).Stdout;
+        Assert.Contains("no lines at L100 (total 60)", pastEnd, StringComparison.Ordinal);
+
+        var missing = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/none");
         Assert.Equal(1, missing.ExitCode);
-        Assert.Contains("raw:workstation/claude/2026-10/s1", (await _cli.RunAsync("raw", "list")).Stdout, StringComparison.Ordinal);
+
+        var listed = (await _cli.RunAsync("raw", "list", "--cwd", "my-app")).Stdout;
+        Assert.Contains("raw:workstation/claude/2026-10/s1", listed, StringComparison.Ordinal);
+        Assert.Contains("60L", listed, StringComparison.Ordinal);
+        Assert.Contains("[my-app]", listed, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -413,14 +440,18 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Raw_scan_force_and_raw_list_limit_show_ended_time_and_title()
+    public async Task Raw_scan_plugin_and_raw_clear_work_end_to_end_via_cli()
     {
         var sessionsDir = Path.Combine(_cli.Home.TacitHome, "sessions-omp");
         Directory.CreateDirectory(sessionsDir);
+        var ompPlugin = TestHome.RepoPlugin("omp.py");
+        var failingScript = Path.Combine(_cli.Home.TacitHome, "fail-plugin.py");
+        File.WriteAllText(failingScript, "import sys\nsys.stdin.read()\nsys.stderr.write('boom')\nsys.exit(3)\n");
+
         var configPath = Path.Combine(_cli.Home.TacitHome, "config.yaml");
         var yaml = File.ReadAllText(configPath).Replace(
             "  - name: claude\n    contextFile: ~/CLAUDE.md",
-            $"  - name: claude\n    contextFile: ~/CLAUDE.md\n  - name: omp\n    contextFile: ~/OMP.md\n    sessionsDir: '{sessionsDir}'\n    format: omp",
+            $"  - name: claude\n    contextFile: ~/CLAUDE.md\n  - name: omp\n    contextFile: ~/OMP.md\n    sessionsDir: '{sessionsDir}'\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{ompPlugin}'\n  - name: broken\n    contextFile: ~/BROKEN.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{failingScript}'",
             StringComparison.Ordinal);
         File.WriteAllText(configPath, yaml);
 
@@ -433,24 +464,43 @@ public sealed class CliTests : IAsyncLifetime
             {"type":"message","timestamp":"2026-12-01T09:00:00Z","message":{"role":"user","content":"Check whether the forced scan captures active chats."}}
             {"type":"message","timestamp":"2026-12-01T09:05:00Z","message":{"role":"assistant","content":"Forced scan captured it right away."}}
             """ + "\n");
-        File.SetLastWriteTimeUtc(fresh, _cli.Home.Clock.GetUtcNow().UtcDateTime.AddMinutes(-1));
+        File.SetLastWriteTimeUtc(fresh, DateTime.UtcNow.AddMinutes(-1));
 
-        var normalScan = await _cli.RunAsync("raw", "scan");
-        Assert.Equal(0, normalScan.ExitCode);
-        Assert.Contains("1 sessions still active", normalScan.Stdout, StringComparison.Ordinal);
+        // Scanning all clients runs both omp and broken: HTTP 200 with details, CLI exits 1 due to broken client.
+        var allScan = await _cli.RunAsync("raw", "scan");
+        Assert.Equal(1, allScan.ExitCode);
+        Assert.Contains("1 active", allScan.Stdout, StringComparison.Ordinal);
+        Assert.Contains("broken: error:", allScan.Stdout, StringComparison.Ordinal);
+        Assert.Contains("boom", allScan.Stdout, StringComparison.Ordinal);
 
-        var forcedScan = await _cli.RunAsync("raw", "scan", "--force");
+        // Scanning just omp with --force succeeds with exit 0 and updates raw list synchronously.
+        var forcedScan = await _cli.RunAsync("raw", "scan", "--client", "omp", "--force");
         Assert.Equal(0, forcedScan.ExitCode);
         Assert.Contains("Added 1", forcedScan.Stdout, StringComparison.Ordinal);
 
         var listed = await _cli.RunAsync("raw", "list", "--limit", "1");
         Assert.Equal(0, listed.ExitCode);
-        Assert.Contains("2026-12-01T09:05:00.000Z", listed.Stdout, StringComparison.Ordinal);
+        Assert.Contains("2026-12-01 09:05", listed.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[my-app]", listed.Stdout, StringComparison.Ordinal);
         Assert.Contains("Fresh active session", listed.Stdout, StringComparison.Ordinal);
 
+        // Fast search works via CLI.
+        var fast = await _cli.RunAsync("raw", "search", "forced scan", "--fast");
+        Assert.Equal(0, fast.ExitCode);
+        Assert.Contains("raw:workstation/omp/2026-12/recent#L", fast.Stdout, StringComparison.Ordinal);
+
+        // raw clear requires --yes and rejects conflicting id + --client with exit 2.
+        Assert.Equal(2, (await _cli.RunAsync("raw", "clear")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("raw", "clear", "workstation/omp/2026-12/recent", "--client", "omp", "--yes")).ExitCode);
+
+        var cleared = await _cli.RunAsync("raw", "clear", "raw:workstation/omp/2026-12/recent", "--yes");
+        Assert.Equal(0, cleared.ExitCode);
+        Assert.Contains("Cleared 1 transcript (session).", cleared.Stdout, StringComparison.Ordinal);
+        Assert.Contains("No transcripts.", (await _cli.RunAsync("raw", "list")).Stdout, StringComparison.Ordinal);
+
         var scanHelp = await _cli.RunAsync("raw", "scan", "--help");
-        Assert.Contains("--force", scanHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--rescan", scanHelp.Stdout, StringComparison.Ordinal);
         var guide = await _cli.RunAsync("guide");
-        Assert.Contains("raw scan [--dry-run] [--force]", guide.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw clear [<id>] [--client <name>] --yes", guide.Stdout, StringComparison.Ordinal);
     }
 }

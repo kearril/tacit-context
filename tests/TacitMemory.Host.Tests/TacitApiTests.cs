@@ -261,8 +261,9 @@ public sealed class TacitApiTests : TacitApiTestBase
             not json
             {"ts":"2026-11-02T08:01:00Z","role":"user","text":"why\n  so   slow?"}
             """ + "\n");
+        _service.Reindex();
         var listed = (await GetAsync("/api/raw?machine=box"))["sessions"]![0]!;
-        Assert.Equal(("2026-11-02T08:00:00Z", "2026-11-02T08:01:00Z", 4, "why so slow?"),
+        Assert.Equal(("2026-11-02T08:00:00.000Z", "2026-11-02T08:01:00.000Z", 4, "why so slow?"),
             (listed["started"]!.GetValue<string>(), listed["ended"]!.GetValue<string>(), listed["entries"]!.GetValue<int>(), listed["title"]!.GetValue<string>()));
 
         // Half an emoji left by a client cutting text is passed over like any line that cannot be read, not the list
@@ -272,25 +273,72 @@ public sealed class TacitApiTests : TacitApiTestBase
             {"ts":"2026-11-03T08:00:00Z","role":"user","text":"cut \ud83d"}
             {"ts":"2026-11-03T08:01:00Z","role":"user","text":"try again"}
             """ + "\n");
+        _service.Reindex();
         var boxSessions = (await GetAsync("/api/raw?machine=box"))["sessions"]!.AsArray();
         Assert.Equal(["box/omp/2026-11/s3", "box/omp/2026-11/s2"], boxSessions.Select(item => item!["id"]!.GetValue<string>()));
         var cut = boxSessions[0]!;
-        Assert.Equal(("2026-11-03T08:00:00Z", "2026-11-03T08:01:00Z", "try again"),
+        Assert.Equal(("2026-11-03T08:00:00.000Z", "2026-11-03T08:01:00.000Z", "try again"),
             (cut["started"]!.GetValue<string>(), cut["ended"]!.GetValue<string>(), cut["title"]!.GetValue<string>()));
 
         // Limit caps the returned sessions and rejects non-positive values.
         Assert.Single((await GetAsync("/api/raw?machine=box&limit=1"))["sessions"]!.AsArray());
         using var badLimit = await _local.GetAsync(Url("/api/raw?limit=0"));
         Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+        using var badMonth = await _local.GetAsync(Url("/api/raw?month=2026-13"));
+        Assert.Equal(HttpStatusCode.BadRequest, badMonth.StatusCode);
 
         var first = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&limit=10");
         Assert.Equal(10, first["lines"]!.AsArray().Count);
         var range = await GetAsync("/api/raw/lines?id=" + Uri.EscapeDataString("raw:workstation/claude/2026-10/s1#L40-52"));
         Assert.Equal((40, 52), (range["from"]!.GetValue<int>(), range["to"]!.GetValue<int>()));
+        Assert.Equal("line 1", range["title"]!.GetValue<string>());
         Assert.Contains("line 40", range["lines"]![0]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // --to without --from reads 1..to without the default 50-line cap; --tail reads the last N lines.
+        var toFiftyFive = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&to=55");
+        Assert.Equal((1, 55, 55), (toFiftyFive["from"]!.GetValue<int>(), toFiftyFive["to"]!.GetValue<int>(), toFiftyFive["lines"]!.AsArray().Count));
+        var hugeLimitWithTo = await GetAsync($"/api/raw/lines?id=workstation/claude/2026-10/s1&from=2&to=5&limit={int.MaxValue}");
+        Assert.Equal((2, 5, 4), (hugeLimitWithTo["from"]!.GetValue<int>(), hugeLimitWithTo["to"]!.GetValue<int>(), hugeLimitWithTo["lines"]!.AsArray().Count));
+        var tail = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&tail=5");
+        Assert.Equal((56, 60, 5), (tail["from"]!.GetValue<int>(), tail["to"]!.GetValue<int>(), tail["lines"]!.AsArray().Count));
+
+        // Conflicting or invalid line range parameters return 400.
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw/lines?id=workstation/claude/2026-10/s1&from=10&tail=5"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw/lines?id=" + Uri.EscapeDataString("workstation/claude/2026-10/s1#L0-5")))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw/lines?id=" + Uri.EscapeDataString("workstation/claude/2026-10/s1#L10-5")))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw/lines?id=" + Uri.EscapeDataString("workstation/claude/2026-10/s1#L1-5") + "&from=1"))).StatusCode);
 
         using var missing = await _local.GetAsync(Url("/api/raw/lines?id=workstation/claude/2026-10/none"));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task Fast_raw_search_works_without_models_while_default_search_returns_503()
+    {
+        using var home = new TestHome { HostName = "workstation" };
+        await TacitInit.RunAsync(home.Options(), new InitTargets(), CancellationToken.None);
+        var transcript = Path.Combine(home.TacitHome, "raw", "workstation", "claude", "2026-11", "fast1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+        File.WriteAllText(transcript, """{"ts":"2026-11-01T10:00:00Z","role":"user","text":"Fast lexical search works offline without models."}""" + "\n");
+
+        var settings = SettingsLoader.Load(home.Options()) with { Port = 0 };
+        await using var service = new TacitService(settings, home.Clock, NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
+        service.Start(watch: false);
+        await using var host = await TacitHost.TryStartAsync(
+                service, home.Options(), 0, IPAddress.Loopback, NullLoggerProvider.Instance, PeerClients.OnlyLoopbackIsLocal, cancellationToken: CancellationToken.None)
+            ?? throw new InvalidOperationException("Port 0 is never in use.");
+        using var client = new HttpClient { BaseAddress = host.Endpoint };
+
+        using var fullResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical"}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, fullResp.StatusCode);
+
+        using var fastResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical","fast":true}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, fastResp.StatusCode);
+        var json = JsonNode.Parse(await fastResp.Content.ReadAsStringAsync())!;
+        Assert.Equal(1, json["totalMatches"]!.GetValue<int>());
+        Assert.Empty(json["notes"]!.AsArray());
+        Assert.Equal("workstation/claude/2026-11/fast1", json["items"]![0]!["source"]!.GetValue<string>());
     }
 
     [Fact]

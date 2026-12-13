@@ -135,11 +135,39 @@ PY
 "$python" "$work/models.py" "$model_port" 2> "$work/models.err" &
 models=$!
 
+cat > "$work/smoke-capture.py" << 'PY'
+import json, sys
+req = json.loads(sys.stdin.read())
+if req.get("known", {}).get("smoke-k1") == "c1":
+    sys.exit(0)
+print(json.dumps({
+    "type": "session",
+    "key": "smoke-k1",
+    "id": "smoke-s1",
+    "cursor": "c1",
+    "meta": {"title": "Smoke transcript", "cwd": "~/work/smoke-app"},
+    "entries": [
+        {"ts": "2026-12-01T09:00:00Z", "role": "user", "text": "Verify trimmed plugin capture pipeline."},
+        {"ts": "2026-12-01T09:00:05Z", "role": "tool", "summary": "Bash: dotnet test"},
+        {"ts": "2026-12-01T09:00:10Z", "role": "assistant", "text": "Plugin capture and fast search both work."},
+    ],
+}))
+PY
+
+smoke_context=$(native "$work/SMOKE.md")
+smoke_plugin=$(native "$work/smoke-capture.py")
+
 cat > "$tacit_home/config.yaml" << YAML
 server:
   port: $port
 machine:
   name: smoke-box
+clients:
+  - name: smoke-client
+    contextFile: '$smoke_context'
+    capture:
+      - '$python'
+      - '$smoke_plugin'
 models:
   embedding: { url: 'http://127.0.0.1:$model_port/embeddings', model: stub }
   decision: { url: 'http://127.0.0.1:$model_port/decision', model: stub, apiKey: smoke-secret }
@@ -242,7 +270,26 @@ case $(cli page search "release package") in
     *) fail "tacit page search did not return the page written on disk" ;;
 esac
 cli page search "release package" --json > /dev/null
-cli raw search "release package" --json > /dev/null
+cli raw scan --client smoke-client --rescan > /dev/null
+case $(cli raw list --cwd smoke-app) in
+    *"raw:smoke-box/smoke-client/2026-12/smoke-s1"*"[smoke-app]"*) ;;
+    *) fail "tacit raw list did not return the captured session" ;;
+esac
+case $(cli raw search "plugin capture" --fast) in
+    *"raw:smoke-box/smoke-client/2026-12/smoke-s1#L"*) ;;
+    *) fail "tacit raw search --fast did not find the captured session" ;;
+esac
+cli raw search "plugin capture" --json > /dev/null
+case $(cli raw show raw:smoke-box/smoke-client/2026-12/smoke-s1) in
+    *'Verify trimmed plugin capture pipeline.'*"[L3: 1 tool"*) ;;
+    *) fail "tacit raw show did not render readable dialogue with folded tool" ;;
+esac
+cli raw show raw:smoke-box/smoke-client/2026-12/smoke-s1 --tools > /dev/null
+cli raw clear raw:smoke-box/smoke-client/2026-12/smoke-s1 --yes > /dev/null
+case $(cli raw list) in
+    *"No transcripts."*) ;;
+    *) fail "tacit raw clear did not remove the captured session" ;;
+esac
 cli ws new smoke --summary "Smoke workstream" --state "Checking [[smoke-check]]" > /dev/null
 cli ws update smoke --status done --log "Smoke finished." > /dev/null
 case $(cli ws show smoke) in

@@ -314,6 +314,85 @@
         }
       }
     },
+    "/api/raw/clear": {
+      "post": {
+        "tags": [
+          "tacit"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearRawBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawClearResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/update-check": {
       "get": {
         "tags": [
@@ -1285,6 +1364,20 @@
             }
           },
           {
+            "name": "cwd",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "schema": {
@@ -1439,7 +1532,23 @@
             }
           },
           {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
             "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "tail",
             "in": "query",
             "schema": {
               "type": "integer",
@@ -1454,6 +1563,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RawLines"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
                 }
               }
             }
@@ -1729,6 +1848,23 @@
           }
         }
       },
+      "ClearRawBody": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ClientEntry": {
         "required": [
           "name",
@@ -1748,11 +1884,14 @@
               "string"
             ]
           },
-          "format": {
+          "capture": {
             "type": [
               "null",
-              "string"
-            ]
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -1781,8 +1920,7 @@
           "name",
           "label",
           "contextFile",
-          "sessionsDir",
-          "format"
+          "sessionsDir"
         ],
         "type": "object",
         "properties": {
@@ -1800,8 +1938,44 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ClientScanResult": {
+        "required": [
+          "client",
+          "added",
+          "updated",
+          "waiting",
+          "skipped",
+          "redactions"
+        ],
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string"
           },
-          "format": {
+          "added": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "redactions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
             "type": [
               "null",
               "string"
@@ -2371,6 +2545,22 @@
           }
         }
       },
+      "RawClearResult": {
+        "required": [
+          "removed",
+          "scope"
+        ],
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
       "RawItem": {
         "required": [
           "id",
@@ -2413,6 +2603,18 @@
               "null",
               "string"
             ]
+          },
+          "cwd": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "project": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2446,6 +2648,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cwd": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2464,6 +2678,40 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "machine": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cwd": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "since": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "until": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fast": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -2472,8 +2720,10 @@
           "source",
           "lineFrom",
           "lineTo",
+          "date",
+          "project",
           "title",
-          "text",
+          "match",
           "probability"
         ],
         "type": "object",
@@ -2495,13 +2745,25 @@
             ],
             "format": "int32"
           },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "project": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "title": {
             "type": [
               "null",
               "string"
             ]
           },
-          "text": {
+          "match": {
             "type": "string"
           },
           "probability": {
@@ -2516,6 +2778,7 @@
       "RawSearchReply": {
         "required": [
           "items",
+          "totalMatches",
           "notes",
           "text"
         ],
@@ -2526,6 +2789,10 @@
             "items": {
               "$ref": "#/components/schemas/RawSearchHit"
             }
+          },
+          "totalMatches": {
+            "type": "integer",
+            "format": "int32"
           },
           "notes": {
             "type": "array",
@@ -2674,6 +2941,16 @@
           "force": {
             "type": "boolean",
             "default": false
+          },
+          "rescan": {
+            "type": "boolean",
+            "default": false
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3275,7 +3552,9 @@
           "added",
           "updated",
           "waiting",
-          "redactions"
+          "skipped",
+          "redactions",
+          "clients"
         ],
         "type": "object",
         "properties": {
@@ -3291,9 +3570,19 @@
             "type": "integer",
             "format": "int32"
           },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
           "redactions": {
             "type": "integer",
             "format": "int32"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientScanResult"
+            }
           }
         }
       },

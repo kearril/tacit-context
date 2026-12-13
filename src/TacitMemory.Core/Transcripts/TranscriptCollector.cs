@@ -1,185 +1,475 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using TacitMemory.Core.Configuration;
 using TacitMemory.Core.Git;
 using TacitMemory.Core.Injection;
-using TacitMemory.Core.Transcripts.Formats;
 
 namespace TacitMemory.Core.Transcripts;
 
-/// <summary>A client whose sessions are captured: its configured name, its session format and where the sessions are.</summary>
-internal sealed record TranscriptSource(string Client, string Format, string SessionsDir);
+/// <summary>A client whose sessions are captured via an external plugin command.</summary>
+internal sealed record TranscriptSource(string Client, string? SessionsDir, IReadOnlyList<string> Capture);
 
-/// <summary>What one capture run did, or would do in a dry run.</summary>
-internal sealed record TranscriptScan(int Added, int Updated, int Waiting, int Redactions);
+/// <summary>One normalized transcript record written to raw/*.jsonl.</summary>
+internal sealed record TranscriptEntry(string Ts, string Role, string Text);
 
-/// <summary>Where a session was captured to, what it held, and which source file was read at what time.</summary>
-internal sealed record TranscriptMark(string Output, string Sha256, string Source, DateTime Mtime);
+/// <summary>Per-client counts and optional plugin error from one capture run.</summary>
+internal sealed record ClientScanResult(
+    string Client, int Added, int Updated, int Waiting, int Skipped, int Redactions, string? Error = null);
+
+/// <summary>Aggregate and per-client outcomes from one capture run, or what a dry run would do.</summary>
+internal sealed record TranscriptScan(
+    int Added, int Updated, int Waiting, int Skipped, int Redactions, IReadOnlyList<ClientScanResult> Clients);
 
 /// <summary>
-/// Captures client sessions into raw/&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;.jsonl. Each source file is tracked by
-/// key in state/transcripts.json so unchanged sessions are skipped on later runs and a session resumed in a later month
-/// updates the same file. Sessions changed within the idle window wait for a later run unless forced.
+/// Captures client sessions into raw/&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;id&gt;.jsonl by invoking each configured
+/// client's capture plugin once per scan (Capture Plugin Protocol v1). Tracks watermarks in state/capture.db, applies
+/// mandatory redaction and validation in the host, commits git first, and persists watermarks atomically per client.
 /// </summary>
-internal sealed class TranscriptCollector(
-    string rawPath, string stateDirectory, string machine, TimeSpan idle, TimeProvider time, ILogger logger)
+internal sealed partial class TranscriptCollector(
+    string rawPath,
+    string stateDirectory,
+    string machine,
+    TimeSpan idle,
+    TimeProvider time,
+    ILogger logger,
+    TimeSpan? pluginTimeout = null)
 {
-    private const int MinSingleTurnChars = 40;
+    public const int ProtocolVersion = 1;
+    public static readonly TimeSpan DefaultPluginTimeout = TimeSpan.FromSeconds(60);
+
+    private const int MaxErrorTailChars = 500;
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly JsonSerializerOptions StateOptions = new() { TypeInfoResolver = CoreJson.Default, WriteIndented = true };
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-    private static StringComparer PathComparer => OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+    private readonly CaptureMarks _marks = new(stateDirectory);
+    private readonly TimeSpan _pluginTimeout = pluginTimeout ?? DefaultPluginTimeout;
 
-    private static string NormalizeKey(string key) => Path.GetFullPath(key);
-
-    private string StatePath => Path.Combine(stateDirectory, "transcripts.json");
+    public CaptureMarks Marks => _marks;
 
     public async Task<TranscriptScan> ScanAsync(
-        IReadOnlyList<TranscriptSource> sources, bool dryRun, CancellationToken cancellationToken, bool force = false)
+        IReadOnlyList<TranscriptSource> sources, bool dryRun, CancellationToken cancellationToken, bool force = false, bool rescan = false)
     {
-        var marks = LoadMarks();
-        var now = time.GetUtcNow().UtcDateTime;
-        int added = 0, updated = 0, waiting = 0, redactions = 0;
+        var results = new List<ClientScanResult>(sources.Count);
+        var stagedWrites = new Dictionary<string, string>(StringComparer.Ordinal);
+        var pendingMarks = new List<(string Client, List<CaptureMarkUpdate> Updates)>();
+        var now = time.GetUtcNow();
 
         foreach (var source in sources)
         {
-            foreach (var session in SessionFormats.Discover(source.Format, source.SessionsDir))
+            cancellationToken.ThrowIfCancellationRequested();
+            var outcome = await ScanClientAsync(source, now, force, rescan, stagedWrites, cancellationToken);
+            results.Add(outcome.Result);
+            if (outcome.Marks is { Count: > 0 } updates)
+                pendingMarks.Add((source.Client, updates));
+        }
+
+        if (!dryRun)
+        {
+            foreach (var (fullPath, content) in stagedWrites)
+                TextFile.Write(fullPath, content, hasBom: false);
+
+            // Commit first so a failed commit leaves watermarks behind and the next scan retries cleanly.
+            if (stagedWrites.Count > 0)
+                await CommitAsync();
+
+            foreach (var (client, updates) in pendingMarks)
+                _marks.CommitClient(client, updates);
+        }
+
+        return new TranscriptScan(
+            results.Sum(item => item.Added),
+            results.Sum(item => item.Updated),
+            results.Sum(item => item.Waiting),
+            results.Sum(item => item.Skipped),
+            results.Sum(item => item.Redactions),
+            results);
+    }
+
+    private async Task<(ClientScanResult Result, List<CaptureMarkUpdate>? Marks)> ScanClientAsync(
+        TranscriptSource source,
+        DateTimeOffset now,
+        bool force,
+        bool rescan,
+        Dictionary<string, string> stagedWrites,
+        CancellationToken cancellationToken)
+    {
+        var existingMarks = _marks.ReadClient(source.Client);
+        var knownForPlugin = rescan
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : existingMarks.ToDictionary(pair => pair.Key, pair => pair.Value.Cursor, StringComparer.Ordinal);
+        var payload = BuildRequestJson(source, force, knownForPlugin);
+
+        var run = await RunPluginAsync(source, payload, cancellationToken);
+        if (run.Stderr.Length > 0)
+        {
+            if (run.Error is not null)
+                logger.LogWarning("Capture plugin for {Client} wrote stderr: {Stderr}", source.Client, run.Stderr);
+            else
+                logger.LogInformation("Capture plugin for {Client} stderr: {Stderr}", source.Client, run.Stderr);
+        }
+
+        if (run.Error is not null)
+        {
+            logger.LogWarning("Capture plugin for {Client} failed: {Error}", source.Client, run.Error);
+            return (new ClientScanResult(source.Client, 0, 0, 0, 0, 0, run.Error), null);
+        }
+
+        // Only reached on exit code 0: parse NDJSON events and stage writes atomically for this client.
+        var clientWrites = new Dictionary<string, string>(StringComparer.Ordinal);
+        var markUpdates = new List<CaptureMarkUpdate>();
+        int added = 0, updated = 0, waiting = 0, skipped = 0, redactions = 0;
+        var fallbackTs = Iso(now);
+
+        var lineNumber = 0;
+        using var reader = new StringReader(run.Stdout);
+        while (reader.ReadLine() is { } line)
+        {
+            lineNumber++;
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            try
             {
-                var key = NormalizeKey(session.Key);
-                var mtime = File.GetLastWriteTimeUtc(session.Path);
-                if (!force && now - mtime < idle)
+                using var document = JsonDocument.Parse(line);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
                 {
-                    waiting++;
+                    logger.LogWarning("Ignored line {Line} from {Client} capture plugin: not a JSON object.", lineNumber, source.Client);
                     continue;
                 }
 
-                // An unchanged source is not read again, even when its raw file was deleted on purpose.
-                marks.TryGetValue(key, out var mark);
-                if (mark is not null && PathComparer.Equals(NormalizeKey(mark.Source), NormalizeKey(session.Path)) && mark.Mtime == mtime)
-                    continue;
+                var type = StringOf(root, "type");
+                switch (type)
+                {
+                    case "waiting":
+                        if (root.TryGetProperty("count", out var countProp) && countProp.ValueKind == JsonValueKind.Number
+                            && countProp.TryGetInt32(out var count) && count >= 0)
+                            waiting += count;
+                        else
+                            logger.LogWarning("Ignored invalid waiting event at line {Line} from {Client} capture plugin.", lineNumber, source.Client);
+                        break;
 
-                List<TranscriptEntry> entries;
-                TranscriptMeta meta;
-                var hits = 0;
+                    case "skip":
+                        var skipKey = NonBlank(StringOf(root, "key"));
+                        var skipCursor = StringOf(root, "cursor");
+                        if (skipKey is null || skipCursor is null)
+                        {
+                            logger.LogWarning("Ignored invalid skip event at line {Line} from {Client} capture plugin.", lineNumber, source.Client);
+                            break;
+                        }
+
+                        skipped++;
+                        markUpdates.Add(new CaptureMarkUpdate(skipKey, skipCursor, Output: null, PreserveExistingOutput: true));
+                        existingMarks[skipKey] = (skipCursor, existingMarks.TryGetValue(skipKey, out var priorSkip) ? priorSkip.Output : "");
+                        break;
+
+                    case "session":
+                        ProcessSessionEvent(
+                            source, root, lineNumber, fallbackTs, existingMarks, clientWrites, markUpdates,
+                            ref added, ref updated, ref skipped, ref redactions);
+                        break;
+
+                    default:
+                        logger.LogWarning("Ignored unknown event type {Type} at line {Line} from {Client} capture plugin.", type ?? "(missing)", lineNumber, source.Client);
+                        break;
+                }
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+                logger.LogWarning("Ignored unreadable JSON line {Line} from {Client} capture plugin.", lineNumber, source.Client);
+            }
+        }
+
+        foreach (var (path, content) in clientWrites)
+            stagedWrites[path] = content;
+
+        return (new ClientScanResult(source.Client, added, updated, waiting, skipped, redactions), markUpdates);
+    }
+
+    private void ProcessSessionEvent(
+        TranscriptSource source,
+        JsonElement root,
+        int lineNumber,
+        string fallbackTs,
+        Dictionary<string, (string Cursor, string Output)> existingMarks,
+        Dictionary<string, string> clientWrites,
+        List<CaptureMarkUpdate> markUpdates,
+        ref int added,
+        ref int updated,
+        ref int skipped,
+        ref int redactions)
+    {
+        var key = NonBlank(StringOf(root, "key"));
+        var id = StringOf(root, "id");
+        var cursor = StringOf(root, "cursor");
+        if (key is null || cursor is null || id is null || !SafeId().IsMatch(id))
+        {
+            logger.LogWarning("Skipped session at line {Line} from {Client} capture plugin: invalid key, id or cursor.", lineNumber, source.Client);
+            return;
+        }
+
+        if (!root.TryGetProperty("entries", out var entriesProp) || entriesProp.ValueKind != JsonValueKind.Array)
+        {
+            logger.LogWarning("Skipped session {Key} at line {Line} from {Client} capture plugin: missing entries array.", key, lineNumber, source.Client);
+            return;
+        }
+
+        var entries = new List<TranscriptEntry>();
+        var lastTs = fallbackTs;
+        var hits = 0;
+        var hasDialogue = false;
+
+        foreach (var item in entriesProp.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+            var role = StringOf(item, "role");
+            var ts = NormalizeTimestamp(StringOf(item, "ts")) ?? lastTs;
+            lastTs = ts;
+
+            if (role is "user" or "assistant")
+            {
+                var rawText = NonBlank(StringOf(item, "text"));
+                if (rawText is null)
+                    continue;
+                var masked = Redaction.Apply(rawText.Trim(), ref hits);
+                entries.Add(new TranscriptEntry(ts, role, masked));
+                hasDialogue = true;
+            }
+            else if (role == "tool")
+            {
+                var rawSummary = NonBlank(StringOf(item, "summary"));
+                if (rawSummary is null)
+                    continue;
+                var masked = Redaction.Apply(rawSummary, ref hits);
+                var cut = TranscriptFiles.Cut(masked);
+                if (cut.Length > 0)
+                    entries.Add(new TranscriptEntry(ts, "tool", cut));
+            }
+        }
+
+        if (!hasDialogue)
+        {
+            skipped++;
+            markUpdates.Add(new CaptureMarkUpdate(key, cursor, Output: null, PreserveExistingOutput: true));
+            existingMarks[key] = (cursor, existingMarks.TryGetValue(key, out var prior) ? prior.Output : "");
+            return;
+        }
+
+        string? title = null;
+        string? cwd = null;
+        if (root.TryGetProperty("meta", out var metaProp) && metaProp.ValueKind == JsonValueKind.Object)
+        {
+            if (NonBlank(StringOf(metaProp, "title")) is { } rawTitle)
+                title = TranscriptFiles.Cut(Redaction.Apply(rawTitle, ref hits));
+            if (NonBlank(StringOf(metaProp, "cwd")) is { } rawCwd)
+            {
+                var shortened = TranscriptFiles.ShortenHome(rawCwd);
+                var maskedCwd = Redaction.Apply(shortened, ref hits);
+                var singleLine = maskedCwd.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (singleLine.Length > 0)
+                    cwd = singleLine;
+            }
+        }
+
+        var output = existingMarks.TryGetValue(key, out var existing) && existing.Output.Length > 0
+            ? existing.Output
+            : OutputFor(source.Client, id, key, entries[0].Ts, existingMarks);
+        var content = Serialize(entries, title, cwd);
+        var sha = ContentHash.Of(content);
+        var fullPath = Path.Combine(rawPath, output);
+        string? existingSha = null;
+        if (clientWrites.TryGetValue(fullPath, out var staged))
+            existingSha = ContentHash.Of(staged);
+        else if (File.Exists(fullPath))
+            existingSha = ContentHash.Of(Encoding.UTF8.GetString(TextFile.ReadSharedBytes(fullPath)));
+
+        markUpdates.Add(new CaptureMarkUpdate(key, cursor, output, PreserveExistingOutput: false));
+        existingMarks[key] = (cursor, output);
+
+        if (existingSha == sha)
+            return;
+
+        redactions += hits;
+        if (existingSha is null)
+            added++;
+        else
+            updated++;
+        clientWrites[fullPath] = content;
+    }
+
+    private string OutputFor(
+        string client,
+        string id,
+        string key,
+        string firstTs,
+        Dictionary<string, (string Cursor, string Output)> existingMarks)
+    {
+        var folder = $"{machine}/{client}/{firstTs[..7]}";
+        var candidate = $"{folder}/{id}.jsonl";
+        // Collision is checked strictly against other keys of the same client in capture_marks, never File.Exists,
+        // so rebuilding capture.db over existing raw archives does not duplicate files with hash suffixes.
+        var collided = existingMarks.Any(other => !string.Equals(other.Key, key, StringComparison.Ordinal) && other.Value.Output == candidate);
+        return collided ? $"{folder}/{id}-{ContentHash.Of(key)[..8]}.jsonl" : candidate;
+    }
+
+    private sealed record PluginRun(string Stdout, string Stderr, string? Error);
+
+    private async Task<PluginRun> RunPluginAsync(TranscriptSource source, string stdinJson, CancellationToken cancellationToken)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = source.Capture[0],
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        for (var i = 1; i < source.Capture.Count; i++)
+            psi.ArgumentList.Add(source.Capture[i]);
+        if (!psi.Environment.ContainsKey("PYTHONUTF8"))
+            psi.Environment["PYTHONUTF8"] = "1";
+
+        using var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start())
+                return new PluginRun("", "", $"Failed to start plugin command \"{source.Capture[0]}\".");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return new PluginRun("", "", $"Failed to start plugin \"{source.Capture[0]}\": {exception.Message}");
+        }
+
+        // Start draining stdout and stderr before writing stdin so full pipe buffers cannot deadlock either side.
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+
+        using var timeoutCts = new CancellationTokenSource(_pluginTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+        try
+        {
+            try
+            {
+                await process.StandardInput.WriteAsync(stdinJson.AsMemory(), linkedCts.Token);
+                await process.StandardInput.FlushAsync(linkedCts.Token);
+            }
+            catch (IOException)
+            {
+                // The plugin exited before consuming stdin; exit code and stderr carry the real error.
+            }
+            finally
+            {
                 try
                 {
-                    var parsed = SessionFormats.Read(source.Format, Lines(session.Path), SessionFormats.Iso(mtime), logger, session.Path);
-                    entries = parsed.Entries.Select(entry => Masked(entry, ref hits)).ToList();
-                    meta = MaskedMeta(parsed.Meta, ref hits);
+                    process.StandardInput.Close();
                 }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                catch (IOException)
                 {
-                    logger.LogWarning(exception, "Skipped session {Source}: it could not be read.", session.Path);
-                    continue;
                 }
-
-                if (!IsSubstantive(entries))
-                {
-                    marks[key] = new TranscriptMark("", "", session.Path, mtime);
-                    continue;
-                }
-
-                var content = Serialize(entries, meta);
-                var sha = ContentHash.Of(content);
-                var output = mark is { Output.Length: > 0 } ? mark.Output : OutputFor(source, session, key, entries[0].Ts, marks);
-                var full = Path.Combine(rawPath, output);
-                var existing = File.Exists(full) ? ContentHash.Of(Encoding.UTF8.GetString(TextFile.ReadSharedBytes(full))) : null;
-                marks[key] = new TranscriptMark(output, sha, session.Path, mtime);
-                if (existing == sha)
-                    continue;
-
-                redactions += hits;
-                if (existing is null)
-                    added++;
-                else
-                    updated++;
-                if (!dryRun)
-                    TextFile.Write(full, content, hasBom: false);
             }
-        }
 
-        if (dryRun)
-            return new TranscriptScan(added, updated, waiting, redactions);
+            await process.WaitForExitAsync(linkedCts.Token);
+            var stdout = await stdoutTask.WaitAsync(linkedCts.Token);
+            var stderr = (await stderrTask.WaitAsync(linkedCts.Token)).Trim();
 
-        // Committing first means a failed commit leaves the marks behind, so the next run reads the sessions again.
-        await CommitAsync(cancellationToken);
-        SaveMarks(marks);
-        return new TranscriptScan(added, updated, waiting, redactions);
-    }
-
-    // Requires at least one user turn and one assistant reply, and drops tiny no-tool single-turn probes ("ping?" -> "pong!").
-    private static bool IsSubstantive(List<TranscriptEntry> entries)
-    {
-        TranscriptEntry? firstUser = null;
-        TranscriptEntry? firstAssistant = null;
-        int users = 0, assistants = 0, tools = 0;
-        foreach (var entry in entries)
-        {
-            switch (entry.Role)
+            if (process.ExitCode != 0)
             {
-                case "user":
-                    firstUser ??= entry;
-                    users++;
-                    break;
-                case "assistant":
-                    firstAssistant ??= entry;
-                    assistants++;
-                    break;
-                case "tool":
-                    tools++;
-                    break;
+                var tail = ErrorTail(stderr);
+                var message = tail.Length > 0
+                    ? $"Plugin exited with code {process.ExitCode}: {tail}"
+                    : $"Plugin exited with code {process.ExitCode}.";
+                return new PluginRun("", stderr, message);
             }
+
+            return new PluginRun(stdout, stderr, null);
         }
-
-        if (users == 0 || assistants == 0)
-            return false;
-        return tools > 0 || users > 1 || assistants > 1 || firstUser!.Text.Length + firstAssistant!.Text.Length > MinSingleTurnChars;
-    }
-
-    private static TranscriptEntry Masked(TranscriptEntry entry, ref int hits)
-    {
-        var text = Redaction.Apply(entry.Text, ref hits);
-        return entry with { Text = entry.Role == "tool" ? SessionFormats.Shorten(text) : text };
-    }
-
-    private static TranscriptMeta MaskedMeta(TranscriptMeta meta, ref int hits)
-    {
-        string? title = null;
-        if (!string.IsNullOrWhiteSpace(meta.Title))
-            title = TranscriptFiles.Cut(Redaction.Apply(meta.Title, ref hits));
-
-        string? cwd = null;
-        if (!string.IsNullOrWhiteSpace(meta.Cwd))
+        catch (OperationCanceledException)
         {
-            var shortened = TranscriptFiles.ShortenHome(meta.Cwd);
-            cwd = TranscriptFiles.Cut(Redaction.Apply(shortened, ref hits));
-        }
+            KillTree(process);
+            var stderr = await DrainErrorAsync(stdoutTask, stderrTask);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(cancellationToken);
 
-        return new TranscriptMeta(title, cwd);
+            var tail = ErrorTail(stderr);
+            var message = tail.Length > 0
+                ? $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s: {tail}"
+                : $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s.";
+            return new PluginRun("", stderr, message);
+        }
     }
 
-    // The same session name in two project folders is told apart by a short hash of its key. A name held by a session
-    // whose source is gone (the sessions folder moved) is taken over rather than duplicated.
-    private string OutputFor(TranscriptSource source, SessionFile session, string key, string firstTs, Dictionary<string, TranscriptMark> marks)
+    private static void KillTree(Process process)
     {
-        var folder = $"{machine}/{source.Client}/{firstTs[..7]}";
-        var output = $"{folder}/{session.Session}.jsonl";
-        var holder = marks.FirstOrDefault(other => !PathComparer.Equals(other.Key, key) && other.Value.Output == output).Key;
-        if (holder is null || !(File.Exists(holder) || Directory.Exists(holder)))
+        try
         {
-            if (holder is not null)
-                marks.Remove(holder);
-            return output;
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // Best-effort cleanup on timeout/cancellation.
+        }
+    }
+
+    private static async Task<string> DrainErrorAsync(Task<string> stdoutTask, Task<string> stderrTask)
+    {
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2));
+            return stderrTask.IsCompletedSuccessfully ? stderrTask.Result.Trim() : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string ErrorTail(string stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+            return "";
+        var trimmed = stderr.Trim();
+        return trimmed.Length <= MaxErrorTailChars ? trimmed : "…" + trimmed[^MaxErrorTailChars..];
+    }
+
+    private string BuildRequestJson(TranscriptSource source, bool force, Dictionary<string, string> known)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("version", ProtocolVersion);
+            writer.WriteString("client", source.Client);
+            writer.WriteString("machine", machine);
+            if (source.SessionsDir is null)
+                writer.WriteNull("sessionsDir");
+            else
+                writer.WriteString("sessionsDir", source.SessionsDir);
+            writer.WriteNumber("idleMinutes", (int)Math.Max(1, Math.Round(idle.TotalMinutes)));
+            writer.WriteBoolean("force", force);
+            writer.WriteStartObject("known");
+            foreach (var (key, cursor) in known)
+                writer.WriteString(key, cursor);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
         }
 
-        var hashInput = OperatingSystem.IsLinux() ? key : key.ToLowerInvariant();
-        return $"{folder}/{session.Session}-{ContentHash.Of(hashInput)[..8]}.jsonl";
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     // Stages the machine's whole folder, so files left uncommitted by a failed run are committed by the next one.
-    private async Task CommitAsync(CancellationToken _)
+    private async Task CommitAsync()
     {
         var git = new GitCli(rawPath);
         if (!git.IsRepositoryRoot() || !Directory.Exists(Path.Combine(rawPath, machine)))
@@ -190,23 +480,20 @@ internal sealed class TranscriptCollector(
         await git.RunAsync(CancellationToken.None, "commit", "--quiet", "-m", $"raw: capture sessions on {machine}", "--", machine);
     }
 
-    // Shared read access, so a client still writing its session file is not blocked.
-    private static string[] Lines(string path) => Encoding.UTF8.GetString(TextFile.ReadSharedBytes(path)).TrimStart('\uFEFF').Split('\n');
-
-    private static string Serialize(IReadOnlyList<TranscriptEntry> entries, TranscriptMeta meta)
+    private static string Serialize(IReadOnlyList<TranscriptEntry> entries, string? title, string? cwd)
     {
         using var buffer = new MemoryStream();
-        if (meta.Title is { Length: > 0 } || meta.Cwd is { Length: > 0 })
+        if (title is { Length: > 0 } || cwd is { Length: > 0 })
         {
             using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
             {
                 writer.WriteStartObject();
                 writer.WriteString("ts", entries[0].Ts);
                 writer.WriteString("role", "meta");
-                if (meta.Title is { Length: > 0 })
-                    writer.WriteString("title", meta.Title);
-                if (meta.Cwd is { Length: > 0 })
-                    writer.WriteString("cwd", meta.Cwd);
+                if (title is { Length: > 0 })
+                    writer.WriteString("title", title);
+                if (cwd is { Length: > 0 })
+                    writer.WriteString("cwd", cwd);
                 writer.WriteEndObject();
             }
 
@@ -230,26 +517,30 @@ internal sealed class TranscriptCollector(
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private Dictionary<string, TranscriptMark> LoadMarks()
+    public static string Iso(DateTimeOffset time) =>
+        time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
+    public static string? NormalizeTimestamp(string? text) =>
+        text is not null && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? Iso(parsed)
+            : null;
+
+    private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? StringOf(JsonElement root, string name)
     {
-        if (!File.Exists(StatePath))
-            return new Dictionary<string, TranscriptMark>(PathComparer);
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
         try
         {
-            var stored = JsonSerializer.Deserialize(File.ReadAllText(StatePath), StateOptions.For<Dictionary<string, TranscriptMark>>());
-            var marks = new Dictionary<string, TranscriptMark>(PathComparer);
-            foreach (var (key, value) in stored ?? [])
-                marks[NormalizeKey(key)] = value;
-            return marks;
+            return value.GetString();
         }
-        catch (JsonException exception)
+        catch (InvalidOperationException)
         {
-            // Losing the marks costs one full re-read; content hashes keep unchanged sessions from being written again.
-            logger.LogWarning(exception, "The capture state {Path} is unreadable; every session is read again.", StatePath);
-            return new Dictionary<string, TranscriptMark>(PathComparer);
+            return null;
         }
     }
 
-    private void SaveMarks(Dictionary<string, TranscriptMark> marks) =>
-        TextFile.Write(StatePath, JsonSerializer.Serialize(marks, StateOptions.For<Dictionary<string, TranscriptMark>>()), hasBom: false);
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9._-]*$")]
+    public static partial Regex SafeId();
 }

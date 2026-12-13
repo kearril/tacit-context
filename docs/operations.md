@@ -11,10 +11,10 @@
 ├── config.yaml                 # 配置文件（修改后需重启生效）
 ├── logs/                       # 按天滚动的服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
-│   ├── transcripts.json        # 会话采集水位线（输出路径、SHA-256、mtime）
+│   ├── capture.db              # 本机采集水位线 SQLite（client, key, cursor, output；与 cache/ 隔离）
 │   ├── journal-memory.json     # 待推送的服务写入日志（冲突自动重放用）
 │   └── sync-*-paused.txt       # 冲突暂停标记（存在时该仓暂停自动同步）
-├── cache/index.db              # 可随时删库重建的派生检索索引
+├── cache/index.db              # 可随时删库重建的派生检索索引（v2-4，含 raw_sessions 表）
 ├── memory/                     # 独立私有 Git 仓：长期提炼记忆
 └── raw/                        # 独立私有 Git 仓：原始对话归档
 ```
@@ -38,9 +38,12 @@
 
 ## 3. 采集、日志与索引维护
 
-- **原始对话采集**：启动后与每隔 `raw.scanMinutes` 自动扫描。手动操作见 `tacit raw --help`（`raw scan --dry-run` 演练、`raw scan --force` 跳过静默窗口立即采集，切机前可接 `tacit sync`、`raw list` 按最后活跃时间查看）。Antigravity 优先读取完整 `transcript_full.jsonl`；Claude 跨项目同名自动附短哈希消歧；损坏行/孤立代理字符/未知事件按行跳过并记 warning；`state/transcripts.json` 删除或损坏后下次扫描自动全量重读并依托 SHA-256 幂等去重。
-- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录记忆正文、对话原文或模型密钥。
-- **索引自愈与重建**：`cache/index.db` 打开时执行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或向量维度变化时执行 `tacit reindex` 彻底清库并后台补算向量。
+- **原始对话采集与清理**：启动后与每隔 `raw.scanMinutes` 自动调用已配置 `clients[].capture` 的外部插件（协议与参考脚本见 [`capture-plugins.md`](capture-plugins.md)）。手动维护见 `tacit raw --help`：
+  - `tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]`：按端或全量触发采集；`--rescan` 忽略已存记号全量重解析现存源会话并原位更新（不删已消失源的历史归档）；任意插件失败时输出该端退出码与 `stderr` 摘要并以退出码 `1` 退出，不影响其他端；
+  - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（单场、单端或本机全部），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；删单场时保留 `cursor` 防普通扫描复活旧会话；
+  - `state/capture.db` 与 `cache/index.db` 严格分家，`tacit reindex` 绝不丢失采集水位线；若手动删除 `state/capture.db`，下次扫描会重读源端并依托 SHA-256 与表内碰撞规则平稳接管已有归档。
+- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录记忆正文、对话原文或模型密钥；插件 `stderr` 会记入日志便于排障。
+- **索引自愈与重建**：`cache/index.db` 打开时执行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或向量维度变化时执行 `tacit reindex` 彻底清库并后台补算向量（不动 `state/capture.db`）。
 - **离线校验**：`tacit check [--memory <路径>]` 不依赖运行中的服务检查 `memory/` 格式、死链与遗留结构；省略 `--memory` 时同步校验 `config.yaml`。
 
 ## 4. 排障速查
@@ -49,8 +52,9 @@ CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。�
 
 | 现象 | 根因与处置 |
 | :--- | :--- |
-| 启动失败 / 配置报错 | `config.yaml` 含未知键（如旧版 `server.host`）、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
-| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启 |
+| 启动失败 / 配置报错 | `config.yaml` 含未知/已退役键（如旧版 `server.host`、`clients[].format`）、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
+| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启（纯词法查原始对话可先用 `tacit raw search --fast`） |
+| 采集插件失败或无输出 | 跑 `tacit raw scan --client <name> --dry-run --rescan` 查看该端退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 直接喂 JSON 独立调试脚本 |
 | 设置页重启后未生效 | 新配置启动失败（如端口被占用）已自动回退旧配置；查看 `tacit status` 与服务日志 |
 | 模型连通性异常 | 运行 `tacit probe [embedding\|decision]` 核对 `url`/`model`/`provider`/密钥；改环境变量后须重启终端与服务 |
 | 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）及 `server.allowedHosts` 中 |

@@ -287,8 +287,9 @@ public sealed class MemorySearchTests : IDisposable
         var option = _asked.Single().Values.Single(text => text.StartsWith("[raw ", StringComparison.Ordinal));
         Assert.True(option.IndexOf(fact, StringComparison.Ordinal) > 900, option.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var item = Assert.Single(answer.Items);
-        Assert.EndsWith(fact, item.Chunk.Text, StringComparison.Ordinal);
-        Assert.StartsWith("[raw transcript, 2026-10] raw:workstation/claude/2026-10/s1#L1-1\n", answer.Render(), StringComparison.Ordinal);
+        Assert.EndsWith(fact, item.ChunkText, StringComparison.Ordinal);
+        Assert.Contains("1. raw:workstation/claude/2026-10/s1#L1-1", answer.Render(), StringComparison.Ordinal);
+        Assert.Contains("   Match: ", answer.Render(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -319,11 +320,110 @@ public sealed class MemorySearchTests : IDisposable
         var byProject = await SearchRaw("helios-engine");
 
         var hit = Assert.Single(byTitle.Items);
-        Assert.Equal("Aurora shader calibration", hit.RawTitle);
-        Assert.Equal(2, hit.Chunk.LineFrom);
-        Assert.Equal(3, hit.Chunk.LineTo);
-        Assert.StartsWith("[raw workstation/omp/2026-12/s1] Aurora shader calibration\n", _asked[0]["o1"], StringComparison.Ordinal);
-        Assert.Contains("[raw transcript, 2026-12] raw:workstation/omp/2026-12/s1#L2-3 — Aurora shader calibration", byTitle.Render(), StringComparison.Ordinal);
+        Assert.Equal("Aurora shader calibration", hit.Title);
+        Assert.Equal("helios-engine", hit.Project);
+        Assert.Equal(2, hit.LineFrom);
+        Assert.Equal(3, hit.LineTo);
+        Assert.Contains("workstation/omp | helios-engine] Aurora shader calibration\n", _asked[0]["o1"], StringComparison.Ordinal);
+        Assert.Contains("raw:workstation/omp/2026-12/s1#L2-3", byTitle.Render(), StringComparison.Ordinal);
+        Assert.Contains("Aurora shader calibration", byTitle.Render(), StringComparison.Ordinal);
         Assert.Single(byProject.Items);
+    }
+
+    [Fact]
+    public async Task Raw_search_pre_filters_in_sql_short_circuits_empty_set_and_supports_fast_mode()
+    {
+        var clock = new FixedTime(new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
+        var embedCalls = 0;
+        var decideCalls = 0;
+        string? lastInstructions = null;
+        var search = new MemorySearch(
+            _index,
+            (texts, ct) => { embedCalls++; return EmbedAsync(texts, ct); },
+            (state, instructions, options, ct) =>
+            {
+                decideCalls++;
+                lastInstructions = instructions;
+                return DecideAsync(state, instructions, options, ct);
+            },
+            time: clock);
+
+        void WriteRaw(string id, string jsonl)
+        {
+            var path = Path.Combine(Raw, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, jsonl);
+        }
+
+        // Old archive without milliseconds, another machine, Windows-like cwd with underscore, and cross-day session.
+        WriteRaw("box-a/claude/2026-11/old", """
+            {"ts":"2026-11-05T08:00:00Z","role":"meta","title":"Old cache bug","cwd":"~/work/my_app"}
+            {"ts":"2026-11-05T08:00:00Z","role":"user","text":"Why does cache_key miss?"}
+            {"ts":"2026-11-05T08:05:00Z","role":"assistant","text":"Old cache_key included timestamp."}
+            """ + "\n");
+        WriteRaw("box-b/omp/2026-11/recent", """
+            {"ts":"2026-11-18T23:50:00Z","role":"meta","title":"New cache fix","cwd":"~/work/my_app"}
+            {"ts":"2026-11-18T23:50:00Z","role":"user","text":"Verify cache_key fix across restart."}
+            {"ts":"2026-11-19T00:10:00Z","role":"assistant","text":"Confirmed cache_key is now deterministic."}
+            """ + "\n");
+        WriteRaw("box-a/claude/2026-11/notime", """
+            {"role":"user","text":"cache_key without any timestamp."}
+            """ + "\n");
+        await Index();
+        embedCalls = 0;
+
+        // Empty filtered set short-circuits BEFORE EmbedQueryAsync (0 embed & 0 decide calls, 0 notes).
+        var empty = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Machine: "nonexistent"), CancellationToken.None);
+        Assert.Empty(empty.Items);
+        Assert.Empty(empty.Notes);
+        Assert.Equal(0, embedCalls);
+        Assert.Equal(0, decideCalls);
+
+        // --until excludes undated sessions (ended = '') and supports since=D&until=D full-day range.
+        var singleDay = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "2026-11-05", Until: "2026-11-05", Fast: true), CancellationToken.None);
+        Assert.Equal(["box-a/claude/2026-11/old"], singleDay.Items.Select(item => item.Source));
+        Assert.Equal(0, embedCalls);
+        Assert.Equal(0, decideCalls);
+        Assert.Empty(singleDay.Notes);
+        Assert.Null(singleDay.Items[0].Probability);
+
+        // --cwd handles backslash normalization and literal underscore (does NOT treat '_' as SQL LIKE wildcard).
+        var byCwd = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Cwd: @"WORK\my_app", Fast: true), CancellationToken.None);
+        Assert.Equal(2, byCwd.TotalMatches);
+        var noWildcard = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Cwd: "myXapp", Fast: true), CancellationToken.None);
+        Assert.Empty(noWildcard.Items);
+
+        // Full pipeline sends cross-day date range and Raw-specific temporal instructions to Decision model.
+        _answer = Answer(0.05, ("deterministic", 0.92));
+        var full = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Machine: "box-b", Since: "3d"), CancellationToken.None);
+        var hit = Assert.Single(full.Items);
+        Assert.Equal("2026-11-18..2026-11-19", hit.Date);
+        Assert.Equal("my_app", hit.Project);
+        Assert.Contains("[raw 2026-11-18..2026-11-19 | box-b/omp | my_app] New cache fix\n", _asked.Last()["o1"], StringComparison.Ordinal);
+        Assert.Contains("prefer the newer date", lastInstructions, StringComparison.OrdinalIgnoreCase);
+
+        // Invalid/reversed/overflow time ranges are refused with RequestInvalid.
+        await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "5m"), CancellationToken.None));
+        await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "2026-11-10", Until: "2026-11-09"), CancellationToken.None));
+        await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "99999999999999999d"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Fast_search_groups_per_session_in_sql_without_30_chunk_truncation()
+    {
+        // One huge session with 35 matching chunks + 3 distinct sessions: fast search must return all 4 distinct sessions.
+        var bigTurns = Enumerable.Range(1, 35)
+            .Select(n => ("user", $"unique_fast_token chunk {n} " + new string('z', 1100)))
+            .ToArray();
+        Transcript("workstation/claude/2026-11/big", bigTurns);
+        for (var i = 1; i <= 3; i++)
+            Transcript($"workstation/claude/2026-11/s{i}", ("user", $"unique_fast_token small session {i}"));
+        _index.SyncAll();
+
+        var answer = await Search.SearchRawAsync("unique_fast_token", 2, new RawSearchOptions(Fast: true), CancellationToken.None);
+
+        Assert.Equal(2, answer.Items.Count);
+        Assert.Equal(4, answer.TotalMatches);
+        Assert.Contains("Showing 2 of 4 matches (use --limit to see more).", answer.Render(), StringComparison.Ordinal);
     }
 }

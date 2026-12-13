@@ -290,7 +290,9 @@ public sealed class ActivityReadsTests : IDisposable
         Assert.Contains(summary.Days, d => d == new DayCount(new DateOnly(2026, 11, 5), 1));
         Assert.Contains(summary.Clients, c => c.Client == "omp" && c.Ended.ToUniversalTime() == ended);
 
-        var memReads = new MemoryReads(Memory, Raw, "workstation", ["omp", "claude"]);
+        using var index = new Search.SearchIndex(_home.PathFor("cache/index-cross.db"), Memory, Raw, null);
+        index.SyncAll();
+        var memReads = new MemoryReads(Memory, Raw, "workstation", ["omp", "claude"], index);
         var novRaw = memReads.RawSessions(null, null, "2026-11");
         Assert.Equal(3, novRaw.Count);
         Assert.Equal("Migrate storage engine", novRaw[0].Title);
@@ -326,7 +328,9 @@ public sealed class ActivityReadsTests : IDisposable
         Assert.Equal("Fallback small title", TranscriptFiles.ReadHeadTail(blankMetaSmall)?.Title);
         Assert.Equal("Fallback large title", TranscriptFiles.ReadHeadTail(blankMetaLarge)?.Title);
 
-        var memReads = new MemoryReads(Memory, Raw, "workstation", ["omp"]);
+        using var index = new Search.SearchIndex(_home.PathFor("cache/index-blank.db"), Memory, Raw, null);
+        index.SyncAll();
+        var memReads = new MemoryReads(Memory, Raw, "workstation", ["omp"], index);
         var sessions = memReads.RawSessions(null, "omp", "2026-11");
         Assert.Equal(["Fallback large title", "Fallback small title", "Broken clock"], sessions.Select(s => s.Title));
         Assert.Null(sessions[2].Ended);

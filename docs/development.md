@@ -1,6 +1,6 @@
 # TacitMemory 开发指南
 
-提供模块边界、代码地图、新增采集格式清单、前端工程约定、测试接缝与术语速查。系统机制见 [`design.md`](design.md)，架构决策见 [`decisions.md`](decisions.md)，日常验证命令见根目录 [`AGENTS.md`](../AGENTS.md) 第 2 节。
+提供模块边界、代码地图、采集插件参考实现与测试约定、前端工程约定、测试接缝与术语速查。系统机制见 [`design.md`](design.md)，架构决策见 [`decisions.md`](decisions.md)，插件协议见 [`capture-plugins.md`](capture-plugins.md)，日常验证命令见根目录 [`AGENTS.md`](../AGENTS.md) 第 2 节。
 
 ## 1. 模块边界与代码地图
 
@@ -21,7 +21,7 @@ flowchart LR
         Writes["MemoryWrites"]
         Search["MemorySearch / SearchIndex"]
         Injection["ContextInjector / ManagedBlock"]
-        Capture["TranscriptCollector / SessionFormats"]
+        Capture["TranscriptCollector / CaptureMarks"]
         Sync["RepoSync / WriteJournal"]
     end
     Service --> Writes & Search & Injection & Capture & Sync
@@ -46,16 +46,16 @@ flowchart LR
 | `Settings/`、`Configuration/` | `SettingsLoader` 严检 `config.yaml`；`ConfigFile` 按固定顺序只落盘非默认项；`SettingsEditor` 组装 `/api/settings` 与哈希校验；`ClientPresets`；`TacitInit` |
 | `Documents/` | `PersonaText`、`WorkstreamText`、`PageText`、`ApplyTags`、`MemoryCheck`（`tacit check`，含格式、双目录死链与高置信度秘钥校验） |
 | `Writing/`、`Decisions/` | `MemoryWrites`（主线原子写入与历史重放）、`CredentialCheck`（写入硬检与高置信度检查子集）、`WorkstreamEdit` / `MarkdownEdit` |
-| `Search/`、`Index/` | `SearchIndex`（schema `v2-3`、`Pooling=False`、损坏自愈、`Rebuild`）、`Chunker`（Page 1-based 行号与 Raw 轮次窗口）、`MemorySearch`（独立 Pages/Raw 管道、上下文前缀、17 选 1 决策精排与卡片渲染） |
-| `Transcripts/`、`Injection/` | `SessionFormats` 经 `Formats/ITranscriptFormat` 注册表分发解析；`Redaction`；`TranscriptCollector`；`TranscriptFiles`（O(1) 头尾读）；`ContextInjector` + `ManagedBlock` + `TextFile`（UTF-8 无 BOM / LF） |
-| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`MemoryReads` / `ActivityReads` / `TacitService` 与去重 `Background` 队列；`ModelClient`（429/5xx/网络短重试） |
+| `Search/`、`Index/` | `SearchIndex`（schema `v2-4`、`raw_sessions`、`Pooling=False`、SQL 预过滤、`--fast` 窗口分组、损坏自愈、`Rebuild`）、`Chunker`（Page 行号与 Raw 三路分离切块）、`RawTimeRange`、`MemorySearch`（独立 Pages/Raw 管道、17 选 1 决策精排与精简卡片渲染） |
+| `Transcripts/`、`Injection/` | `TranscriptCollector`（Capture Plugin Protocol v1 子进程执行、宿主安全校验、原子提交）、`CaptureMarks`（独立 `state/capture.db`）、`Redaction`、`TranscriptFiles`（O(1) 头尾读）；`ContextInjector` + `ManagedBlock` + `TextFile`（UTF-8 无 BOM / LF） |
+| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`MemoryReads`（注入 `SearchIndex`）/ `ActivityReads` / `TacitService`（含 `ClearRawAsync` 与同步 Raw 索引刷新）；`ModelClient`（429/5xx/网络短重试） |
 
-### 新增客户端会话采集格式（5 步）
-1. 在 `Core/Transcripts/Formats/` 实现 `ITranscriptFormat`（发现主会话并排除子代理、提取对话/工具意图与可选 `meta`、清洗客户端噪音）；
-2. 在 `SessionFormats.cs` 注册名称与别名（`SettingsLoader` 与客户端过滤自动同步）；
-3. 按需在 `Settings/ClientPresets.cs` 补充上下文文件与会话目录预设；
-4. 遵守隐私与容错不变量：先经 `Redaction` 脱敏再截断，损坏行按行跳过，不写入 thinking / 工具输出 / 图片；
-5. 在 `tests/TacitMemory.Core.Tests/TranscriptCaptureTests.cs` 补齐脱敏样本与边界测试。
+### 外部采集插件（`plugins/capture/`）
+核心不再内置任何客户端解析器；新增或调整客户端采集均通过外部插件完成（完整协议见 [`capture-plugins.md`](capture-plugins.md)）：
+1. 参考 `plugins/capture/{claude,omp,antigravity}.py`（纯标准库 Python 3，零第三方依赖），实现 `stdin` 读 JSON → `stdout` 逐行输出 `session` / `skip` / `waiting` NDJSON；
+2. 默认推荐粒度为 `meta(title, cwd)` + `user` + `assistant` + 仅行动类 `tool`（命令与写/改文件），在插件侧过滤子代理、`thinking`、工具输出与只读探测；
+3. 按需在 `Settings/ClientPresets.cs` 补充上下文文件与推荐 `sessionsDir` 预设；
+4. 在 `plugins/capture/test_plugins.py` 补齐脱敏夹具测试并通过 `python3 -m unittest discover -s plugins/capture -v` 验证。
 
 ## 2. 前端工程约定（`web/`）
 
