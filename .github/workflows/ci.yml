@@ -1,7 +1,6 @@
 # Build, the whole test suite on Linux, Windows and macOS, the format checks and the web checks. Runs when main moves,
 # on pull requests into main and on demand; other branch pushes do not run it. The release workflow calls it before it
-# packages anything. Third-party actions are pinned to a commit, with the release they are at in a comment; Dependabot
-# moves both.
+# packages anything. Third-party actions are pinned to a commit, with the release they are at in a comment.
 name: CI
 
 on:
