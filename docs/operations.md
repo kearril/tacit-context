@@ -1,4 +1,4 @@
-# TacitMemory 运维指南
+# TacitContext 运维指南
 
 涵盖数据布局、双仓同步与后台常驻、采集与索引维护、排障速查及发布打包。底层机制见 [`design.md`](design.md)，配置键见 [`configuration.md`](configuration.md)，CLI 参数以 `tacit --help` 为准。
 
@@ -12,10 +12,10 @@
 ├── logs/                       # 按天滚动的服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
 │   ├── capture.db              # 本机采集水位线 SQLite（client, key, cursor, output；与 cache/ 隔离）
-│   ├── journal-memory.json     # 待推送的服务写入日志（冲突自动重放用）
+│   ├── journal-context.json    # 待推送的服务写入日志（冲突自动重放用）
 │   └── sync-*-paused.txt       # 冲突暂停标记（存在时该仓暂停自动同步）
 ├── cache/index.db              # 可随时删库重建的派生检索索引（v2-4，含 raw_sessions 表）
-├── memory/                     # 独立私有 Git 仓：长期提炼记忆
+├── context/                    # 独立私有 Git 仓：长期提炼上下文
 └── raw/                        # 独立私有 Git 仓：原始对话归档
 ```
 
@@ -25,8 +25,8 @@
 
 ### 接入双私有远端
 1. 准备两个**空**私有 Git 远端（自建 `git init --bare` 或托管平台空私有仓，勿初始化 README）。
-2. 首台机器运行 `tacit init --memory-remote <地址> --raw-remote <地址>`（或在现有仓库自行 `git remote add origin`），启动 `tacit serve` 并在网页设置页配好模型后重启（或运行 `tacit sync`）。
-3. 其余机器执行相同 `tacit init --memory-remote ... --raw-remote ...` 克隆双仓，设置各自不同的 `machine.name` 与本机客户端。
+2. 首台机器运行 `tacit init --context-remote <地址> --raw-remote <地址>`（或在现有仓库自行 `git remote add origin`），启动 `tacit serve` 并在网页设置页配好模型后重启（或运行 `tacit sync`）。
+3. 其余机器执行相同 `tacit init --context-remote ... --raw-remote ...` 克隆双仓，设置各自不同的 `machine.name` 与本机客户端。
 
 ### 非交互认证与冲突恢复
 - **认证**：后台同步禁用交互（SSH 强制 `BatchMode=yes`）。SSH 须提前确认主机指纹并在 `~/.ssh/config` 显式写 `IdentityFile`；HTTPS 须先在终端 `git fetch` 缓存凭据；配完跑 `tacit sync` 验证。
@@ -42,9 +42,9 @@
   - `tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]`：按端或全量触发采集；`--rescan` 忽略已存记号全量重解析现存源会话并原位更新（不删已消失源的历史归档）；任意插件失败时输出该端退出码与 `stderr` 摘要并以退出码 `1` 退出，不影响其他端；
   - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（单场、单端或本机全部），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；删单场时保留 `cursor` 防普通扫描复活旧会话；
   - `state/capture.db` 与 `cache/index.db` 严格分家，`tacit reindex` 绝不丢失采集水位线；若手动删除 `state/capture.db`，下次扫描会重读源端并依托 SHA-256 与表内碰撞规则平稳接管已有归档。
-- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录记忆正文、对话原文或模型密钥；插件 `stderr` 会记入日志便于排障。
+- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录上下文正文、对话原文或模型密钥；插件 `stderr` 会记入日志便于排障。
 - **索引自愈与重建**：`cache/index.db` 打开时执行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或向量维度变化时执行 `tacit reindex` 彻底清库并后台补算向量（不动 `state/capture.db`）。
-- **离线校验**：`tacit check [--memory <路径>]` 不依赖运行中的服务检查 `memory/` 格式、死链与遗留结构；省略 `--memory` 时同步校验 `config.yaml`。
+- **离线校验**：`tacit check [--context <路径>]` 不依赖运行中的服务检查 `context/` 格式、死链与遗留结构；省略 `--context` 时同步校验 `config.yaml`。
 
 ## 4. 排障速查
 
@@ -58,7 +58,7 @@ CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。�
 | 设置页重启后未生效 | 新配置启动失败（如端口被占用）已自动回退旧配置；查看 `tacit status` 与服务日志 |
 | 模型连通性异常 | 运行 `tacit probe [embedding\|decision]` 核对 `url`/`model`/`provider`/密钥；改环境变量后须重启终端与服务 |
 | 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）及 `server.allowedHosts` 中 |
-| 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 执行 `New-NetFirewallRule -DisplayName "TacitMemory" -Direction Inbound -Protocol TCP -LocalPort 18888 -Action Allow -Profile Private`（按实际端口/网络配置文件调整）；macOS 首次弹窗允许传入连接 |
+| 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 执行 `New-NetFirewallRule -DisplayName "TacitContext" -Direction Inbound -Protocol TCP -LocalPort 18888 -Action Allow -Profile Private`（按实际端口/网络配置文件调整）；macOS 首次弹窗允许传入连接 |
 | 托管区块未更新 | 目标上下文文件非合法 UTF-8，或 `<!-- tacit:begin ... -->` / `<!-- tacit:end -->` 成对标记被破坏（见服务日志） |
 
 ## 5. 升级与发布打包
@@ -67,7 +67,7 @@ CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。�
 升级不触碰 `~/.tacit`。升级前先停 `tacit serve`，替换完成后重启并运行 `tacit status` 核对版本：
 - **Homebrew（macOS / Linux）**：`brew upgrade kearril/tap/tacit`
 - **Scoop（Windows）**：`scoop update tacit`
-- **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-memory`），**清空安装目录**后解压新版。
+- **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-context`），**清空安装目录**后解压新版。
 
 ### 本地打包与自动发布
 版本号由 `v*` Git tag 推导（需完整 Git 历史）。本地打包自包含裁剪包需 .NET 11 SDK、Bun、`jq` 与 bash（Windows 用 Git Bash），在目标平台本机执行：
@@ -77,4 +77,4 @@ build/package.sh <win-x64|osx-arm64|linux-x64|linux-arm64> <输出目录>
 build/smoke.sh <输出目录>/tacit
 ```
 
-仅发布框架依赖版（需 ASP.NET Core 11 运行时）：`dotnet publish src/TacitMemory.Cli -c Release -o <输出目录>`（跳过 Web 构建加 `/p:TacitSkipWebBuild=true`）。推送 `v*` tag 触发 CI 在三操作系统（四目标架构）测试、打包、冒烟、来源证明并截取 `CHANGELOG.md` 对应节发布 Release；正式版 tag 自动更新 Homebrew tap 与 Scoop bucket。
+仅发布框架依赖版（需 ASP.NET Core 11 运行时）：`dotnet publish src/TacitContext.Cli -c Release -o <输出目录>`（跳过 Web 构建加 `/p:TacitSkipWebBuild=true`）。推送 `v*` tag 触发 CI 在三操作系统（四目标架构）测试、打包、冒烟、来源证明并截取 `CHANGELOG.md` 对应节发布 Release；正式版 tag 自动更新 Homebrew tap 与 Scoop bucket。

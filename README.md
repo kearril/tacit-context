@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="88" alt="TacitMemory" />
-  <h1>TacitMemory</h1>
-  <p>A person-centered, client-agnostic, local white-box personal memory system. Stored as plain Markdown and redacted JSONL in local Git repositories, connected to any AI agent through a lightweight CLI and managed context blocks—delivering high-precision single-client memory and seamless sharing across clients and devices.</p>
+  <img src="docs/images/logo.png" width="88" alt="TacitContext" />
+  <h1>TacitContext</h1>
+  <p>A person-centered, cross-client, local white-box personal context layer. Stored as plain Markdown and redacted JSONL in local Git repositories, connected to any AI agent through a lightweight CLI and managed context blocks—delivering high-precision single-client context and seamless sharing across clients and devices.</p>
   <p>
-    <a href="https://github.com/kearril/tacit-memory/releases"><img src="https://img.shields.io/github/v/release/kearril/tacit-memory?include_prereleases&label=version&color=4C566A" alt="Version" /></a>
+    <a href="https://github.com/kearril/tacit-context/releases"><img src="https://img.shields.io/github/v/release/kearril/tacit-context?include_prereleases&label=version&color=4C566A" alt="Version" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5E81AC" alt="License" /></a>
     <img src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white" alt=".NET 11" />
     <img src="https://img.shields.io/badge/Bun-Web_UI-14151a?logo=bun&logoColor=fbf0df" alt="Bun" />
@@ -15,26 +15,26 @@
   </p>
 </div>
 
-## Why TacitMemory
+## Why TacitContext
 
-**Memory belongs to the person, not to a single vendor, client, or code repository.**
+**Context belongs to the person, not to a single vendor, client, or code repository.**
 
-When you work with AI over the long term across research, operations, writing, planning, and software development, vendor-cloud or client-private memory tends to fail in two ways: it is an **opaque black box**—you cannot see what was quietly stored or rewritten, nor easily correct it—and it is **hard to take with you** when switching models, running multiple clients side by side, or moving to another device.
+When you work with AI over the long term across research, operations, writing, planning, and software development, vendor-cloud or client-private context tends to fail in two ways: it is an **opaque black box**—you cannot see what was quietly stored or rewritten, nor easily correct it—and it is **hard to take with you** when switching models, running multiple clients side by side, or moving to another device.
 
-TacitMemory separates personal memory from any single tool and turns it into a local, human-readable, Git-versioned asset you own. Even if you use **only one client on one machine**, white-box control, zero background generative token cost, automatic transcript fallback, and benchmark-verified retrieval accuracy already make it a dependable long-term memory layer; once you work across multiple general-purpose or developer agents and machines, the same memory follows you naturally without re-explaining yourself.
+TacitContext separates personal context from any single tool and turns it into a local, human-readable, Git-versioned asset you own. Even if you use **only one client on one machine**, white-box control, zero background generative token cost, automatic transcript fallback, and benchmark-verified retrieval accuracy already make it a dependable long-term personal context layer; once you work across multiple general-purpose or developer agents and machines, the same context follows you naturally without re-explaining yourself.
 
 ## Design Highlights & What Sets It Apart
 
-- **Built around the person, not a single repo or coding task**: Most rules and memory tools are tied to one repository or coding session. TacitMemory organizes memory around you and all of your ongoing workstreams—research, planning, ops, writing, or software engineering—working equally well with general personal agents (such as Hermes) and developer clients.
+- **Built around the person, not a single repo or coding task**: Most rules and context tools are tied to one repository or coding session. TacitContext organizes context around you and all of your ongoing workstreams—research, planning, ops, writing, or software engineering—working equally well with general personal agents (such as Hermes) and developer clients.
 - **Pure CLI + managed blocks, zero protocol glue**: No local MCP server inflating every turn with bulky tool schemas, and no brittle per-client Skill symlinks. Any agent that can run shell commands and read a context file integrates cleanly; a single persona supports `{machine,client|client}` scope expressions so each client sees only the rules that apply to it.
-- **White-box dual Git repos + pluginized transcript capture**: Curated long-term memory (`memory/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; transcript capture runs through a thin `stdin`/`stdout` plugin protocol (`clients[].capture`, with zero-dependency Python 3 reference plugins under `plugins/capture/` for Claude Code, Oh My Pi, and Antigravity) while the host enforces redaction, validation, and Git sync—so any client can be archived and searched down to exact line ranges.
-- **Zero background generative LLMs, independent Pages/Raw search with `--fast` lexical mode**: No hidden background LLM ever summarizes or silently rewrites your memory, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate pipelines: Raw adds SQL metadata pre-filtering (`--machine`, `--client`, `--cwd`, `--since`, `--until`), a zero-model `--fast` FTS5 mode, and dated excerpts with temporal-preference decision scoring; `tacit raw show` renders clean Markdown dialogue with consecutive tool calls folded by default.
+- **White-box dual Git repos + pluginized transcript capture**: Curated long-term context (`context/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; transcript capture runs through a thin `stdin`/`stdout` plugin protocol (`clients[].capture`, with zero-dependency Python 3 reference plugins under `plugins/capture/` for Claude Code, Oh My Pi, and Antigravity) while the host enforces redaction, validation, and Git sync—so any client can be archived and searched down to exact line ranges.
+- **Zero background generative LLMs, independent Pages/Raw search with `--fast` lexical mode**: No hidden background LLM ever summarizes or silently rewrites your context, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate pipelines: Raw adds SQL metadata pre-filtering (`--machine`, `--client`, `--cwd`, `--since`, `--until`), a zero-model `--fast` FTS5 mode, and dated excerpts with temporal-preference decision scoring; `tacit raw show` renders clean Markdown dialogue with consecutive tool calls folded by default.
 - **Single-process with no external database, ready for private networks**: Bundles an embedded SQLite FTS5 + zero-copy SIMD vector index (strictly a disposable cache) and syncs both repos over your own private Git remotes with automatic write replay on rebase conflicts. Accessible password-free on localhost and trusted private networks (LAN / Tailscale), backed by `tacit check` secret validation, pre-write secret blocking on workstreams, and automatic transcript redaction.
-- **White-box paper-desk Web UI**: Turns your memory folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, browse evergreen pages and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
+- **White-box paper-desk Web UI**: Turns your context folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, browse evergreen pages and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
 
 ## Benchmarks
 
-The repository includes a reproducible benchmark suite ([`benchmarks/TacitMemory.Benchmarks`](docs/benchmarks.md)). All retrieval and abstention numbers below are measured on the production search pipeline (`qwen3-embedding-0.6b/Q8` + `jev-latest`, default `abstainThreshold = 0.85`):
+The repository includes a reproducible benchmark suite ([`benchmarks/TacitContext.Benchmarks`](docs/benchmarks.md)). All retrieval and abstention numbers below are measured on the production search pipeline (`qwen3-embedding-0.6b/Q8` + `jev-latest`, default `abstainThreshold = 0.85`):
 
 | Dataset | Queries | Recall@5 | Hit@1 | All@5 | MRR | False Abstain | True Abstain |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -49,25 +49,25 @@ See [`docs/benchmarks.md`](docs/benchmarks.md) for per-category breakdowns, thre
 
 ## How It Works
 
-### Four Memory Layers
+### Four Context Layers
 
 | Layer | Storage | What it holds | How it enters context |
 | :--- | :--- | :--- | :--- |
-| **Persona** | `memory/persona.md` | Hard rules (`Must`), preferences (`Defaults`), background (`About me`), tooling (`Capabilities`), and triggered `Domain` blocks | Filtered by current machine and client into the managed block; `Domain` blocks inject triggers only and load on demand via `tacit persona <domain>` |
-| **Workstreams** | `memory/workstreams/<slug>.md` | Ongoing efforts (`Background`, `Conventions`, `State`, rolling 4-line `Log`) with `active \| paused \| done` status | One-line summaries of `active` workstreams stay resident; full handoff and referenced page summaries load via `tacit ws show` |
-| **Pages** | `memory/pages/<slug>.md` | Flat evergreen Markdown handbook notes (`title`, `summary`, `updated`) with `[[slug]]` links; edited directly as files | Retrieved on demand via `tacit page search` / `tacit page list`, returning compact cards with relative paths and chunk line ranges |
+| **Persona** | `context/persona.md` | Hard rules (`Must`), preferences (`Defaults`), background (`About me`), tooling (`Capabilities`), and triggered `Domain` blocks | Filtered by current machine and client into the managed block; `Domain` blocks inject triggers only and load on demand via `tacit persona <domain>` |
+| **Workstreams** | `context/workstreams/<slug>.md` | Ongoing efforts (`Background`, `Conventions`, `State`, rolling 4-line `Log`) with `active \| paused \| done` status | One-line summaries of `active` workstreams stay resident; full handoff and referenced page summaries load via `tacit ws show` |
+| **Pages** | `context/pages/<slug>.md` | Flat evergreen Markdown handbook notes (`title`, `summary`, `updated`) with `[[slug]]` links; edited directly as files | Retrieved on demand via `tacit page search` / `tacit page list`, returning compact cards with relative paths and chunk line ranges |
 | **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | Redacted 4-role primary conversation archives captured via external plugins | Never injected; searched independently via `tacit raw search` (with SQL filters & `--fast` mode) and read as clean folded-tool Markdown via `tacit raw show` |
 
 ### Architecture Flow
 
 ```mermaid
 flowchart LR
-    Session["Agent Session"] <-->|Managed block| Context["Client Context File"]
-    Session -->|tacit page / raw / ws CLI| Service["TacitMemory Local Service"]
-    Session -->|"Native file edits (persona / pages)"| Memory[("memory/<br>Markdown + Git")]
-    Service -->|"Workstream writes + watcher sync"| Memory
+    Session["Agent Session"] <-->|Managed block| ClientContext["Client Context File"]
+    Session -->|tacit page / raw / ws CLI| Service["TacitContext Local Service"]
+    Session -->|"Native file edits (persona / pages)"| ContextRepo[("context/<br>Markdown + Git")]
+    Service -->|"Workstream writes + watcher sync"| ContextRepo
     Clients["Client Session Logs"] -->|"Background capture + redaction"| Raw[("raw/<br>JSONL + Git")]
-    Memory & Raw -->|Incremental sync| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
+    ContextRepo & Raw -->|Incremental sync| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
     Index -->|"Independent Pages / Raw 17-way decision"| Service
     Service <-->|Private-network HTTP| Web["Paper-Desk Web UI"]
 ```
@@ -102,7 +102,7 @@ Only **`git`** on `PATH` is required at runtime. Prebuilt archives are **self-co
 If you already use an AI agent with shell access, send it this prompt:
 
 ```text
-Please read https://github.com/kearril/tacit-memory, install and initialize TacitMemory on this machine, configure `tacit serve` to run in the background, and help me set up my clients, the two auxiliary models, and optional multi-machine Git sync. Ask me to confirm before choosing model endpoints or remote repository URLs.
+Please read https://github.com/kearril/tacit-context, install and initialize TacitContext on this machine, configure `tacit serve` to run in the background, and help me set up my clients, the two auxiliary models, and optional multi-machine Git sync. Ask me to confirm before choosing model endpoints or remote repository URLs.
 ```
 
 ### Option 2: Package Manager or Manual Install
@@ -127,7 +127,7 @@ scoop update tacit
 <details>
 <summary>Manual archive download / Build from source</summary>
 
-**Manual download**: Grab the archive for your platform from [GitHub Releases](https://github.com/kearril/tacit-memory/releases), verify its `.sha256` checksum (or `gh attestation verify <archive> --repo kearril/tacit-memory`), extract into an empty directory, and add `tacit` to `PATH`:
+**Manual download**: Grab the archive for your platform from [GitHub Releases](https://github.com/kearril/tacit-context/releases), verify its `.sha256` checksum (or `gh attestation verify <archive> --repo kearril/tacit-context`), extract into an empty directory, and add `tacit` to `PATH`:
 
 ```bash
 mkdir -p <install-dir> && tar -xzf tacit-<version>-osx-arm64.tar.gz -C <install-dir>
@@ -137,7 +137,7 @@ ln -s <install-dir>/tacit ~/.local/bin/tacit
 **Build from source** (requires .NET 11 SDK and Bun):
 
 ```bash
-dotnet publish src/TacitMemory.Cli -c Release -o <install-dir>
+dotnet publish src/TacitContext.Cli -c Release -o <install-dir>
 ```
 
 See [`docs/operations.md`](docs/operations.md) for self-contained trimmed packaging or skipping the Web UI build.
@@ -151,7 +151,7 @@ See [`docs/operations.md`](docs/operations.md) for self-contained trimmed packag
    ```bash
    tacit init
    # Or clone existing private remotes on another device:
-   # tacit init --memory-remote <memory-git-url> --raw-remote <raw-git-url>
+   # tacit init --context-remote <context-git-url> --raw-remote <raw-git-url>
    ```
 
 2. **Start the local service**
@@ -168,7 +168,7 @@ See [`docs/operations.md`](docs/operations.md) for self-contained trimmed packag
 
 ### Auxiliary Models
 
-TacitMemory requires **two lightweight HTTP models** for search (no reranker needed). The service can start with models blank so you can fill them in via Web Settings (workstream writes and reads work immediately); once both are configured, retrieval is enabled, and temporary runtime outages degrade searches gracefully to full-text or unranked results.
+TacitContext requires **two lightweight HTTP models** for search (no reranker needed). The service can start with models blank so you can fill them in via Web Settings (workstream writes and reads work immediately); once both are configured, retrieval is enabled, and temporary runtime outages degrade searches gracefully to full-text or unranked results.
 
 | Model | Role | Protocols & Common References |
 | :--- | :--- | :--- |
@@ -196,7 +196,7 @@ tacit check                                  # Validate persona, workstreams, pa
 tacit status                                 # Check version, sync state, models, and clients
 ```
 
-**Multi-machine Git sync**: Point `memory/` and `raw/` at two empty private Git remotes. The service pulls every 5 minutes by default, auto-replays unpushed service writes on rebase conflicts (preserving old commits under `refs/tacit/replayed`), and pauses safely only when hand-edited files conflict. See [`docs/operations.md`](docs/operations.md).
+**Multi-machine Git sync**: Point `context/` and `raw/` at two empty private Git remotes. The service pulls every 5 minutes by default, auto-replays unpushed service writes on rebase conflicts (preserving old commits under `refs/tacit/replayed`), and pauses safely only when hand-edited files conflict. See [`docs/operations.md`](docs/operations.md).
 
 **Private-network security boundary**: Listens on `0.0.0.0:<port>` with no login password, allowing strictly loopback and private-network peers (`127/8`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`, `fe80::/10`) based on direct socket peer addresses (never `X-Forwarded-For`—do not place behind a reverse proxy or public load balancer). Enforces same-origin `Origin`, `Host` DNS-rebinding checks, and `Content-Type: application/json` on writes; blocks suspected secrets before writing and automatically redacts credentials during transcript capture.
 
@@ -210,10 +210,10 @@ v2 is a major architectural release (pure CLI + managed blocks, dual Git reposit
 
 > Note: Detailed reference docs under `docs/` are written in Simplified Chinese; `tacit --help`, `tacit guide`, and `/api/openapi.json` are in English.
 
-- [`docs/design.md`](docs/design.md) — Four-layer memory, independent Pages/Raw retrieval, native file editing, Web UI, and security boundaries
+- [`docs/design.md`](docs/design.md) — Four-layer context, independent Pages/Raw retrieval, native file editing, Web UI, and security boundaries
 - [`docs/decisions.md`](docs/decisions.md) — Current architectural decisions, rationale, and rejected alternatives
 - [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`, environment variables, `config.yaml` validation, and Web Settings scope
-- [`docs/memory-files.md`](docs/memory-files.md) — `memory/` Markdown and `raw/` JSONL file formats
+- [`docs/context-files.md`](docs/context-files.md) — `context/` Markdown and `raw/` JSONL file formats
 - [`docs/operations.md`](docs/operations.md) — Data layout, dual-repo Git sync, transcript capture, background services, troubleshooting, and packaging
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 specification, official reference plugins (`plugins/capture/`), and debugging
 - [`docs/development.md`](docs/development.md) — Codebase map, testing seams, capture plugin conventions, Web conventions, and glossary
@@ -223,4 +223,4 @@ v2 is a major architectural release (pure CLI + managed blocks, dual Git reposit
 
 ## License & Feedback
 
-Released under the [Apache License 2.0](LICENSE). Third-party notices bundled in release archives are listed in `THIRD-PARTY-NOTICES.txt`. Questions, suggestions, and bug reports are welcome via [GitHub Issues](https://github.com/kearril/tacit-memory/issues).
+Released under the [Apache License 2.0](LICENSE). Third-party notices bundled in release archives are listed in `THIRD-PARTY-NOTICES.txt`. Questions, suggestions, and bug reports are welcome via [GitHub Issues](https://github.com/kearril/tacit-context/issues).

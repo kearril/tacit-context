@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TacitContext.Cli/TacitContext.Cli.csproj" />
+    <Project Path="src/TacitContext.Core/TacitContext.Core.csproj" />
+    <Project Path="src/TacitContext.Host/TacitContext.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TacitContext.Benchmarks.Tests/TacitContext.Benchmarks.Tests.csproj" />
+    <Project Path="tests/TacitContext.Cli.Tests/TacitContext.Cli.Tests.csproj" />
+    <Project Path="tests/TacitContext.Core.Tests/TacitContext.Core.Tests.csproj" />
+    <Project Path="tests/TacitContext.Host.Tests/TacitContext.Host.Tests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/TacitContext.Benchmarks/TacitContext.Benchmarks.csproj" />
+  </Folder>
+</Solution>

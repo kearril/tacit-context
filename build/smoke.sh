@@ -3,7 +3,7 @@
 #
 #   build/smoke.sh <publish-dir> [<expected-version>]
 #
-# Uses a throwaway TACIT_HOME and free ports, so it never touches the user's memory or a running service. Both models
+# Uses a throwaway TACIT_HOME and free ports, so it never touches the user's context or a running service. Both models
 # are a small local stub (Python): embeddings are a fixed vector and the decision model picks the first candidate when
 # present (else "none"), exercising both search and probe end-to-end. It runs init, starts serve in the background, waits
 # for it, then exercises the API's reads, a settings save and restart, and the CLI's page, workstream, raw and persona
@@ -76,7 +76,7 @@ echo "version: $version"
 
 "$tacit" guide | grep -q "tacit page search" || fail "tacit guide did not print the manual"
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
-for folder in memory/.git raw/.git cache state logs; do
+for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
 done
 
@@ -247,8 +247,8 @@ if [ "${TACIT_SMOKE_SKIP_WEB:-}" != 1 ]; then
 fi
 
 cli() { "$tacit" "$@" || fail "tacit $* exited with $?"; }
-mkdir -p "$tacit_home/memory/pages"
-cat > "$tacit_home/memory/pages/smoke-check.md" << 'MD'
+mkdir -p "$tacit_home/context/pages"
+cat > "$tacit_home/context/pages/smoke-check.md" << 'MD'
 ---
 title: Smoke check
 summary: Verifies every trimmed CLI and API path on a release build.
@@ -297,7 +297,7 @@ case $(cli ws show smoke) in
     *) fail "tacit ws show did not append referenced page summaries" ;;
 esac
 cli ws list > /dev/null
-cat >> "$tacit_home/memory/persona.md" << 'MD'
+cat >> "$tacit_home/context/persona.md" << 'MD'
 
 ## Domain: release
 Trigger: When cutting a release

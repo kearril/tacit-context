@@ -1,0 +1,394 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using TacitContext.Core.Search;
+using TacitContext.Core.Service;
+using TacitContext.Core.Settings;
+using TacitContext.Core.Sync;
+using TacitContext.Core.Transcripts;
+
+namespace TacitContext.Core.Tests;
+
+public sealed class TacitServiceTests : IAsyncDisposable
+{
+    private readonly TestHome _home = new();
+    private readonly List<TacitService> _services = [];
+
+    public TacitServiceTests()
+    {
+        foreach (var repo in new[] { "context", "raw" })
+        {
+            var remote = _home.PathFor(repo + ".git");
+            Directory.CreateDirectory(remote);
+            TestHome.Git(remote, "init", "-q", "--bare", "-b", "main");
+            var seed = _home.PathFor("seed-" + repo);
+            Directory.CreateDirectory(seed);
+            TestHome.Git(seed, "init", "-q", "-b", "main");
+            File.WriteAllText(Path.Combine(seed, ".gitattributes"), "* text=auto eol=lf\n");
+            if (repo == "context")
+                File.WriteAllText(Path.Combine(seed, "persona.md"), "## Must\n- Answer in English.\n");
+            TestHome.Git(seed, "add", ".");
+            TestHome.Git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+            TestHome.Git(seed, "push", "-q", remote, "main");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var service in _services)
+            await service.DisposeAsync();
+        _home.Dispose();
+    }
+
+    private string Sessions => _home.PathFor("sessions");
+
+    private TacitSettings Settings(string machine, bool cloned = true)
+    {
+        var home = _home.PathFor(machine);
+        if (cloned)
+            foreach (var repo in new[] { "context", "raw" })
+                TestHome.Git(_home.PathFor("."), "clone", "-q", _home.PathFor(repo + ".git"), Path.Combine(home, repo));
+        return new TacitSettings
+        {
+            TacitHome = home,
+            ConfigHash = "",
+            Port = 18990,
+            Machine = new MachineConfig(machine, null),
+            ContextPath = Path.Combine(home, "context"),
+            RawPath = Path.Combine(home, "raw"),
+            ScanMinutes = 60,
+            IdleMinutes = 5,
+            PullMinutes = 30,
+            Clients = [new ClientSettings("claude", Path.Combine(home, "CLAUDE.md"), Sessions, [TestHome.PythonExecutable, TestHome.RepoPlugin("claude.py")])],
+            Embedding = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
+            Decision = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
+            TopK = 5,
+            AbstainThreshold = 0.85,
+        };
+    }
+
+    private TacitService Start(string machine, bool watch = false)
+    {
+        var service = Create(Settings(machine));
+        service.Start(watch);
+        return service;
+    }
+
+    private TacitService Create(TacitSettings settings)
+    {
+        var service = new TacitService(settings, _home.Clock, NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
+        _services.Add(service);
+        return service;
+    }
+
+    private string Remote(string repo, params string[] args) => TestHome.Git(_home.PathFor(repo + ".git"), args);
+
+    [Fact]
+    public void Start_refuses_repositories_that_are_not_initialized()
+    {
+        var settings = Settings("box-a", cloned: false);
+        Directory.CreateDirectory(settings.ContextPath);
+        var service = Create(settings);
+
+        var refused = Assert.Throws<TacitException>(service.Start);
+
+        Assert.Equal(TacitError.NotInitialized, refused.Error);
+    }
+
+    [Fact]
+    public async Task Start_renders_the_blocks_and_a_write_is_pushed_and_rendered()
+    {
+        var service = Start("box-a");
+        Assert.Contains("Answer in English.", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+
+        await service.Writes.NewWorkstreamAsync(new Writing.WorkstreamInput("my-app", Summary: "Cache move", State: "Moving the cache."), CancellationToken.None);
+        await service.IdleAsync();
+
+        Assert.Equal("ws: new my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.Contains("- my-app: Cache move", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+        Assert.Equal(0, service.Context.Status.Ahead);
+
+        await service.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("my-app", Status: "paused", Summary: "Paused move"), CancellationToken.None);
+        await service.IdleAsync();
+
+        Assert.Equal("ws: update my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.DoesNotContain("my-app", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hand_edit_is_committed_once_after_the_quiet_period_and_rendered()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var persona = Path.Combine(_home.PathFor("box-a"), "context", "persona.md");
+        File.WriteAllText(persona, "## Must\n- Answer in French.\n");
+
+        service.OnFileChanged(persona);
+        _home.Clock.Elapse(TimeSpan.FromSeconds(3));
+        service.OnFileChanged(persona);
+        _home.Clock.Elapse(TimeSpan.FromSeconds(3));
+        await service.IdleAsync();
+        Assert.Equal("init", Remote("context", "log", "-1", "--format=%s").Trim());
+
+        _home.Clock.Elapse(TimeSpan.FromSeconds(2));
+        await service.IdleAsync();
+
+        Assert.Equal("manual: persona.md", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.Contains("Answer in French.", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+
+        // A service write seen by the watcher adds no manual commit.
+        await service.Writes.NewWorkstreamAsync(new Writing.WorkstreamInput("my-app", Summary: "App"), CancellationToken.None);
+        await service.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("my-app", Log: "done"), CancellationToken.None);
+        service.OnFileChanged(Path.Combine(_home.PathFor("box-a"), "context", "workstreams", "my-app.md"));
+        _home.Clock.Elapse(TimeSpan.FromSeconds(5));
+        await service.IdleAsync();
+        Assert.Equal("ws: update my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+    }
+
+    [Fact]
+    public async Task The_pull_timer_brings_in_and_indexes_pages_of_another_machine()
+    {
+        var a = Start("box-a");
+        var b = Start("box-b");
+        var pagePath = Path.Combine(_home.PathFor("box-a"), "context", "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for the cache.\n");
+        a.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await a.IdleAsync();
+        await b.IdleAsync();
+        Assert.Empty(b.Index.Pages(["cache"]));
+
+        _home.Clock.Elapse(TimeSpan.FromMinutes(30));
+        await b.IdleAsync();
+
+        Assert.Single(b.Index.Pages(["cache"]));
+    }
+
+    [Fact]
+    public async Task Scans_capture_sessions_into_raw_and_push_them()
+    {
+        var service = Start("box-a");
+        var session = Path.Combine(Sessions, "my-app", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(session)!);
+        File.WriteAllText(session,
+            """{"type":"user","timestamp":"2026-10-30T09:00:00Z","message":{"role":"user","content":"Why does the cache miss on warm requests?"}}""" + "\n"
+            + """{"type":"assistant","timestamp":"2026-10-30T09:00:05Z","message":{"role":"assistant","content":"The cache key includes a volatile header."}}""" + "\n");
+        File.SetLastWriteTimeUtc(session, DateTime.UtcNow.AddMinutes(-10));
+
+        _home.Clock.Elapse(TimeSpan.FromMinutes(60));
+        await service.IdleAsync();
+
+        Assert.StartsWith("raw: capture sessions on box-a", Remote("raw", "log", "-1", "--format=%s"), StringComparison.Ordinal);
+        var hits = service.Index.Search(Layers.Raw, "cache miss", null);
+        Assert.NotEmpty(hits);
+        Assert.Equal(RepoState.Synced, service.Raw.Status.State);
+    }
+
+    [Fact]
+    public async Task Sync_now_covers_the_repositories_asked_for()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        var context = await service.SyncAsync(SyncTarget.Context, CancellationToken.None);
+        var all = await service.SyncAsync(SyncTarget.All, CancellationToken.None);
+
+        Assert.Equal(["context"], context.Select(status => status.Repo));
+        Assert.Equal(["context", "raw"], all.Select(status => status.Repo));
+        Assert.All(all, status => Assert.Equal(RepoState.Synced, status.State));
+    }
+
+    [Fact]
+    public async Task The_watcher_sees_hand_edits()
+    {
+        var service = Start("box-a", watch: true);
+        File.WriteAllText(Path.Combine(_home.PathFor("box-a"), "context", "persona.md"), "## Must\n- Answer in French.\n");
+
+        // The watcher's events arrive on their own thread; move the clock past the quiet period until they did.
+        for (var tries = 0; tries < 50 && Remote("context", "log", "-1", "--format=%s").Trim() != "manual: persona.md"; tries++)
+        {
+            await Task.Delay(100);
+            _home.Clock.Elapse(TacitService.HandEditDelay);
+            await service.IdleAsync();
+        }
+
+        Assert.Equal("manual: persona.md", Remote("context", "log", "-1", "--format=%s").Trim());
+    }
+
+    private void WriteSession(string name, string text)
+    {
+        var session = Path.Combine(Sessions, "my-app", name + ".jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(session)!);
+        File.WriteAllText(session,
+            $$$"""{"type":"user","timestamp":"2026-10-30T09:00:00Z","message":{"role":"user","content":"{{{text}}}"}}""" + "\n"
+            + """{"type":"assistant","timestamp":"2026-10-30T09:00:05Z","message":{"role":"assistant","content":"Checked the cache configuration and found the mismatch."}}""" + "\n");
+        File.SetLastWriteTimeUtc(session, DateTime.UtcNow.AddMinutes(-10));
+    }
+
+    [Fact]
+    public async Task Start_captures_sessions_already_on_disk()
+    {
+        WriteSession("s1", "Why does the cache miss?");
+
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        Assert.NotEmpty(service.Index.Search(Layers.Raw, "cache miss", null));
+    }
+
+    [Fact]
+    public async Task Transcripts_pulled_before_a_scan_are_indexed()
+    {
+        WriteSession("s1", "Why does the cache miss?");
+        var b = Start("box-b");
+        await b.IdleAsync();
+        File.Delete(Path.Combine(Sessions, "my-app", "s1.jsonl"));
+        var a = Start("box-a");
+        await a.IdleAsync();
+        // B pushed first, so A's start pulled it already.
+        Assert.NotEmpty(a.Index.Search(Layers.Raw, "cache miss", null));
+
+        WriteSession("s2", "Where is the queue config?");
+        await b.ScanAsync(dryRun: false, CancellationToken.None);
+        await b.IdleAsync();
+        File.Delete(Path.Combine(Sessions, "my-app", "s2.jsonl"));
+
+        await a.ScanAsync(dryRun: false, CancellationToken.None);
+        await a.IdleAsync();
+
+        Assert.NotEmpty(a.Index.Search(Layers.Raw, "queue config", null));
+    }
+
+    [Fact]
+    public async Task Pages_pulled_before_a_refused_write_are_indexed()
+    {
+        var a = Start("box-a");
+        var b = Start("box-b");
+        var pagePath = Path.Combine(_home.PathFor("box-a"), "context", "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey.\n");
+        a.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await a.IdleAsync();
+        await b.IdleAsync();
+
+        var refused = await b.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("missing", Log: "hi"), CancellationToken.None);
+        await b.IdleAsync();
+
+        Assert.Equal(Writing.WriteStatus.Refused, refused.Status);
+        Assert.Single(b.Index.Pages(["cache"]));
+    }
+
+    [Fact]
+    public async Task Editor_leftovers_are_not_committed()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var context = Path.Combine(_home.PathFor("box-a"), "context");
+        File.WriteAllText(Path.Combine(context, ".persona.md.swp"), "unsaved");
+        File.WriteAllText(Path.Combine(context, "persona.md~"), "backup");
+
+        service.OnFileChanged(Path.Combine(context, ".persona.md.swp"));
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync();
+
+        Assert.Equal("init", Remote("context", "log", "-1", "--format=%s").Trim());
+    }
+
+    [Theory]
+    [InlineData(true, false, "decision model is")]
+    [InlineData(false, true, "embedding model is")]
+    public void RequireModels_refuses_when_only_one_model_is_configured(bool hasEmbedding, bool hasDecision, string expectedMessage)
+    {
+        var baseSettings = Settings("box-a");
+        var settings = baseSettings with
+        {
+            Embedding = hasEmbedding ? baseSettings.Embedding : null,
+            Decision = hasDecision ? baseSettings.Decision : null,
+        };
+        var service = Create(settings);
+
+        var error = Assert.Throws<TacitException>(() => service.RequireModels());
+
+        Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
+        Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Reindex_rebuilds_cache_db_without_touching_capture_db()
+    {
+        WriteSession("s1", "Verify reindex leaves capture.db intact.");
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        var captureDb = Path.Combine(_home.PathFor("box-a"), "state", "capture.db");
+        Assert.True(File.Exists(captureDb));
+
+        var (_, transcripts) = service.Reindex();
+        Assert.Equal(1, transcripts);
+        Assert.True(File.Exists(captureDb));
+
+        // Subsequent normal scan does not re-add the already-marked session.
+        var rescan = await service.ScanAsync(dryRun: false, CancellationToken.None);
+        Assert.Equal((0, 0), (rescan.Added, rescan.Updated));
+    }
+
+    [Fact]
+    public async Task Scan_and_clear_maintain_sync_index_and_machine_boundaries()
+    {
+        WriteSession("s1", "Cache invalidation bug on box-a.");
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        // Seed an archive from another machine and sync index.
+        var otherFile = Path.Combine(_home.PathFor("box-a"), "raw", "other-box", "claude", "2026-10", "foreign.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(otherFile)!);
+        File.WriteAllText(otherFile, """{"ts":"2026-10-30T09:00:00.000Z","role":"user","text":"Foreign session"}""" + "\n");
+        service.Index.SyncLayer(Layers.Raw);
+
+        // Scan --client rejects unknown client; dry-run --rescan leaves disk untouched.
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ScanAsync(dryRun: true, CancellationToken.None, client: "missing"))).Error);
+
+        // Remove source s1 and write s2; --rescan must NOT delete archived s1.
+        File.Delete(Path.Combine(Sessions, "my-app", "s1.jsonl"));
+        WriteSession("s2", "Fresh session s2 immediately visible in raw list.");
+        var scan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true, client: "claude");
+        Assert.Equal(1, scan.Added);
+        // Synchronous index refresh: immediately visible without IdleAsync().
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s1");
+
+        // Clear rejects other machine, invalid client, and conflicting id+client.
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("other-box/claude/2026-10/foreign", null, CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync(null, "../other-box", CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("box-a/claude/2026-10/s2", "claude", CancellationToken.None))).Error);
+
+        // Clear single session s2 keeps cursor in capture.db so normal scan does NOT resurrect it.
+        var clearedOne = await service.ClearRawAsync("raw:box-a/claude/2026-10/s2", null, CancellationToken.None);
+        Assert.Equal(new RawClearResult(1, "session"), clearedOne);
+        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
+
+        var afterClearScan = await service.ScanAsync(dryRun: false, CancellationToken.None);
+        Assert.Equal(0, afterClearScan.Added);
+        // Explicit --rescan DOES re-capture s2.
+        var explicitRescan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true);
+        Assert.Equal(1, explicitRescan.Added);
+
+        // Clear by client removes all claude sessions on box-a, commits deletion cleanly even when folder becomes empty,
+        // and leaves other-box completely untouched.
+        var clearedClient = await service.ClearRawAsync(null, "claude", CancellationToken.None);
+        Assert.Equal(2, clearedClient.Removed);
+        Assert.Equal("client", clearedClient.Scope);
+        Assert.Empty(service.Reads.RawSessions("box-a", null, null));
+        Assert.True(File.Exists(otherFile));
+
+        // Clearing an already-empty machine succeeds with 0 removed and no git error.
+        var clearedEmpty = await service.ClearRawAsync(null, null, CancellationToken.None);
+        Assert.Equal(new RawClearResult(0, "machine"), clearedEmpty);
+        Assert.True(File.Exists(otherFile));
+    }
+}

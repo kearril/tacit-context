@@ -1,13 +1,13 @@
-# TacitMemory 基准测试
+# TacitContext 基准测试
 
-仓库内置独立基准工具 `benchmarks/TacitMemory.Benchmarks` 与脱敏语料 `benchmarks/corpus/`，用于量化评估本地索引/检索性能以及不同模型配置下的召回与弃答质量。该工具仅用于开发调优与模型选型，不包含在预编译发行包内，也不随 `dotnet test` 自动执行。
+仓库内置独立基准工具 `benchmarks/TacitContext.Benchmarks` 与脱敏语料 `benchmarks/corpus/`，用于量化评估本地索引/检索性能以及不同模型配置下的召回与弃答质量。该工具仅用于开发调优与模型选型，不包含在预编译发行包内，也不随 `dotnet test` 自动执行。
 
 ## 1. 评测范围与口径
 
 | 模式 / 数据集 | 评测对象 | 关键指标 | 数据来源 |
 | :--- | :--- | :--- | :--- |
 | **`perf`**（本地性能） | 合成语料（500 / 2,000 / 10,000 切块，`1024` 维向量），使用进程内模型替身剥离外部推理耗时 | 冷建/增量同步、`FTS5`、`Hybrid`、`EndToEnd` 的 P50 / P95 延迟与托管堆分配 | 确定性合成 |
-| **`regress` · `own`** | 真实 `MemorySearch` 独立双管道检索（按 `scope: pages` / `scope: raw` 分发至 Pages 或 Transcripts + 17 选 1 决策门控），共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
+| **`regress` · `own`** | 真实 `ContextSearch` 独立双管道检索（按 `scope: pages` / `scope: raw` 分发至 Pages 或 Transcripts + 17 选 1 决策门控），共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
 | **`regress` · `longmemeval`** | LongMemEval-S 全量长对话单层（Transcripts）检索与弃答，共 487 题（458 正 / 29 负） | 同上（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
 | **`regress` · `locomo`** | LoCoMo 10 段超长对话检索与排序，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
 
@@ -36,7 +36,7 @@
 ### 核心观察
 
 - **底层召回漏检率极低**：LongMemEval-S 全量 458 道正例中，返回结果但未命中目标的仅 2 题（**0.4%**），其中 4 个子类别漏检率为 0.0%；单会话类目 `Recall@5` 达 90.2%–98.2%，LoCoMo `single-hop` 达 96.4%、`temporal` 达 92.9%。
-- **主要失分边界**：① `temporal-reasoning` 常涉及精确日期推算，原始对话切块选项仅标注月份，导致决策模型更倾向保守弃答（但只要未弃答即 100% 命中）；② 多目标题要求所有目标会话齐聚前 5，决策模型通常只返回最相关的几条，至少命中一个目标会话的比例在 90.7%–96.1%；③ LoCoMo 对抗题把一人经历安到另一人头上，决策模型按预期判为「无相关记忆」弃答（22.9%）。
+- **主要失分边界**：① `temporal-reasoning` 常涉及精确日期推算，原始对话切块选项仅标注月份，导致决策模型更倾向保守弃答（但只要未弃答即 100% 命中）；② 多目标题要求所有目标会话齐聚前 5，决策模型通常只返回最相关的几条，至少命中一个目标会话的比例在 90.7%–96.1%；③ LoCoMo 对抗题把一人经历安到另一人头上，决策模型按预期判为「无相关上下文」弃答（22.9%）。
 - **默认阈值定在 `0.85`**：在负例弃答不跌落的前提下压低正例误拒，让灰色地带交给主力 Agent 自行阅读切块裁决；进一步放宽到 `0.90` 会令 LongMemEval-S 负例弃答骤降至 55.2%。
 
 <details>
@@ -101,17 +101,17 @@
 
 ```bash
 # 1. 本地索引与检索性能压测（建议 Release 构建）
-dotnet run -c Release --project benchmarks/TacitMemory.Benchmarks -- perf
+dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- perf
 
 # 2. 复用本机 config.yaml 中的模型跑内置语料，并与上次报告对比
-dotnet run -c Release --project benchmarks/TacitMemory.Benchmarks -- regress \
+dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
   --from-config ~/.tacit/config.yaml --datasets own \
   --baseline benchmarks/results/baseline.json --save benchmarks/results/candidate.json
 
 # 3. 放入公开数据集（默认 benchmarks/.cache/datasets/）后跑全量回归与多阈值扫描
-dotnet run -c Release --project benchmarks/TacitMemory.Benchmarks -- regress \
+dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
   --from-config ~/.tacit/config.yaml --abstain 0.80,0.85
 ```
 
 - 模型请求响应自动缓存在 `benchmarks/.cache/model-cache.db`（已忽略提交），多阈值复跑可零额外调用成本复用缓存；传入 `--no-cache` 强制直连。
-- 完整选项与公开数据集路径参数见 `dotnet run --project benchmarks/TacitMemory.Benchmarks -- --help`。
+- 完整选项与公开数据集路径参数见 `dotnet run --project benchmarks/TacitContext.Benchmarks -- --help`。

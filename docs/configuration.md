@@ -1,4 +1,4 @@
-# TacitMemory 配置参考
+# TacitContext 配置参考
 
 配置变更均在重启后生效（网页设置页「重启」支持进程内按磁盘配置重载，失败时回退原配置）。`config.yaml` 仅落盘非默认项、不保留注释，加载时严格拒绝任意未知键与多文档 YAML。
 
@@ -20,8 +20,8 @@ server:
 machine:
   name: dev-box
   description: Primary workstation
-memory:
-  path: ~/.tacit/memory
+context:
+  path: ~/.tacit/context
 raw:
   path: ~/.tacit/raw
   scanMinutes: 15
@@ -54,7 +54,7 @@ retrieval:
 | `server.allowedHosts` | `[]` | 是 | 额外允许的纯 DNS 主机名（无协议/端口/通配符）；本机名、`.local`、`.ts.net` 与直连 IP 已自动放行 |
 | `machine.name` | 系统主机名规整 | 否 | `1–32` 位 `[a-z0-9-]`；用于 `{expr}` 过滤、主线日志前缀与 `raw/<machine>/` |
 | `machine.description` | 空 | 是 | 单行说明（无换行），显示在托管区块 `Machine:` 行 |
-| `memory.path` | `TACIT_HOME/memory` | 否 | 支持 `~` 展开 |
+| `context.path` | `TACIT_HOME/context` | 否 | 支持 `~` 展开 |
 | `raw.path` | `TACIT_HOME/raw` | 否 | 支持 `~` 展开 |
 | `raw.scanMinutes` | `15` | 是 | `0–1440`；`0` 关闭后台定时采集 |
 | `raw.idleMinutes` | `5` | 是 | `1–1440`；文件距最后修改不足此分钟数时留待下次扫描 |

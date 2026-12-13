@@ -1,20 +1,20 @@
 # AGENTS.md
 
-`TacitMemory` 是一个跨客户端通用的个人记忆系统（.NET 11 + Bun/React Web 界面）。
+`TacitContext` 是一个跨客户端个人上下文层（.NET 11 + Bun/React Web 界面）。
 
 ## 1. 文档导航
 
 | 文档 | 内容 | 动手前读 |
 | :--- | :--- | :--- |
-| `docs/design.md` | 系统行为：四层记忆、独立双管道检索、原生编辑与主线写入、托管区块注入与安全边界 | 改动记忆行为、规则、检索或安全边界 |
+| `docs/design.md` | 系统行为：四层上下文、独立双管道检索、原生编辑与主线写入、托管区块注入与安全边界 | 改动上下文行为、规则、检索或安全边界 |
 | `docs/decisions.md` | 当前有效的设计决定、理由与未选方案 | 改动会推翻或绕开既有决定 |
 | `docs/configuration.md` | 环境变量与 `config.yaml` 全部配置项及校验规则 | 改动配置项或校验逻辑 |
-| `docs/memory-files.md` | `memory/` 与 `raw/` 双仓目录结构、Markdown 与 JSONL 文件格式 | 改动文件读写、脱敏或解析格式 |
+| `docs/context-files.md` | `context/` 与 `raw/` 双仓目录结构、Markdown 与 JSONL 文件格式 | 改动文件读写、脱敏或解析格式 |
 | `docs/operations.md` | 数据布局、双仓 Git 同步、原始会话采集、日志、排障与发布打包 | 改动运维行为、采集、同步或发布脚本 |
 | `docs/capture-plugins.md` | Capture Plugin Protocol v1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
 | `docs/development.md` | 代码地图、测试接缝、内置措辞/UI 约定与易混术语速查 | 改动模块、测试、Web 界面或公开文案 |
 | `docs/benchmarks.md` | 检索召回与索引性能基准用法、语料口径与实测基线 | 改动基准工具、内置语料或更新基线 |
-| `docs/migration-v2.md` | v1 记忆库迁至 v2 的手工改写规则与 `tacit check` 验收步骤 | 改动迁移格式检查或执行 v1→v2 迁移 |
+| `docs/migration-v2.md` | v1 仓库迁至 v2 的手工改写规则与 `tacit check` 验收步骤 | 改动迁移格式检查或执行 v1→v2 迁移 |
 
 HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用法以 `tacit --help` 为准，给 agent 的写入指南以 `tacit guide` 为准，不另写重复文档。
 
@@ -23,15 +23,15 @@ HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用�
 默认只运行与当前改动直接关联的定向测试，不自动跑全量测试：
 
 ```bash
-dotnet test tests/TacitMemory.Core.Tests                  # 按需替换为 Host.Tests / Cli.Tests / Benchmarks.Tests
-dotnet format --verify-no-changes TacitMemory.slnx        # .NET 格式检查
+dotnet test tests/TacitContext.Core.Tests                 # 按需替换为 Host.Tests / Cli.Tests / Benchmarks.Tests
+dotnet format --verify-no-changes TacitContext.slnx       # .NET 格式检查
 python3 -m unittest discover -s plugins/capture -v        # 参考采集插件测试
 cd web && bun run check                                   # 前端类型、ESLint、Prettier、Vitest 与构建
-just web-dev                                              # 看 Web 界面效果：独立数据的开发实例（18990）+ Vite（5199），不触碰真实记忆
+just web-dev                                              # 看 Web 界面效果：独立数据的开发实例（18990）+ Vite（5199），不触碰真实上下文
 ```
 
 - 改动 HTTP API 契约后，更新并验证 OpenAPI 快照：
-  `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitMemory.Host.Tests --filter "FullyQualifiedName~OpenApiTests"`
+  `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"`
 - 裁剪发行包冒烟验证：`build/smoke.sh <发布目录>`；macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（详见 `docs/development.md`）。
 
 ## 3. 开发与提交规范

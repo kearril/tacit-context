@@ -1,4 +1,4 @@
-# TacitMemory 架构决策（ADR）
+# TacitContext 架构决策（ADR）
 
 记录当前有效、具备架构权衡意义的设计决定。决定被推翻时就地改写，不保留取代链；具体机制见 [`design.md`](design.md)，实测数据见 [`benchmarks.md`](benchmarks.md)。
 
@@ -7,18 +7,18 @@
 - **理由**：现代 AI Agent 均具备终端执行能力，纯 CLI 零协议适配、对任意客户端通用，并省去 MCP 工具 schema 在每轮占用的大量上下文。
 - **弃选**：继续维护 MCP 服务端与双通道并存；单命令 `--op` 路由壳。
 
-## 2. 双 Git 仓四层分层：`memory/` 与 `raw/` 分离
-- **决定**：长期提炼记忆（Persona / Workstreams / Pages）与自动采集脱敏的原始对话（Transcripts）分属两个独立私有 Git 仓库，取消按月流水 `recent/` 与定时整理报告。
-- **理由**：分仓保持 `memory/` 的白盒清爽与干净提交历史；有原始对话作为兜底检索层后，`recent/` 流水与整理报告只会制造同步噪音。
+## 2. 双 Git 仓四层分层：`context/` 与 `raw/` 分离
+- **决定**：长期提炼上下文（Persona / Workstreams / Pages）与自动采集脱敏的原始对话（Transcripts）分属两个独立私有 Git 仓库，取消按月流水 `recent/` 与定时整理报告。
+- **理由**：分仓保持 `context/` 的白盒清爽与干净提交历史；有原始对话作为兜底检索层后，`recent/` 流水与整理报告只会制造同步噪音。
 - **弃选**：单仓混存原始对话；保留 `recent/` 与后台定时整理流程。
 
 ## 3. 扁平 `pages/<slug>.md` 与三键常青手册模型
-- **决定**：所有细节页平铺于 `memory/pages/`，页头仅保留 `title`、`summary`、`updated` 三键（`title` 与 `summary` 为必填单行，`updated` 为 `YYYY-MM-DD`，正文须非空），移除 `type`、`tags`、`verified`、`supersedes`、`deprecated` 与 `## Sources`；过时页面直接就地修改或删除文件（历史留存在 Git 与 `raw/`）。
+- **决定**：所有细节页平铺于 `context/pages/`，页头仅保留 `title`、`summary`、`updated` 三键（`title` 与 `summary` 为必填单行，`updated` 为 `YYYY-MM-DD`，正文须非空），移除 `type`、`tags`、`verified`、`supersedes`、`deprecated` 与 `## Sources`；过时页面直接就地修改或删除文件（历史留存在 Git 与 `raw/`）。
 - **理由**：个人手册库规模下，多字段分类、标签与废弃状态机带来的维护摩擦远大于收益；简明 `summary` 既服务 `page list` / `ws show` 快速扫览，又直接作为检索上下文前缀提升召回质量。
 - **弃选**：维护六键知识图谱与 `deprecated` / `supersedes` 软废弃链；按专题分目录存放或为 Page 加主线外键字段。
 
 ## 4. Persona 极简化：直接编辑 `persona.md` 与单层 `tacit persona <domain>`
-- **决定**：取消条目短码与字数/条数硬限制，保留 `{machine,client|client}` 复合过滤；退役 `candidates.md` 两阶段审批流与 Persona 规则查重；CLI 仅保留按需过滤单个领域的只读命令 `tacit persona <domain> [--client <name>]`，`persona.md` 的增删改交由 Agent 在用户同意后使用原生文件工具直接编辑（由 `tacit guide` 离线输出本机 `memory/` 根目录绝对路径与格式规范，配合 `tacit check` 校验与文件监听 5 秒静默自动热刷新托管区块与提交）。
+- **决定**：取消条目短码与字数/条数硬限制，保留 `{machine,client|client}` 复合过滤；退役 `candidates.md` 两阶段审批流与 Persona 规则查重；CLI 仅保留按需过滤单个领域的只读命令 `tacit persona <domain> [--client <name>]`，`persona.md` 的增删改交由 Agent 在用户同意后使用原生文件工具直接编辑（由 `tacit guide` 离线输出本机 `context/` 根目录绝对路径与格式规范，配合 `tacit check` 校验与文件监听 5 秒静默自动热刷新托管区块与提交）。
 - **理由**：全局四节常驻上下文、Domain 条目精简，服务端规则查重与异步候选队列弊大于利且显著增加 Agent 判断心智；单层只读命令避免暗示写入子命令，原生文件编辑叠加现有文件监听即可闭环。
 - **弃选**：继续维护 `candidates.md` 审批流与 `tacit review`；为 Persona 设计结构化 CLI 增删改子命令；在托管区块内直接塞入本地文件路径。
 
@@ -35,7 +35,7 @@
 - **弃选**：继续在核心内维护多端格式解析器或内置主观内容门槛；将 `raw/` 真相源改存 SQLite（会破坏多机 Git 文本合并并膨胀二进制历史）；将参考脚本内嵌进单文件二进制或由包管理器覆写；采集 `thinking` 块与工具原始输出。
 
 ## 7. Pages 全面回归原生文件编辑，移除写前查重守门员
-- **决定**：移除全部 Page 写入/历史 CLI 与 HTTP 端点（`page new/update/corroborate/supersede/history/get`）、`Gatekeeper` 与 `PageEdit`；Agent 直接通过原生文件工具增删改 `pages/<slug>.md`，改前自行用 `tacit page search/list` 避免重复，改后跑 `tacit check`（含格式、双目录死链与高置信度秘钥校验），后台文件监听自动刷新索引、补向量、提交与推送；`MemoryWrites` 仅保留不依赖辅助模型的 Workstream 原子写入（解除 `ws` 写的模型门控）。
+- **决定**：移除全部 Page 写入/历史 CLI 与 HTTP 端点（`page new/update/corroborate/supersede/history/get`）、`Gatekeeper` 与 `PageEdit`；Agent 直接通过原生文件工具增删改 `pages/<slug>.md`，改前自行用 `tacit page search/list` 避免重复，改后跑 `tacit check`（含格式、双目录死链与高置信度秘钥校验），后台文件监听自动刷新索引、补向量、提交与推送；`ContextWrites` 仅保留不依赖辅助模型的 Workstream 原子写入（解除 `ws` 写的模型门控）。
 - **理由**：现代 AI Agent 的原生文件读写远比拼装复杂 CLI `--body`/`--file` 参数可靠且无转义损耗；移除服务端写前查重与多套 Page 写端点显著收窄代码面，与 `persona.md` 的编辑范式保持统一。
 - **弃选**：继续维护服务端 `Gatekeeper` 与多子命令 Page 写入接口；为 Pages 保留极薄的 `page new` / `page delete` 包装命令。
 
@@ -50,6 +50,6 @@
 - **弃选**：仅监听回环；保留 Cookie 登录、WebDAV 备份与配置原文编辑模板。
 
 ## 10. 全英文结构词与单一内置文案
-- **决定**：Markdown 结构标题、页头键名、托管区块、CLI 帮助、决策指令与日志统一使用英文，移除 `language` 配置与外部 `prompts/` 目录；记忆正文由用户自由使用任意语言。
+- **决定**：Markdown 结构标题、页头键名、托管区块、CLI 帮助、决策指令与日志统一使用英文，移除 `language` 配置与外部 `prompts/` 目录；上下文正文由用户自由使用任意语言。
 - **理由**：消除双语模板同步负担与自定义提示词破坏模型契约的风险，跨语言 Agent 读取更稳定。
 - **弃选**：按配置动态切换双语结构词与外部提示词覆盖目录。

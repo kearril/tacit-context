@@ -1,12 +1,12 @@
 # v1 迁移到 v2 操作手册
 
-本手册用于指导 Agent 或用户将 v1 记忆库一次性迁至 v2 格式。迁移由人工/Agent 按文件手工改写（不提供自动转换脚本），通过 v2 离线命令 `tacit check --memory <路径>` 验收。
+本手册用于指导 Agent 或用户将 v1 上下文仓（旧称记忆库）一次性迁至 v2 格式。迁移由人工/Agent 按文件手工改写（不提供自动转换脚本），通过 v2 离线命令 `tacit check --context <路径>` 验收。
 
 ## 0. 开始前
 
-1. 确认记忆库路径与迁移分支名（建议 `v2-migration`）；不改原分支、不碰运行中的 v1 服务与配置，除非用户要求否则不推送。
+1. 确认上下文仓路径与迁移分支名（建议 `v2-migration`）；不改原分支、不碰运行中的 v1 服务与配置，除非用户要求否则不推送。
 2. 确认工作区干净后执行 `git switch -c <迁移分支>`。
-3. 准备 v2 版 `tacit`（发行包或源码构建），先跑一次 `tacit check --memory <记忆库路径>` 保存初始问题清单（迁移期间不启动 v2 `tacit serve`）。
+3. 准备 v2 版 `tacit`（发行包或源码构建），先跑一次 `tacit check --context <上下文仓路径>` 保存初始问题清单（迁移期间不启动 v2 `tacit serve`）。
 
 ## 1. 逐类改写规则
 
@@ -67,13 +67,13 @@ summary: 一句话概述（可选）
 
 ## 2. 验收与交付
 
-1. 运行 `tacit check --memory <记忆库路径>` 直到输出 `no problems`（退出码 `0`），禁止为过检删除有效内容。
+1. 运行 `tacit check --context <上下文仓路径>` 直到输出 `no problems`（退出码 `0`），禁止为过检删除有效内容。
 2. 按类型分次提交（`migrate: persona`、`migrate: workstreams`、`migrate: pages`、`migrate: remove v1 files`）。
 3. 交付 `git diff <原分支>...<迁移分支>` 与简洁迁移报告（各类文件数量变化、重命名与消歧项、归属存疑项、丢弃项统计），由用户决定合并与各设备切换时机。
 
 ## 3. 配置与环境切换收尾
 
-- **重写 `config.yaml`**：切换至 v2 后在网页设置页重填或手改，删除 v1 未知键（`server.host`、嵌入模型 `provider`、`models.reranker`、`language`、`backup`）。
-- **初始化 `raw/` 仓**：在各设备运行 `tacit init`（按需加 `--raw-remote <地址>`）补建 `raw/` 仓库，已有 `memory/` 不受影响。
+- **重写 `config.yaml` 与目录迁移**：切换至 v2 后将本地仓目录从 `~/.tacit/memory` 移至 `~/.tacit/context`（或显式配置 `context.path`），在网页设置页重填或手改配置，将 v1 的 `memory.path` 改为 `context.path` 并删除 v1 未知键（`server.host`、嵌入模型 `provider`、`models.reranker`、`language`、`backup`）。
+- **初始化 `raw/` 仓**：在各设备运行 `tacit init`（按需加 `--raw-remote <地址>`）补建 `raw/` 仓库，已有 `context/` 不受影响。
 - **清理客户端旧接线**：移除客户端配置中的 v1 HTTP MCP（`/mcp`）与旧 `tacit-memory` / `tacit-remember` / `tacit-consolidate` Skill 链接；原有 `<!-- tacit:begin ... -->` 托管区块会在 v2 服务启动后自动原位更新。
 - **清理旧目录残留（可选）**：确认 v2 稳定后可删除 `~/.tacit/` 下 v1 遗留的 `backups/`、`prompts/`、`bindings.json`、`access.json` 与 `.cache/`。

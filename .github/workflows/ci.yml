@@ -61,7 +61,7 @@ jobs:
           dotnet-version: 11.0.x
 
       - name: Tests
-        run: dotnet test TacitMemory.slnx -c Release
+        run: dotnet test TacitContext.slnx -c Release
 
   # The format and web checks give the same answer on every platform, so they run once, on Linux.
   check:
@@ -81,7 +81,7 @@ jobs:
           bun-version: 1.4.5
 
       - name: C# format
-        run: dotnet format --verify-no-changes TacitMemory.slnx
+        run: dotnet format --verify-no-changes TacitContext.slnx
 
       - name: Web checks
         working-directory: web

@@ -1,0 +1,336 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using TacitContext.Core.Tests;
+
+namespace TacitContext.Benchmarks.Tests;
+
+public sealed class RegressionTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "tacit-regress-test-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly ModelDouble _models = new();
+
+    public RegressionTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        _models.Dispose();
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
+    }
+
+    private string[] Args(params string[] more) =>
+    [
+        "regress",
+        "--embedding-url", _models.EmbeddingUrl.ToString(), "--embedding-model", "double-embedding",
+        "--decision-url", _models.DecisionUrl.ToString(), "--decision-model", "double-decision",
+        "--cache-dir", Path.Combine(_root, "cache"), "--save", Path.Combine(_root, "report.json"),
+        .. more,
+    ];
+
+    /// <summary>A decision model that knows the answers: it picks an option matching a target of the query, else none with <paramref name="none"/>.</summary>
+    private void Oracle(IReadOnlyDictionary<string, IReadOnlyList<string>> targets, double none = 1.0, IReadOnlyDictionary<string, string>? rawMarkers = null) =>
+        _models.Choose = (query, options) =>
+        {
+            var hit = options.FirstOrDefault(option => targets.GetValueOrDefault(query, []).Any(target =>
+                option.Value.StartsWith($"[page {target}]", StringComparison.Ordinal)
+                || (rawMarkers is not null && rawMarkers.TryGetValue(target, out var marker) && option.Value.Contains(marker, StringComparison.Ordinal)))).Key;
+            // Without a hit, what "none" leaves is spread over the excerpts.
+            return options.Keys.ToDictionary(key => key, key =>
+                hit is not null ? (key == hit ? 0.95 : 0.0) : key == "none" ? none : (1 - none) / (options.Count - 1));
+        };
+
+    private async Task<JsonNode> ReportAsync() => JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(_root, "report.json")))!;
+
+    [Fact]
+    public async Task The_built_in_corpus_is_valid_v2_and_an_oracle_finds_most_targets_and_abstains_on_negatives()
+    {
+        var corpus = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus");
+        var queries = RegressionRunner.Corpus(corpus, Console.Error)!;
+        var rawMarkers = Directory.EnumerateFiles(Path.Combine(corpus, "raw"), "*.jsonl", SearchOption.AllDirectories)
+            .ToDictionary(
+                path => Path.GetRelativePath(Path.Combine(corpus, "raw"), path).Replace('\\', '/')[..^".jsonl".Length],
+                path =>
+                {
+                    var first = File.ReadLines(path)
+                        .Select(line => JsonDocument.Parse(line).RootElement)
+                        .Where(el => el.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                        .Select(el => el.GetProperty("text").GetString()!)
+                        .First(text => text.Length > 0);
+                    return first[..Math.Min(24, first.Length)];
+                },
+                StringComparer.Ordinal);
+        Oracle(queries.ToDictionary(query => query.Query, query => query.Targets), rawMarkers: rawMarkers);
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "own"), stdout, stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+        var overall = (await ReportAsync())["datasets"]![0]!["thresholds"]![0]!["overall"]!;
+        Assert.Equal(queries.Count(query => !query.Negative), overall["positives"]!.GetValue<int>());
+        Assert.True(overall["negatives"]!.GetValue<int>() > 0);
+        Assert.Equal(1.0, overall["abstention"]!.GetValue<double>());
+        Assert.True(overall["recallAt5"]!.GetValue<double>() > 0.5, stdout.ToString());
+        Assert.Contains("=== own ===", stdout.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Longmemeval_haystacks_become_transcripts_and_each_threshold_is_reported()
+    {
+        var datasets = Path.Combine(_root, "datasets");
+        Directory.CreateDirectory(datasets);
+        await File.WriteAllTextAsync(Path.Combine(datasets, "longmemeval_s_cleaned.json"), """
+            [
+              {"question_id": "q1", "question_type": "single-session-user", "question": "Which city did I move to last spring?",
+               "is_abstention": false, "answer_session_ids": ["s/2"],
+               "haystack_session_ids": ["s1", "s/2"], "haystack_dates": ["2023/04/02 (Sun) 10:00", "2023/05/20 (Sat) 02:21"],
+               "haystack_sessions": [
+                 [{"role": "user", "content": "I baked sourdough bread today."}, {"role": "assistant", "content": "Nice crust!"}],
+                 [{"role": "user", "content": "I moved to Lisbon last spring and love the city."}, {"role": "assistant", "content": "Lisbon is lovely."}]
+               ]},
+              {"question_id": "q2_abs", "question_type": "single-session-user", "question": "What is my dog's name?",
+               "answer_session_ids": ["answer_s3_abs"],
+               "haystack_session_ids": ["s3"], "haystack_dates": ["2023/06/01 (Thu) 09:00"],
+               "haystack_sessions": [[{"role": "user", "content": "My cat is called Miso."}]]}
+            ]
+            """);
+        // Not certain enough of "none" to abstain at 0.9, certain enough at 0.5.
+        Oracle(
+            new Dictionary<string, IReadOnlyList<string>> { ["Which city did I move to last spring?"] = ["lme/user/2023-05/s_2"] },
+            none: 0.6,
+            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "moved to Lisbon" });
+        var stderr = new StringWriter();
+
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "longmemeval", "--datasets-dir", datasets, "--abstain", "0.5,0.9"), new StringWriter(), stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+        var thresholds = (await ReportAsync())["datasets"]![0]!["thresholds"]!.AsArray();
+        Assert.Equal([0.5, 0.9], thresholds.Select(threshold => threshold!["abstain"]!.GetValue<double>()));
+        Assert.All(thresholds, threshold => Assert.Equal(1.0, threshold!["overall"]!["hitAt1"]!.GetValue<double>()));
+        Assert.Equal(1.0, thresholds[0]!["overall"]!["abstention"]!.GetValue<double>());
+        Assert.Equal(0.0, thresholds[1]!["overall"]!["abstention"]!.GetValue<double>());
+        Assert.Equal("abstention", thresholds[0]!["queries"]![1]!["category"]!.GetValue<string>());
+    }
+
+    private const string Locomo = """
+        [
+          {"sample_id": "conv-1",
+           "conversation": {
+             "speaker_a": "Ana", "speaker_b": "Ben",
+             "session_1_date_time": "1:56 pm on 8 May, 2023",
+             "session_1": [
+               {"speaker": "Ana", "dia_id": "D1:1", "text": "I ran a charity race for mental health on Sunday."},
+               {"speaker": "Ben", "dia_id": "D1:2", "text": "That's great!", "blip_caption": "a photo of a medal"}
+             ],
+             "session_2_date_time": "7:00 pm on 3 June, 2023",
+             "session_2": [{"speaker": "Ben", "dia_id": "D2:1", "text": "I adopted a puppy named Rex."}],
+             "session_3_date_time": "sometime",
+             "session_3": [{"speaker": "Ana", "dia_id": "D3:1", "text": "Lost to time."}]
+           },
+           "qa": [
+             {"question": "What race did Ana run?", "answer": "A charity race", "evidence": ["D1:1"], "category": 4},
+             {"question": "What did Ben adopt after Ana's race?", "answer": "A puppy", "evidence": ["D1:1", "D2:1"], "category": 1},
+             {"question": "What did Ben realize after his charity race?", "evidence": ["D1:1"], "category": 5, "adversarial_answer": "x"},
+             {"question": "What was lost?", "answer": "?", "evidence": ["D3:1"], "category": 4},
+             {"question": "What is unknown?", "answer": "?", "evidence": [], "category": 3}
+           ]}
+        ]
+        """;
+
+    [Fact]
+    public void Locomo_sessions_become_transcripts_and_evidence_becomes_targets()
+    {
+        var path = Path.Combine(_root, "locomo10.json");
+        File.WriteAllText(path, Locomo);
+
+        var (conversations, skipped) = RegressionRunner.LocomoQuestions(path);
+
+        var conversation = Assert.Single(conversations);
+        Assert.Equal("conv-1", conversation.Id);
+        Assert.Equal(["s1", "s2"], conversation.Haystack.Sessions.Select(session => session.Id));
+        Assert.Equal(("Ben", "That's great! [shares a photo: a photo of a medal]"), conversation.Haystack.Sessions[0].Turns[1]);
+        Assert.Equal(
+            [
+                ("conv-1-q1", "single-hop", "locomo/conv-1/2023-05/s1"),
+                ("conv-1-q2", "multi-hop", "locomo/conv-1/2023-05/s1 locomo/conv-1/2023-06/s2"),
+                ("conv-1-q3", "adversarial", "locomo/conv-1/2023-05/s1"),
+            ],
+            conversation.Queries.Select(query => (query.Id, query.Category, string.Join(' ', query.Targets))));
+        Assert.All(conversation.Queries, query => Assert.False(query.Negative));
+        Assert.Equal(
+            [
+                "conv-1 session 3: its date 'sometime' is not a LoCoMo date; questions on it are skipped.",
+                "conv-1-q4: its evidence names session 3, which has no text.",
+                "conv-1-q5: its evidence () names no session.",
+            ],
+            skipped);
+    }
+
+    [Fact]
+    public async Task Locomo_questions_of_one_conversation_share_its_haystack()
+    {
+        var datasets = Path.Combine(_root, "datasets");
+        Directory.CreateDirectory(datasets);
+        await File.WriteAllTextAsync(Path.Combine(datasets, "locomo10.json"), Locomo);
+        Oracle(
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["What race did Ana run?"] = ["locomo/conv-1/2023-05/s1"],
+                ["What did Ben adopt after Ana's race?"] = ["locomo/conv-1/2023-06/s2"],
+            },
+            rawMarkers: new Dictionary<string, string>
+            {
+                ["locomo/conv-1/2023-05/s1"] = "charity race",
+                ["locomo/conv-1/2023-06/s2"] = "puppy named Rex",
+            });
+        var stdout = new StringWriter();
+
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "locomo", "--datasets-dir", datasets, "--abstain", "0.8"), stdout, new StringWriter());
+
+        Assert.Equal(0, exit);
+        Assert.Contains("=== locomo: 3 queries over 1 haystacks ===", stdout.ToString(), StringComparison.Ordinal);
+        var queries = (await ReportAsync())["datasets"]![0]!["thresholds"]![0]!["queries"]!.AsArray();
+        Assert.Equal("locomo/conv-1/2023-05/s1", queries[0]!["returned"]![0]!.GetValue<string>());
+        Assert.Equal("locomo/conv-1/2023-06/s2", queries[1]!["returned"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_corpus_that_is_not_v2_is_refused_with_its_problems()
+    {
+        var corpus = Path.Combine(_root, "corpus");
+        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        await File.WriteAllTextAsync(Path.Combine(corpus, "pages", "old.md"), "---\ntitle: Old\nsummary: Old summary\ntype: incident\naliases: [a]\n---\nBody\n");
+        await File.WriteAllTextAsync(Path.Combine(corpus, "queries.yaml"), """
+            queries:
+              - id: q1
+                category: c
+                query: old
+                scope: pages
+                negative: false
+                targets:
+                  - page: missing
+              - id: q2
+                query: old
+                scope: pages
+                negative: false
+                targets:
+                  - [old]
+              - id: q3
+                query: old
+                scope: raw
+                tag: my-app
+                negative: true
+              - id: q3
+                query: older
+                negative: true
+            """);
+        var stderr = new StringWriter();
+
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "own", "--corpus", corpus), new StringWriter(), stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("old.md", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("aliases", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("target page: missing is not in the corpus", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("q2: each target is one page: <slug> or raw: <id>.", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("q3: tag filters were removed", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("scope is required", stderr.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "report.json")));
+    }
+
+    [Fact]
+    public async Task Bad_options_are_refused_before_any_search()
+    {
+        var stderr = new StringWriter();
+
+        Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--datasets", "t2"), new StringWriter(), stderr));
+        Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--abstain", "1.5"), new StringWriter(), stderr));
+        Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--abstain", ","), new StringWriter(), stderr));
+        Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--baseline", Path.Combine(_root, "missing.json")), new StringWriter(), stderr));
+        Assert.Equal(1, await BenchmarkApp.RunAsync(["regress", "--decision-url", _models.DecisionUrl.ToString()], new StringWriter(), stderr));
+
+        var text = stderr.ToString();
+        Assert.Contains("Unknown dataset: t2", text, StringComparison.Ordinal);
+        Assert.Contains("Invalid abstain threshold: 1.5", text, StringComparison.Ordinal);
+        Assert.Contains("Give at least one abstain threshold.", text, StringComparison.Ordinal);
+        Assert.Contains("missing.json cannot be read", text, StringComparison.Ordinal);
+        Assert.Contains("regress needs the embedding and decision endpoints", text, StringComparison.Ordinal);
+        Assert.Equal(0, _models.EmbeddingCalls);
+    }
+
+    [Fact]
+    public async Task A_failed_model_call_is_reported_and_the_search_goes_on_without_it()
+    {
+        var stderr = new StringWriter();
+
+        // Nothing answers there but a 404, which is not retried.
+        var exit = await BenchmarkApp.RunAsync(
+            Args("--datasets", "own", "--abstain", "0.8,0.8", "--decision-url", new Uri(_models.DecisionUrl, "/missing").ToString()), new StringWriter(), stderr);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Model call failed:", stderr.ToString(), StringComparison.Ordinal);
+        var thresholds = (await ReportAsync())["datasets"]![0]!["thresholds"]!.AsArray();
+        Assert.Single(thresholds);
+        Assert.All(thresholds[0]!["queries"]!.AsArray(), query => Assert.Contains("Note: unranked (decision model unavailable).", query!["notes"]!.AsArray().Select(note => note!.GetValue<string>())));
+    }
+
+    [Fact]
+    public async Task A_longmemeval_question_that_cannot_be_written_faithfully_is_skipped_with_its_reason()
+    {
+        var path = Path.Combine(_root, "lme.json");
+        await File.WriteAllTextAsync(path, """
+            [
+              {"question_id": "q1", "question_type": "t", "question": "Where?", "is_abstention": false, "answer_session_ids": ["gone"],
+               "haystack_session_ids": ["s1"], "haystack_dates": ["2023/04/02 (Sun) 10:00"],
+               "haystack_sessions": [[{"role": "user", "content": "Hello."}]]},
+              {"question_id": "q2", "question_type": "t", "question": "When?", "is_abstention": false, "answer_session_ids": ["s/1"],
+               "haystack_session_ids": ["s/1", "s_1"], "haystack_dates": ["2023/04/02 (Sun) 10:00", "2023/04/03 (Mon) 10:00"],
+               "haystack_sessions": [[{"role": "user", "content": "A."}], [{"role": "user", "content": "B."}]]},
+              {"question_id": "q3", "question_type": "t", "question": "Who?", "is_abstention": false, "answer_session_ids": ["s1"],
+               "haystack_session_ids": ["s1"], "haystack_dates": ["someday"],
+               "haystack_sessions": [[{"role": "user", "content": "C."}]]},
+              {"question_id": "q4", "question_type": "t", "question": "What?", "is_abstention": false, "answer_session_ids": ["s1"],
+               "haystack_session_ids": ["s1"], "haystack_dates": ["2023/04/02 (Sun) 10:00"],
+               "haystack_sessions": [[{"role": "user", "content": "D."}]]}
+            ]
+            """);
+
+        var (questions, skipped) = RegressionRunner.LongMemEvalQuestions(path);
+
+        Assert.Equal(["q4"], questions.Select(question => question.Query.Id));
+        Assert.Equal(["lme/user/2023-04/s1"], questions[0].Query.Targets);
+        Assert.Equal(
+            [
+                "q1: the answer session gone is not in the haystack or has no text.",
+                "q2: two haystack sessions have the same id (after replacing characters a file name cannot hold).",
+                "q3: a haystack date is not yyyy/MM/dd.",
+            ],
+            skipped);
+    }
+
+    [Fact]
+    public void Measure_scores_ranks_and_abstentions()
+    {
+        QueryOutcome[] outcomes =
+        [
+            new("a", "c", false, ["x", "y"], ["x", "z", "y"], []),
+            new("b", "c", false, ["x"], ["z", "x"], []),
+            new("c", "c", false, ["x"], [], []),
+            new("d", "c", true, [], [], []),
+            new("e", "c", true, [], ["z"], []),
+        ];
+
+        var metrics = RegressionRunner.Measure(outcomes);
+
+        Assert.Equal(3, metrics.Positives);
+        Assert.Equal(2, metrics.Negatives);
+        Assert.Equal(2.0 / 3, metrics.RecallAt5, 6);
+        Assert.Equal(1.0 / 3, metrics.HitAt1, 6);
+        Assert.Equal(2.0 / 3, metrics.AllAt5, 6);
+        Assert.Equal(0.5, metrics.Mrr, 6);
+        Assert.Equal(1.0 / 3, metrics.FalseRejection, 6);
+        Assert.Equal(0.5, metrics.Abstention, 6);
+    }
+}

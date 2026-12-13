@@ -1,0 +1,149 @@
+using System.Text;
+using TacitContext.Core.Documents;
+
+namespace TacitContext.Core.Injection;
+
+/// <summary>A client whose context file carries the managed block, as config.yaml names it.</summary>
+internal sealed record ContextClient(string Name, string ContextFile);
+
+/// <summary>
+/// The v2 managed block of a client's context file: the machine, the persona rules that apply on this machine and
+/// client (with their {...} prefix dropped), the trigger of each domain that keeps a rule here, the active workstreams,
+/// and the fixed context principles. Transcripts never go in.
+/// </summary>
+internal static class ManagedBlock
+{
+    public static string Render(string machine, string? description, string client, PersonaText persona, IEnumerable<(string Slug, WorkstreamText Text)> workstreams)
+    {
+        bool Applies(PersonaRule rule) => rule.Tags is null || rule.Tags.Matches(machine, client);
+
+        var block = new StringBuilder();
+        block.Append(ResidentBlock.BeginMarker).Append('\n');
+        block.Append("Machine: ").Append(machine);
+        if (!string.IsNullOrWhiteSpace(description))
+            block.Append(" — ").Append(Inline(description));
+        block.Append('\n');
+
+        foreach (var name in PersonaText.SectionNames)
+        {
+            var rules = persona.Section(name)?.Rules.Where(Applies).ToList() ?? [];
+            if (rules.Count > 0)
+                Section(block, name, null, rules.Select(rule => Item(rule.Text)));
+        }
+
+        var domains = persona.Domains
+            .Where(domain => domain.Trigger is not null && domain.Sections.Any(section => section.Rules.Any(Applies)))
+            .Select(domain => $"- {domain.Slug}: {Inline(domain.Trigger ?? "")}")
+            .ToList();
+        if (domains.Count > 0)
+            Section(block, "Domains", $"When one applies, run `tacit persona <domain> --client {client}` and follow its rules.", domains);
+
+        var active = workstreams
+            .Where(workstream => workstream.Text.Status == "active")
+            .OrderBy(workstream => workstream.Slug, StringComparer.Ordinal)
+            .Select(workstream => $"- {workstream.Slug}: {Inline(workstream.Text.Summary)}")
+            .ToList();
+        if (active.Count > 0)
+            Section(block, "Workstreams", "When the work enters one, run `tacit ws show <name>` first.", active);
+
+        Section(block, "Context", null, [
+            "- Verify what files, commands or tools can show before acting on it.",
+            "- Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, run `tacit page search <query>` (and `tacit raw search <query>` for unextracted session details).",
+            "- Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when told to remember something.",
+            "- Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.",
+            $"- Read: `tacit page search <query>`, `tacit page list`, `tacit raw search <query>`, `tacit raw list`, `tacit raw show <id>`, `tacit ws show <name>`, `tacit persona <domain> --client {client}`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.",
+        ]);
+        block.Append(ResidentBlock.EndMarker);
+        return block.ToString();
+    }
+
+    // A rule that spans lines (an indented code block) keeps its lines under the bullet.
+    private static string Item(string text) => "- " + Defused(text).Replace("\n", "\n  ", StringComparison.Ordinal);
+
+    // One line of user text: a multi-line summary or trigger must not add headings or lines to the block.
+    private static string Inline(string text) => Defused(string.Join(' ', text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)));
+
+    // User text that reads as a block marker would end the block early and break the file for every later render.
+    private static string Defused(string text) => text.Replace("<!-- tacit:", "&lt;!-- tacit:", StringComparison.Ordinal);
+
+    private static void Section(StringBuilder block, string title, string? guidance, IEnumerable<string> lines)
+    {
+        block.Append('\n').Append("## ").Append(title).Append('\n');
+        if (guidance is not null)
+            block.Append(guidance).Append('\n');
+        foreach (var line in lines)
+            block.Append(line).Append('\n');
+    }
+}
+
+/// <summary>The context files written, and why the others could not be.</summary>
+internal sealed record InjectionResult(IReadOnlyList<string> Changed, IReadOnlyList<string> Failed);
+
+/// <summary>
+/// Renders the managed block into each client's context file from context/persona.md and context/workstreams/. A file is
+/// written only when its block changes; text outside the block is kept byte for byte, and a missing file is created.
+/// </summary>
+internal sealed class ContextInjector
+{
+    private readonly string _contextPath;
+    private readonly string _machine;
+    private readonly string? _description;
+    private readonly IReadOnlyList<ContextClient> _clients;
+
+    public ContextInjector(string contextPath, string machine, string? description, IReadOnlyList<ContextClient> clients)
+    {
+        _contextPath = contextPath;
+        _machine = machine;
+        _description = description;
+        _clients = clients.Select(client => client with { ContextFile = Path.GetFullPath(client.ContextFile) }).ToList();
+        // Two clients on one file would overwrite each other's block on every refresh.
+        if (_clients.GroupBy(client => client.ContextFile, PathComparer).FirstOrDefault(group => group.Count() > 1) is { } shared)
+            throw new ArgumentException($"Clients {string.Join(", ", shared.Select(client => client.Name))} share the context file {shared.Key}.", nameof(clients));
+    }
+
+    private static StringComparer PathComparer => OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>
+    /// Renders every client's block; returns the context files that changed. While persona.md or a workstream is not
+    /// valid UTF-8, the blocks are left as they are rather than rendered without it.
+    /// </summary>
+    public InjectionResult Refresh()
+    {
+        if (Read(Path.Combine(_contextPath, "persona.md")) is not { } personaText)
+            return new InjectionResult([], []);
+        var persona = PersonaText.Parse(personaText);
+        var directory = Path.Combine(_contextPath, "workstreams");
+        var workstreams = new List<(string Slug, WorkstreamText Text)>();
+        foreach (var path in Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.md") : [])
+        {
+            var slug = Path.GetFileNameWithoutExtension(path);
+            if (!Markdown.IsSlug(slug))
+                continue;
+            if (Read(path) is not { } text)
+                return new InjectionResult([], []);
+            workstreams.Add((slug, WorkstreamText.Parse(text)));
+        }
+
+        var changed = new List<string>();
+        var failed = new List<string>();
+        foreach (var client in _clients)
+        {
+            var block = ManagedBlock.Render(_machine, _description, client.Name, persona, workstreams);
+            try
+            {
+                if (ContextFile.Put(client.ContextFile, block))
+                    changed.Add(client.ContextFile);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException || exception is TacitException { Error: TacitError.MarkersBroken or TacitError.FileNotUtf8 })
+            {
+                // One broken or locked context file must not keep the other clients stale or crash startup.
+                failed.Add(exception.Message);
+            }
+        }
+
+        return new InjectionResult(changed, failed);
+    }
+
+    // "" for a file not written yet, null for one that is not valid UTF-8.
+    private static string? Read(string path) => TextFile.Read(path)?.Text;
+}

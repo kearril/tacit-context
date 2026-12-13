@@ -1,19 +1,19 @@
-# TacitMemory 系统设计
+# TacitContext 系统设计
 
-本文档描述 TacitMemory 的核心工程架构与子系统不变量：四层数据模型、独立双管道检索、原生编辑与主线写入事务、双仓 Git 同步重放、原始对话采集、托管区块注入以及安全模型。架构取舍见 [`decisions.md`](decisions.md)，文件格式、配置表与运维操作见 [`memory-files.md`](memory-files.md)、[`configuration.md`](configuration.md) 与 [`operations.md`](operations.md)。
+本文档描述 TacitContext 的核心工程架构与子系统不变量：四层数据模型、独立双管道检索、原生编辑与主线写入事务、双仓 Git 同步重放、原始对话采集、托管区块注入以及安全模型。架构取舍见 [`decisions.md`](decisions.md)，文件格式、配置表与运维操作见 [`context-files.md`](context-files.md)、[`configuration.md`](configuration.md) 与 [`operations.md`](operations.md)。
 
 ## 1. 架构边界与四层数据模型
 
-TacitMemory 是围绕人本身、跨客户端与跨设备的本地个人记忆系统。所有持久化真相源仅存于两个独立私有 Git 仓库（`memory/` 与 `raw/`），本地 SQLite 派生索引（`cache/index.db`）与独立本机水位线库（`state/capture.db`）严格分家，重建索引绝不丢失采集进度。
+TacitContext 是围绕人本身、跨客户端与跨设备的本地个人上下文层。所有持久化真相源仅存于两个独立私有 Git 仓库（`context/` 与 `raw/`），本地 SQLite 派生索引（`cache/index.db`）与独立本机水位线库（`state/capture.db`）严格分家，重建索引绝不丢失采集进度。
 
 | 层级 | 真相源 | 核心不变量 | 进入上下文方式 |
 | :--- | :--- | :--- | :--- |
-| **Persona** | `memory/persona.md` | 四固定节（`Must` / `Defaults` / `About me` / `Capabilities`）+ 按需 `Domain`；支持 `{machine,client\|client}` 过滤 | 过滤后注入托管区块；`Domain` 仅注触发器，正文按需经 `tacit persona` 读取 |
-| **Workstreams** | `memory/workstreams/<slug>.md` | `status` 取 `active \| paused \| done`；`## Log` 滚动保留最近 4 条；正文 `[[slug]]` 在 `ws show` 中自动展开引用页摘要 | `active` 主线单行摘要注入托管区块；全文与引用页摘要按需经 `tacit ws show` 读取 |
-| **Pages** | `memory/pages/<slug>.md` | 扁平常青手册；页头仅含 `title`、`summary`、`updated` 三键且正文非空；直接就地修改或删除文件 | 不注入；经独立 Pages 管道按需检索（`tacit page search` / `tacit page list`），返回相对路径与切块行号 |
+| **Persona** | `context/persona.md` | 四固定节（`Must` / `Defaults` / `About me` / `Capabilities`）+ 按需 `Domain`；支持 `{machine,client\|client}` 过滤 | 过滤后注入托管区块；`Domain` 仅注触发器，正文按需经 `tacit persona` 读取 |
+| **Workstreams** | `context/workstreams/<slug>.md` | `status` 取 `active \| paused \| done`；`## Log` 滚动保留最近 4 条；正文 `[[slug]]` 在 `ws show` 中自动展开引用页摘要 | `active` 主线单行摘要注入托管区块；全文与引用页摘要按需经 `tacit ws show` 读取 |
+| **Pages** | `context/pages/<slug>.md` | 扁平常青手册；页头仅含 `title`、`summary`、`updated` 三键且正文非空；直接就地修改或删除文件 | 不注入；经独立 Pages 管道按需检索（`tacit page search` / `tacit page list`），返回相对路径与切块行号 |
 | **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | 经外部采集插件提取并由宿主强制脱敏的 4-role 纯文本归档，只追加/原位更新不手改 | 不注入；经独立 Raw 管道按需检索（`tacit raw search`）与可读对话渲染（`tacit raw show`），返回精确行号引用 `raw:<id>#L<from>-<to>` |
 
-**明确不做的事**：不运行后台生成式 LLM 抽取或改写记忆；不做人格注入；不维护 MCP 服务端或客户端 Skill 链接；不做 `cwd` 到 Workstream 的自动映射；Web 记忆页保持只读（正文编辑交给本地编辑器或 Agent 原生文件工具）。
+**明确不做的事**：不运行后台生成式 LLM 抽取或改写上下文；不做人格注入；不维护 MCP 服务端或客户端 Skill 链接；不做 `cwd` 到 Workstream 的自动映射；Web 上下文浏览页保持只读（正文编辑交给本地编辑器或 Agent 原生文件工具）。
 
 ## 2. 独立双管道混合检索（Independent Pages & Raw Retrieval）
 
@@ -46,13 +46,13 @@ flowchart LR
      - **`chunks.embed`（语义向量）**：`title (project)` 上下文前缀 + 纯对话正文（不含工具摘要、占位符与日期）；
      - **`chunks_fts.content`（全文索引）**：在 `chunks.embed` 后轻附本块去重并封顶 `250` 字符的工具摘要，使命令与文件名可被词法召回且不污染向量。
 2. **双管道严格隔离、SQL 前置过滤与 `--fast` 快搜**：
-   - Pages 检索仅扫描 `layer = 'page'`；Raw 检索先对 `raw_sessions` 执行 `machine` / `client` / `cwd`（不区分大小写子串、`\` 归一化且无通配符误匹配）/ `since` / `until`（`YYYY-MM-DD` 或 `<n>h`/`<n>d`/`<n>w`，按服务本地时区转定宽 UTC 并过滤 `ended <> ''`）SQL 前置过滤；过滤后无候选会话时直接短路返回 `No relevant memory.`（零模型调用、零降级提示）。
+   - Pages 检索仅扫描 `layer = 'page'`；Raw 检索先对 `raw_sessions` 执行 `machine` / `client` / `cwd`（不区分大小写子串、`\` 归一化且无通配符误匹配）/ `since` / `until`（`YYYY-MM-DD` 或 `<n>h`/`<n>d`/`<n>w`，按服务本地时区转定宽 UTC 并过滤 `ended <> ''`）SQL 前置过滤；过滤后无候选会话时直接短路返回 `No relevant context.`（零模型调用、零降级提示）。
    - Raw `--fast`（`fast: true`）跳过 `RequireModels()` 门控与全部模型调用，在 SQL 层用窗口函数按会话取最佳 BM25 切块（不受 30 块上限截断），返回精确 `totalMatches` 且 `probability` 为 `null`。
    - 完整管道每侧 FTS5 与零拷贝 SIMD 余弦扫描各取前 `30` 条按 RRF（`k = 60`，不做数学时间衰减）融合，每个来源保留最高分切块，取至多 `16` 条候选；Pages 不做 `[[slug]]` 自动扩池；候选池为空时直接跳过决策模型调用。
 3. **单次决策精排与跨时间判断**：将至多 `16` 条候选与 `none` 拼成一次 `choice` 请求（单次尝试超时 15 秒，429/5xx/网络错误短重试）：
    - Page 选项保留 `[page <slug>]` 前缀并拼接 `title`、`summary` 与完整切块正文；
    - Raw 选项头部附服务本地时区真实日期（单日 `YYYY-MM-DD` 或跨天 `YYYY-MM-DD..YYYY-MM-DD`）、`<machine>/<client>`、可选项目名与标题，正文为折叠工具后的 `chunks.text`，并使用 Raw 专属时序指令（同一主题较新日期推翻旧结论时优先参考较新日期）；
-   - `P(none) >= retrieval.abstainThreshold`（默认 `0.85`）：整体弃答返回 `No relevant memory.`；
+   - `P(none) >= retrieval.abstainThreshold`（默认 `0.85`）：整体弃答返回 `No relevant context.`；
    - 否则保留所有 `P(o_i) >= 0.01` 的相关条目按概率降序取最多 `limit` 条（未传 `--limit` 时取 `retrieval.topK`，默认 `5`）；满足条件的匹配总数超过 `limit` 时末尾追加 `Showing <shown> of <total> matches (use --limit to see more).`。
 4. **精简命中卡片与可读对话阅读**：
    - **Pages 卡片**：`<序号>. pages/<slug>.md#L<from>-<to>  (<updated>)  <title>`、`Summary:`、`Match:`（单行约 `240` 字符）与可选 `Links:`；
@@ -62,18 +62,18 @@ flowchart LR
 
 ## 3. 原生文件编辑与主线写入事务
 
-TacitMemory 区分「文档型记忆」与「结构化主线」两条写入路径：
+TacitContext 区分「文档型上下文」与「结构化主线」两条写入路径：
 
-- **Persona 与 Pages 原生文件编辑**：`persona.md` 与 `pages/<slug>.md` 不经服务写入 API，用户或 Agent 直接用编辑器或原生文件工具增删改（本机 `memory/` 根目录路径与格式由离线 `tacit guide` 给出；过时 Page 直接就地更新或删除，历史留存在 Git 与 `raw/`）。
+- **Persona 与 Pages 原生文件编辑**：`persona.md` 与 `pages/<slug>.md` 不经服务写入 API，用户或 Agent 直接用编辑器或原生文件工具增删改（本机 `context/` 根目录路径与格式由离线 `tacit guide` 给出；过时 Page 直接就地更新或删除，历史留存在 Git 与 `raw/`）。
   - 改完后运行 `tacit check` 离线校验格式（`title` / `summary` 必填单行、`updated` 日期、正文非空、禁止已退役旧键）、`pages/*.md` 与 `workstreams/*.md` 的 `[[slug]]` 死链，以及**高置信度秘钥检查**（API Key 前缀、GitHub/AWS/服务 Token、JWT、PEM 私钥、URL 账密、Bearer Token）。
-  - 后台 `FileSystemWatcher` 忽略编辑器临时/交换文件，在 `memory/` 静默 **5 秒**后按文件逐个提交为 `manual: <path>`，自动增量更新索引、补算向量、刷新托管区块并异步推送。
-- **Workstreams 原子写入（`MemoryWrites`）**：`tacit ws new` / `tacit ws update`（`POST /api/workstreams`、`PUT /api/workstreams/{name}`）不依赖任何辅助模型，在 `memory/` 串行锁内完成在线预拉取、`CredentialCheck` 凭据硬检测（确认误报可传 `--confirm-no-secret`）、UTF-8 无 BOM / LF 原子写盘与单次 Git 提交（附带 `Tacit-Op` trailer 并记入 `WriteJournal`）。低频精修主线或维护自定义小节同样可直接编辑 `workstreams/<slug>.md` 后跑 `tacit check`。
+  - 后台 `FileSystemWatcher` 忽略编辑器临时/交换文件，在 `context/` 静默 **5 秒**后按文件逐个提交为 `manual: <path>`，自动增量更新索引、补算向量、刷新托管区块并异步推送。
+- **Workstreams 原子写入（`ContextWrites`）**：`tacit ws new` / `tacit ws update`（`POST /api/workstreams`、`PUT /api/workstreams/{name}`）不依赖任何辅助模型，在 `context/` 串行锁内完成在线预拉取、`CredentialCheck` 凭据硬检测（确认误报可传 `--confirm-no-secret`）、UTF-8 无 BOM / LF 原子写盘与单次 Git 提交（附带 `Tacit-Op` trailer 并记入 `WriteJournal`）。低频精修主线或维护自定义小节同样可直接编辑 `workstreams/<slug>.md` 后跑 `tacit check`。
 
 ## 4. 双仓 Git 同步与冲突重放机制（Dual-Repo Sync & Replay）
 
-`memory/` 与 `raw/` 各自独立维护串行同步锁，外部调用系统 `git` CLI（强制 `-c core.autocrlf=false`、`-c core.quotepath=off`、`BatchMode=yes` 与超时保护），仓库远端唯一来源是各自的 Git `origin`：
+`context/` 与 `raw/` 各自独立维护串行同步锁，外部调用系统 `git` CLI（强制 `-c core.autocrlf=false`、`-c core.quotepath=off`、`BatchMode=yes` 与超时保护），仓库远端唯一来源是各自的 Git `origin`：
 
-- **离线容错与 `WriteJournal`**：远端不可达时标为 `offline`，服务照常本地提交（先提交挂起手改，再提交本次写入），所有服务提交附带 `Tacit-Op` trailer 并记入本地 `state/journal-memory.json`（无 `origin` 的纯本地仓自动清空 journal）。
+- **离线容错与 `WriteJournal`**：远端不可达时标为 `offline`，服务照常本地提交（先提交挂起手改，再提交本次写入），所有服务提交附带 `Tacit-Op` trailer 并记入本地 `state/journal-context.json`（无 `origin` 的纯本地仓自动清空 journal）。
 - **冲突自动重放**：拉取 rebase 发生冲突时，若可先干净重放手改提交，服务将远端作为新基线，从 `WriteJournal` 顺序重放未推送的服务写入（仍执行凭据检测；已退役的历史 journal 操作静默跳过），并将被替换的旧提交保存在 `refs/tacit/replayed` 防意外丢失；基于 `Tacit-Op` trailer 识别已提交记录，原生 `git pull --rebase` 不会触发重复重放。
 - **手改冲突暂停**：当手改提交本身与远端冲突，或仓库存在 `.git/index.lock`、未完成 rebase/merge、游离 HEAD 时，暂停该仓自动同步并写入 `state/sync-<repo>-paused.txt`，等待人工用原生 `git` 解完后跑 `tacit sync` 恢复。
 
@@ -91,12 +91,12 @@ TacitMemory 区分「文档型记忆」与「结构化主线」两条写入路�
 服务按 `config.yaml` 中每个客户端（`name` + `contextFile`，禁止多个客户端共用同一文件）独立渲染 `<!-- tacit:begin ... -->` 至 `<!-- tacit:end -->` 区块：
 
 - 区块外手写内容字节级保留，仅当渲染输出变化时写盘，目标文件不存在时自动创建。
-- 渲染内容统一使用英文结构词，依次包含：本机标识、经当前机器名与客户端名 `{expr}` 过滤并剥离前缀后的 Persona 四节、过滤后非空的 `Domain` 触发器列表（命令提示为 `tacit persona <domain> --client <name>`）、所有 `active` 主线单行索引，以及精炼只读/写作引导（引导按需调用 `tacit page search`、`tacit page list`、`tacit raw search`、`tacit raw list`、`tacit raw show`、`tacit ws show`，不在托管区块输出破坏性维护命令或本地路径，写前由 `tacit guide` 提供本机 `memory/` 根目录实际路径与格式规范）。
+- 渲染内容统一使用英文结构词，依次包含：本机标识、经当前机器名与客户端名 `{expr}` 过滤并剥离前缀后的 Persona 四节、过滤后非空的 `Domain` 触发器列表（命令提示为 `tacit persona <domain> --client <name>`）、所有 `active` 主线单行索引，以及 `Context` 节中的精炼只读/写作引导（引导按需调用 `tacit page search`、`tacit page list`、`tacit raw search`、`tacit raw list`、`tacit raw show`、`tacit ws show`，不在托管区块输出破坏性维护命令或本地路径，写前由 `tacit guide` 提供本机 `context/` 根目录实际路径与格式规范）。
 - `raw/` 永不注入托管区块。
 
 ## 7. 安全模型与网络边界（Security Model）
 
-TacitMemory 面向单用户本机或受信任私网（局域网 / Tailscale），不设登录密码鉴权：
+TacitContext 面向单用户本机或受信任私网（局域网 / Tailscale），不设登录密码鉴权：
 
 - **直连私网白名单**：监听 `0.0.0.0:<port>`，严格基于直连套接字对端 IP 放行回环、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`、`fc00::/7`、`fe80::/10`，其余一律返回 `403 ApiSourceRefused`。不读取 `X-Forwarded-For`，禁止置于反向代理或公网负载均衡之后。
 - **CSRF、DNS 重绑定与路径边界**：所有 `/api/*` 与 `/ui/*` 请求校验 `Origin` 同源与 `Host`（回环地址、直连 IP、本机名含 `.local` / `.ts.net` 或 `server.allowedHosts`）；所有 `POST` / `PUT` 强制 `Content-Type: application/json`；所有 slug 与相对路径读取拒绝目录穿越。

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.2",
   "info": {
-    "title": "TacitMemory API",
+    "title": "TacitContext API",
     "version": "1.0.0"
   },
   "servers": [
@@ -3296,7 +3296,7 @@
           "allowedHosts",
           "machineName",
           "description",
-          "memoryPath",
+          "contextPath",
           "rawPath",
           "scanMinutes",
           "idleMinutes",
@@ -3328,7 +3328,7 @@
           "description": {
             "$ref": "#/components/schemas/SettingOfstring"
           },
-          "memoryPath": {
+          "contextPath": {
             "$ref": "#/components/schemas/SettingOfstring"
           },
           "rawPath": {
@@ -3412,14 +3412,14 @@
       "SyncTarget": {
         "enum": [
           "all",
-          "memory",
+          "context",
           "raw"
         ],
         "default": "all"
       },
       "TacitError": {
         "enum": [
-          "MemoryDirectoryNotEmpty",
+          "ContextDirectoryNotEmpty",
           "ConflictsWithConfig",
           "NotInitialized",
           "ConfigInvalid",
@@ -3431,7 +3431,7 @@
           "InternalFailure",
           "ConfigChanged",
           "LogDateNotFound",
-          "MemoryNotFound",
+          "ContextNotFound",
           "ApiOriginRefused",
           "ApiHostRefused",
           "ApiContentTypeRefused",

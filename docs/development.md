@@ -1,4 +1,4 @@
-# TacitMemory 开发指南
+# TacitContext 开发指南
 
 提供模块边界、代码地图、采集插件参考实现与测试约定、前端工程约定、测试接缝与术语速查。系统机制见 [`design.md`](design.md)，架构决策见 [`decisions.md`](decisions.md)，插件协议见 [`capture-plugins.md`](capture-plugins.md)，日常验证命令见根目录 [`AGENTS.md`](../AGENTS.md) 第 2 节。
 
@@ -8,26 +8,26 @@
 flowchart LR
     Agent["AI Agent"] -->|托管区块| Context["上下文文件"]
     Agent & User["用户"] -->|tacit CLI| Cli
-    Agent & User -->|原生文件编辑| Memory
+    Agent & User -->|原生文件编辑| ContextRepo
     Browser["浏览器"] -->|/ui · /api| Host
     Cli -->|HTTP /api| Host
     Cli -->|离线命令| Core
-    subgraph Host["TacitMemory.Host"]
+    subgraph Host["TacitContext.Host"]
         Api["TacitHost / TacitApi / WebInterface"]
     end
     Api --> Service
-    subgraph Core["TacitMemory.Core"]
+    subgraph Core["TacitContext.Core"]
         Service["TacitService"]
-        Writes["MemoryWrites"]
-        Search["MemorySearch / SearchIndex"]
+        Writes["ContextWrites"]
+        Search["ContextSearch / SearchIndex"]
         Injection["ContextInjector / ManagedBlock"]
         Capture["TranscriptCollector / CaptureMarks"]
         Sync["RepoSync / WriteJournal"]
     end
     Service --> Writes & Search & Injection & Capture & Sync
-    Writes --> Memory[("memory/")]
+    Writes --> ContextRepo[("context/")]
     Capture --> Raw[("raw/")]
-    Sync --> Memory & Raw
+    Sync --> ContextRepo & Raw
     Injection --> Context
     Search --> Db[("cache/index.db")]
     Search --> Models["Embedding / Decision"]
@@ -35,20 +35,20 @@ flowchart LR
 
 | 程序集 | 职责与可见性 | 依赖 |
 | :--- | :--- | :--- |
-| `TacitMemory.Core` | 全部业务规则；类型保持 `internal`，经 `InternalsVisibleTo` 仅对 `Host`、`Cli`（`tacit`）、`Benchmarks` 与测试开放 | 无 |
-| `TacitMemory.Host` | 薄 HTTP 入口（Kestrel、安全护栏、JSON 源生成契约、OpenAPI、`/ui` 托管），不含业务规则，仅对 `Cli` 与测试开放 | `Core` |
-| `TacitMemory.Cli` | CLI 入口、帮助、`AgentGuide`、日志配置与 HTTP 客户端；除离线命令（`init`、`check`、`guide`、`probe`、`help`）与 `serve` 外均经 HTTP 调用服务 | `Core`、`Host` |
+| `TacitContext.Core` | 全部业务规则；类型保持 `internal`，经 `InternalsVisibleTo` 仅对 `Host`、`Cli`（`tacit`）、`Benchmarks` 与测试开放 | 无 |
+| `TacitContext.Host` | 薄 HTTP 入口（Kestrel、安全护栏、JSON 源生成契约、OpenAPI、`/ui` 托管），不含业务规则，仅对 `Cli` 与测试开放 | `Core` |
+| `TacitContext.Cli` | CLI 入口、帮助、`AgentGuide`、日志配置与 HTTP 客户端；除离线命令（`init`、`check`、`guide`、`probe`、`help`）与 `serve` 外均经 HTTP 调用服务 | `Core`、`Host` |
 
 ### Core 子目录速览
 
 | 目录 | 核心职责 |
 | :--- | :--- |
 | `Settings/`、`Configuration/` | `SettingsLoader` 严检 `config.yaml`；`ConfigFile` 按固定顺序只落盘非默认项；`SettingsEditor` 组装 `/api/settings` 与哈希校验；`ClientPresets`；`TacitInit` |
-| `Documents/` | `PersonaText`、`WorkstreamText`、`PageText`、`ApplyTags`、`MemoryCheck`（`tacit check`，含格式、双目录死链与高置信度秘钥校验） |
-| `Writing/`、`Decisions/` | `MemoryWrites`（主线原子写入与历史重放）、`CredentialCheck`（写入硬检与高置信度检查子集）、`WorkstreamEdit` / `MarkdownEdit` |
-| `Search/`、`Index/` | `SearchIndex`（schema `v2-4`、`raw_sessions`、`Pooling=False`、SQL 预过滤、`--fast` 窗口分组、损坏自愈、`Rebuild`）、`Chunker`（Page 行号与 Raw 三路分离切块）、`RawTimeRange`、`MemorySearch`（独立 Pages/Raw 管道、17 选 1 决策精排与精简卡片渲染） |
-| `Transcripts/`、`Injection/` | `TranscriptCollector`（Capture Plugin Protocol v1 子进程执行、宿主安全校验、原子提交）、`CaptureMarks`（独立 `state/capture.db`）、`Redaction`、`TranscriptFiles`（O(1) 头尾读）；`ContextInjector` + `ManagedBlock` + `TextFile`（UTF-8 无 BOM / LF） |
-| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`MemoryReads`（注入 `SearchIndex`）/ `ActivityReads` / `TacitService`（含 `ClearRawAsync` 与同步 Raw 索引刷新）；`ModelClient`（429/5xx/网络短重试） |
+| `Documents/` | `PersonaText`、`WorkstreamText`、`PageText`、`ApplyTags`、`ContextCheck`（`tacit check`，含格式、双目录死链与高置信度秘钥校验） |
+| `Writing/`、`Decisions/` | `ContextWrites`（主线原子写入与历史重放）、`CredentialCheck`（写入硬检与高置信度检查子集）、`WorkstreamEdit` / `MarkdownEdit` |
+| `Search/`、`Index/` | `SearchIndex`（schema `v2-4`、`raw_sessions`、`Pooling=False`、SQL 预过滤、`--fast` 窗口分组、损坏自愈、`Rebuild`）、`Chunker`（Page 行号与 Raw 三路分离切块）、`RawTimeRange`、`ContextSearch`（独立 Pages/Raw 管道、17 选 1 决策精排与精简卡片渲染） |
+| `Transcripts/`、`Injection/` | `TranscriptCollector`（Capture Plugin Protocol v1 子进程执行、宿主安全校验、原子提交）、`CaptureMarks`（独立 `state/capture.db`）、`Redaction`、`TranscriptFiles`（O(1) 头尾读）；`ContextInjector` + `ManagedBlock` + `ResidentBlock` + `TextFile`（UTF-8 无 BOM / LF） |
+| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`ContextReads`（注入 `SearchIndex`）/ `ActivityReads` / `TacitService`（含 `ClearRawAsync` 与同步 Raw 索引刷新）；`ModelClient`（429/5xx/网络短重试） |
 
 ### 外部采集插件（`plugins/capture/`）
 核心不再内置任何客户端解析器；新增或调整客户端采集均通过外部插件完成（完整协议见 [`capture-plugins.md`](capture-plugins.md)）：
@@ -60,10 +60,10 @@ flowchart LR
 ## 2. 前端工程约定（`web/`）
 
 - **契约与请求**：`web/openapi.json` 为 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`；所有请求统一经 `src/api/client.ts`（`api` / `call`）发出。
-- **路由**：今天（`/ui/`、往日 `/ui/day/YYYY-MM-DD`）、记忆、设置（配置 / 外观 / 运行日志 / 关于），集中在 `src/app/router.tsx` 与 `src/lib/routes.ts`；开发模式下含 `/ui/kit` 组件画廊（构建产物不含）。
-- **文案与结构词**：所有界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写中文硬编码。记忆文件结构词（`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`State`、`Log` 等）保持英文原文不翻译，中文说明放旁边，确保与白盒文件一致。
+- **路由**：今天（`/ui/`、往日 `/ui/day/YYYY-MM-DD`）、上下文浏览页、设置（配置 / 外观 / 运行日志 / 关于），集中在 `src/app/router.tsx` 与 `src/lib/routes.ts`；开发模式下含 `/ui/kit` 组件画廊（构建产物不含）。
+- **文案与结构词**：所有界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写中文硬编码。上下文文件结构词（`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`State`、`Log` 等）保持英文原文不翻译，中文说明放旁边，确保与白盒文件一致。
 - **视觉与纸面引擎**：令牌集中在 `src/styles/index.css` `@theme`，手绘组件统一由 `src/components/pen.tsx` 与 `doodles.tsx` 提供。底层纸面由原生 WebGL2 画布（`PaperCanvas.tsx`）按需渲染、静置休眠至 `0 FPS`，关闭或无 WebGL2 时无缝退回 CSS `bg-dotted`；外观偏好仅存浏览器 `localStorage`（`paper-prefs.ts`）；自运行动效限定于 `prefers-reduced-motion: no-preference`。字体全部分片自托管（WOFF2），运行时零外部域名请求。
-- **开发实例与测试**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实记忆，日常用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 清空，局域网主机名放根目录 `.env` 的 `TACIT_DEV_HOSTS`）。Vitest 用 Node 测纯逻辑、jsdom + Testing Library 测交互；`src/test-dom-setup.ts` 补齐 popover polyfill 与简易 `<dialog>` 替身（真实模态焦点与 Esc 行为在浏览器验收）。
+- **开发实例与测试**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文，日常用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 清空，局域网主机名放根目录 `.env` 的 `TACIT_DEV_HOSTS`）。Vitest 用 Node 测纯逻辑、jsdom + Testing Library 测交互；`src/test-dom-setup.ts` 补齐 popover polyfill 与简易 `<dialog>` 替身（真实模态焦点与 Esc 行为在浏览器验收）。
 
 ## 3. 测试接缝与内置措辞
 
@@ -75,12 +75,13 @@ flowchart LR
 
 > **macOS 提示**：首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（`sudo ifconfig lo0 alias 127.0.0.2 up`）。修改 `build/*.sh` 需兼容 macOS 自带 bash 3.2。
 
-**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`MemorySearch.Instructions`（`abstainThreshold = 0.85`）与决策模型标定结果（基准用 TypeSafe `jev-latest`）绑定，改措辞后须重跑回归标定。
+**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`ContextSearch` 的决策指令（`PageInstructions` / `RawInstructions`，`abstainThreshold = 0.85`）与决策模型标定结果（基准用 TypeSafe `jev-latest`）绑定，改措辞后须重跑回归标定。
 
 ## 4. 易混术语速查
 
 | 中文 | 英文 | 不用 |
 | :--- | :--- | :--- |
+| 上下文仓 / 提炼层 | Context repo / `context/` | 记忆库、知识库 |
 | 原始对话 / 原始仓 | Transcripts / `raw/` | 聊天记录、日志库、trace |
 | 画像 / 领域规则 | Persona / Domain rules | 人设、场景提示 |
 | 主线 / 交接记录 | Workstream / Log | 项目、流水账、日报 |
