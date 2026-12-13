@@ -87,7 +87,7 @@ def load_summaries(sessions_dir: Path) -> dict[str, dict[str, Any]]:
         return {}
     result: dict[str, dict[str, Any]] = {}
     try:
-        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=2.0)
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
         try:
             rows = conn.execute(
                 "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth "
@@ -95,7 +95,8 @@ def load_summaries(sessions_dir: Path) -> dict[str, dict[str, Any]]:
             ).fetchall()
         finally:
             conn.close()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        sys.stderr.write(f"Could not read {db_path}: {exc}\n")
         return {}
 
     for conv_id, title, workspace_uris, parent_id, nesting_depth in rows:

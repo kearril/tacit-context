@@ -5,41 +5,16 @@ using System.Text.RegularExpressions;
 
 namespace TacitMemory.Core.Transcripts;
 
-internal sealed record TranscriptMetaLine(string? Title, string? Cwd);
-
 internal sealed record TranscriptHeadTail(DateTimeOffset Started, DateTimeOffset Ended, string Title);
 
-internal sealed record TranscriptFileSummary(string? Started, string? Ended, int Entries, string? Title);
-
 /// <summary>
-/// Reads metadata, titles and start/end timestamps from normalized raw/*.jsonl files without parsing middle turns.
+/// Reads titles and start/end timestamps from normalized raw/*.jsonl files without parsing middle turns.
 /// </summary>
 internal static partial class TranscriptFiles
 {
     public const int TitleLength = 160;
     private const int SmallFileBytes = 8192;
     private const int TailChunkBytes = 4096;
-
-    /// <summary>Parses a role="meta" header line, or returns null for any other record.</summary>
-    public static TranscriptMetaLine? TryReadMeta(string line)
-    {
-        if (line.Trim().Length == 0)
-            return null;
-        try
-        {
-            using var document = JsonDocument.Parse(line);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("role", out var role)
-                || !role.ValueEquals("meta"))
-                return null;
-            return new TranscriptMetaLine(NonBlank(StringOf(root, "title")), NonBlank(StringOf(root, "cwd")));
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-        {
-            return null;
-        }
-    }
 
     /// <summary>
     /// Reads start time, end time and display title (meta.title or first user turn) using O(1) head/tail IO on large
@@ -60,61 +35,6 @@ internal static partial class TranscriptFiles
                 return null;
             var ended = ReadTailTimestamp(stream)?.At ?? started.Value;
             return new TranscriptHeadTail(started.Value, ended, title);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Reads start time, end time, line count and display title in one streaming pass without parsing JSON on middle lines
-    /// once the head fields are found.
-    /// </summary>
-    public static TranscriptFileSummary? ReadSummary(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
-            string? started = null;
-            string? ended = null;
-            string? metaTitle = null;
-            string? firstUser = null;
-            string? lastNonEmpty = null;
-            var count = 0;
-
-            while (reader.ReadLine() is { } line)
-            {
-                if (line.Length == 0)
-                    continue;
-                count++;
-                lastNonEmpty = line;
-                if (started is not null && (metaTitle is not null || firstUser is not null))
-                    continue;
-                if (ParseLine(line) is not { } parsed)
-                    continue;
-                var validTs = TryParseTime(parsed.Ts) is not null ? parsed.Ts : null;
-                started ??= validTs;
-                if (parsed.Role == "meta")
-                {
-                    metaTitle ??= NonBlank(parsed.Title);
-                    continue;
-                }
-
-                if (validTs is not null)
-                    ended = validTs;
-                if (metaTitle is null && firstUser is null && parsed.Role == "user" && NonBlank(parsed.Text) is { } words)
-                    firstUser = Cut(words);
-            }
-
-            if (lastNonEmpty is not null && TryReadNonMetaTimestamp(lastNonEmpty) is { } tail)
-                ended = tail.Raw;
-            else if (stream.Length > 0)
-                ended = ReadTailTimestamp(stream)?.Raw ?? ended;
-
-            var title = metaTitle is not null ? Cut(metaTitle) : firstUser;
-            return new TranscriptFileSummary(started, ended ?? started, count, title);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

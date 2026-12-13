@@ -297,6 +297,8 @@ public sealed class TacitApiTests : TacitApiTestBase
         // --to without --from reads 1..to without the default 50-line cap; --tail reads the last N lines.
         var toFiftyFive = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&to=55");
         Assert.Equal((1, 55, 55), (toFiftyFive["from"]!.GetValue<int>(), toFiftyFive["to"]!.GetValue<int>(), toFiftyFive["lines"]!.AsArray().Count));
+        var hugeLimitWithTo = await GetAsync($"/api/raw/lines?id=workstation/claude/2026-10/s1&from=2&to=5&limit={int.MaxValue}");
+        Assert.Equal((2, 5, 4), (hugeLimitWithTo["from"]!.GetValue<int>(), hugeLimitWithTo["to"]!.GetValue<int>(), hugeLimitWithTo["lines"]!.AsArray().Count));
         var tail = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&tail=5");
         Assert.Equal((56, 60, 5), (tail["from"]!.GetValue<int>(), tail["to"]!.GetValue<int>(), tail["lines"]!.AsArray().Count));
 

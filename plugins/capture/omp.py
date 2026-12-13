@@ -240,11 +240,10 @@ def parse_session(path: Path, fallback_ts: str) -> tuple[dict[str, str], list[di
 
 def discover(sessions_dir: Path) -> list[Path]:
     found: list[Path] = []
-    for root, _, files in os.walk(sessions_dir):
+    for root, dirs, files in os.walk(sessions_dir):
         root_path = Path(root)
-        # omp keeps subagent logs in a folder named after the parent session file.
-        if (root_path.parent / (root_path.name + ".jsonl")).is_file():
-            continue
+        # omp keeps subagent logs in a folder named after the parent session file; prune whole subtrees in place.
+        dirs[:] = [d for d in dirs if not (root_path / (d + ".jsonl")).is_file()]
         for name in sorted(files):
             if name.endswith(".jsonl"):
                 found.append(root_path / name)

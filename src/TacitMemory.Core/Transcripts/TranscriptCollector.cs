@@ -380,8 +380,8 @@ internal sealed partial class TranscriptCollector(
             }
 
             await process.WaitForExitAsync(linkedCts.Token);
-            var stdout = await stdoutTask;
-            var stderr = (await stderrTask).Trim();
+            var stdout = await stdoutTask.WaitAsync(linkedCts.Token);
+            var stderr = (await stderrTask.WaitAsync(linkedCts.Token)).Trim();
 
             if (process.ExitCode != 0)
             {

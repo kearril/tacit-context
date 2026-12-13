@@ -53,7 +53,7 @@ internal sealed partial class MemoryReads(
     string rawPath,
     string machine,
     IReadOnlyCollection<string> clients,
-    SearchIndex? index = null,
+    SearchIndex index,
     TimeProvider? time = null)
 {
     public const int DefaultRawLimit = 50;
@@ -172,51 +172,22 @@ internal sealed partial class MemoryReads(
         var validatedMonth = RawTimeRange.ValidateMonth(month);
         var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until: null, _time);
 
-        if (index is not null)
-        {
-            return index.ListRawSessions(filter, validatedMonth, limit)
-                .Select(row =>
-                {
-                    var rowCwd = row.Cwd.Length > 0 ? row.Cwd : null;
-                    return new RawItem(
-                        row.Id,
-                        row.Machine,
-                        row.Client,
-                        row.Started.Length > 0 ? row.Started : null,
-                        row.Ended.Length > 0 ? row.Ended : null,
-                        row.Entries,
-                        row.Title.Length > 0 ? row.Title : null,
-                        rowCwd,
-                        TranscriptFiles.ProjectName(rowCwd));
-                })
-                .ToList();
-        }
-
-        // Fallback for unit tests constructing MemoryReads without a SearchIndex.
-        if (!Directory.Exists(rawPath))
-            return [];
-        var cwdLower = filter.Cwd?.Replace('\\', '/').ToLowerInvariant();
-        var sessions = Directory.EnumerateFiles(rawPath, "*.jsonl", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(rawPath, path).Replace('\\', '/'))
-            .Where(relative => !relative.StartsWith(".git/", StringComparison.Ordinal) && relative.Count(c => c == '/') == 3)
-            .Select(relative => (Id: relative[..^".jsonl".Length], Parts: relative.Split('/')))
-            .Where(file => (filter.Machine is null || file.Parts[0] == filter.Machine)
-                && (filter.Client is null || file.Parts[1] == filter.Client))
-            .Select(file => (Item: Summary(file.Id, file.Parts[0], file.Parts[1]), FolderMonth: file.Parts[2]))
-            .Where(pair => pair.Item is not null
-                && (validatedMonth is null || ActiveMonth(pair.Item!, pair.FolderMonth) == validatedMonth)
-                && (cwdLower is null || (pair.Item!.Cwd is { } c && c.ToLowerInvariant().Contains(cwdLower, StringComparison.Ordinal)))
-                && (filter.SinceUtc is null || (pair.Item!.Ended is { Length: > 0 } e && string.CompareOrdinal(e, filter.SinceUtc) >= 0)))
-            .Select(pair => pair.Item!)
-            .OrderByDescending(item => item.Ended ?? item.Started ?? "", StringComparer.Ordinal)
-            .ThenBy(item => item.Id, StringComparer.Ordinal);
-        return limit is > 0 ? sessions.Take(limit.Value).ToList() : sessions.ToList();
-    }
-
-    private static string ActiveMonth(RawItem item, string folderMonth)
-    {
-        var stamp = item.Ended ?? item.Started;
-        return stamp is { Length: >= 7 } ? stamp[..7] : folderMonth;
+        return index.ListRawSessions(filter, validatedMonth, limit)
+            .Select(row =>
+            {
+                var rowCwd = row.Cwd.Length > 0 ? row.Cwd : null;
+                return new RawItem(
+                    row.Id,
+                    row.Machine,
+                    row.Client,
+                    row.Started.Length > 0 ? row.Started : null,
+                    row.Ended.Length > 0 ? row.Ended : null,
+                    row.Entries,
+                    row.Title.Length > 0 ? row.Title : null,
+                    rowCwd,
+                    TranscriptFiles.ProjectName(rowCwd));
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -292,8 +263,7 @@ internal sealed partial class MemoryReads(
         else if (to.HasValue)
         {
             first = from ?? 1;
-            var maxEnd = limit.HasValue ? Math.Min(to.Value, first + limit.Value - 1) : to.Value;
-            var count = Math.Max(0, maxEnd - first + 1);
+            var count = (int)Math.Min((long)to.Value - first + 1, limit ?? int.MaxValue);
             shown = first > lines.Length ? [] : lines.Skip(first - 1).Take(count).ToList();
         }
         else
@@ -350,23 +320,6 @@ internal sealed partial class MemoryReads(
     private bool IsClient(string tag) =>
         ClientPresets.IsKnownClient(tag)
         || clients.Contains(tag, StringComparer.OrdinalIgnoreCase);
-
-    private RawItem? Summary(string id, string machineName, string client)
-    {
-        var path = Path.Combine(rawPath, id + ".jsonl");
-        if (TranscriptFiles.ReadSummary(path) is not { } summary)
-            return null;
-        string? cwd = null;
-        if (File.Exists(path))
-        {
-            using var reader = new StreamReader(path);
-            if (reader.ReadLine() is { } firstLine && TranscriptFiles.TryReadMeta(firstLine) is { Cwd: { Length: > 0 } c })
-                cwd = c;
-        }
-        var started = TranscriptCollector.NormalizeTimestamp(summary.Started);
-        var ended = TranscriptCollector.NormalizeTimestamp(summary.Ended) ?? started;
-        return new RawItem(id, machineName, client, started, ended, summary.Entries, summary.Title, cwd, TranscriptFiles.ProjectName(cwd));
-    }
 
     [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
     private static partial Regex LineRangeFragment();

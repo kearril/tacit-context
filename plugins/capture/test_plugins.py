@@ -208,8 +208,8 @@ class ReferencePluginTests(unittest.TestCase):
             )
             make_old(parent_file)
 
-            sub_folder = root / "session-a"
-            sub_folder.mkdir()
+            sub_folder = root / "session-a" / "nested"
+            sub_folder.mkdir(parents=True)
             sub_file = sub_folder / "child.jsonl"
             sub_file.write_text(parent_file.read_text(encoding="utf-8"), encoding="utf-8")
             make_old(sub_file)
@@ -233,11 +233,26 @@ class ReferencePluginTests(unittest.TestCase):
             self.assertEqual([e["role"] for e in sess["entries"]], ["user", "tool", "assistant"])
             self.assertEqual(sess["entries"][1]["summary"], "edit: Add fast FTS query (src/Search.cs)")
 
+            second = run_plugin(
+                "omp.py",
+                {
+                    "version": 1,
+                    "client": "omp",
+                    "machine": "dev-box",
+                    "sessionsDir": str(root),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {sess["key"]: sess["cursor"]},
+                },
+            )
+            self.assertEqual(second, [])
+
     def test_antigravity_uses_summaries_db_for_meta_and_subagent_filtering(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            # Include '#' in the parent directory name to verify SQLite URI percent-encoding.
+            base = Path(tmp) / "agy#profile"
             brain = base / "brain"
-            brain.mkdir()
+            brain.mkdir(parents=True)
 
             db_path = base / "conversation_summaries.db"
             conn = sqlite3.connect(db_path)
@@ -338,6 +353,22 @@ class ReferencePluginTests(unittest.TestCase):
             self.assertEqual(sess["entries"][3]["summary"], "run_command: dotnet test")
             self.assertIn("conv-sub", skips)
             self.assertIn("conv-sysonly", skips)
+
+            # Incremental re-run with known cursors emits nothing.
+            known = {sess["key"]: sess["cursor"], **skips}
+            second = run_plugin(
+                "antigravity.py",
+                {
+                    "version": 1,
+                    "client": "agy",
+                    "machine": "dev-box",
+                    "sessionsDir": str(brain),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": known,
+                },
+            )
+            self.assertEqual(second, [])
 
 
 if __name__ == "__main__":
