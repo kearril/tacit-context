@@ -11,6 +11,15 @@ internal sealed record ClientStatus(string Name, string ContextFile, bool Inject
 /// <summary>Where the service keeps its files on this machine: TACIT_HOME, config.yaml in it, and the service log folder.</summary>
 internal sealed record TacitFiles(string Home, string Config, string Logs);
 
+/// <summary>Counts of context items and search index embedding coverage.</summary>
+internal sealed record ContextStatus(
+    int Pages,
+    int ActiveWorkstreams,
+    int TotalWorkstreams,
+    int TotalTranscripts,
+    int EmbeddedChunks,
+    int TotalChunks);
+
 internal sealed record TacitStatus(
     string Version,
     TacitFiles Files,
@@ -20,7 +29,9 @@ internal sealed record TacitStatus(
     ModelStatus? Embedding,
     ModelStatus? Decision,
     int Transcripts,
+    ContextStatus Context,
     IReadOnlyList<ClientStatus> Clients,
     string? Listener,
     bool RestartNeeded,
-    string? RestartProblem);
+    string? RestartProblem,
+    int Generation);

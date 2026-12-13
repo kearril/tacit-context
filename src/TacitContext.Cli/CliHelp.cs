@@ -29,8 +29,7 @@ internal sealed record HelpCommand(
 internal sealed record HelpGroup(
     string Name,
     string Description,
-    IReadOnlyList<string> Subcommands,
-    string? DirectCommand = null);
+    IReadOnlyList<string> Subcommands);
 
 /// <summary>
 /// Single source of truth for CLI command discovery, canonical command names, and three-level help rendering
@@ -39,6 +38,7 @@ internal sealed record HelpGroup(
 internal static class CliHelp
 {
     private static readonly HelpOption JsonOption = new("--json", null, "Print raw JSON from the service");
+    private static readonly HelpOption OfflineJsonOption = new("--json", null, "Print machine-readable JSON");
     private static readonly HelpOption ConfirmNoSecretOption = new("--confirm-no-secret", null, "Confirm the text only looks like a secret");
 
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Name, string Summary)> Entries)> RootSections { get; } =
@@ -47,14 +47,15 @@ internal static class CliHelp
             ("page", "List and search knowledge pages (list, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Search, browse, capture and clear transcripts (search, list, show, scan, clear)"),
+            ("raw", "Search and manage transcripts (search, list, show, scan, clear)"),
         ]),
         ("Service & Setup", [
             ("serve", "Run the background HTTP API, watcher, sync and capture"),
-            ("status", "Show service health, repos, models and clients"),
+            ("status", "Show service health, repos, models, context counts and clients"),
+            ("restart", "Reload config.yaml in the running service"),
             ("sync", "Pull and push context/ and raw/ repositories now"),
             ("init", "Initialize ~/.tacit config and git repositories (offline)"),
-            ("check", "Validate a context repository against v2 formats (offline)"),
+            ("check", "Validate context repository and config (offline)"),
             ("probe", "Test embedding and decision models (offline)"),
             ("reindex", "Rebuild the local SQLite search index"),
         ]),
@@ -78,11 +79,6 @@ internal static class CliHelp
             "raw",
             "Search captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
             ["search", "list", "show", "scan", "clear"]),
-        new(
-            "probe",
-            "Send one fixed request to each configured model and report latency without running `tacit serve`. Running `tacit probe` alone probes both models.",
-            ["embedding", "decision"],
-            DirectCommand: "probe"),
     }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
@@ -115,6 +111,11 @@ internal static class CliHelp
             [
                 "tacit page search \"connection pool timeout\"",
                 "tacit page search \"postgres\" --limit 10",
+            ],
+            Notes:
+            [
+                "Write a specific question or phrase with key identifiers rather than a single broad word.",
+                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; query terms are tokenized and matched automatically.",
             ],
             RequiresArguments: true),
 
@@ -214,6 +215,12 @@ internal static class CliHelp
                 "tacit raw search \"sqlite lock\" --cwd my-app --since 7d",
                 "tacit raw search \"systemd oom\" --fast --limit 10",
             ],
+            Notes:
+            [
+                "Write a specific question or phrase with key identifiers rather than a single broad word; boolean operators (AND, OR, NOT) are not supported.",
+                "Prefer --since, --until, --cwd, --machine and --client to narrow sessions before ranking.",
+                "With --fast (pure FTS5 without models), use short precise identifiers or error codes.",
+            ],
             RequiresArguments: true),
 
         new(
@@ -303,13 +310,25 @@ internal static class CliHelp
         new(
             "status",
             "Show service health and state",
-            "Show version, repositories, configured models, transcripts and clients.",
+            "Show version, config/log paths, repositories, configured models, context counts, index coverage and clients.",
             "tacit status [options]",
             [],
             [JsonOption],
             [
                 "tacit status",
                 "tacit status --json",
+            ]),
+
+        new(
+            "restart",
+            "Reload config.yaml in the running service",
+            "Ask the running service to reload config.yaml in place and wait until the reload applies or rolls back. Changing server.port requires restarting `tacit serve`.",
+            "tacit restart [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit restart",
+                "tacit restart --json",
             ]),
 
         new(
@@ -346,54 +365,44 @@ internal static class CliHelp
 
         new(
             "check",
-            "Validate a context repository offline",
-            "Check a context repository (and config.yaml when no --context path is passed) against v2 formats without running `tacit serve`.",
+            "Validate context repository and config offline",
+            "Check a context repository (and config.yaml when no --context path is passed) without running `tacit serve`.",
             "tacit check [options]",
             [],
-            [new("--context", "<path>", "Context repository folder to validate (default: context.path in config.yaml)")],
+            [
+                new("--context", "<path>", "Context repository folder to validate (default: context.path in config.yaml)"),
+                OfflineJsonOption,
+            ],
             [
                 "tacit check",
                 "tacit check --context /path/to/context",
+                "tacit check --json",
             ]),
 
         new(
             "probe",
             "Test configured models offline",
-            "Send one fixed request to each configured model in config.yaml and report latency. Runs offline; exits 1 on failure.",
-            "tacit probe [embedding|decision]",
-            [],
-            [],
+            "Send one fixed request to each configured model in config.yaml and report latency. Runs offline; exits 1 when a model is not configured or fails.",
+            "tacit probe [embedding|decision] [options]",
+            [new("[role]", "Optional model role to probe: embedding | decision")],
+            [OfflineJsonOption],
             [
                 "tacit probe",
                 "tacit probe embedding",
+                "tacit probe --json",
             ]),
-
-        new(
-            "probe embedding",
-            "Probe the embedding model offline",
-            "Send one fixed request to the configured embedding model and report latency.",
-            "tacit probe embedding",
-            [],
-            [],
-            ["tacit probe embedding"]),
-
-        new(
-            "probe decision",
-            "Probe the decision model offline",
-            "Send one fixed request to the configured decision model and report latency.",
-            "tacit probe decision",
-            [],
-            [],
-            ["tacit probe decision"]),
 
         new(
             "reindex",
             "Rebuild the local search index",
             "Drop and rebuild cache/index.db from context/ and raw/; vectors follow in the background.",
-            "tacit reindex",
+            "tacit reindex [options]",
             [],
-            [],
-            ["tacit reindex"]),
+            [JsonOption],
+            [
+                "tacit reindex",
+                "tacit reindex --json",
+            ]),
 
         new(
             "guide",
@@ -438,6 +447,13 @@ internal static class CliHelp
             style.AppendRows(text, rows, minLeftWidth: 10, maxLeftWidth: 12);
         }
 
+        text.Append('\n').Append(style.Heading("Global Options:")).Append('\n');
+        style.AppendRows(text,
+        [
+            ("-h, --help", style.Accent("-h, --help"), "Show help", (string?)null, (string?)null),
+            ("-v, --version", style.Accent("-v, --version"), "Show version", (string?)null, (string?)null),
+        ], minLeftWidth: 14, maxLeftWidth: 16);
+
         text.Append('\n');
         text.Append(style.Dim("Run 'tacit <command> --help' for details; 'tacit guide' for agents.")).Append('\n');
         text.Append(style.Dim("Exit codes: 0 success, 1 failed or refused, 2 usage error.")).Append('\n');
@@ -450,10 +466,7 @@ internal static class CliHelp
         style.AppendWrapped(text, group.Description);
         text.Append('\n');
         text.Append(style.Heading("Usage:")).Append('\n');
-        if (group.DirectCommand is { } direct && Commands.TryGetValue(direct, out var directCommand))
-            text.Append("  ").Append(style.Accent(directCommand.Usage)).Append('\n');
-        else
-            text.Append("  ").Append(style.Accent($"tacit {group.Name} <subcommand> [options]")).Append('\n');
+        text.Append("  ").Append(style.Accent($"tacit {group.Name} <subcommand> [options]")).Append('\n');
 
         text.Append('\n').Append(style.Heading("Subcommands:")).Append('\n');
         var rows = group.Subcommands.Select(sub =>
@@ -463,21 +476,6 @@ internal static class CliHelp
             return (sub, style.Accent(sub), summary, (string?)null, (string?)null);
         }).ToList();
         style.AppendRows(text, rows, minLeftWidth: 12, maxLeftWidth: 16);
-
-        if (group.DirectCommand is { } directName && Commands.TryGetValue(directName, out var directCmd))
-        {
-            if (directCmd.Options.Count > 0)
-            {
-                text.Append('\n').Append(style.Heading("Options:")).Append('\n');
-                AppendOptions(text, directCmd.Options, style);
-            }
-            if (directCmd.Examples.Count > 0)
-            {
-                text.Append('\n').Append(style.Heading("Examples:")).Append('\n');
-                foreach (var example in directCmd.Examples)
-                    text.Append("  ").Append(style.Dim(example)).Append('\n');
-            }
-        }
 
         text.Append('\n');
         text.Append(style.Dim($"Run 'tacit {group.Name} <subcommand> --help' for details.")).Append('\n');

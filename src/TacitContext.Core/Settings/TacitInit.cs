@@ -45,7 +45,7 @@ internal static class TacitInit
         }
         else
             report.AppendLine($"Kept {configPath}.");
-        report.Append("Next: run `tacit serve`, then set the embedding and decision models on the settings page of its web interface.");
+        report.Append($"Next: configure models in {configPath} (or on the web settings page after running `tacit serve`), then verify with `tacit probe` and `tacit status`.");
         return report.ToString();
     }
 

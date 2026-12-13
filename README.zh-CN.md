@@ -192,8 +192,9 @@ tacit persona <domain> --client claude                 # 按需拉取领域规�
 tacit raw list --cwd my-app --limit 10                 # 按最后活跃时间查看近期原始对话
 tacit raw scan --force && tacit sync                   # 切机前强制采集活跃会话并同步双仓
 tacit raw clear --client claude --yes                  # 清理本机指定客户端的归档与水位线
-tacit check                                  # 校验格式、双目录死链与高置信度秘钥
-tacit status                                 # 检查版本、双仓同步、模型与客户端状态
+tacit check                                  # 校验配置、格式、双目录死链与高置信度秘钥
+tacit status                                 # 检查版本、路径、双仓同步、模型、索引进度与客户端状态
+tacit restart                                # 原地重载 config.yaml 并等待生效或回滚反馈
 ```
 
 **多机 Git 同步**：为 `context/` 与 `raw/` 各自配置一个空私有 Git 远端。服务默认每 5 分钟拉取一次，遇并发写入冲突时自动在远端之上重放未推送的服务提交（旧提交留存在 `refs/tacit/replayed`），仅手改冲突时安全暂停。详见 [`docs/operations.md`](docs/operations.md)。

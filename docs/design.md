@@ -91,7 +91,7 @@ TacitContext 区分「文档型上下文」与「结构化主线」两条写入�
 服务按 `config.yaml` 中每个客户端（`name` + `contextFile`，禁止多个客户端共用同一文件）独立渲染 `<!-- tacit:begin ... -->` 至 `<!-- tacit:end -->` 区块：
 
 - 区块外手写内容字节级保留，仅当渲染输出变化时写盘，目标文件不存在时自动创建。
-- 渲染内容统一使用英文结构词，依次包含：本机标识、经当前机器名与客户端名 `{expr}` 过滤并剥离前缀后的 Persona 四节、过滤后非空的 `Domain` 触发器列表（命令提示为 `tacit persona <domain> --client <name>`）、所有 `active` 主线单行索引，以及 `Context` 节中的精炼只读/写作引导（引导按需调用 `tacit page search`、`tacit page list`、`tacit raw search`、`tacit raw list`、`tacit raw show`、`tacit ws show`，不在托管区块输出破坏性维护命令或本地路径，写前由 `tacit guide` 提供本机 `context/` 根目录实际路径与格式规范）。
+- 渲染内容统一使用英文结构词，依次包含：本机标识、经当前机器名与客户端名 `{expr}` 过滤并剥离前缀后的 Persona 四节、过滤后非空的 `Domain` 触发器列表（命令提示为 `tacit persona <domain> --client <name>`）、所有 `active` 主线单行索引（命令提示为 `tacit ws show <name>`），以及 `Context` 节中的精炼检索范式与只读/写作引导（引导用具体问题或关键标识检索、`raw search` 优先使用过滤参数或 `--fast`，并列出 `page list` / `raw list` / `raw show`，不再重复 `ws show`/`persona`，不在托管区块输出破坏性维护命令或本地路径，写前由 `tacit guide` 提供本机 `context/` 根目录实际路径、完整检索提示与格式规范）。
 - `raw/` 永不注入托管区块。
 
 ## 7. 安全模型与网络边界（Security Model）

@@ -29,7 +29,11 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Contains("Usage: tacit <command> [options]", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("Context:", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("Service & Setup:", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("restart", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("Help:", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Global Options:", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("-h, --help", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("-v, --version", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit guide", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit <command> --help", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("Exit codes:", result.Stdout, StringComparison.Ordinal);
@@ -38,13 +42,16 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
 
         var lineCount = result.Stdout.TrimEnd().Split('\n').Length;
         Assert.True(lineCount <= 30, $"Root help has {lineCount} lines, expected at most 30.");
+
+        var narrow = await _cli.RunAsync(args, width: 80);
+        var narrowLines = narrow.Stdout.TrimEnd().Split('\n').Length;
+        Assert.True(narrowLines <= 30, $"Root help at width 80 has {narrowLines} lines, expected at most 30.");
     }
 
     [Theory]
     [InlineData("page")]
     [InlineData("ws")]
     [InlineData("raw")]
-    [InlineData("probe")]
     public async Task Group_help_lists_all_subcommands_via_flag_or_help_command(string groupName)
     {
         var viaFlag = await _cli.RunAsync(groupName, "--help");
@@ -127,6 +134,13 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [InlineData("ws", "new", "my-app")]
     [InlineData("ws", "update", "my-app")]
     [InlineData("sync", "--repo", "bogus")]
+    [InlineData("sync", "--repo", "0")]
+    [InlineData("probe", "invalid")]
+    [InlineData("probe", "0")]
+    [InlineData("-v", "extra")]
+    [InlineData("-v", "--help")]
+    [InlineData("--version", "extra")]
+    [InlineData("--version", "-h")]
     public async Task Usage_exceptions_print_consistent_error_and_help_hint(params string[] args)
     {
         var result = await _cli.RunAsync(args);
@@ -135,6 +149,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Empty(result.Stdout);
         Assert.Contains("Error:", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("--help", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unknown command", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -172,6 +187,11 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Contains("tacit persona <domain>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws new <name>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws update <name>", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit restart [--json]", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("All editable files below", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("## Search tips", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Boolean operators (`AND`, `OR`, `NOT`)", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw search --fast", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit search", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit page supersede", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--file", plain.Stdout, StringComparison.Ordinal);
@@ -224,17 +244,46 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task Version_prints_single_plain_version_line()
+    [Theory]
+    [InlineData("-v")]
+    [InlineData("--version")]
+    public async Task Version_prints_single_plain_version_line(string flag)
     {
-        var plain = await _cli.RunAsync(["--version"], outColor: false);
-        var tty = await _cli.RunAsync(["--version"], outColor: true);
+        var plain = await _cli.RunAsync([flag], outColor: false);
+        var tty = await _cli.RunAsync([flag], outColor: true);
 
         Assert.Equal(0, plain.ExitCode);
+        Assert.Empty(plain.Stderr);
         Assert.Equal(ProductVersion.Current, plain.Stdout.Trim());
         Assert.DoesNotContain('\n', plain.Stdout.Trim());
         Assert.DoesNotContain("\x1b[", plain.Stdout, StringComparison.Ordinal);
         Assert.Equal(plain.Stdout, tty.Stdout);
+    }
+
+    [Fact]
+    public async Task Probe_check_and_search_help_match_contract()
+    {
+        var probe = await _cli.RunAsync("probe", "--help");
+        Assert.Equal(0, probe.ExitCode);
+        Assert.DoesNotContain("Subcommands:", probe.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[role]", probe.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Print machine-readable JSON", probe.Stdout, StringComparison.Ordinal);
+
+        var check = await _cli.RunAsync("check", "--help");
+        Assert.Equal(0, check.ExitCode);
+        Assert.DoesNotContain("v2 formats", check.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Print machine-readable JSON", check.Stdout, StringComparison.Ordinal);
+
+        var pageSearch = await _cli.RunAsync("page", "search", "--help");
+        Assert.Equal(0, pageSearch.ExitCode);
+        Assert.Contains("Notes:", pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Boolean operators", pageSearch.Stdout, StringComparison.Ordinal);
+
+        var rawSearch = await _cli.RunAsync("raw", "search", "--help");
+        Assert.Equal(0, rawSearch.ExitCode);
+        Assert.Contains("Notes:", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--since", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--fast", rawSearch.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -192,8 +192,9 @@ tacit persona <domain> --client claude                  # Load on-demand domain 
 tacit raw list --cwd my-app --limit 10                  # Inspect recently active captured transcripts
 tacit raw scan --force && tacit sync                    # Capture active sessions & sync before switching devices
 tacit raw clear --client claude --yes                   # Clear this machine's archives/watermarks for one client
-tacit check                                  # Validate persona, workstreams, pages, links, and secrets
-tacit status                                 # Check version, sync state, models, and clients
+tacit check                                  # Validate config, persona, workstreams, pages, links, and secrets
+tacit status                                 # Check version, paths, repos, models, index coverage, and clients
+tacit restart                                # Reload config.yaml in place and wait for apply or rollback
 ```
 
 **Multi-machine Git sync**: Point `context/` and `raw/` at two empty private Git remotes. The service pulls every 5 minutes by default, auto-replays unpushed service writes on rebase conflicts (preserving old commits under `refs/tacit/replayed`), and pauses safely only when hand-edited files conflict. See [`docs/operations.md`](docs/operations.md).

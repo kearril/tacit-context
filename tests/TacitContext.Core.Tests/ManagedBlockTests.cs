@@ -60,7 +60,7 @@ public sealed class ManagedBlockTests : IDisposable
         Assert.Equal([omp, claude], changed);
         Assert.Equal(
             """
-            <!-- tacit:begin managed by TacitContext; edit context via tacit, not here -->
+            <!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->
             Machine: workstation — Windows main machine
 
             ## Must
@@ -82,10 +82,10 @@ public sealed class ManagedBlockTests : IDisposable
 
             ## Context
             - Verify what files, commands or tools can show before acting on it.
-            - Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, run `tacit page search <query>` (and `tacit raw search <query>` for unextracted session details).
-            - Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when told to remember something.
+            - Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, search with `tacit page search <query>` (or `tacit raw search <query>` for unextracted session details): use a specific question or phrase with key identifiers rather than a single broad word; narrow `raw search` with `--since`/`--cwd`/`--client`, or add `--fast` for exact-term lookup.
+            - Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when the user asks to save something.
             - Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.
-            - Read: `tacit page search <query>`, `tacit page list`, `tacit raw search <query>`, `tacit raw list`, `tacit raw show <id>`, `tacit ws show <name>`, `tacit persona <domain> --client omp`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
+            - Browse: `tacit page list`, `tacit raw list`, `tacit raw show <id>`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
             <!-- tacit:end -->
 
             """.ReplaceLineEndings("\n"),
@@ -98,6 +98,10 @@ public sealed class ManagedBlockTests : IDisposable
         Assert.DoesNotContain("--client omp", claudeText, StringComparison.Ordinal);
         Assert.All<string>([File.ReadAllText(omp), claudeText], text =>
         {
+            Assert.DoesNotContain("edit context via tacit", text, StringComparison.Ordinal);
+            var contextSection = text[(text.IndexOf("## Context\n", StringComparison.Ordinal))..];
+            Assert.DoesNotContain("tacit ws show", contextSection, StringComparison.Ordinal);
+            Assert.DoesNotContain("tacit persona", contextSection, StringComparison.Ordinal);
             Assert.DoesNotContain("bash for scripts", text, StringComparison.Ordinal);
             Assert.DoesNotContain("linux-only", text, StringComparison.Ordinal);
             Assert.DoesNotContain("Candidate rule", text, StringComparison.Ordinal);
@@ -116,7 +120,7 @@ public sealed class ManagedBlockTests : IDisposable
     public void Text_outside_the_block_is_kept_byte_for_byte_and_unchanged_blocks_are_not_written()
     {
         var path = _home.PathFor("claude/CLAUDE.md");
-        Write("claude/CLAUDE.md", "# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin old -->\r\nstale\r\n<!-- tacit:end -->\r\n\r\nTail line without newline");
+        Write("claude/CLAUDE.md", "# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin managed by TacitMemory; edit memory via tacit, not here -->\r\nstale\r\n<!-- tacit:end -->\r\n\r\nTail line without newline");
         var injector = Injector(new ContextClient("claude", path));
 
         Assert.Single(injector.Refresh().Changed);

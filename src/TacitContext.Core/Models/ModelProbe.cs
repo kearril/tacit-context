@@ -42,10 +42,11 @@ internal sealed class ModelProbe
         return results;
     }
 
-    private static ProbeResult NotConfigured(ModelRole role) => new(role, ProbeOutcome.NotConfigured, null, null, null, TimeSpan.Zero);
+    private static ProbeResult NotConfigured(ModelRole role) => new(role, null, ProbeOutcome.NotConfigured, null, null, null, TimeSpan.Zero);
 
     public async Task<ProbeResult> SendAsync<T>(
         ModelRole role,
+        string model,
         Func<HttpRequestMessage> build,
         Func<HttpResponseMessage, CancellationToken, Task<T?>> read,
         CancellationToken cancellationToken) where T : class
@@ -61,21 +62,21 @@ internal sealed class ModelProbe
             var status = (int)response.StatusCode;
             var body = await response.Content.ReadAsStringAsync(attempt.Token);
             if (!response.IsSuccessStatusCode)
-                return Failed(role, ProbeFailure.HttpStatus, status, body, started);
+                return Failed(role, model, ProbeFailure.HttpStatus, status, body, started);
 
             var answer = await ReadAnswerAsync(read, response.StatusCode, body, attempt.Token);
             return answer is null
-                ? Failed(role, ProbeFailure.WrongFormat, status, body, started)
-                : new ProbeResult(role, ProbeOutcome.Succeeded, null, status, null, Elapsed(started));
+                ? Failed(role, model, ProbeFailure.WrongFormat, status, body, started)
+                : new ProbeResult(role, model, ProbeOutcome.Succeeded, null, status, null, Elapsed(started));
         }
         catch (HttpRequestException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new ProbeResult(role, ProbeOutcome.Failed, ProbeFailure.Network, null, null, Elapsed(started));
+            return new ProbeResult(role, model, ProbeOutcome.Failed, ProbeFailure.Network, null, null, Elapsed(started));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // The timer ended the attempt; the caller's own cancellation is not a result.
-            return new ProbeResult(role, ProbeOutcome.Failed, ProbeFailure.Timeout, null, null, Elapsed(started));
+            return new ProbeResult(role, model, ProbeOutcome.Failed, ProbeFailure.Timeout, null, null, Elapsed(started));
         }
     }
 
@@ -94,8 +95,8 @@ internal sealed class ModelProbe
         }
     }
 
-    private ProbeResult Failed(ModelRole role, ProbeFailure failure, int status, string body, DateTimeOffset started) =>
-        new(role, ProbeOutcome.Failed, failure, status, Preview(body), Elapsed(started));
+    private ProbeResult Failed(ModelRole role, string model, ProbeFailure failure, int status, string body, DateTimeOffset started) =>
+        new(role, model, ProbeOutcome.Failed, failure, status, Preview(body), Elapsed(started));
 
     private string Preview(string body)
     {

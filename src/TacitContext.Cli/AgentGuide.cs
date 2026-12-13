@@ -9,6 +9,7 @@ internal static class AgentGuide
         # TacitContext for agents
 
         Context directory on this machine: {{contextPath}}
+        All editable files below (`persona.md`, `workstreams/<name>.md`, `pages/<slug>.md`) live inside this directory.
 
         Context has four layers. Pick the layer that fits and write proactively when it will save time later.
 
@@ -59,6 +60,16 @@ internal static class AgentGuide
           `--confirm-no-secret`. For direct file edits (`persona.md`, `pages/`, `workstreams/`), `tacit check` flags
           high-confidence secrets.
 
+        ## Search tips
+
+        - Default hybrid search (`page search`, `raw search`): write a specific question or phrase with key identifiers rather
+          than a single broad word — the decision model judges each candidate excerpt against your query as a question.
+        - Boolean operators (`AND`, `OR`, `NOT`) and quoted phrases are not supported; query terms are tokenized and matched
+          automatically. When searching transcripts with `raw search`, narrow sessions first with `--since`, `--until`, `--cwd`,
+          `--machine` or `--client`.
+        - Fast lexical search (`raw search --fast`): skips models and runs pure FTS5, so use short precise identifiers, error
+          codes or filenames.
+
         ## Commands
 
         Needs `tacit serve` running, except offline commands (`guide`, `help`, `init`, `check`, `probe`).
@@ -84,24 +95,25 @@ internal static class AgentGuide
         ## Diagnostics & user commands
 
         Read-only diagnostics (safe to run directly):
-          tacit status
-          tacit probe [embedding|decision]
-          tacit check [--context <path>]
+          tacit status [--json]
+          tacit probe [embedding|decision] [--json]
+          tacit check [--context <path>] [--json]
 
         State-changing admin commands (ask the user before running on their behalf):
           tacit init [--context <path>] [--raw <path>] [--context-remote <url>] [--raw-remote <url>]
           tacit serve
-          tacit sync [--repo context|raw|all]
-          tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]   # pair with `tacit sync` when switching machines
-          tacit raw clear [<id>] [--client <name>] --yes
-          tacit reindex
+          tacit restart [--json]
+          tacit sync [--repo context|raw|all] [--json]
+          tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run] [--json]   # pair with `tacit sync` when switching machines
+          tacit raw clear [<id>] [--client <name>] --yes [--json]
+          tacit reindex [--json]
 
         ## Output & exit codes
 
-        - Page paths in `page list`, `page search` and `ws show` are relative to the context directory shown above (`pages/<slug>.md`).
-        - Read commands print plain text; add `--json` for the service's JSON.
+        - `persona.md`, `workstreams/<name>.md` and `pages/<slug>.md` (including paths printed by `page list`, `page search` and `ws show`) are relative to the context directory shown above.
+        - All query, diagnostic and maintenance commands (everything except `init`, `serve`, `guide`, `help`) support `--json` for machine-readable output.
         - Run `tacit <command> --help` for full options and examples.
-        - Exit codes: 0 done, 1 failed or refused (reason on stderr), 2 usage error.
+        - Exit codes: 0 done, 1 failed, refused or check/probe/sync issues found (errors on stderr with `Error:`; diagnostic reports on stdout), 2 usage error.
 
         """;
 

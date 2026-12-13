@@ -722,6 +722,18 @@ internal sealed class SearchIndex : IDisposable
         return denominator > 0 ? d / denominator : 0;
     }
 
+    /// <summary>Live chunk counts and how many of them have a stored vector (excluding orphan vectors).</summary>
+    public (int EmbeddedChunks, int TotalChunks) ChunkStats()
+    {
+        lock (_gate)
+        {
+            var total = _connection.ExecuteScalar<int>("SELECT count(*) FROM chunks");
+            var embedded = _connection.ExecuteScalar<int>(
+                "SELECT count(*) FROM chunks c WHERE EXISTS (SELECT 1 FROM vectors v WHERE v.hash = c.embed_hash)");
+            return (embedded, total);
+        }
+    }
+
     /// <summary>The length of the stored vectors, or null before any is stored.</summary>
     public int? Dimensions
     {

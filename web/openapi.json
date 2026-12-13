@@ -2006,6 +2006,43 @@
           }
         }
       },
+      "ContextStatus": {
+        "required": [
+          "pages",
+          "activeWorkstreams",
+          "totalWorkstreams",
+          "totalTranscripts",
+          "embeddedChunks",
+          "totalChunks"
+        ],
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "activeWorkstreams": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalWorkstreams": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalTranscripts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "embeddedChunks": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalChunks": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "DayCount": {
         "required": [
           "date",
@@ -2503,6 +2540,7 @@
       "ProbeResult": {
         "required": [
           "role",
+          "model",
           "outcome",
           "failure",
           "statusCode",
@@ -2512,6 +2550,12 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/ModelRole"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/ProbeOutcome"
@@ -3472,10 +3516,12 @@
           "embedding",
           "decision",
           "transcripts",
+          "context",
           "clients",
           "listener",
           "restartNeeded",
-          "restartProblem"
+          "restartProblem",
+          "generation"
         ],
         "type": "object",
         "properties": {
@@ -3524,6 +3570,9 @@
             "type": "integer",
             "format": "int32"
           },
+          "context": {
+            "$ref": "#/components/schemas/ContextStatus"
+          },
           "clients": {
             "type": "array",
             "items": {
@@ -3544,6 +3593,10 @@
               "null",
               "string"
             ]
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

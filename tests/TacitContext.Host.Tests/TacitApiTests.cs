@@ -473,7 +473,7 @@ public sealed class TacitApiTests : TacitApiTestBase
     [Fact]
     public async Task Restart_answers_first_then_asks_the_service_to_restart()
     {
-        _service.RestartProblem = "The restart kept the running settings: port 1 is in use.";
+        _service.SetRestartState(appliedGeneration: 0, generation: 1, problem: "The restart kept the running settings: port 1 is in use.");
         using var request = new HttpRequestMessage(HttpMethod.Post, Url("/api/restart")) { Content = Json(new { }) };
         using var response = await _local.SendAsync(request);
 
@@ -481,7 +481,10 @@ public sealed class TacitApiTests : TacitApiTestBase
         for (var i = 0; i < 100 && Volatile.Read(ref _restarts) == 0; i++)
             await Task.Delay(20);
         Assert.Equal(1, Volatile.Read(ref _restarts));
-        Assert.Null((await GetAsync("/api/status"))["restartProblem"]);
+        var status = await GetAsync("/api/status");
+        Assert.Null(status["restartProblem"]);
+        // Generation drops back to appliedGeneration while the new restart is in flight so earlier pollers cannot misread null problem as success.
+        Assert.Equal(0, status["generation"]!.GetValue<int>());
     }
 
     [Fact]
@@ -640,7 +643,8 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
             Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
             Assert.Equal("ModelsNotConfigured", body["error"]!.GetValue<string>());
             Assert.Contains("embedding and decision models are not configured", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
-            Assert.Contains("settings page", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Contains("config.yaml", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Contains("tacit restart", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
         }
 
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
@@ -649,6 +653,8 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         var service = await GetAsync("/api/status");
         Assert.Null(service["embedding"]);
         Assert.Null(service["decision"]);
+        Assert.NotNull(service["context"]);
+        Assert.Equal(0, service["generation"]!.GetValue<int>());
         await GetAsync("/api/activity/days?from=2026-11-01&to=2026-11-02");
         await GetAsync("/api/persona");
         await GetAsync("/api/settings");

@@ -394,15 +394,35 @@ public sealed class CliTests : IAsyncLifetime
     public async Task Probe_calls_the_models_without_a_running_service()
     {
         var working = await _cli.RunAsync("probe");
+        var workingJson = await _cli.RunAsync("probe", "--json");
+        var embeddingJson = await _cli.RunAsync("probe", "embedding", "--json");
         _cli.Models.EmbeddingDown = true;
         var failing = await _cli.RunAsync("probe");
+        var failingJson = await _cli.RunAsync("probe", "--json");
         var decisionOnly = await _cli.RunAsync("probe", "decision");
 
         Assert.Equal(0, working.ExitCode);
-        Assert.Contains("embedding: ok in", working.Stdout, StringComparison.Ordinal);
-        Assert.Contains("decision: ok in", working.Stdout, StringComparison.Ordinal);
+        Assert.Contains("embedding (double-embedding): ok in", working.Stdout, StringComparison.Ordinal);
+        Assert.Contains("decision (double-decision): ok in", working.Stdout, StringComparison.Ordinal);
+
+        Assert.Equal(0, workingJson.ExitCode);
+        var results = JsonNode.Parse(workingJson.Stdout)!["results"]!.AsArray();
+        Assert.Equal(2, results.Count);
+        Assert.Equal("double-embedding", results[0]!["model"]!.GetValue<string>());
+        Assert.Equal("embedding", results[0]!["role"]!.GetValue<string>());
+        Assert.Equal("succeeded", results[0]!["outcome"]!.GetValue<string>());
+        Assert.NotNull(results[0]!["elapsedMilliseconds"]);
+
+        Assert.Equal(0, embeddingJson.ExitCode);
+        var single = JsonNode.Parse(embeddingJson.Stdout)!["results"]!.AsArray();
+        Assert.Single(single);
+        Assert.Equal("embedding", single[0]!["role"]!.GetValue<string>());
+
         Assert.Equal(1, failing.ExitCode);
-        Assert.Contains("embedding: failed", failing.Stdout, StringComparison.Ordinal);
+        Assert.Empty(failing.Stderr);
+        Assert.Contains("embedding (double-embedding): failed", failing.Stdout, StringComparison.Ordinal);
+        Assert.Equal(1, failingJson.ExitCode);
+        Assert.Equal("failed", JsonNode.Parse(failingJson.Stdout)!["results"]![0]!["outcome"]!.GetValue<string>());
         Assert.Equal(0, decisionOnly.ExitCode);
         Assert.DoesNotContain("embedding", decisionOnly.Stdout, StringComparison.Ordinal);
     }
@@ -413,30 +433,135 @@ public sealed class CliTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), "machine:\n  name: workstation\n");
 
         var result = await _cli.RunAsync("probe");
+        var json = await _cli.RunAsync("probe", "--json");
 
         Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stderr);
         Assert.Contains("embedding: not configured", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("decision: not configured", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("()", result.Stdout, StringComparison.Ordinal);
+
+        Assert.Equal(1, json.ExitCode);
+        var items = JsonNode.Parse(json.Stdout)!["results"]!.AsArray();
+        Assert.Equal(2, items.Count);
+        Assert.Null(items[0]!["model"]);
+        Assert.Equal("notConfigured", items[0]!["outcome"]!.GetValue<string>());
     }
 
     [Fact]
     public async Task Status_and_sync_report_both_repositories()
     {
+        // Service down fails with Error: on stderr without --help hint.
+        var down = await _cli.RunAsync("status");
+        Assert.Equal(1, down.ExitCode);
+        Assert.Empty(down.Stdout);
+        Assert.StartsWith("Error:", down.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("--help", down.Stderr, StringComparison.Ordinal);
+
+        CliHarness.Commit(_cli.Context, "pages/cache.md", "---\ntitle: Cache\nsummary: Cache notes\nupdated: 2026-12-01\n---\nUse Valkey.\n");
+        CliHarness.Commit(_cli.Context, "workstreams/my-app.md", "---\nstatus: active\nsummary: Main work\n---\n## State\nRunning.\n");
+        CliHarness.Commit(_cli.Context, "workstreams/done-app.md", "---\nstatus: done\nsummary: Done work\n---\n## State\nDone.\n");
         await _cli.StartServiceAsync();
 
         var status = await _cli.RunAsync("status");
+        var statusJson = await _cli.RunAsync("status", "--json");
         var sync = await _cli.RunAsync("sync", "--repo", "context");
+        var syncJson = await _cli.RunAsync("sync", "--repo", "context", "--json");
+        var reindex = await _cli.RunAsync("reindex");
+        var reindexJson = await _cli.RunAsync("reindex", "--json");
 
         Assert.Equal(0, status.ExitCode);
         Assert.Contains("on workstation", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("  config  " + Path.Combine(_cli.Home.TacitHome, "config.yaml"), status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("  logs    " + Path.Combine(_cli.Home.TacitHome, "logs"), status.Stdout, StringComparison.Ordinal);
         Assert.Contains("context (", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("raw (", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("API key from config.yaml", status.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("test-key", status.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("candidates", status.Stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Context:", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("pages        1", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstreams  1 active (2 total)", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("transcripts  0 on this machine (0 total)", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("chunks embedded", status.Stdout, StringComparison.Ordinal);
+
+        var statusNode = JsonNode.Parse(statusJson.Stdout)!;
+        Assert.Equal(0, statusNode["generation"]!.GetValue<int>());
+        Assert.Equal(1, statusNode["context"]!["pages"]!.GetValue<int>());
+        Assert.Equal(1, statusNode["context"]!["activeWorkstreams"]!.GetValue<int>());
+        Assert.Equal(2, statusNode["context"]!["totalWorkstreams"]!.GetValue<int>());
+        Assert.Equal(0, statusNode["context"]!["totalTranscripts"]!.GetValue<int>());
+        Assert.True(statusNode["context"]!["embeddedChunks"]!.GetValue<int>() <= statusNode["context"]!["totalChunks"]!.GetValue<int>());
+
+        // Touch config.yaml to verify Notices points to `tacit restart`.
+        File.AppendAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), "\n# changed\n");
+        var changedStatus = await _cli.RunAsync("status");
+        Assert.Contains("Notices:", changedStatus.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit restart", changedStatus.Stdout, StringComparison.Ordinal);
+
         Assert.Equal(0, sync.ExitCode);
         Assert.StartsWith("context (", sync.Stdout, StringComparison.Ordinal);
         Assert.Contains(": local", sync.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, syncJson.ExitCode);
+        var syncRepos = JsonNode.Parse(syncJson.Stdout)!["repos"]!.AsArray();
+        Assert.Single(syncRepos);
+        Assert.Equal("context", syncRepos[0]!["repo"]!.GetValue<string>());
+
+        Assert.Equal(0, reindex.ExitCode);
+        Assert.Contains("Indexed 1 pages and 0 transcripts", reindex.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, reindexJson.ExitCode);
+        var reindexNode = JsonNode.Parse(reindexJson.Stdout)!;
+        Assert.Equal(1, reindexNode["pages"]!.GetValue<int>());
+        Assert.Equal(0, reindexNode["transcripts"]!.GetValue<int>());
+
+        // Refused write (secret) emits Error: on stderr without --help hint.
+        var refused = await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Empty(refused.Stdout);
+        Assert.StartsWith("Error:", refused.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("--help", refused.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Status_without_models_omits_pending_and_points_to_config_and_fast_search()
+    {
+        File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"server:\n  port: {_cli.Port}\nmachine:\n  name: workstation\n");
+        CliHarness.Commit(_cli.Context, "pages/cache.md", "---\ntitle: Cache\nsummary: Cache notes\nupdated: 2026-12-01\n---\nUse Valkey.\n");
+        await _cli.StartServiceAsync();
+
+        var status = await _cli.RunAsync("status");
+
+        Assert.Equal(0, status.ExitCode);
+        Assert.DoesNotContain("set on the settings page", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("config.yaml", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw search --fast", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("0/1 chunks embedded", status.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pending", status.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Sync_shows_pulled_when_remote_advances_while_status_omits_pulled()
+    {
+        var remote = _cli.Home.PathFor("context-remote.git");
+        TestHome.Git(_cli.Home.Root, "init", "-q", "--bare", remote);
+        TestHome.Git(_cli.Context, "remote", "add", "origin", remote);
+        TestHome.Git(_cli.Context, "push", "-q", "-u", "origin", "HEAD");
+        await _cli.StartServiceAsync();
+        await _cli.IdleAsync();
+
+        var peer = _cli.Home.PathFor("peer-context");
+        TestHome.Git(_cli.Home.Root, "clone", "-q", remote, peer);
+        CliHarness.Commit(peer, "pages/from-peer.md", "---\ntitle: From Peer\nsummary: Pulled note\nupdated: 2026-12-02\n---\nSynced from peer.\n");
+        TestHome.Git(peer, "push", "-q", "origin", "HEAD");
+
+        var sync = await _cli.RunAsync("sync", "--repo", "context");
+        var status = await _cli.RunAsync("status");
+
+        Assert.Equal(0, sync.ExitCode);
+        Assert.StartsWith("context (", sync.Stdout, StringComparison.Ordinal);
+        Assert.Contains(", pulled", sync.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, status.ExitCode);
+        Assert.DoesNotContain(", pulled", status.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

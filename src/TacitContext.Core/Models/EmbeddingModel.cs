@@ -12,6 +12,7 @@ internal sealed class EmbeddingModel(ModelClient client, ModelConfig config)
     public static Task<ProbeResult> ProbeAsync(ModelProbe probe, ModelConfig settings, CancellationToken cancellationToken) =>
         probe.SendAsync(
             ModelRole.Embedding,
+            settings.Model,
             () => ModelRequest.Post(settings, new Request(settings.Model, [ProbeInputs.Sentence])),
             (response, token) => ReadVectorsAsync(response, 1, token),
             cancellationToken);
