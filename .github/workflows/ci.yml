@@ -83,6 +83,9 @@ jobs:
       - name: C# format
         run: dotnet format --verify-no-changes TacitContext.slnx
 
+      - name: Capture plugin tests
+        run: python3 -m unittest discover -s plugins/capture -v
+
       - name: Web checks
         working-directory: web
         run: |
