@@ -155,16 +155,16 @@ queries:
   negative: false
   targets:
   - page: cloud-snapshot-backup
-- id: filt-01
-  category: filtered
+- id: cross-06
+  category: cross-field
   query: 连接池 慢查询 索引
   scope: pages
   negative: false
   targets:
   - page: postgres-slow-query
-- id: filt-05
-  category: filtered
-  query: Leftovers 还没做的遗留项
+- id: cross-07
+  category: cross-field
+  query: Wayland 全局快捷键 Leftovers 还没做的遗留项
   scope: pages
   negative: false
   targets:

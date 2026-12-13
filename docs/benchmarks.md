@@ -91,7 +91,7 @@
 
 | 维度 | 题数 | 覆盖类别与验证目标 |
 | :--- | ---: | :--- |
-| **词面、语义与双语** | 30 | `exact-code`、`paraphrase-zh`、`bilingual`、`cross-field`、`filtered` — 精确代码标识、中文改写、跨语言、跨字段与范围检索 |
+| **词面、语义与双语** | 30 | `exact-code`、`paraphrase-zh`、`bilingual`、`cross-field` — 精确代码标识、中文改写、跨语言与跨字段检索 |
 | **混淆区分与时序现状** | 25 | `distractor`、`temporal`、`current-state`、`activity-vs-page` — 同主题近邻排序、跨月演进追溯与现行结论区分 |
 | **关联与多跳复合** | 10 | `graph-hop`、`multi-hop` — 跨页关联语义检索与双页同进前 5（`All@5`） |
 | **Pages 与 Raw 管道** | 8 | `raw-only`、`c-vs-raw` — 仅存于原始对话的细节召回（`scope: raw`）与细节页定位（`scope: pages`） |
