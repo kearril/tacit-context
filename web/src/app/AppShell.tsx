@@ -1,161 +1,102 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, Outlet, ScrollRestoration, useMatch, useNavigate, useSearchParams } from "react-router";
-import { BrandDoodle, GearDoodle, MoonDoodle, NotebookDoodle, SearchDoodle, SunDoodle } from "../components/doodles";
-import { PaperCanvas } from "../components/PaperCanvas";
-import { PaperHint } from "../components/pen";
-import { copy } from "../copy";
-import { isDaytime } from "../lib/daytime";
-import { dayPath, memoryPaths, paths, searchPath } from "../lib/routes";
-import { isSearchShortcut } from "./search-shortcut";
+import { Activity, BookOpen, FileText, Info, Layers, MessageSquareText, Settings, UserRound } from "lucide-react";
+import { NavLink, Outlet } from "react-router";
+import { useStatus, useTodayWarnings } from "@/api/queries";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { copy } from "@/copy";
+import { paths } from "@/lib/routes";
+import { cn } from "@/lib/utils";
 
-interface Page {
-  readonly path: string;
-  readonly label: string;
-  readonly icon: ReactNode;
-}
+const MAIN_NAV = [
+  { to: paths.overview, label: copy.nav.overview, icon: Activity, end: true },
+  { to: paths.persona, label: copy.nav.persona, icon: UserRound, end: false },
+  { to: paths.workstreams, label: copy.nav.workstreams, icon: Layers, end: false },
+  { to: paths.pages, label: copy.nav.pages, icon: FileText, end: false },
+  { to: paths.raw, label: copy.nav.raw, icon: MessageSquareText, end: false },
+  { to: paths.settings, label: copy.nav.settings, icon: Settings, end: false },
+] as const;
 
-function pages(daytime: boolean): readonly Page[] {
-  return [
-    { path: paths.today, label: copy.nav.today, icon: daytime ? <SunDoodle /> : <MoonDoodle /> },
-    { path: paths.memory, label: copy.nav.memory, icon: <NotebookDoodle /> },
-    { path: paths.settings, label: copy.nav.settings, icon: <GearDoodle /> },
-  ];
-}
-
-/** The frame around every page: the product's mark, the three pages, the search box, and the page itself. */
 export function AppShell() {
-  const searchBox = useRef<HTMLInputElement>(null);
-  // On a phone the search box folds into a button until it is wanted.
-  const [searchOpen, setSearchOpen] = useState(false);
-  const items = pages(isDaytime(new Date()));
-  // Another day of the history is still the today page.
-  const onTodayIndex = useMatch({ path: paths.today, end: true });
-  const onOtherDay = useMatch(dayPath(":date"));
-  const onToday = onTodayIndex !== null || onOtherDay !== null;
-  const navigate = useNavigate();
-  const onSearch = useMatch(memoryPaths.search) !== null;
-  const [params] = useSearchParams();
-  const asked = onSearch ? (params.get("q") ?? "") : "";
-
-  useEffect(() => {
-    if (searchOpen) {
-      searchBox.current?.focus();
-    }
-  }, [searchOpen]);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (isSearchShortcut(event)) {
-        event.preventDefault();
-        setSearchOpen(true);
-        searchBox.current?.focus();
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  const link = (page: Page, look: string) =>
-    page.path === paths.today ? (
-      <Link key={page.path} to={page.path} aria-current={onToday ? "page" : undefined} className={look}>
-        {page.icon}
-        <span>{page.label}</span>
-      </Link>
-    ) : (
-      <NavLink key={page.path} to={page.path} className={look}>
-        {page.icon}
-        <span>{page.label}</span>
-      </NavLink>
-    );
+  const status = useStatus();
+  const warnings = useTodayWarnings();
+  const warningCount = warnings.data?.count ?? 0;
 
   return (
-    <>
-      <PaperCanvas />
-      <div className="relative z-10 mx-auto flex min-h-dvh max-w-(--page-width) flex-col px-5 desk:px-10">
+    <TooltipProvider delay={350}>
+      <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
         <a
           href="#content"
-          className="sr-only rounded-sketch bg-sheet px-4 py-2 text-forest focus:not-sr-only focus:absolute focus:top-3 focus:left-3"
+          className="sr-only z-50 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
         >
-          {copy.skipToContent}
+          跳至正文
         </a>
-        <header className="flex items-center gap-7 border-b border-pencil-soft/45 py-4.5">
-          <NavLink to={paths.today} className="flex items-center gap-2.5 text-ink no-underline">
-            <BrandDoodle />
-            <span className="font-serif text-[22px] font-semibold tracking-[-0.015em]">{copy.brand}</span>
-          </NavLink>
-          <nav
-            aria-label={copy.nav.label}
-            className="slide-mark hidden items-center gap-6 [--mark:--tab-mark] before:top-auto before:h-[2px] before:rounded-full before:bg-forest desk:flex forced-colors:before:bg-[CanvasText]"
-          >
-            {items.map((page) =>
-              link(
-                page,
-                "flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-1 text-[15px] text-ink-muted no-underline transition-colors hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink not-supports-[anchor-name:--a]:aria-[current=page]:border-forest motion-reduce:transition-none",
-              ),
-            )}
-          </nav>
-          <search className="ml-auto flex min-w-0">
-            <button
-              type="button"
-              aria-label={copy.search.open}
-              onClick={() => setSearchOpen(true)}
-              className={`min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-sketch border-pen border-pencil bg-sheet text-ink-muted desk:hidden ${searchOpen || asked ? "hidden" : "flex"}`}
-            >
-              <SearchDoodle />
-            </button>
-            <form
-              className={`min-w-0 desk:flex ${searchOpen || asked ? "flex" : "hidden"}`}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const query = new FormData(event.currentTarget).get("q")?.toString().trim() ?? "";
-                if (query !== "") {
-                  const scope = onSearch && params.get("scope") === "raw" ? "raw" : "pages";
-                  navigate(searchPath(query, scope));
+        <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
+          <div className="flex h-14 items-center px-4">
+            <NavLink to={paths.overview} className="flex items-center gap-2.5 text-sidebar-foreground no-underline">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <BookOpen className="size-4" aria-hidden="true" />
+              </span>
+              <span className="text-[15px] font-semibold tracking-[-0.02em]">{copy.brand}</span>
+            </NavLink>
+          </div>
+
+          <nav aria-label={copy.nav.label} className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-2">
+            {MAIN_NAV.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className={({ isActive }) =>
+                  cn(
+                    "flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors duration-100 select-none",
+                    isActive
+                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
+                  )
                 }
-              }}
+              >
+                <Icon className="size-4 shrink-0 opacity-80" aria-hidden="true" />
+                <span className="flex-1 truncate">{label}</span>
+                {to === paths.settings && warningCount > 0 && (
+                  <span
+                    aria-label={`${warningCount} 条今日日志告警`}
+                    className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-warn/15 px-1.5 font-mono text-[11px] font-medium text-status-warn tabular-nums"
+                  >
+                    {warningCount}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="flex flex-col gap-2.5 border-t border-sidebar-border px-2.5 py-3">
+            <NavLink
+              to={paths.about}
+              className={({ isActive }) =>
+                cn(
+                  "flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 select-none",
+                  isActive
+                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
+                )
+              }
             >
-              <label className="flex min-h-11 min-w-0 items-center gap-2 rounded-sketch border-pen border-pencil bg-sheet px-4 text-ink-muted focus-within:border-forest focus-within:outline-2 focus-within:outline-offset-3 focus-within:outline-forest desk:w-72">
-                <SearchDoodle />
-                <span className="sr-only">{copy.search.label}</span>
-                <input
-                  // A new search, or leaving the results, sets the box to what is being asked, if anything.
-                  key={asked}
-                  ref={searchBox}
-                  name="q"
-                  type="search"
-                  enterKeyHint="search"
-                  defaultValue={asked}
-                  placeholder={copy.search.placeholder}
-                  aria-keyshortcuts="/"
-                  onBlur={(event) => setSearchOpen(event.currentTarget.value !== "")}
-                  className="w-full min-w-0 border-0 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-muted desk:w-56"
-                />
-                <span className="group relative hidden desk:inline">
-                  <kbd className="rounded-sketch border-pen border-pencil-soft px-1.5 font-sans text-xs">/</kbd>
-                  <PaperHint className="top-full right-0 mt-2 hidden group-hover:block">
-                    {copy.search.shortcutHint}
-                  </PaperHint>
+              <Info className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+              <span className="shrink-0">{copy.nav.about}</span>
+              {status.data?.version && (
+                <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                  v{status.data.version}
                 </span>
-              </label>
-            </form>
-          </search>
-        </header>
-        <ScrollRestoration />
-        <main id="content" tabIndex={-1} className="flex-1 pt-6 pb-28 outline-none desk:pt-8 desk:pb-16">
+              )}
+            </NavLink>
+            <ThemeToggle />
+          </div>
+        </aside>
+
+        <main id="content" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
           <Outlet />
         </main>
-        <nav
-          aria-label={copy.nav.label}
-          className="slide-mark fixed inset-x-0 bottom-0 z-20 flex justify-around border-t-(length:--pen) border-pencil bg-sheet pb-[env(safe-area-inset-bottom)] [--mark-x:-1.25rem] [--mark:--bar-mark] before:bottom-auto before:h-[3px] before:rounded-full before:bg-forest desk:hidden"
-        >
-          {items.map((page) =>
-            link(
-              page,
-              "flex min-h-14 min-w-20 flex-col items-center justify-center gap-0.5 text-xs text-ink-muted no-underline transition-colors aria-[current=page]:text-forest motion-reduce:transition-none",
-            ),
-          )}
-        </nav>
       </div>
-    </>
+    </TooltipProvider>
   );
 }

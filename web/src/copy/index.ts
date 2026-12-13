@@ -1,6 +1,7 @@
-import { zh, type Copy } from "./zh";
+import { zh } from "./zh";
 
-export type { Copy };
+export const copy = zh;
 
-/** The words the interface shows. Only Chinese for now; see zh.ts for how another language joins. */
-export const copy: Copy = zh;
+export function clientDisplayName(client: string): string {
+  return copy.clients.names[client] ?? client;
+}

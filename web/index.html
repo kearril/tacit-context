@@ -3,12 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var s = localStorage.getItem("tacit-theme");
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (s === "light" || s === "dark") {
+          if (meta) meta.content = s;
+          document.documentElement.classList.toggle("dark", s === "dark");
+        } else {
+          if (meta) meta.content = "light dark";
+          document.documentElement.classList.toggle("dark", window.matchMedia("(prefers-color-scheme: dark)").matches);
+        }
+      } catch (e) {}
+    </script>
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>TacitMemory</title>
+    <title>TacitContext</title>
   </head>
   <body>
     <div id="root"></div>
