@@ -69,26 +69,28 @@ public sealed class InitAndServeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Check_reads_the_configured_memory_offline_and_fails_on_problems()
+    public async Task Check_reads_the_configured_context_offline_and_fails_on_problems()
     {
         await _cli.InitAsync();
         var clean = await _cli.RunAsync("check");
-        File.WriteAllText(Path.Combine(_cli.Context, "workstreams.md"), "# Workstreams\n");
-        var leftover = await _cli.RunAsync("check");
+        var pagesDir = Path.Combine(_cli.Context, "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "notes.md"), "---\ntitle: Notes\nsummary: Summary\nupdated: 2026-11-01\n---\n\nSee [[missing-page]].\n");
+        var broken = await _cli.RunAsync("check");
         var elsewhere = await _cli.RunAsync("check", "--context", _cli.Home.PathFor("nowhere"));
         File.AppendAllText(Path.Combine(Home, "config.yaml"), "language: zh\nbackup: { enabled: true }\n");
-        var v1Config = await _cli.RunAsync("check");
+        var badConfig = await _cli.RunAsync("check");
 
         Assert.Equal(0, clean.ExitCode);
         Assert.Contains("no problems", clean.Stdout, StringComparison.Ordinal);
-        Assert.Equal(1, leftover.ExitCode);
-        Assert.Contains("workstreams.md: v1 only", leftover.Stdout, StringComparison.Ordinal);
+        Assert.Equal(1, broken.ExitCode);
+        Assert.Contains("pages/notes.md: links to [[missing-page]]", broken.Stdout, StringComparison.Ordinal);
         Assert.Equal(1, elsewhere.ExitCode);
         Assert.Contains("the folder does not exist", elsewhere.Stdout, StringComparison.Ordinal);
-        Assert.Contains("workstreams.md: v1 only", v1Config.Stdout, StringComparison.Ordinal);
-        Assert.Contains("language: Unknown key.", v1Config.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("no problems", v1Config.Stdout, StringComparison.Ordinal);
-        Assert.Equal(1, v1Config.ExitCode);
+        Assert.Contains("pages/notes.md: links to [[missing-page]]", badConfig.Stdout, StringComparison.Ordinal);
+        Assert.Contains("language: Unknown key.", badConfig.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("no problems", badConfig.Stdout, StringComparison.Ordinal);
+        Assert.Equal(1, badConfig.ExitCode);
     }
 
     [Fact]
@@ -148,7 +150,9 @@ public sealed class InitAndServeTests : IAsyncLifetime
 
         // Restore valid config and introduce a context/ problem only.
         File.WriteAllText(configPath, originalConfig);
-        File.WriteAllText(Path.Combine(_cli.Context, "workstreams.md"), "# legacy\n");
+        var pagesDir = Path.Combine(_cli.Context, "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "notes.md"), "---\ntitle: Notes\nsummary: Summary\nupdated: 2026-11-01\n---\n\nSee [[missing-page]].\n");
         var contextOnly = await _cli.RunAsync("check", "--json");
         Assert.Equal(1, contextOnly.ExitCode);
         var contextOnlyNode = JsonNode.Parse(contextOnly.Stdout)!;

@@ -10,7 +10,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TacitContext.Core.Tests" />
     <InternalsVisibleTo Include="TacitContext.Benchmarks" />
-    <!-- v2 transition: the v2 host and CLI use the v2 service directly until v1 goes and its contracts are made public. -->
     <InternalsVisibleTo Include="TacitContext.Host" />
     <InternalsVisibleTo Include="tacit" />
     <!-- The host tests point the release check at a local double, as the Core tests do. -->

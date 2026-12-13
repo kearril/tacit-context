@@ -164,38 +164,13 @@ public sealed class ContextWritesTests : IDisposable
     }
 
     [Fact]
-    public async Task Replay_handles_legacy_workstream_operations()
-    {
-        var set = await Writes.ReplayAsync(new WriteOp(WriteOp.WorkstreamSet, Name: "legacy", Section: "State", Content: "Migrating.", Summary: "Legacy ws", Id: "leg-1"), CancellationToken.None);
-        var log = await Writes.ReplayAsync(new WriteOp(WriteOp.WorkstreamLog, Name: "legacy", Content: "done 1", Id: "leg-2", Date: new DateOnly(2026, 11, 1)), CancellationToken.None);
-        var status = await Writes.ReplayAsync(new WriteOp(WriteOp.WorkstreamStatus, Name: "legacy", Status: "paused", Summary: "Paused legacy", Id: "leg-3"), CancellationToken.None);
-
-        Assert.All([set, log, status], entry =>
-        {
-            Assert.Equal(WriteStatus.Written, entry.Result.Status);
-            Assert.NotNull(entry.Commit);
-        });
-        var parsed = WorkstreamText.Parse(File("workstreams/legacy.md"));
-        Assert.Equal(("paused", "Paused legacy"), (parsed.Status, parsed.Summary));
-        Assert.Equal("Migrating.", parsed.Section("State")!.Body);
-        Assert.Equal("- 2026-11-01 (workstation): done 1", parsed.Section("Log")!.Body);
-    }
-
-    [Theory]
-    [InlineData(WriteOp.RuleAdd)]
-    [InlineData(WriteOp.ReviewApprove)]
-    [InlineData(WriteOp.ReviewReject)]
-    [InlineData(WriteOp.PageNew)]
-    [InlineData(WriteOp.PageUpdate)]
-    [InlineData(WriteOp.PageCorroborate)]
-    [InlineData(WriteOp.PageSupersede)]
-    public async Task Replay_skips_retired_operations(string kind)
+    public async Task Replay_refuses_unknown_operations()
     {
         var commits = Commits();
 
-        var (result, commit) = await Writes.ReplayAsync(new WriteOp(kind, Id: "legacy-" + kind), CancellationToken.None);
+        var (result, commit) = await Writes.ReplayAsync(new WriteOp("unknown-op", Id: "op-1"), CancellationToken.None);
 
-        Assert.Equal(WriteStatus.Written, result.Status);
+        Assert.Equal(WriteStatus.Refused, result.Status);
         Assert.Null(commit);
         Assert.Equal(commits, Commits());
     }

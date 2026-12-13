@@ -203,10 +203,6 @@ tacit restart                                # 原地重载 config.yaml 并等�
 
 </details>
 
-## 从 v1 升级
-
-v2 为架构级大版本（纯 CLI + 托管区块、双 Git 仓库、两类辅助模型，移除 MCP 与内置 Skill）。现有 v1 仓库请按 [`docs/migration-v2.md`](docs/migration-v2.md) 完成一次性迁移与 `tacit check` 验收。
-
 ## 文档导航
 
 - [`docs/design.md`](docs/design.md) — 四层上下文、独立双管道检索、原生文件编辑、Web 界面与安全边界
@@ -217,7 +213,6 @@ v2 为架构级大版本（纯 CLI + 托管区块、双 Git 仓库、两类辅�
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 协议规范、官方参考插件（`plugins/capture/`）与调试方法
 - [`docs/development.md`](docs/development.md) — 代码地图、测试接缝、采集插件约定、前端约定与术语速查
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与索引性能基准指南与基线
-- [`docs/migration-v2.md`](docs/migration-v2.md) — v1 仓库迁至 v2 手动改写手册与 `tacit check` 验收
 - [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志
 
 ## 许可与反馈
