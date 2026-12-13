@@ -296,7 +296,7 @@ internal sealed class TacitService : IAsyncDisposable
         await Raw.SyncAsync(manual: false, _stopping.Token);
     }
 
-    // Under the sync lock: a write that follows this pull checks for duplicates against the pages it brought in.
+    // Under the sync lock: refresh page index so searches immediately see pulled pages.
     private void OnMemoryPulled()
     {
         Index.SyncLayer(Layers.Page);

@@ -294,4 +294,23 @@ public sealed class TacitServiceTests : IAsyncDisposable
 
         Assert.Equal("init", Remote("memory", "log", "-1", "--format=%s").Trim());
     }
+
+    [Theory]
+    [InlineData(true, false, "decision model is")]
+    [InlineData(false, true, "embedding model is")]
+    public void RequireModels_refuses_when_only_one_model_is_configured(bool hasEmbedding, bool hasDecision, string expectedMessage)
+    {
+        var baseSettings = Settings("box-a");
+        var settings = baseSettings with
+        {
+            Embedding = hasEmbedding ? baseSettings.Embedding : null,
+            Decision = hasDecision ? baseSettings.Decision : null,
+        };
+        var service = Create(settings);
+
+        var error = Assert.Throws<TacitException>(() => service.RequireModels());
+
+        Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
+        Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+    }
 }

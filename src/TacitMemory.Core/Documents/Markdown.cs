@@ -16,14 +16,6 @@ internal sealed record FrontMatter(YamlMappingNode? Root, int BodyStart)
         Root is not null && Root.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node : null;
 
     public string? Scalar(string key) => (Node(key) as YamlScalarNode)?.Value;
-
-    public IReadOnlyList<string> List(string key) => Node(key) switch
-    {
-        YamlSequenceNode sequence => sequence.Children.OfType<YamlScalarNode>()
-            .Select(item => item.Value?.Trim() ?? "").Where(item => item.Length > 0).ToList(),
-        YamlScalarNode { Value: { Length: > 0 } single } => [single.Trim()],
-        _ => [],
-    };
 }
 
 internal static partial class Markdown

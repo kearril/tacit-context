@@ -284,7 +284,6 @@ export const zh = {
               : "把握不大",
       rawTitle: (client: string, month: string) => `${client} 的对话，${month}`,
       lines: (from: number, to: number) => (from === to ? `第 ${from} 行` : `第 ${from}–${to} 行`),
-      replacedBy: "已推翻，取代它的是：",
       results: (count: number) => `${count} 条结果`,
     },
   },

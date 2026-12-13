@@ -11,7 +11,6 @@ internal sealed record PageText(
     string? Title,
     string? Summary,
     DateOnly? Updated,
-    IReadOnlyList<MarkdownSection> Sections,
     IReadOnlyList<string> Links,
     bool HasBody,
     IReadOnlyList<FormatIssue> Problems)
@@ -26,14 +25,16 @@ internal sealed record PageText(
         var problems = HeaderProblems.Of(header, HeaderKeys);
         var known = header.Root is not null;
 
-        var title = header.Scalar("title")?.Trim();
-        if (known && string.IsNullOrEmpty(title))
+        var rawTitle = header.Scalar("title")?.Trim();
+        var title = string.IsNullOrEmpty(rawTitle) ? null : rawTitle;
+        if (known && title is null)
             problems.Add(HeaderProblems.Issue("title", "The page has no title."));
         else if (title is not null && IsMultiline(title))
             problems.Add(HeaderProblems.Issue("title", "The title must be a single line."));
 
-        var summary = header.Scalar("summary")?.Trim();
-        if (known && string.IsNullOrEmpty(summary))
+        var rawSummary = header.Scalar("summary")?.Trim();
+        var summary = string.IsNullOrEmpty(rawSummary) ? null : rawSummary;
+        if (known && summary is null)
             problems.Add(HeaderProblems.Issue("summary", "The page has no summary."));
         else if (summary is not null && IsMultiline(summary))
             problems.Add(HeaderProblems.Issue("summary", "The summary must be a single line."));
@@ -48,11 +49,10 @@ internal sealed record PageText(
                 problems.Add(HeaderProblems.Issue("updated", $"Updated date \"{day ?? ""}\" must be YYYY-MM-DD."));
         }
 
-        var sections = Markdown.Sections(lines, header.BodyStart, lineCount, level: 2);
         var hasBody = Markdown.Join(lines, header.BodyStart, lineCount).Trim().Length > 0;
         var links = Markdown.WikilinkTargets(lines, header.BodyStart, lineCount);
 
-        return new PageText(title, summary, updated, sections, links, hasBody, problems);
+        return new PageText(title, summary, updated, links, hasBody, problems);
     }
 
     private static bool IsMultiline(string value) => value.Contains('\n') || value.Contains('\r');

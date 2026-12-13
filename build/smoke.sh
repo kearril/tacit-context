@@ -231,6 +231,7 @@ The release package answers every kind of request.
 MD
 cli check > /dev/null
 cli reindex > /dev/null
+api GET pages/smoke-check > /dev/null
 case $(cli page list) in
     *"pages/smoke-check.md"*) ;;
     *) fail "tacit page list did not return the page written on disk" ;;

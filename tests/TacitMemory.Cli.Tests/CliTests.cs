@@ -140,10 +140,12 @@ public sealed class CliTests : IAsyncLifetime
     {
         CliHarness.Commit(_cli.Memory, "pages/older.md",
             "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n");
+        CliHarness.Commit(_cli.Memory, "pages/alpha.md",
+            "---\ntitle: Alpha Note\nupdated: 2026-01-01\n---\n\nSame day, no summary.\n");
         CliHarness.Commit(_cli.Memory, "pages/newer.md",
             "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n");
         CliHarness.Commit(_cli.Memory, "pages/undated.md",
-            "---\ntitle: Undated Note\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n");
+            "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n");
         CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
             """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
 
@@ -171,8 +173,9 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(
             [
                 "pages/newer.md  2026-10-15  7L  Newer Cache — Valkey setup",
+                "pages/alpha.md  2026-01-01  6L  Alpha Note",
                 "pages/older.md  2026-01-01  7L  Older Note — Earlier guide",
-                "pages/undated.md  -  7L  Undated Note — No date yet",
+                "pages/undated.md  -  7L  undated — No date yet",
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
@@ -216,7 +219,7 @@ public sealed class CliTests : IAsyncLifetime
         CliHarness.Commit(_cli.Memory, "pages/cache.md",
             "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
         CliHarness.Commit(_cli.Memory, "pages/tls.md",
-            "---\ntitle: TLS Guide\nsummary: Fullchain certs\nupdated: 2026-10-16\n---\n\nUse fullchain.\n");
+            "---\ntitle: TLS Guide\nupdated: 2026-10-16\n---\n\nUse fullchain.\n");
         await _cli.StartServiceAsync();
 
         Assert.Equal(0, (await _cli.RunAsync("ws", "new", "app", "--summary", "App work",
@@ -225,9 +228,10 @@ public sealed class CliTests : IAsyncLifetime
         var shown = await _cli.RunAsync("ws", "show", "app");
         Assert.Equal(0, shown.ExitCode);
         Assert.Contains(
-            "--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup\n- pages/tls.md: TLS Guide — Fullchain certs",
+            "--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup\n- pages/tls.md: TLS Guide",
             shown.Stdout,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("TLS Guide —", shown.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("missing.md", shown.Stdout, StringComparison.Ordinal);
 
         var shownJson = await _cli.RunAsync("ws", "show", "app", "--json");

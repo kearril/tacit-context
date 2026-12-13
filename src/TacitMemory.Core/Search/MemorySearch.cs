@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using TacitMemory.Core.Index;
 
 namespace TacitMemory.Core.Search;
 
@@ -341,7 +342,7 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
 
         foreach (var c in trimmed)
         {
-            if (IsCjk(c))
+            if (IndexText.IsCjk(c))
             {
                 FlushToken();
                 cjkRun.Append(c);
@@ -408,9 +409,4 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
     }
 
     private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
-
-    private static bool IsCjk(char c) =>
-        CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.OtherLetter
-        && c is (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or (>= '\u4E00' and <= '\u9FFF')
-            or (>= '\uAC00' and <= '\uD7AF') or (>= '\uF900' and <= '\uFAFF');
 }

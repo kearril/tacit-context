@@ -4,7 +4,7 @@ using TacitMemory.Core.Documents;
 
 namespace TacitMemory.Core.Writing;
 
-/// <summary>Text changes shared by the page and workstream writers. Every file is written with LF line ends.</summary>
+/// <summary>Text changes used by the workstream writer. Every file is written with LF line ends.</summary>
 internal static partial class MarkdownEdit
 {
     public static string Join(IEnumerable<string> lines) => string.Join('\n', lines).TrimEnd('\n') + "\n";

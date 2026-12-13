@@ -33,7 +33,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = function (this: Element) {
     scrolledTo.push(this.id);
   };
-  // Only the clock is fixed, so the stale check has a today; timers stay real for the user events.
+  // Only the clock is fixed, so same-year date formatting has a stable today; timers stay real for user events.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-09T12:00:00"));
 });
