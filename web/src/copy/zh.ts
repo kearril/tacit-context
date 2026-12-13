@@ -341,7 +341,6 @@ export const zh = {
       clientName: "只能用小写字母、数字和 -，最多 32 个",
       duplicateName: "和另一个客户端重名了",
       sharedFile: "和另一个客户端用了同一个上下文文件",
-      format: "选一种会话格式",
       host: "只写名字，不带 http://、端口或路径",
       hostTaken: "已经加过了",
     },
@@ -396,7 +395,7 @@ export const zh = {
     clients: {
       heading: "客户端",
       about:
-        "tacit 在每个客户端的上下文文件里维护一段说明（托管区块），让 agent 一开会话就认得你。填了会话目录的，对话还会存进对话库。",
+        "tacit 在每个客户端的上下文文件里维护一段说明（托管区块），让 agent 一开会话就认得你。配了采集命令的，对话还会存进对话库。",
       add: "添加客户端",
       pick: "挑一个客户端",
       custom: "自定义",
@@ -404,13 +403,9 @@ export const zh = {
       presetAdded: (label: string) => `${label}（已添加）`,
       contextFile: "上下文文件",
       sessionsDir: "会话目录",
-      sessionsDirHint: "不存档会话就留空",
-      format: "会话格式",
-      formatPick: "选一种",
-      formats: { claude: "Claude Code", omp: "Oh My Pi", antigravity: "Antigravity" } as Record<
-        string,
-        string | undefined
-      >,
+      sessionsDirHint: "传给采集插件的目录，可留空",
+      capture: "采集命令",
+      captureHint: "每行一个参数，不存档会话就留空",
       name: "名称",
       nameHint: "比如 my-agent",
       nameLocked: "名称用在对话库的目录和规则里，定下后不能改。",

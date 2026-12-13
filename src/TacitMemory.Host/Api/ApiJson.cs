@@ -17,6 +17,8 @@ namespace TacitMemory.Host.Api;
 [JsonSerializable(typeof(SyncReply))]
 [JsonSerializable(typeof(ScanBody))]
 [JsonSerializable(typeof(TranscriptScan))]
+[JsonSerializable(typeof(ClearRawBody))]
+[JsonSerializable(typeof(RawClearResult))]
 [JsonSerializable(typeof(LatestRelease))]
 [JsonSerializable(typeof(ServiceLogDays))]
 [JsonSerializable(typeof(ServiceLogDay))]

@@ -27,8 +27,8 @@ TacitMemory 将个人记忆从工具里抽离出来，变成归你所有、人�
 
 - **围绕人本身，而非单一代码库或编程任务**：大多数规则与记忆工具绑在单个代码仓库或编码会话里；TacitMemory 围绕用户本人及其所有持续事务（研究、规划、运维、写作、开发等）组织记忆，兼容通用个人 Agent（如 Hermes）与各类开发客户端，让记忆真正跟着人走。
 - **纯 CLI + 托管区块，彻底去协议粘合**：不维护 MCP 服务端（避免每轮对话加载冗长工具 schema 占用上下文），也不维护脆弱的客户端 Skill 符号链接。只要 Agent 能运行命令、读取上下文文件即可零摩擦接入；同一份画像支持 `{machine,client|client}` 表达式过滤，各端只加载与自身相关的规则。
-- **双 Git 仓白盒分层 + 原始对话自动兜底**：长期提炼记忆（`memory/`：画像、主线、细节页）与自动采集并脱敏的原始对话（`raw/`）拆分为两个独立私有 Git 仓库。提炼层保持清爽、随时可用任意编辑器手改；即便某次对话没来得及写笔记，原始对话也会在后台自动归档（当前内置支持 Claude Code、Oh My Pi 与 Antigravity，后续将开放外部插件协议以支持任意客户端），跨端依然能搜回原话并精确定位到行号区间。
-- **零后台生成式 LLM，独立双管道决策精排**：不运行后台大模型偷偷总结或篡改旧记忆，也不产生隐性对话 Token 成本。细节页（`tacit page search`）与原始对话（`tacit raw search`）各自运行独立的 FTS5 + SIMD 混合召回，将至多 16 个完整切块一次性交给轻量概率型决策模型完成精排、自适应条数筛选与弃答（无需额外维护 Reranker），返回带相对路径与切块行号的精简卡片。
+- **双 Git 仓白盒分层 + 全员插件化原始对话采集**：长期提炼记忆（`memory/`：画像、主线、细节页）与自动采集并脱敏的原始对话（`raw/`）拆分为两个独立私有 Git 仓库。提炼层保持清爽、随时可用任意编辑器手改；原始对话通过极薄 `stdin`/`stdout` 插件协议（`clients[].capture`，仓库 `plugins/capture/` 附带零依赖 Python 3 参考插件覆盖 Claude Code、Oh My Pi 与 Antigravity）采集，由宿主强制兜底脱敏、校验与 Git 同步，任意客户端皆可零改核心接入。
+- **零后台生成式 LLM，独立双管道检索与 `--fast` 纯词法快搜**：不运行后台大模型偷偷总结或篡改旧记忆，也不产生隐性对话 Token 成本。细节页（`tacit page search`）与原始对话（`tacit raw search`）独立检索：Raw 管道支持 SQL 元数据前置过滤（`--machine`、`--client`、`--cwd`、`--since`、`--until`）、零模型调用的 `--fast` 纯 FTS5 快搜，以及带真实本地日期与时序偏好指令的 17 选 1 决策精排；`tacit raw show` 渲染干净 Markdown 对话并默认折叠连续工具调用。
 - **单进程零外置库，私网开箱即用**：内置 SQLite FTS5 全文与零拷贝 SIMD 向量派生索引（可随时删库重建），双仓直接通过你的私有 Git 远端多机同步（含写入冲突自动重放）；面向个人局域网与私网（如 Tailscale）免登录直连，辅以 `tacit check` 高置信度秘钥校验、主线写前凭据拦截与采集自动脱敏。
 - **白盒纸面书桌 Web 界面**：把记忆从冷冰冰的目录树变成一本可随时翻看的纸面书桌——按天回看对话与记下的事、浏览常青细节页与原始对话、在浏览器直测模型并即时重启生效，底层附带可按需开关的原生 WebGL2 纸面质感引擎。
 
@@ -56,7 +56,7 @@ TacitMemory 将个人记忆从工具里抽离出来，变成归你所有、人�
 | **画像（Persona）** | `memory/persona.md` | 长期红线（`Must`）、默认偏好（`Defaults`）、个人背景（`About me`）、工具环境（`Capabilities`）与按场景触发的 `Domain` 规则 | 按当前机器与客户端过滤后注入托管区块；`Domain` 仅注入触发器，正文按需经 `tacit persona <domain>` 读取 |
 | **主线（Workstreams）** | `memory/workstreams/<slug>.md` | 持续推进事项（`Background`、`Conventions`、`State`、滚动 4 条 `Log`）与 `active \| paused \| done` 状态 | 活跃主线的一行摘要常驻托管区块；进入主线时 `tacit ws show` 读取全文并自动附带引用页摘要 |
 | **细节页（Pages）** | `memory/pages/<slug>.md` | 扁平存放的常青手册（`title`、`summary`、`updated`）与 `[[slug]]` 互链，原生文件直接增删改 | 按需经 `tacit page search` / `tacit page list` 检索，返回带相对路径与切块行号的精简卡片 |
-| **原始对话（Transcripts）** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | 带原生标题与单行工具意图摘要的脱敏主会话归档 | 不注入上下文；按需经 `tacit raw search` 独立检索，返回精确行号引用 `raw:<id>#L<from>-<to>` |
+| **原始对话（Transcripts）** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | 经外部插件采集、宿主强制脱敏的 4-role 主会话归档 | 不注入上下文；按需经 `tacit raw search`（支持 SQL 过滤与 `--fast`）独立检索，经 `tacit raw show` 阅读干净对话 |
 
 ### 系统流转
 
@@ -185,11 +185,13 @@ Agent 随时可运行 `tacit guide` 获取完整写入指南，或 `tacit <命�
 ```bash
 tacit page search "缓存 TTL 抖动"            # 独立检索细节页（精简卡片 + 相对路径与切块行号）
 tacit page list --limit 20                   # 按更新日期倒序列出细节页、行数与摘要
-tacit raw search "systemd oom"               # 独立检索原始对话
-tacit ws show <name>                         # 读取主线完整交接记录与引用页摘要
-tacit persona <domain> --client claude       # 按需拉取领域规则
-tacit raw list --limit 10                    # 按最后活跃时间查看近期原始对话
-tacit raw scan --force && tacit sync         # 切机前强制采集活跃会话并同步双仓
+tacit raw search "sqlite 锁" --cwd my-app --since 7d   # 带过滤条件的原始对话检索（加 --fast 走零模型纯全文快搜）
+tacit raw show <id>#L40-52                             # 以干净 Markdown 精读对话，默认折叠连续工具（--tools 展开）
+tacit ws show <name>                                   # 读取主线完整交接记录与引用页摘要
+tacit persona <domain> --client claude                 # 按需拉取领域规则
+tacit raw list --cwd my-app --limit 10                 # 按最后活跃时间查看近期原始对话
+tacit raw scan --force && tacit sync                   # 切机前强制采集活跃会话并同步双仓
+tacit raw clear --client claude --yes                  # 清理本机指定客户端的归档与水位线
 tacit check                                  # 校验格式、双目录死链与高置信度秘钥
 tacit status                                 # 检查版本、双仓同步、模型与客户端状态
 ```
@@ -211,7 +213,8 @@ v2 为架构级大版本（纯 CLI + 托管区块、双 Git 仓库、两类辅�
 - [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`、环境变量、`config.yaml` 校验与网页设置范围
 - [`docs/memory-files.md`](docs/memory-files.md) — `memory/` Markdown 与 `raw/` JSONL 文件格式
 - [`docs/operations.md`](docs/operations.md) — 数据布局、双仓 Git 同步、原始会话采集、后台常驻、排障与打包
-- [`docs/development.md`](docs/development.md) — 代码地图、测试接缝、新增会话采集格式清单、前端约定与术语速查
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 协议规范、官方参考插件（`plugins/capture/`）与调试方法
+- [`docs/development.md`](docs/development.md) — 代码地图、测试接缝、采集插件约定、前端约定与术语速查
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与索引性能基准指南与基线
 - [`docs/migration-v2.md`](docs/migration-v2.md) — v1 记忆库迁至 v2 手动改写手册与 `tacit check` 验收
 - [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志

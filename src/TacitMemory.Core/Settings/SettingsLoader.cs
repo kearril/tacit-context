@@ -3,7 +3,7 @@ using System.Text;
 using TacitMemory.Core.Configuration;
 using TacitMemory.Core.Injection;
 using TacitMemory.Core.Search;
-using TacitMemory.Core.Transcripts;
+using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
 namespace TacitMemory.Core.Settings;
@@ -159,24 +159,20 @@ internal static class SettingsLoader
                 continue;
             }
 
-            reader.OnlyKnown(map, path, "name", "contextFile", "sessionsDir", "format");
+            reader.OnlyKnown(map, path, "name", "contextFile", "sessionsDir", "capture");
             var name = reader.Text(map, path, "name", required: true);
             if (name is not null && !MachineName.IsValid(name))
                 reader.Error(path + ".name", $"\"{name}\" is not a client name: use 1-32 of a-z, 0-9 and '-'.");
             var contextFile = reader.Text(map, path, "contextFile", required: true);
             var sessionsDir = reader.Text(map, path, "sessionsDir");
-            var format = reader.Text(map, path, "format");
-            if (format is not null && FormatOf(format) is null)
-                reader.Error(path + ".format", $"\"{format}\" is not a session format: use claude, omp or antigravity.");
-            if (sessionsDir is not null && format is null && name is not null && FormatOf(name) is null)
-                reader.Error(path + ".format", $"Client {name} has sessionsDir but no format: set format to claude, omp or antigravity.");
+            var capture = ReadCapture(reader, map, path, options);
             if (name is null || contextFile is null)
                 continue;
             clients.Add(new ClientSettings(
                 name,
                 HomePaths.Expand(contextFile, options.UserHome),
                 sessionsDir is null ? null : HomePaths.Expand(sessionsDir, options.UserHome),
-                sessionsDir is null ? null : FormatOf(format ?? name)));
+                capture));
         }
 
         foreach (var shared in clients.GroupBy(client => client.ContextFile, OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1))
@@ -186,8 +182,43 @@ internal static class SettingsLoader
         return clients;
     }
 
-    private static string? FormatOf(string name) =>
-        name == "agy" ? SessionFormats.Antigravity : SessionFormats.IsKnown(name) ? name : null;
+    private static IReadOnlyList<string>? ReadCapture(Reader reader, YamlMappingNode map, string clientPath, TacitOptions options)
+    {
+        if (!map.Children.TryGetValue(new YamlScalarNode("capture"), out var node)
+            || node is YamlScalarNode { Style: ScalarStyle.Plain, Value: null or "" or "~" or "null" or "Null" or "NULL" })
+            return null;
+        var path = clientPath + ".capture";
+        if (node is not YamlSequenceNode list)
+        {
+            reader.Error(path, "Must be a non-empty list of command arguments.");
+            return null;
+        }
+
+        if (list.Children.Count == 0)
+        {
+            reader.Error(path, "Must be a non-empty list of command arguments.");
+            return null;
+        }
+
+        var args = new List<string>(list.Children.Count);
+        var valid = true;
+        for (var j = 0; j < list.Children.Count; j++)
+        {
+            var itemPath = $"{path}[{j}]";
+            if (list.Children[j] is not YamlScalarNode { Value: { } raw }
+                || (list.Children[j] is YamlScalarNode { Style: ScalarStyle.Plain } && raw is "~" or "null" or "Null" or "NULL")
+                || string.IsNullOrWhiteSpace(raw))
+            {
+                reader.Error(itemPath, "Must be a non-empty command argument.");
+                valid = false;
+                continue;
+            }
+
+            args.Add(HomePaths.ExpandHomePrefix(raw.Trim(), options.UserHome));
+        }
+
+        return valid ? args : null;
+    }
 
     // A model left out is not configured; one that is written needs both its url and its model.
     private static ModelConfig? ReadModel(

@@ -11,6 +11,7 @@
 | `docs/configuration.md` | 环境变量与 `config.yaml` 全部配置项及校验规则 | 改动配置项或校验逻辑 |
 | `docs/memory-files.md` | `memory/` 与 `raw/` 双仓目录结构、Markdown 与 JSONL 文件格式 | 改动文件读写、脱敏或解析格式 |
 | `docs/operations.md` | 数据布局、双仓 Git 同步、原始会话采集、日志、排障与发布打包 | 改动运维行为、采集、同步或发布脚本 |
+| `docs/capture-plugins.md` | Capture Plugin Protocol v1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
 | `docs/development.md` | 代码地图、测试接缝、内置措辞/UI 约定与易混术语速查 | 改动模块、测试、Web 界面或公开文案 |
 | `docs/benchmarks.md` | 检索召回与索引性能基准用法、语料口径与实测基线 | 改动基准工具、内置语料或更新基线 |
 | `docs/migration-v2.md` | v1 记忆库迁至 v2 的手工改写规则与 `tacit check` 验收步骤 | 改动迁移格式检查或执行 v1→v2 迁移 |

@@ -37,17 +37,27 @@ internal sealed record PageSearchHit(
 
 internal sealed record PageSearchReply(IReadOnlyList<PageSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
-internal sealed record RawSearchBody(string Query, int? Limit = null);
+internal sealed record RawSearchBody(
+    string Query,
+    int? Limit = null,
+    string? Machine = null,
+    string? Client = null,
+    string? Cwd = null,
+    string? Since = null,
+    string? Until = null,
+    bool Fast = false);
 
 internal sealed record RawSearchHit(
     string Source,
     int? LineFrom,
     int? LineTo,
+    string? Date,
+    string? Project,
     string? Title,
-    string Text,
+    string Match,
     double? Probability);
 
-internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, IReadOnlyList<string> Notes, string Text);
+internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
 internal sealed record WorkstreamBody(
     string? Name = null, string? Status = null, string? Summary = null, string? Background = null, string? Conventions = null,
@@ -55,7 +65,9 @@ internal sealed record WorkstreamBody(
 
 internal sealed record SyncBody(SyncTarget Repo = SyncTarget.All);
 
-internal sealed record ScanBody(bool DryRun = false, bool Force = false);
+internal sealed record ScanBody(bool DryRun = false, bool Force = false, bool Rescan = false, string? Client = null);
+
+internal sealed record ClearRawBody(string? Id = null, string? Client = null);
 
 internal sealed record SettingsBody(string Hash, SettingsChanges Changes);
 
@@ -196,8 +208,14 @@ internal static class TacitApi
         api.MapPost("/raw/scan", async Task<IResult> (HttpContext context) =>
         {
             var body = await Body<ScanBody>(context);
-            return Reply(await service.ScanAsync(body.DryRun, context.RequestAborted, body.Force));
+            return Reply(await service.ScanAsync(body.DryRun, context.RequestAborted, body.Force, body.Rescan, body.Client));
         }).Accepts<ScanBody>("application/json").Produces<TranscriptScan>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
+        api.MapPost("/raw/clear", async Task<IResult> (HttpContext context) =>
+        {
+            var body = await Body<ClearRawBody>(context);
+            return Reply(await service.ClearRawAsync(body.Id, body.Client, context.RequestAborted));
+        }).Accepts<ClearRawBody>("application/json").Produces<RawClearResult>()
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType);
         api.MapGet("/update-check", async (bool? refresh, HttpContext context) =>
             Reply(await releases.LatestAsync(refresh ?? false, context.RequestAborted)))
             .Produces<LatestRelease>().Errors(StatusCodes.Status502BadGateway);
@@ -283,11 +301,11 @@ internal static class TacitApi
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
 
-        api.MapGet("/raw", (string? machine, string? client, string? month, int? limit) =>
+        api.MapGet("/raw", (string? machine, string? client, string? month, string? cwd, string? since, int? limit) =>
         {
             if (limit is <= 0)
                 throw new TacitException(TacitError.RequestInvalid, "The limit must be at least 1.");
-            return Reply(new RawSessionsReply(reads.RawSessions(machine, client, month, limit)));
+            return Reply(new RawSessionsReply(reads.RawSessions(machine, client, month, limit, cwd, since)));
         }).Produces<RawSessionsReply>().Errors(StatusCodes.Status400BadRequest);
         api.MapPost("/raw/search", async Task<IResult> (HttpContext context) =>
         {
@@ -295,13 +313,16 @@ internal static class TacitApi
             var limit = body.Limit ?? service.TopK;
             if (MemorySearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
-            service.RequireModels();
-            var answer = await service.Search.SearchRawAsync(body.Query, limit, context.RequestAborted);
-            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.Notes, answer.Render()));
+            if (!body.Fast)
+                service.RequireModels();
+            var searchOptions = new RawSearchOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until, body.Fast);
+            var answer = await service.Search.SearchRawAsync(body.Query, limit, searchOptions, context.RequestAborted);
+            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
         }).Accepts<RawSearchBody>("application/json").Produces<RawSearchReply>()
             .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
-        api.MapGet("/raw/lines", (string id, int? from, int? limit) => Reply(reads.Raw(id, from, limit) ?? throw NotFound($"There is no transcript {id}.")))
-            .Produces<RawLines>().Errors(StatusCodes.Status404NotFound);
+        api.MapGet("/raw/lines", (string id, int? from, int? to, int? limit, int? tail) =>
+            Reply(reads.Raw(id, from, limit, to, tail) ?? throw NotFound($"There is no transcript {id}.")))
+            .Produces<RawLines>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
 
         api.MapGet("/activity/days", (string from, string to, string? zone) =>
             Reply(service.Activity.Days(Date(from), Date(to), Zone(zone, options))))
@@ -318,7 +339,7 @@ internal static class TacitApi
         item.Slug, item.Path, item.LineFrom, item.LineTo, item.Title, item.Summary, item.Updated, item.Match, item.Links, item.Probability);
 
     private static RawSearchHit RawHit(RawSearchItem item) => new(
-        item.Chunk.Source, item.Chunk.LineFrom, item.Chunk.LineTo, item.RawTitle, item.Chunk.Text, item.Probability);
+        item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability);
 
     private static DateOnly Date(string text) =>
         // The first and last years are left out: reading a day needs days on both sides of it, in any time zone.

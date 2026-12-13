@@ -66,18 +66,23 @@ test("emptying a configured model takes it out of config.yaml", () => {
   expect(changeCount(changes)).toBe(1);
 });
 
-test("clients are sent whole, with empty paths as none and a format only beside a sessions folder", () => {
+test("clients are sent whole, with empty paths and blank capture lines normalized to null", () => {
   const clients = [
     saved.clients[0]!,
     newClient(document.presets[3]),
-    { ...newClient(), name: "mine", contextFile: "~/m.md", format: "omp" },
+    { ...newClient(), name: "mine", contextFile: "~/m.md", capture: "  uv \n\n run \n ~/scripts/mine.py  " },
   ];
 
   expect(changesOf(document, edit({ clients }))).toEqual({
     clients: [
-      { name: "claude", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects", format: null },
-      { name: "hermes", contextFile: "/home/me/.hermes/SOUL.md", sessionsDir: null, format: null },
-      { name: "mine", contextFile: "~/m.md", sessionsDir: null, format: null },
+      {
+        name: "claude",
+        contextFile: "~/.claude/CLAUDE.md",
+        sessionsDir: "~/.claude/projects",
+        capture: ["python3", "~/.tacit/plugins/claude.py"],
+      },
+      { name: "hermes", contextFile: "/home/me/.hermes/SOUL.md", sessionsDir: null, capture: null },
+      { name: "mine", contextFile: "~/m.md", sessionsDir: null, capture: ["uv", "run", "~/scripts/mine.py"] },
     ],
   });
 });
@@ -91,8 +96,8 @@ test("the page finds missing, out-of-range and clashing fields itself", () => {
       decision: { url: "models.example", model: "", provider: "generic", key: { kind: "keep" } },
       clients: [
         ...saved.clients,
-        { id: "a", nameFixed: false, name: "claude", contextFile: "~/.CLAUDE/claude.md", sessionsDir: "", format: "" },
-        { id: "b", nameFixed: false, name: "My Tool", contextFile: "", sessionsDir: "~/sessions", format: "" },
+        { id: "a", nameFixed: false, name: "claude", contextFile: "~/.CLAUDE/claude.md", sessionsDir: "", capture: "" },
+        { id: "b", nameFixed: false, name: "My Tool", contextFile: "", sessionsDir: "~/sessions", capture: "" },
       ],
     }),
   );
@@ -107,22 +112,13 @@ test("the page finds missing, out-of-range and clashing fields itself", () => {
     "clients[2].contextFile": { kind: "sharedFile" },
     "clients[3].name": { kind: "clientName" },
     "clients[3].contextFile": { kind: "required" },
-    "clients[3].format": { kind: "format" },
   });
 });
 
-test("a client named after a session format needs no format of its own", () => {
-  const clients = [
-    { id: "a", nameFixed: false, name: "omp", contextFile: "~/o.md", sessionsDir: "~/sessions", format: "" },
-  ];
-
-  expect(problemsOf(edit({ clients }))).toEqual({});
-});
-
-test("the service's problems land on the fields their paths name", () => {
+test("the service's problems land on the fields their paths name, including capture elements", () => {
   const message = [
     "/home/me/.tacit/config.yaml has problems:",
-    '- clients[2].format: "x" is not a session format: use claude, omp or antigravity.',
+    "- clients[2].capture[1]: Must be a non-empty command argument.",
     '- models.decision.url: "ftp://x" is not an http or https URL.',
     '- server.allowedHosts[1]: "a b" is not a hostname without a scheme or port.',
     "- clients: Client omp is listed more than once.",
@@ -131,7 +127,7 @@ test("the service's problems land on the fields their paths name", () => {
 
   expect(serverProblems(message)).toEqual({
     fields: {
-      "clients[2].format": { kind: "server", message: '"x" is not a session format: use claude, omp or antigravity.' },
+      "clients[2].capture": { kind: "server", message: "Must be a non-empty command argument." },
       "decision.url": { kind: "server", message: '"ftp://x" is not an http or https URL.' },
       allowedHosts: { kind: "server", message: '"a b" is not a hostname without a scheme or port.' },
       clients: { kind: "server", message: "Client omp is listed more than once." },
@@ -170,8 +166,13 @@ test("edits carried onto a newer read keep what they changed and take in what ch
     allowedHosts: { value: ["theirs.example"], default: [], source: "file", editable: true },
     clients: {
       value: [
-        { name: "claude", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects", format: null },
-        { name: "omp", contextFile: "~/.omp/agent/AGENTS.md", sessionsDir: null, format: null },
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          sessionsDir: "~/.claude/projects",
+          capture: ["python3", "~/.tacit/plugins/claude.py"],
+        },
+        { name: "omp", contextFile: "~/.omp/agent/AGENTS.md", sessionsDir: null, capture: null },
       ],
       default: [],
       source: "file",

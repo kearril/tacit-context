@@ -353,6 +353,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/raw/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ClearRawBody"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RawClearResult"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Unsupported Media Type */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update-check": {
         parameters: {
             query?: never;
@@ -1363,6 +1447,8 @@ export interface paths {
                     machine?: string;
                     client?: string;
                     month?: string;
+                    cwd?: string;
+                    since?: string;
                     limit?: number;
                 };
                 header?: never;
@@ -1513,7 +1599,9 @@ export interface paths {
                 query: {
                     id: string;
                     from?: number;
+                    to?: number;
                     limit?: number;
+                    tail?: number;
                 };
                 header?: never;
                 path?: never;
@@ -1528,6 +1616,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["RawLines"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
                 /** @description Forbidden */
@@ -1726,11 +1823,15 @@ export interface components {
             source: null | components["schemas"]["SecretSource"];
             variable: string;
         };
+        ClearRawBody: {
+            id?: null | string;
+            client?: null | string;
+        };
         ClientEntry: {
             name: string;
             contextFile: string;
             sessionsDir?: null | string;
-            format?: null | string;
+            capture?: null | string[];
         };
         ClientLatest: {
             client: string;
@@ -1743,7 +1844,20 @@ export interface components {
             label: string;
             contextFile: string;
             sessionsDir: null | string;
-            format: null | string;
+        };
+        ClientScanResult: {
+            client: string;
+            /** Format: int32 */
+            added: number;
+            /** Format: int32 */
+            updated: number;
+            /** Format: int32 */
+            waiting: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
+            redactions: number;
+            error?: null | string;
         };
         ClientStatus: {
             name: string;
@@ -1888,6 +2002,11 @@ export interface components {
             /** Format: int64 */
             elapsedMilliseconds?: number;
         };
+        RawClearResult: {
+            /** Format: int32 */
+            removed: number;
+            scope: string;
+        };
         RawItem: {
             id: string;
             machine: string;
@@ -1897,6 +2016,8 @@ export interface components {
             /** Format: int32 */
             entries: number;
             title: null | string;
+            cwd?: null | string;
+            project?: null | string;
         };
         RawLines: {
             id: string;
@@ -1907,11 +2028,20 @@ export interface components {
             /** Format: int32 */
             total: number;
             lines: string[];
+            title?: null | string;
+            cwd?: null | string;
         };
         RawSearchBody: {
             query: string;
             /** Format: int32 */
             limit?: null | number;
+            machine?: null | string;
+            client?: null | string;
+            cwd?: null | string;
+            since?: null | string;
+            until?: null | string;
+            /** @default false */
+            fast?: boolean;
         };
         RawSearchHit: {
             source: string;
@@ -1919,13 +2049,17 @@ export interface components {
             lineFrom: null | number;
             /** Format: int32 */
             lineTo: null | number;
+            date: null | string;
+            project: null | string;
             title: null | string;
-            text: string;
+            match: string;
             /** Format: double */
             probability: null | number;
         };
         RawSearchReply: {
             items: components["schemas"]["RawSearchHit"][];
+            /** Format: int32 */
+            totalMatches: number;
             notes: string[];
             text: string;
         };
@@ -1968,6 +2102,9 @@ export interface components {
             dryRun?: boolean;
             /** @default false */
             force?: boolean;
+            /** @default false */
+            rescan?: boolean;
+            client?: null | string;
         };
         /** @enum {unknown} */
         SecretSource: "environment" | "configFile";
@@ -2114,7 +2251,10 @@ export interface components {
             /** Format: int32 */
             waiting: number;
             /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
             redactions: number;
+            clients: components["schemas"]["ClientScanResult"][];
         };
         WorkstreamBody: {
             name?: null | string;

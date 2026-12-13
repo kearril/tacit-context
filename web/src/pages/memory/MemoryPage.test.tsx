@@ -446,8 +446,10 @@ function rawHit(source: string, probability: number, fields: Partial<RawHit> = {
     source,
     lineFrom: 2,
     lineTo: 4,
+    date: "2026-12-01",
+    project: "my-app",
     title: null,
-    text: `${source} text.`,
+    match: `${source} matched excerpt.`,
     probability,
     ...fields,
   };
@@ -502,6 +504,7 @@ test("a result leads to where it was found: a page, or the lines of a conversati
       rawHit("box/omp/2026-12/s2", 0.5, { title: "Aurora shader calibration" }),
       rawHit("box/claude/2026-11/s1", 0.4, { lineFrom: 40, lineTo: 52, title: null }),
     ],
+    totalMatches: 2,
     notes: [],
     text: "",
   });

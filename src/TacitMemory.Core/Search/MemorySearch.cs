@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using TacitMemory.Core.Index;
+using TacitMemory.Core.Transcripts;
 
 namespace TacitMemory.Core.Search;
 
@@ -51,54 +52,101 @@ internal sealed record PageSearchAnswer(IReadOnlyList<PageSearchItem> Items, int
     }
 }
 
-internal sealed record RawSearchItem(ChunkHit Chunk, string? RawTitle, double? Probability);
+/// <summary>Optional pre-filters and mode flags for searching raw transcripts.</summary>
+internal sealed record RawSearchOptions(
+    string? Machine = null,
+    string? Client = null,
+    string? Cwd = null,
+    string? Since = null,
+    string? Until = null,
+    bool Fast = false);
 
-internal sealed record RawSearchAnswer(IReadOnlyList<RawSearchItem> Items, IReadOnlyList<string> Notes)
+internal sealed record RawSearchItem(
+    string Source,
+    int? LineFrom,
+    int? LineTo,
+    string? Date,
+    string? Project,
+    string? Title,
+    string Match,
+    double? Probability,
+    string ChunkText,
+    string Machine,
+    string Client);
+
+internal sealed record RawSearchAnswer(IReadOnlyList<RawSearchItem> Items, int TotalMatches, IReadOnlyList<string> Notes)
 {
     public string Render()
     {
         var text = new StringBuilder();
         if (Items.Count == 0)
             text.Append(MemorySearch.NoMemory).Append('\n');
-        foreach (var item in Items)
+        for (var i = 0; i < Items.Count; i++)
         {
-            if (text.Length > 0)
+            if (i > 0)
                 text.Append('\n');
-            var month = item.Chunk.Source.Split('/')[2];
-            var suffix = item.RawTitle is { Length: > 0 } title ? $" — {title}" : "";
-            text.Append(CultureInfo.InvariantCulture, $"[raw transcript, {month}] raw:{item.Chunk.Source}#L{item.Chunk.LineFrom}-{item.Chunk.LineTo}{suffix}\n");
-            text.Append(item.Chunk.Text.TrimEnd()).Append('\n');
+            var item = Items[i];
+            var location = item.LineFrom is { } from && item.LineTo is { } to
+                ? $"raw:{item.Source}#L{from}-{to}"
+                : $"raw:{item.Source}";
+            var contextParts = new List<string>(2);
+            if (item.Date is { Length: > 0 } date)
+                contextParts.Add(date);
+            if (item.Project is { Length: > 0 } project)
+                contextParts.Add(project);
+            var context = contextParts.Count > 0 ? $"  ({string.Join(" · ", contextParts)})" : "";
+            var title = item.Title is { Length: > 0 } t ? $"  {t}" : "";
+            text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {location}{context}{title}\n");
+            text.Append(CultureInfo.InvariantCulture, $"   Match: {item.Match}\n");
         }
 
-        if (Notes.Count > 0)
-            text.Append('\n').Append(string.Join('\n', Notes)).Append('\n');
+        var footer = new List<string>();
+        if (Items.Count > 0 && TotalMatches > Items.Count)
+            footer.Add(string.Format(CultureInfo.InvariantCulture, "Showing {0} of {1} matches (use --limit to see more).", Items.Count, TotalMatches));
+        footer.AddRange(Notes);
+        if (footer.Count > 0)
+            text.Append('\n').Append(string.Join('\n', footer)).Append('\n');
         return text.ToString();
     }
 }
 
 /// <summary>
-/// Independent search pipelines for pages and raw transcripts. Each runs FTS5 + embedding RRF recall over its own layer,
-/// keeps the best chunk per source (up to 16 candidates), and asks the decision model in one choice question with "none".
-/// Without the embedding model it searches full text only; without the decision model it returns the RRF order unranked.
+/// Independent search pipelines for pages and raw transcripts. Pages run FTS5 + embedding RRF recall and Decision
+/// reranking. Raw transcripts support SQL pre-filtering, a pure-lexical --fast mode (zero model calls), and the full
+/// pipeline with dated transcript excerpts and temporal-preference Decision instructions.
 /// </summary>
-internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide, double abstainThreshold = MemorySearch.DefaultAbstain)
+internal sealed class MemorySearch(
+    SearchIndex index,
+    Embed embed,
+    Decide decide,
+    double abstainThreshold = MemorySearch.DefaultAbstain,
+    TimeProvider? time = null)
 {
     public const double DefaultAbstain = 0.85;
     private const double MinOption = 0.01;
     private const int PoolSize = 16;
     private const int Candidates = 30;
-    private const int MatchLength = 240;
-    private const int MatchLead = 80;
+    private const int PageMatchLength = 240;
+    private const int PageMatchLead = 80;
+    private const int RawMatchLength = 320;
+    private const int RawMatchLead = 100;
 
     public const string NoMemory = "No relevant memory.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
 
-    private const string Instructions =
+    private const string PageInstructions =
         "The state is a question to a personal memory. Each option is a stored excerpt. Choose the excerpt that best helps "
         + "answer the question. If no excerpt helps, choose none.";
 
+    private const string RawInstructions =
+        "The state is a question to a personal memory. Each option is a dated excerpt from a past session transcript. "
+        + "Choose the excerpt that best helps answer the question. When multiple excerpts discuss the same topic and a newer "
+        + "date updates or supersedes an earlier conclusion, prefer the newer date. If no excerpt helps, choose none.";
+
     private const string NoneText = "None of the excerpts helps answer the question.";
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     public static string? ValidateQuery(string query, int limit) =>
         query.Trim().Length == 0 ? "The query is empty."
@@ -118,7 +166,7 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
 
         var items = DescribePages(pool, query);
         var options = BuildOptions(items, PageOption);
-        if (await decide(query, Instructions, options, cancellationToken) is not { } probabilities)
+        if (await decide(query, PageInstructions, options, cancellationToken) is not { } probabilities)
         {
             notes.Add(Unranked);
             return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
@@ -135,36 +183,52 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
         return new PageSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
     }
 
-    public async Task<RawSearchAnswer> SearchRawAsync(string query, int limit, CancellationToken cancellationToken)
+    public Task<RawSearchAnswer> SearchRawAsync(string query, int limit, CancellationToken cancellationToken) =>
+        SearchRawAsync(query, limit, options: null, cancellationToken);
+
+    public async Task<RawSearchAnswer> SearchRawAsync(
+        string query, int limit, RawSearchOptions? options, CancellationToken cancellationToken)
     {
         if (ValidateQuery(query, limit) is { } problem)
             throw new ArgumentException(problem, nameof(query));
 
+        var filter = RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time);
+
+        // Short-circuit before calling embedding/decision models when SQL pre-filtering matches zero sessions.
+        if (!index.HasRawSessions(filter))
+            return new RawSearchAnswer([], 0, []);
+
+        if (options?.Fast == true)
+        {
+            var (fastHits, fastTotal) = index.SearchRawFast(query, filter, limit);
+            if (fastHits.Count == 0)
+                return new RawSearchAnswer([], 0, []);
+            return new RawSearchAnswer(DescribeRaw(fastHits, query), fastTotal, []);
+        }
+
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = BestPerSource(index.Search(Layers.Raw, query, vector, Candidates)).Take(PoolSize).ToList();
+        var pool = BestPerSource(index.SearchRaw(query, vector, filter, Candidates)).Take(PoolSize).ToList();
         if (pool.Count == 0)
-            return new RawSearchAnswer([], notes);
+            return new RawSearchAnswer([], 0, notes);
 
-        var rawTitles = index.RawTitles(pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
-        var items = pool.Select(hit => new RawSearchItem(hit, rawTitles.GetValueOrDefault(hit.Source), null)).ToList();
-        var options = BuildOptions(items, RawOption);
-        if (await decide(query, Instructions, options, cancellationToken) is not { } probabilities)
+        var items = DescribeRaw(pool, query);
+        var choiceOptions = BuildOptions(items, RawOption);
+        if (await decide(query, RawInstructions, choiceOptions, cancellationToken) is not { } probabilities)
         {
             notes.Add(Unranked);
-            return new RawSearchAnswer(items.Take(limit).ToList(), notes);
+            return new RawSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
         }
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
-            return new RawSearchAnswer([], notes);
+            return new RawSearchAnswer([], 0, notes);
 
-        var kept = items
+        var matched = items
             .Select((item, i) => item with { Probability = probabilities.GetValueOrDefault(Key(i)) })
             .Where(item => item.Probability >= MinOption)
             .OrderByDescending(item => item.Probability)
-            .Take(limit)
             .ToList();
-        return new RawSearchAnswer(kept, notes);
+        return new RawSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
     }
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
@@ -197,9 +261,17 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
         return $"{header}\n{item.ChunkText}";
     }
 
-    private static string RawOption(RawSearchItem item) =>
-        item.RawTitle is { Length: > 0 } title ? $"[raw {item.Chunk.Source}] {title}\n{item.Chunk.Text}"
-        : $"[raw {item.Chunk.Source}]\n{item.Chunk.Text}";
+    private static string RawOption(RawSearchItem item)
+    {
+        var meta = new List<string>(3);
+        if (item.Date is { Length: > 0 } date)
+            meta.Add(date);
+        meta.Add($"{item.Machine}/{item.Client}");
+        if (item.Project is { Length: > 0 } project)
+            meta.Add(project);
+        var title = item.Title is { Length: > 0 } t ? $" {t}" : "";
+        return $"[raw {string.Join(" | ", meta)}]{title}\n{item.ChunkText}";
+    }
 
     // Hits come best first; a source keeps its best chunk.
     private static List<ChunkHit> BestPerSource(IReadOnlyList<ChunkHit> hits)
@@ -233,17 +305,46 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
                 page?.Title ?? slug,
                 page?.Summary ?? "",
                 page?.Updated,
-                MatchExcerpt(hit.Text, query),
+                MatchExcerpt(hit.Text, query, PageMatchLength, PageMatchLead),
                 linked,
                 null,
                 hit.Text);
         }).ToList();
     }
 
-    internal static string MatchExcerpt(string chunkText, string query)
+    private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query)
+    {
+        var sessions = index.RawSessionsById(pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
+        var zone = _time.LocalTimeZone;
+
+        return pool.Select(hit =>
+        {
+            var row = sessions.GetValueOrDefault(hit.Source);
+            var parts = hit.Source.Split('/');
+            var machine = row?.Machine ?? (parts.Length >= 1 ? parts[0] : "");
+            var client = row?.Client ?? (parts.Length >= 2 ? parts[1] : "");
+            var date = row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone);
+            var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
+            var title = row is { Title.Length: > 0 } ? row.Title : null;
+            return new RawSearchItem(
+                hit.Source,
+                hit.LineFrom,
+                hit.LineTo,
+                date,
+                project,
+                title,
+                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead),
+                null,
+                hit.Text,
+                machine,
+                client);
+        }).ToList();
+    }
+
+    internal static string MatchExcerpt(string chunkText, string query, int maxLength = PageMatchLength, int lead = PageMatchLead)
     {
         var folded = CollapseWhitespace(chunkText);
-        if (folded.Length <= MatchLength)
+        if (folded.Length <= maxLength)
             return folded;
 
         var hit = FindQueryHit(folded, query);
@@ -251,10 +352,10 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
         int end;
         if (hit >= 0)
         {
-            start = Math.Max(0, hit - MatchLead);
-            end = Math.Min(folded.Length, start + MatchLength);
+            start = Math.Max(0, hit - lead);
+            end = Math.Min(folded.Length, start + maxLength);
             if (end == folded.Length)
-                start = Math.Max(0, end - MatchLength);
+                start = Math.Max(0, end - maxLength);
             if (start > 0)
                 start = SnapStart(folded, start, hit);
             if (end < folded.Length)
@@ -263,7 +364,7 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
         else
         {
             start = 0;
-            end = SnapEnd(folded, MatchLength, 1);
+            end = SnapEnd(folded, maxLength, 1);
         }
 
         var snippet = folded[start..end].Trim();

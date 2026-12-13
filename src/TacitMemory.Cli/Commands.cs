@@ -365,15 +365,67 @@ internal sealed class Commands(CommandRunner run)
         return synced.Repos.Any(status => status.State is RepoState.Offline or RepoState.Paused) ? 1 : 0;
     });
 
-    /// <summary>Capture the clients' sessions into raw/ now.</summary>
-    /// <param name="dryRun">Count what a scan would capture, and write nothing.</param>
+    /// <summary>Capture configured clients' sessions into raw/ now. Exit code 1 if any client plugin fails.</summary>
+    /// <param name="client">Scan only this configured client.</param>
     /// <param name="force">Capture active sessions immediately without waiting for the idle window.</param>
+    /// <param name="rescan">Ignore saved cursors and re-parse all current source sessions without deleting old archives.</param>
+    /// <param name="dryRun">Count what a scan would capture, and write nothing.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw scan")]
-    public Task<int> Scan(bool dryRun = false, bool force = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
-        run.Print<TranscriptScan>(await api.SendAsync(HttpMethod.Post, "raw/scan", new ScanBody(dryRun, force), cancellationToken), json, scan =>
-            $"{(dryRun ? "Would add" : "Added")} {scan.Added} and {(dryRun ? "update" : "updated")} {scan.Updated} transcripts; "
-            + $"{scan.Waiting} sessions still active; {scan.Redactions} secrets redacted."));
+    public Task<int> Scan(string? client = null, bool force = false, bool rescan = false, bool dryRun = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
+    {
+        var reply = await api.SendAsync(HttpMethod.Post, "raw/scan", new ScanBody(dryRun, force, rescan, client), cancellationToken);
+        var scan = reply.Read<TranscriptScan>();
+        if (json)
+        {
+            Console.Out.WriteLine(reply.Json);
+        }
+        else
+        {
+            var text = new StringBuilder();
+            text.Append($"{(dryRun ? "Would add" : "Added")} {scan.Added} and {(dryRun ? "update" : "updated")} {scan.Updated} transcripts; ")
+                .Append($"{scan.Skipped} skipped; {scan.Waiting} active; {scan.Redactions} secrets redacted.");
+            foreach (var item in scan.Clients)
+            {
+                text.Append('\n').Append("  ").Append(item.Client).Append(": ");
+                if (item.Error is not null)
+                {
+                    text.Append("error: ").Append(item.Error);
+                }
+                else
+                {
+                    text.Append($"+{item.Added} ~{item.Updated} skipped {item.Skipped} active {item.Waiting}");
+                    if (item.Redactions > 0)
+                        text.Append($" redacted {item.Redactions}");
+                }
+            }
+
+            Console.Out.WriteLine(text.ToString());
+        }
+
+        return scan.Clients.Any(item => item.Error is not null) ? 1 : 0;
+    });
+
+    /// <summary>Clear captured transcripts on this machine: one session by id, one client, or all of this machine's archives. Requires --yes.</summary>
+    /// <param name="id">Single transcript id (&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;, with or without raw:).</param>
+    /// <param name="client">Clear all transcripts and watermarks for this client on this machine.</param>
+    /// <param name="yes">Confirm destructive deletion on this machine.</param>
+    /// <param name="json">Print the service's JSON.</param>
+    [Command("raw clear")]
+    public Task<int> RawClear([Argument] string? id = null, string? client = null, bool yes = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
+    {
+        if (id is not null && client is not null)
+            throw new UsageException("Specify either an id or --client, not both.");
+        if (!yes)
+        {
+            var target = id is not null ? $"session {id}" : client is not null ? $"all {client} sessions on this machine" : "all sessions on this machine";
+            throw new UsageException($"Refusing to clear {target} without --yes. Pass --yes to confirm.");
+        }
+
+        return run.Print<RawClearResult>(
+            await api.SendAsync(HttpMethod.Post, "raw/clear", new ClearRawBody(id, client), cancellationToken), json,
+            result => $"Cleared {result.Removed} transcript{(result.Removed == 1 ? "" : "s")} ({result.Scope}).");
+    });
 
     /// <summary>Rebuild this machine's index, cache/index.db, from memory/ and raw/.</summary>
     [Command("reindex")]

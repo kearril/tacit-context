@@ -20,7 +20,7 @@ import { PathText, SketchButton } from "../../components/pen";
 import { Bubble, MoreMenu, Tip } from "../../components/popover";
 import { copy } from "../../copy";
 import { clientName } from "../../lib/client-name";
-import { type ClientForm, type ClientPreset, formatFor, newClient, type Problems, SESSION_FORMATS } from "./draft";
+import { type ClientForm, type ClientPreset, newClient, parseCapture, type Problems } from "./draft";
 import { problemAt } from "./problem-text";
 import { SectionHeading } from "./SectionHeading";
 
@@ -55,7 +55,7 @@ function StatusMarks({
   readonly stage: Stage;
   readonly running?: ClientStatus;
 }) {
-  const archives = client.sessionsDir.trim() !== "";
+  const archives = parseCapture(client.capture) !== null;
   const block =
     stage !== "running" || !running
       ? { tip: text.blockLater, look: "text-pencil-soft" }
@@ -93,9 +93,8 @@ function ClientEditor({
   readonly onDone: () => void;
 }) {
   const at = (field: string) => problemAt(problems, `clients[${index}].${field}`);
-  const asksFormat = client.sessionsDir.trim() !== "" && formatFor(client.name) === undefined;
-  const formatProblem = at("format");
-  const fields = ["name", "contextFile", "sessionsDir", "format"].map(at);
+  const captureProblem = at("capture");
+  const fields = ["name", "contextFile", "sessionsDir", "capture"].map(at);
   return (
     <div className="mt-4 flex flex-col gap-3">
       {!client.nameFixed && (
@@ -123,27 +122,21 @@ function ClientEditor({
         problem={at("sessionsDir")}
         onChange={(event) => onChange({ ...client, sessionsDir: event.currentTarget.value })}
       />
-      {asksFormat && (
-        <div className="pen-enter flex flex-col gap-1.5 text-sm text-ink-soft">
-          <label htmlFor={`${client.id}-format`}>{text.format}</label>
-          <select
-            id={`${client.id}-format`}
-            value={client.format}
-            aria-invalid={formatProblem ? true : undefined}
-            aria-describedby={formatProblem ? `${client.id}-format-problem` : undefined}
-            onChange={(event) => onChange({ ...client, format: event.currentTarget.value })}
-            className={fieldLook(Boolean(formatProblem))}
-          >
-            <option value="">{text.formatPick}</option>
-            {SESSION_FORMATS.map((format) => (
-              <option key={format} value={format}>
-                {text.formats[format] ?? format}
-              </option>
-            ))}
-          </select>
-          {formatProblem && <FieldProblem id={`${client.id}-format-problem`}>{formatProblem}</FieldProblem>}
-        </div>
-      )}
+      <div className="flex flex-col gap-1.5 text-sm text-ink-soft">
+        <label htmlFor={`${client.id}-capture`}>{text.capture}</label>
+        <textarea
+          id={`${client.id}-capture`}
+          rows={3}
+          value={client.capture}
+          placeholder={text.captureHint}
+          spellCheck={false}
+          aria-invalid={captureProblem ? true : undefined}
+          aria-describedby={captureProblem ? `${client.id}-capture-problem` : undefined}
+          onChange={(event) => onChange({ ...client, capture: event.currentTarget.value })}
+          className={`${fieldLook(Boolean(captureProblem))} font-mono text-xs leading-relaxed`}
+        />
+        {captureProblem && <FieldProblem id={`${client.id}-capture-problem`}>{captureProblem}</FieldProblem>}
+      </div>
       <SketchButton
         variant="secondary"
         disabled={fields.some(Boolean)}

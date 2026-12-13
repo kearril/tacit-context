@@ -85,7 +85,7 @@ public sealed class ManagedBlockTests : IDisposable
             - Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, run `tacit page search <query>` (and `tacit raw search <query>` for unextracted session details).
             - Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when told to remember something.
             - Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.
-            - Read: `tacit page search <query>`, `tacit page list`, `tacit raw search <query>`, `tacit ws show <name>`, `tacit persona <domain> --client omp`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
+            - Read: `tacit page search <query>`, `tacit page list`, `tacit raw search <query>`, `tacit raw list`, `tacit raw show <id>`, `tacit ws show <name>`, `tacit persona <domain> --client omp`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
             <!-- tacit:end -->
 
             """.ReplaceLineEndings("\n"),
@@ -104,6 +104,7 @@ public sealed class ManagedBlockTests : IDisposable
             Assert.DoesNotContain("old-app", text, StringComparison.Ordinal);
             Assert.DoesNotContain("side-app", text, StringComparison.Ordinal);
             Assert.DoesNotContain("tacit search", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("raw clear", text, StringComparison.Ordinal);
             Assert.DoesNotContain("tacit rules", text, StringComparison.Ordinal);
             Assert.DoesNotContain("candidates.md", text, StringComparison.Ordinal);
             Assert.DoesNotContain("--confirmed", text, StringComparison.Ordinal);

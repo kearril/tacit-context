@@ -33,7 +33,8 @@ export interface ClientForm {
   readonly name: string;
   readonly contextFile: string;
   readonly sessionsDir: string;
-  readonly format: string;
+  /** Multiline capture plugin command (one argument per line; empty means not captured). */
+  readonly capture: string;
 }
 
 export interface SettingsForm {
@@ -50,10 +51,14 @@ export interface SettingsForm {
   readonly abstainThreshold: number;
 }
 
-/** The session formats tacit reads; a client named after one of them needs no format of its own. */
-export const SESSION_FORMATS = ["claude", "omp", "antigravity"] as const;
-
-const FORMAT_BY_NAME: Record<string, string | undefined> = { claude: "claude", omp: "omp", agy: "antigravity" };
+/** Parses a multiline capture textarea (one argument per line, ignoring blank lines) into null or string[]. */
+export function parseCapture(text: string): readonly string[] | null {
+  const args = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  return args.length === 0 ? null : args;
+}
 
 const MINUTES = {
   scanMinutes: { min: 0, max: 1440 },
@@ -78,7 +83,7 @@ function clientForm(client: ClientEntry, id: string): ClientForm {
     name: client.name,
     contextFile: client.contextFile,
     sessionsDir: client.sessionsDir ?? "",
-    format: client.format ?? "",
+    capture: (client.capture ?? []).join("\n"),
   };
 }
 
@@ -102,23 +107,24 @@ function sameList<T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boo
 }
 
 function sameClient(a: ClientForm, b: ClientForm): boolean {
+  const aCap = parseCapture(a.capture);
+  const bCap = parseCapture(b.capture);
   return (
     a.name.trim() === b.name.trim() &&
     a.contextFile.trim() === b.contextFile.trim() &&
     a.sessionsDir.trim() === b.sessionsDir.trim() &&
-    a.format.trim() === b.format.trim()
+    ((aCap === null && bCap === null) || (aCap !== null && bCap !== null && sameList(aCap, bCap)))
   );
 }
 
 function entryOf(client: ClientForm): ClientEntry {
   const sessionsDir = client.sessionsDir.trim();
-  const format = client.format.trim();
+  const capture = parseCapture(client.capture);
   return {
     name: client.name.trim(),
     contextFile: client.contextFile.trim(),
     sessionsDir: sessionsDir === "" ? null : sessionsDir,
-    // A format is only asked for, and only kept, beside a sessions folder.
-    format: sessionsDir === "" || format === "" ? null : format,
+    capture: capture === null ? null : [...capture],
   };
 }
 
@@ -244,7 +250,7 @@ export function changeCount(changes: SettingsChanges): number {
   return count;
 }
 
-/** A problem with a field, by its path in the form, such as `clients[2].format` or `embedding.url`. */
+/** A problem with a field, by its path in the form, such as `clients[2].capture` or `embedding.url`. */
 export type Problems = Readonly<Record<string, Problem>>;
 
 export type Problem =
@@ -254,7 +260,6 @@ export type Problem =
   | { readonly kind: "clientName" }
   | { readonly kind: "duplicateName" }
   | { readonly kind: "sharedFile" }
-  | { readonly kind: "format" }
   | { readonly kind: "server"; readonly message: string };
 
 const CLIENT_NAME = /^[a-z0-9-]{1,32}$/;
@@ -312,9 +317,6 @@ export function problemsOf(form: SettingsForm): Problems {
     } else {
       files.set(fileKey, i);
     }
-    if (client.sessionsDir.trim() !== "" && client.format.trim() === "" && FORMAT_BY_NAME[name] === undefined) {
-      problems[`${path}.format`] = { kind: "format" };
-    }
   });
   return problems;
 }
@@ -332,6 +334,7 @@ const FILE_PATHS: readonly (readonly [RegExp, string])[] = [
   [/^sync\.pullMinutes$/, "pullMinutes"],
   [/^retrieval\.(topK|abstainThreshold)$/, "$1"],
   [/^models\.(embedding|decision)(\.\w+)?$/, "$1$2"],
+  [/^(clients\[\d+\]\.capture)\[\d+\]$/, "$1"],
   [/^(clients(\[\d+\](\.\w+)?)?)$/, "$1"],
 ];
 
@@ -356,19 +359,14 @@ export function serverProblems(message: string): { readonly fields: Problems; re
   return { fields, other };
 }
 
-/** The format a client's sessions are read in when it names none: the one its name stands for, if any. */
-export function formatFor(name: string): string | undefined {
-  return FORMAT_BY_NAME[name.trim()];
-}
-
 /** A new client from a preset, or an empty one to fill in. */
 export function newClient(preset?: ClientPreset): ClientForm {
   added += 1;
   const id = `added-${added}`;
   return preset
     ? clientForm(
-        { name: preset.name, contextFile: preset.contextFile, sessionsDir: preset.sessionsDir, format: preset.format },
+        { name: preset.name, contextFile: preset.contextFile, sessionsDir: preset.sessionsDir, capture: null },
         id,
       )
-    : { id, nameFixed: false, name: "", contextFile: "", sessionsDir: "", format: "" };
+    : { id, nameFixed: false, name: "", contextFile: "", sessionsDir: "", capture: "" };
 }

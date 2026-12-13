@@ -27,12 +27,13 @@ public sealed class RegressionTests : IDisposable
         .. more,
     ];
 
-    /// <summary>A decision model that knows the answers: it picks an option naming a target of the query, else none with <paramref name="none"/>.</summary>
-    private void Oracle(IReadOnlyDictionary<string, IReadOnlyList<string>> targets, double none = 1.0) =>
+    /// <summary>A decision model that knows the answers: it picks an option matching a target of the query, else none with <paramref name="none"/>.</summary>
+    private void Oracle(IReadOnlyDictionary<string, IReadOnlyList<string>> targets, double none = 1.0, IReadOnlyDictionary<string, string>? rawMarkers = null) =>
         _models.Choose = (query, options) =>
         {
             var hit = options.FirstOrDefault(option => targets.GetValueOrDefault(query, []).Any(target =>
-                option.Value.StartsWith($"[page {target}]", StringComparison.Ordinal) || option.Value.StartsWith($"[raw {target}]", StringComparison.Ordinal))).Key;
+                option.Value.StartsWith($"[page {target}]", StringComparison.Ordinal)
+                || (rawMarkers is not null && rawMarkers.TryGetValue(target, out var marker) && option.Value.Contains(marker, StringComparison.Ordinal)))).Key;
             // Without a hit, what "none" leaves is spread over the excerpts.
             return options.Keys.ToDictionary(key => key, key =>
                 hit is not null ? (key == hit ? 0.95 : 0.0) : key == "none" ? none : (1 - none) / (options.Count - 1));
@@ -45,7 +46,20 @@ public sealed class RegressionTests : IDisposable
     {
         var corpus = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus");
         var queries = RegressionRunner.Corpus(corpus, Console.Error)!;
-        Oracle(queries.ToDictionary(query => query.Query, query => query.Targets));
+        var rawMarkers = Directory.EnumerateFiles(Path.Combine(corpus, "raw"), "*.jsonl", SearchOption.AllDirectories)
+            .ToDictionary(
+                path => Path.GetRelativePath(Path.Combine(corpus, "raw"), path).Replace('\\', '/')[..^".jsonl".Length],
+                path =>
+                {
+                    var first = File.ReadLines(path)
+                        .Select(line => JsonDocument.Parse(line).RootElement)
+                        .Where(el => el.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                        .Select(el => el.GetProperty("text").GetString()!)
+                        .First(text => text.Length > 0);
+                    return first[..Math.Min(24, first.Length)];
+                },
+                StringComparer.Ordinal);
+        Oracle(queries.ToDictionary(query => query.Query, query => query.Targets), rawMarkers: rawMarkers);
         var stdout = new StringWriter();
         var stderr = new StringWriter();
 
@@ -82,7 +96,10 @@ public sealed class RegressionTests : IDisposable
             ]
             """);
         // Not certain enough of "none" to abstain at 0.9, certain enough at 0.5.
-        Oracle(new Dictionary<string, IReadOnlyList<string>> { ["Which city did I move to last spring?"] = ["lme/user/2023-05/s_2"] }, none: 0.6);
+        Oracle(
+            new Dictionary<string, IReadOnlyList<string>> { ["Which city did I move to last spring?"] = ["lme/user/2023-05/s_2"] },
+            none: 0.6,
+            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "moved to Lisbon" });
         var stderr = new StringWriter();
 
         var exit = await BenchmarkApp.RunAsync(Args("--datasets", "longmemeval", "--datasets-dir", datasets, "--abstain", "0.5,0.9"), new StringWriter(), stderr);
@@ -157,11 +174,17 @@ public sealed class RegressionTests : IDisposable
         var datasets = Path.Combine(_root, "datasets");
         Directory.CreateDirectory(datasets);
         await File.WriteAllTextAsync(Path.Combine(datasets, "locomo10.json"), Locomo);
-        Oracle(new Dictionary<string, IReadOnlyList<string>>
-        {
-            ["What race did Ana run?"] = ["locomo/conv-1/2023-05/s1"],
-            ["What did Ben adopt after Ana's race?"] = ["locomo/conv-1/2023-06/s2"],
-        });
+        Oracle(
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["What race did Ana run?"] = ["locomo/conv-1/2023-05/s1"],
+                ["What did Ben adopt after Ana's race?"] = ["locomo/conv-1/2023-06/s2"],
+            },
+            rawMarkers: new Dictionary<string, string>
+            {
+                ["locomo/conv-1/2023-05/s1"] = "charity race",
+                ["locomo/conv-1/2023-06/s2"] = "puppy named Rex",
+            });
         var stdout = new StringWriter();
 
         var exit = await BenchmarkApp.RunAsync(Args("--datasets", "locomo", "--datasets-dir", datasets, "--abstain", "0.8"), stdout, new StringWriter());

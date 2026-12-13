@@ -98,7 +98,7 @@ public sealed class SearchIndexTests : IDisposable
     }
 
     [Fact]
-    public void Transcript_is_cut_into_turn_windows_with_line_ranges_and_short_overlap()
+    public void Transcript_is_cut_into_turn_windows_with_folded_tools_and_dialogue_only_overlap()
     {
         var turns = Enumerable.Range(1, 12).Select(n => (n % 2 == 1 ? "user" : "assistant", $"turn{n} " + new string('x', 200))).ToList();
         turns.Insert(5, ("tool", "Bash: make build"));
@@ -107,15 +107,65 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var first = index.Search(Layers.Raw, "turn1", null).Single();
+        var first = index.Search(Layers.Raw, "turn2", null).Single();
         Assert.Equal("workstation/claude/2026-10/s1", first.Source);
         Assert.Equal((1, 6), (first.LineFrom, first.LineTo));
         Assert.StartsWith("user: turn1 ", first.Text, StringComparison.Ordinal);
-        // The short last turn of a window opens the next one too.
-        var overlap = index.Search(Layers.Raw, "make", null);
-        Assert.Equal([(1, 6), (6, 11)], overlap.Select(hit => (hit.LineFrom, hit.LineTo)).Order());
-        Assert.All(overlap, hit => Assert.Contains("[tool] Bash: make build", hit.Text, StringComparison.Ordinal));
+        Assert.Contains("[1 tool]", first.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("make build", first.Text, StringComparison.Ordinal);
+        // Tool summary is searchable via FTS5 even though chunks.text folds it to [1 tool] and overlap carries dialogue only.
+        var toolHits = index.Search(Layers.Raw, "make build", null);
+        Assert.Single(toolHits);
+        Assert.Equal((1, 6), (toolHits[0].LineFrom, toolHits[0].LineTo));
         Assert.All(index.Search(Layers.Raw, "xxxx", null, candidates: 100), hit => Assert.True(hit.Text.Length <= 1500));
+    }
+
+    [Fact]
+    public void Transcript_three_way_chunking_eliminates_pure_tool_chunks_keeps_embed_pure_and_caps_fts_tools()
+    {
+        var path = Path.Combine(Raw, "workstation/claude/2026-11/tools-heavy.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var lines = new List<string>
+        {
+            """{"ts":"2026-11-12T10:00:00Z","role":"meta","title":"Fix sqlite lock","cwd":"~/projects/my-app"}""",
+            """{"ts":"2026-11-12T10:00:01Z","role":"tool","summary":"Bash: leading-tool-cmd"}""",
+            """{"ts":"2026-11-12T10:00:02Z","role":"user","text":"Why does sqlite lock during concurrent writes?"}""",
+        };
+        for (var i = 1; i <= 10; i++)
+            lines.Add($$"""{"ts":"2026-11-12T10:00:{{10 + i:00}}Z","role":"tool","summary":"Edit: tweak-file-{{i}}.cs with extra padding to test dedupe and cap"}""");
+        lines.Add("""{"ts":"2026-11-12T10:01:00Z","role":"assistant","text":"Set Pooling=False and WAL busy_timeout."}""");
+        lines.Add("""{"ts":"2026-11-12T10:01:05Z","role":"tool","summary":"Bash: trailing-verify-cmd"}""");
+        File.WriteAllText(path, string.Join('\n', lines) + "\n");
+
+        var index = Open();
+        index.SyncAll();
+
+        // raw_sessions stores normalized fixed-width UTC ISO and exact entries count.
+        var session = index.RawSessionsById(["workstation/claude/2026-11/tools-heavy"])["workstation/claude/2026-11/tools-heavy"];
+        Assert.Equal(("workstation", "claude", "~/projects/my-app", "Fix sqlite lock"), (session.Machine, session.Client, session.Cwd, session.Title));
+        Assert.Equal(("2026-11-12T10:00:00.000Z", "2026-11-12T10:01:05.000Z", lines.Count), (session.Started, session.Ended, session.Entries));
+
+        // Leading and trailing tools attach to the single dialogue chunk (lines 2..15), folding the 10 middle tools to [10 tools].
+        var hits = index.SearchRaw("leading-tool-cmd", null, new RawFilter());
+        var hit = Assert.Single(hits);
+        Assert.Equal((2, lines.Count), (hit.LineFrom, hit.LineTo));
+        Assert.Contains("[10 tools]", hit.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("tweak-file-1.cs", hit.Text, StringComparison.Ordinal);
+
+        // Embedding text has title (project) + pure dialogue, with zero tool placeholders or tool summaries.
+        var embed = Assert.Single(index.PendingEmbeds(10)).Text;
+        Assert.StartsWith("Fix sqlite lock (my-app)\nuser: Why does sqlite lock", embed, StringComparison.Ordinal);
+        Assert.DoesNotContain("[10 tools]", embed, StringComparison.Ordinal);
+        Assert.DoesNotContain("[1 tool]", embed, StringComparison.Ordinal);
+        Assert.DoesNotContain("leading-tool-cmd", embed, StringComparison.Ordinal);
+        Assert.DoesNotContain("tweak-file-1.cs", embed, StringComparison.Ordinal);
+
+        // Tool summaries within the 250-char FTS cap are recallable via FTS5.
+        Assert.Single(index.SearchRaw("tweak-file-1", null, new RawFilter()));
+        // A pure-tool file produces zero chunks.
+        Transcript("workstation/claude/2026-11/only-tools", ("tool", "Bash: echo hi"), ("tool", "Edit: foo.cs"));
+        index.SyncAll();
+        Assert.Empty(index.SearchRaw("echo", null, new RawFilter()));
     }
 
     [Fact]

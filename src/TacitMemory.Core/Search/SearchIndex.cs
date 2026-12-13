@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using TacitMemory.Core.Configuration;
@@ -28,14 +30,33 @@ internal sealed record ChunkHit(string Source, int Ordinal, string Text, int? Li
 
 internal sealed record PageLink(string From, string To);
 
+/// <summary>SQL pre-filter parameters applied to raw_sessions before full-text or vector recall.</summary>
+internal sealed record RawFilter(
+    string? Machine = null,
+    string? Client = null,
+    string? Cwd = null,
+    string? SinceUtc = null,
+    string? UntilExclusiveUtc = null);
+
+/// <summary>Metadata stored in raw_sessions for one captured transcript; empty strings denote absent values in SQLite.</summary>
+internal sealed record RawSessionRow(
+    string Id,
+    string Machine,
+    string Client,
+    string Cwd,
+    string Title,
+    string Started,
+    string Ended,
+    int Entries);
+
 /// <summary>
-/// The derived index of pages and transcripts at cache/index.db: chunks with FTS5 (CJK bigrams) and vectors cached by
-/// the hash of the contextual text they embed, plus outgoing page wikilinks. It can be deleted at any time and is
-/// rebuilt from memory/ and raw/.
+/// The derived index of pages and transcripts at cache/index.db: chunks with FTS5 (CJK bigrams), vectors cached by the
+/// hash of the contextual text they embed, outgoing page wikilinks, and raw_sessions metadata. It can be deleted at any
+/// time and is rebuilt from memory/ and raw/.
 /// </summary>
 internal sealed class SearchIndex : IDisposable
 {
-    private const string SchemaVersion = "v2-3";
+    internal const string SchemaVersion = "v2-4";
     private const int RrfK = 60;
 
     private readonly string _memoryPath;
@@ -134,7 +155,7 @@ internal sealed class SearchIndex : IDisposable
             var summary = page.Summary ?? "";
             var embedPrefix = summary.Length > 0 ? $"{title}\n{summary}" : title;
             return (
-                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), embedPrefix),
+                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), embedPrefix, null),
                 Chunker.Page(text),
                 page.Links.Select(target => new PageLink(slug, target)).ToList());
         });
@@ -144,18 +165,83 @@ internal sealed class SearchIndex : IDisposable
     public string? SyncTranscript(string relativePath)
     {
         var relative = relativePath.Replace('\\', '/');
-        if (!relative.EndsWith(".jsonl", StringComparison.Ordinal) || relative.Count(c => c == '/') != 3)
+        if (relative.StartsWith(".git/", StringComparison.Ordinal) || !relative.EndsWith(".jsonl", StringComparison.Ordinal) || relative.Count(c => c == '/') != 3)
             return null;
         var id = relative[..^".jsonl".Length];
+        var parts = id.Split('/');
         return Sync(id, Layers.Raw, text =>
         {
             var lines = text.Split('\n');
-            var meta = lines.Length > 0 ? TranscriptFiles.TryReadMeta(lines[0]) : null;
-            var title = meta?.Title ?? "";
-            var project = TranscriptFiles.ProjectName(meta?.Cwd);
-            var embedPrefix = RawEmbedPrefix(title, project);
-            return (new SourceFields(title, "", null, embedPrefix), Chunker.Transcript(lines), []);
+            var row = ParseRawSession(id, parts[0], parts[1], lines);
+            var project = TranscriptFiles.ProjectName(row.Cwd.Length > 0 ? row.Cwd : null);
+            var embedPrefix = RawEmbedPrefix(row.Title, project);
+            return (new SourceFields(row.Title, "", null, embedPrefix, row), Chunker.Transcript(lines), []);
         });
+    }
+
+    private static RawSessionRow ParseRawSession(string id, string machine, string client, string[] lines)
+    {
+        string? started = null;
+        string? ended = null;
+        string? metaTitle = null;
+        string? firstUser = null;
+        string? cwd = null;
+        var entries = 0;
+
+        foreach (var rawLine in lines)
+        {
+            if (rawLine.Length == 0)
+                continue;
+            entries++;
+            try
+            {
+                using var document = JsonDocument.Parse(rawLine);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    continue;
+                var role = StringOf(root, "role");
+                var normalizedTs = TranscriptCollector.NormalizeTimestamp(StringOf(root, "ts"));
+                started ??= normalizedTs;
+
+                if (role == "meta")
+                {
+                    if (metaTitle is null && NonBlank(StringOf(root, "title")) is { } t)
+                        metaTitle = TranscriptFiles.Cut(t);
+                    if (cwd is null && NonBlank(StringOf(root, "cwd")) is { } c)
+                        cwd = c.Replace('\\', '/').Trim();
+                    continue;
+                }
+
+                if (normalizedTs is not null)
+                    ended = normalizedTs;
+                if (metaTitle is null && firstUser is null && role == "user" && NonBlank(StringOf(root, "text")) is { } words)
+                    firstUser = TranscriptFiles.Cut(words);
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+                // Keep counting non-empty lines so entries matches 1-based #L line numbers.
+            }
+        }
+
+        var finalStarted = started ?? "";
+        var finalEnded = ended ?? finalStarted;
+        return new RawSessionRow(id, machine, client, cwd ?? "", metaTitle ?? firstUser ?? "", finalStarted, finalEnded, entries);
+    }
+
+    private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? StringOf(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static string? RawEmbedPrefix(string title, string? project)
@@ -168,7 +254,7 @@ internal sealed class SearchIndex : IDisposable
     private string PathOf(string id, string layer) =>
         layer == Layers.Page ? Path.Combine(_memoryPath, "pages", id + ".md") : Path.Combine(_rawPath, id + ".jsonl");
 
-    private sealed record SourceFields(string Title, string Summary, string? Updated, string? EmbedPrefix);
+    private sealed record SourceFields(string Title, string Summary, string? Updated, string? EmbedPrefix, RawSessionRow? RawSession);
 
     private string? Sync(string id, string layer, Func<string, (SourceFields Source, List<Chunk> Chunks, List<PageLink> Links)> read)
     {
@@ -198,16 +284,29 @@ internal sealed class SearchIndex : IDisposable
                 "INSERT INTO sources (id, layer, hash, title, summary, updated) VALUES (@id, @layer, @hash, @Title, @Summary, @Updated)",
                 new { id, layer, hash, source.Title, source.Summary, source.Updated },
                 transaction);
+            if (source.RawSession is { } rawSession)
+            {
+                _connection.Execute(
+                    """
+                    INSERT INTO raw_sessions (id, machine, client, cwd, title, started, ended, entries)
+                    VALUES (@Id, @Machine, @Client, @Cwd, @Title, @Started, @Ended, @Entries)
+                    """,
+                    rawSession,
+                    transaction);
+            }
+
             for (var i = 0; i < chunks.Count; i++)
             {
                 var chunk = chunks[i];
-                var embed = source.EmbedPrefix is { Length: > 0 } prefix ? prefix + "\n" + chunk.Text : chunk.Text;
+                var embedBody = chunk.EmbedText ?? chunk.Text;
+                var embed = source.EmbedPrefix is { Length: > 0 } prefix ? prefix + "\n" + embedBody : embedBody;
+                var ftsInput = chunk.FtsSuffix is { Length: > 0 } suffix ? embed + "\n" + suffix : embed;
                 var chunkId = _connection.ExecuteScalar<long>(
                     "INSERT INTO chunks (source, ordinal, text, embed, embed_hash, line_from, line_to) VALUES (@id, @i, @text, @embed, @embedHash, @from, @to) RETURNING id",
                     new { id, i, text = chunk.Text, embed, embedHash = ContentHash.Of(embed), from = chunk.LineFrom, to = chunk.LineTo },
                     transaction);
                 _connection.Execute("INSERT INTO chunks_fts (rowid, content) VALUES (@chunkId, @content)",
-                    new { chunkId, content = IndexText.ForIndex(embed) }, transaction);
+                    new { chunkId, content = IndexText.ForIndex(ftsInput) }, transaction);
             }
 
             foreach (var link in links.Distinct())
@@ -222,6 +321,7 @@ internal sealed class SearchIndex : IDisposable
         _connection.Execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
         _connection.Execute("DELETE FROM chunks WHERE source = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM links WHERE source = @id", new { id }, transaction);
+        _connection.Execute("DELETE FROM raw_sessions WHERE id = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM sources WHERE id = @id", new { id }, transaction);
     }
 
@@ -294,19 +394,256 @@ internal sealed class SearchIndex : IDisposable
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
             }
 
-            if (fused.Count == 0)
-                return [];
-            var rows = _connection.Query<(long Id, string Source, long Ordinal, string Text, long? LineFrom, long? LineTo)>(
-                "SELECT id, source, ordinal, text, line_from, line_to FROM chunks WHERE id IN @ids",
-                new { ids = fused.Keys.ToArray() });
-            // Ties break by source and position, not by row id, so a rebuilt index answers in the same order.
-            return rows
-                .Select(row => new ChunkHit(row.Source, (int)row.Ordinal, row.Text, (int?)row.LineFrom, (int?)row.LineTo, fused[row.Id]))
-                .OrderByDescending(hit => hit.Rrf)
-                .ThenBy(hit => hit.Source, StringComparer.Ordinal)
-                .ThenBy(hit => hit.Ordinal)
-                .ToList();
+            return LoadRankedChunksLocked(fused);
         }
+    }
+
+    /// <summary>Whether any indexed raw transcript matches <paramref name="filter"/>; used to short-circuit before embedding.</summary>
+    public bool HasRawSessions(RawFilter filter)
+    {
+        lock (_gate)
+        {
+            var (where, args) = BuildRawFilterSql(filter);
+            var sql = where.Length == 0
+                ? "SELECT 1 FROM raw_sessions r LIMIT 1"
+                : $"SELECT 1 FROM raw_sessions r WHERE {where} LIMIT 1";
+            return _connection.ExecuteScalar<int?>(sql, args).HasValue;
+        }
+    }
+
+    /// <summary>
+    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions, fused by RRF (k = 60)
+    /// without mathematical time decay.
+    /// </summary>
+    public IReadOnlyList<ChunkHit> SearchRaw(string query, float[]? vector, RawFilter filter, int candidates = 30)
+    {
+        lock (_gate)
+        {
+            var (where, args) = BuildRawFilterSql(filter);
+            var fused = new Dictionary<long, double>();
+
+            if (IndexText.ForQuery(query) is { } match)
+            {
+                args.Add("match", match);
+                args.Add("candidates", candidates);
+                var filterClause = where.Length == 0 ? "" : " AND " + where;
+                var sql = $"""
+                    SELECT c.id
+                    FROM chunks_fts f
+                    JOIN chunks c ON c.id = f.rowid
+                    JOIN raw_sessions r ON r.id = c.source
+                    WHERE chunks_fts MATCH @match{filterClause}
+                    ORDER BY bm25(chunks_fts), c.source, c.ordinal
+                    LIMIT @candidates
+                    """;
+                var rank = 0;
+                foreach (var id in _connection.Query<long>(sql, args))
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+            }
+
+            if (vector is not null)
+            {
+                var rank = 0;
+                foreach (var id in NearestRaw(vector, filter, candidates))
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+            }
+
+            return LoadRankedChunksLocked(fused);
+        }
+    }
+
+    /// <summary>
+    /// Fast pure-lexical FTS5 search over raw transcripts, grouped per session in SQL via window functions so long
+    /// sessions cannot crowd out other matches and <paramref name="limit"/> is never capped at 30 chunks.
+    /// </summary>
+    public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) SearchRawFast(string query, RawFilter filter, int limit)
+    {
+        if (IndexText.ForQuery(query) is not { } match)
+            return ([], 0);
+
+        lock (_gate)
+        {
+            var (where, args) = BuildRawFilterSql(filter);
+            args.Add("match", match);
+            var filterClause = where.Length == 0 ? "" : " AND " + where;
+            var sql = $"""
+                WITH hits AS (
+                    SELECT
+                        c.source,
+                        c.ordinal,
+                        c.text,
+                        c.line_from,
+                        c.line_to,
+                        bm25(chunks_fts) AS score
+                    FROM chunks_fts f
+                    JOIN chunks c ON c.id = f.rowid
+                    JOIN raw_sessions r ON r.id = c.source
+                    WHERE chunks_fts MATCH @match{filterClause}
+                ),
+                ranked AS (
+                    SELECT
+                        source,
+                        ordinal,
+                        text,
+                        line_from,
+                        line_to,
+                        score,
+                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY score, ordinal) AS rn
+                    FROM hits
+                )
+                SELECT source, ordinal, text, line_from, line_to, score
+                FROM ranked
+                WHERE rn = 1
+                ORDER BY score, source, ordinal
+                """;
+            var rows = new List<ChunkHit>();
+            using var reader = _connection.ExecuteReader(sql, args);
+            while (reader.Read())
+            {
+                rows.Add(new ChunkHit(
+                    reader.GetString(0),
+                    reader.GetInt32(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    -reader.GetDouble(5)));
+            }
+            return (rows.Take(limit).ToList(), rows.Count);
+        }
+    }
+
+    /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month.</summary>
+    public IReadOnlyList<RawSessionRow> ListRawSessions(RawFilter filter, string? month, int? limit)
+    {
+        lock (_gate)
+        {
+            var (where, args) = BuildRawFilterSql(filter);
+            var sql = new StringBuilder("SELECT id, machine, client, cwd, title, started, ended, entries FROM raw_sessions r");
+            if (where.Length > 0)
+                sql.Append(" WHERE ").Append(where);
+            sql.Append(" ORDER BY r.ended DESC, r.id ASC");
+            if (month is null && limit is > 0)
+            {
+                sql.Append(" LIMIT @limit");
+                args.Add("limit", limit.Value);
+            }
+
+            var list = new List<RawSessionRow>();
+            using (var reader = _connection.ExecuteReader(sql.ToString(), args))
+            {
+                while (reader.Read())
+                    list.Add(ReadRawSessionRow(reader));
+            }
+
+            IEnumerable<RawSessionRow> rows = list;
+            if (month is not null)
+            {
+                rows = rows.Where(row => ActiveMonth(row) == month);
+                if (limit is > 0)
+                    rows = rows.Take(limit.Value);
+            }
+
+            return rows.ToList();
+        }
+    }
+
+    private static string ActiveMonth(RawSessionRow row)
+    {
+        if (row.Ended.Length >= 7)
+            return row.Ended[..7];
+        if (row.Started.Length >= 7)
+            return row.Started[..7];
+        var parts = row.Id.Split('/');
+        return parts.Length >= 3 ? parts[2] : "";
+    }
+
+    /// <summary>Raw session metadata for the given transcript ids.</summary>
+    public Dictionary<string, RawSessionRow> RawSessionsById(IReadOnlyCollection<string> ids)
+    {
+        if (ids.Count == 0)
+            return [];
+        lock (_gate)
+        {
+            var result = new Dictionary<string, RawSessionRow>(StringComparer.Ordinal);
+            using var reader = _connection.ExecuteReader(
+                "SELECT id, machine, client, cwd, title, started, ended, entries FROM raw_sessions WHERE id IN @ids",
+                new { ids = ids.ToArray() });
+            while (reader.Read())
+            {
+                var row = ReadRawSessionRow(reader);
+                result[row.Id] = row;
+            }
+            return result;
+        }
+    }
+
+    private static RawSessionRow ReadRawSessionRow(System.Data.IDataReader reader) =>
+        new(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetString(4),
+            reader.GetString(5),
+            reader.GetString(6),
+            reader.GetInt32(7));
+
+    private IReadOnlyList<ChunkHit> LoadRankedChunksLocked(Dictionary<long, double> fused)
+    {
+        if (fused.Count == 0)
+            return [];
+        var rows = _connection.Query<(long Id, string Source, long Ordinal, string Text, long? LineFrom, long? LineTo)>(
+            "SELECT id, source, ordinal, text, line_from, line_to FROM chunks WHERE id IN @ids",
+            new { ids = fused.Keys.ToArray() });
+        // Ties break by source and position, not by row id, so a rebuilt index answers in the same order.
+        return rows
+            .Select(row => new ChunkHit(row.Source, (int)row.Ordinal, row.Text, (int?)row.LineFrom, (int?)row.LineTo, fused[row.Id]))
+            .OrderByDescending(hit => hit.Rrf)
+            .ThenBy(hit => hit.Source, StringComparer.Ordinal)
+            .ThenBy(hit => hit.Ordinal)
+            .ToList();
+    }
+
+    private static (string Where, DynamicParameters Args) BuildRawFilterSql(RawFilter filter)
+    {
+        var clauses = new List<string>();
+        var args = new DynamicParameters();
+
+        if (!string.IsNullOrWhiteSpace(filter.Machine))
+        {
+            clauses.Add("r.machine = @machine");
+            args.Add("machine", filter.Machine.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Client))
+        {
+            clauses.Add("r.client = @client");
+            args.Add("client", filter.Client.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Cwd))
+        {
+            clauses.Add("instr(lower(r.cwd), @cwdLower) > 0");
+            args.Add("cwdLower", filter.Cwd.Trim().Replace('\\', '/').ToLowerInvariant());
+        }
+
+        if (filter.SinceUtc is not null || filter.UntilExclusiveUtc is not null)
+        {
+            clauses.Add("r.ended <> ''");
+            if (filter.SinceUtc is not null)
+            {
+                clauses.Add("r.ended >= @sinceUtc");
+                args.Add("sinceUtc", filter.SinceUtc);
+            }
+
+            if (filter.UntilExclusiveUtc is not null)
+            {
+                clauses.Add("r.ended < @untilExclusiveUtc");
+                args.Add("untilExclusiveUtc", filter.UntilExclusiveUtc);
+            }
+        }
+
+        return (string.Join(" AND ", clauses), args);
     }
 
     private IEnumerable<long> Nearest(string layer, float[] query, int count)
@@ -315,6 +652,20 @@ internal sealed class SearchIndex : IDisposable
         foreach (var (id, source, ordinal, blob) in _connection.Query<(long, string, long, byte[])>(
             "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE s.layer = @layer",
             new { layer }))
+            if (blob.Length == query.Length * sizeof(float))
+                scored.Add((id, source, ordinal, Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
+        return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
+            .Take(count).Select(item => item.Id);
+    }
+
+    private IEnumerable<long> NearestRaw(float[] query, RawFilter filter, int count)
+    {
+        var (where, args) = BuildRawFilterSql(filter);
+        var sql = where.Length == 0
+            ? "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash"
+            : $"SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE {where}";
+        var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
+        foreach (var (id, source, ordinal, blob) in _connection.Query<(long, string, long, byte[])>(sql, args))
             if (blob.Length == query.Length * sizeof(float))
                 scored.Add((id, source, ordinal, Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
         return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
@@ -359,18 +710,6 @@ internal sealed class SearchIndex : IDisposable
             lock (_gate)
                 return Meta("embedding_dimensions") is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
         }
-    }
-
-    /// <summary>Native titles stored for the given raw transcript ids; transcripts without a title are left out.</summary>
-    public Dictionary<string, string> RawTitles(IReadOnlyCollection<string> ids)
-    {
-        if (ids.Count == 0)
-            return [];
-        lock (_gate)
-            return _connection.Query<(string Id, string Title)>(
-                    "SELECT id, title FROM sources WHERE layer = @layer AND id IN @ids AND title <> '' AND title <> id",
-                    new { layer = Layers.Raw, ids = ids.ToArray() })
-                .ToDictionary(row => row.Id, row => row.Title, StringComparer.Ordinal);
     }
 
     /// <summary>The indexed pages among <paramref name="slugs"/>, in no particular order.</summary>
@@ -445,6 +784,9 @@ internal sealed class SearchIndex : IDisposable
         fresh.Execute($"""
             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
+            CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
+            CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
+            CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
             CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER);
             CREATE INDEX chunks_source ON chunks (source);
             CREATE INDEX chunks_embed ON chunks (embed_hash);

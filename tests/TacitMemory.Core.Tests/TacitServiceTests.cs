@@ -57,7 +57,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
             ScanMinutes = 60,
             IdleMinutes = 5,
             PullMinutes = 30,
-            Clients = [new ClientSettings("claude", Path.Combine(home, "CLAUDE.md"), Sessions, SessionFormats.Claude)],
+            Clients = [new ClientSettings("claude", Path.Combine(home, "CLAUDE.md"), Sessions, [TestHome.PythonExecutable, TestHome.RepoPlugin("claude.py")])],
             Embedding = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
             Decision = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
             TopK = 5,
@@ -173,7 +173,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         File.WriteAllText(session,
             """{"type":"user","timestamp":"2026-10-30T09:00:00Z","message":{"role":"user","content":"Why does the cache miss on warm requests?"}}""" + "\n"
             + """{"type":"assistant","timestamp":"2026-10-30T09:00:05Z","message":{"role":"assistant","content":"The cache key includes a volatile header."}}""" + "\n");
-        File.SetLastWriteTimeUtc(session, _home.Clock.GetUtcNow().UtcDateTime.AddMinutes(-10));
+        File.SetLastWriteTimeUtc(session, DateTime.UtcNow.AddMinutes(-10));
 
         _home.Clock.Elapse(TimeSpan.FromMinutes(60));
         await service.IdleAsync();
@@ -222,7 +222,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         File.WriteAllText(session,
             $$$"""{"type":"user","timestamp":"2026-10-30T09:00:00Z","message":{"role":"user","content":"{{{text}}}"}}""" + "\n"
             + """{"type":"assistant","timestamp":"2026-10-30T09:00:05Z","message":{"role":"assistant","content":"Checked the cache configuration and found the mismatch."}}""" + "\n");
-        File.SetLastWriteTimeUtc(session, _home.Clock.GetUtcNow().UtcDateTime.AddMinutes(-10));
+        File.SetLastWriteTimeUtc(session, DateTime.UtcNow.AddMinutes(-10));
     }
 
     [Fact]
@@ -312,5 +312,83 @@ public sealed class TacitServiceTests : IAsyncDisposable
 
         Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
         Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Reindex_rebuilds_cache_db_without_touching_capture_db()
+    {
+        WriteSession("s1", "Verify reindex leaves capture.db intact.");
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        var captureDb = Path.Combine(_home.PathFor("box-a"), "state", "capture.db");
+        Assert.True(File.Exists(captureDb));
+
+        var (_, transcripts) = service.Reindex();
+        Assert.Equal(1, transcripts);
+        Assert.True(File.Exists(captureDb));
+
+        // Subsequent normal scan does not re-add the already-marked session.
+        var rescan = await service.ScanAsync(dryRun: false, CancellationToken.None);
+        Assert.Equal((0, 0), (rescan.Added, rescan.Updated));
+    }
+
+    [Fact]
+    public async Task Scan_and_clear_maintain_sync_index_and_machine_boundaries()
+    {
+        WriteSession("s1", "Cache invalidation bug on box-a.");
+        var service = Start("box-a");
+        await service.IdleAsync();
+
+        // Seed an archive from another machine and sync index.
+        var otherFile = Path.Combine(_home.PathFor("box-a"), "raw", "other-box", "claude", "2026-10", "foreign.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(otherFile)!);
+        File.WriteAllText(otherFile, """{"ts":"2026-10-30T09:00:00.000Z","role":"user","text":"Foreign session"}""" + "\n");
+        service.Index.SyncLayer(Layers.Raw);
+
+        // Scan --client rejects unknown client; dry-run --rescan leaves disk untouched.
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ScanAsync(dryRun: true, CancellationToken.None, client: "missing"))).Error);
+
+        // Remove source s1 and write s2; --rescan must NOT delete archived s1.
+        File.Delete(Path.Combine(Sessions, "my-app", "s1.jsonl"));
+        WriteSession("s2", "Fresh session s2 immediately visible in raw list.");
+        var scan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true, client: "claude");
+        Assert.Equal(1, scan.Added);
+        // Synchronous index refresh: immediately visible without IdleAsync().
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s1");
+
+        // Clear rejects other machine, invalid client, and conflicting id+client.
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("other-box/claude/2026-10/foreign", null, CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync(null, "../other-box", CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("box-a/claude/2026-10/s2", "claude", CancellationToken.None))).Error);
+
+        // Clear single session s2 keeps cursor in capture.db so normal scan does NOT resurrect it.
+        var clearedOne = await service.ClearRawAsync("raw:box-a/claude/2026-10/s2", null, CancellationToken.None);
+        Assert.Equal(new RawClearResult(1, "session"), clearedOne);
+        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
+
+        var afterClearScan = await service.ScanAsync(dryRun: false, CancellationToken.None);
+        Assert.Equal(0, afterClearScan.Added);
+        // Explicit --rescan DOES re-capture s2.
+        var explicitRescan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true);
+        Assert.Equal(1, explicitRescan.Added);
+
+        // Clear by client removes all claude sessions on box-a, commits deletion cleanly even when folder becomes empty,
+        // and leaves other-box completely untouched.
+        var clearedClient = await service.ClearRawAsync(null, "claude", CancellationToken.None);
+        Assert.Equal(2, clearedClient.Removed);
+        Assert.Equal("client", clearedClient.Scope);
+        Assert.Empty(service.Reads.RawSessions("box-a", null, null));
+        Assert.True(File.Exists(otherFile));
+
+        // Clearing an already-empty machine succeeds with 0 removed and no git error.
+        var clearedEmpty = await service.ClearRawAsync(null, null, CancellationToken.None);
+        Assert.Equal(new RawClearResult(0, "machine"), clearedEmpty);
+        Assert.True(File.Exists(otherFile));
     }
 }

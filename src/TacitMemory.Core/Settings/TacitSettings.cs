@@ -1,7 +1,7 @@
 namespace TacitMemory.Core.Settings;
 
-/// <summary>A client of this machine: its context file gets the managed block; its sessions, when given, are captured.</summary>
-internal sealed record ClientSettings(string Name, string ContextFile, string? SessionsDir, string? Format);
+/// <summary>A client of this machine: its context file gets the managed block; its sessions are captured when a capture plugin command is configured.</summary>
+internal sealed record ClientSettings(string Name, string ContextFile, string? SessionsDir, IReadOnlyList<string>? Capture);
 
 /// <summary>
 /// The v2 config.yaml of one machine, with defaults filled in and paths made absolute. Remotes are not here: each

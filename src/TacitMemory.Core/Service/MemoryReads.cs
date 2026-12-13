@@ -1,5 +1,10 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using TacitMemory.Core.Documents;
 using TacitMemory.Core.Injection;
+using TacitMemory.Core.Search;
+using TacitMemory.Core.Settings;
 using TacitMemory.Core.Transcripts;
 
 namespace TacitMemory.Core.Service;
@@ -18,18 +23,42 @@ internal sealed record RuleGroup(string Section, IReadOnlyList<string> Rules);
 
 internal sealed record DomainRules(string Domain, string? Trigger, IReadOnlyList<RuleGroup> Sections);
 
-/// <summary>A transcript in the list: where it was kept, its start and last active times, line count and display title.</summary>
-internal sealed record RawItem(string Id, string Machine, string Client, string? Started, string? Ended, int Entries, string? Title);
+/// <summary>A transcript in the list: where it was kept, its start and last active times, line count, title and workspace.</summary>
+internal sealed record RawItem(
+    string Id,
+    string Machine,
+    string Client,
+    string? Started,
+    string? Ended,
+    int Entries,
+    string? Title,
+    string? Cwd = null,
+    string? Project = null);
 
-internal sealed record RawLines(string Id, int From, int To, int Total, IReadOnlyList<string> Lines);
+internal sealed record RawLines(
+    string Id,
+    int From,
+    int To,
+    int Total,
+    IReadOnlyList<string> Lines,
+    string? Title = null,
+    string? Cwd = null);
 
 /// <summary>
-/// What the CLI and the API read from memory/ and raw/: straight from the files, which are the source of truth, so a
-/// read never waits for a write.
+/// What the CLI and the API read from memory/ and raw/: pages, workstreams and persona directly from files;
+/// raw session listings from the synchronized raw_sessions index table; transcript lines directly from raw/*.jsonl.
 /// </summary>
-internal sealed partial class MemoryReads(string memoryPath, string rawPath, string machine, IReadOnlyCollection<string> clients)
+internal sealed partial class MemoryReads(
+    string memoryPath,
+    string rawPath,
+    string machine,
+    IReadOnlyCollection<string> clients,
+    SearchIndex? index = null,
+    TimeProvider? time = null)
 {
     public const int DefaultRawLimit = 50;
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     public IReadOnlyList<PageItem> Pages(int? limit = null)
     {
@@ -132,19 +161,52 @@ internal sealed partial class MemoryReads(string memoryPath, string rawPath, str
         return new DomainRules(found.Slug, found.Trigger, sections);
     }
 
-    public IReadOnlyList<RawItem> RawSessions(string? machineName, string? client, string? month, int? limit = null)
+    public IReadOnlyList<RawItem> RawSessions(
+        string? machineName,
+        string? client,
+        string? month,
+        int? limit = null,
+        string? cwd = null,
+        string? since = null)
     {
+        var validatedMonth = RawTimeRange.ValidateMonth(month);
+        var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until: null, _time);
+
+        if (index is not null)
+        {
+            return index.ListRawSessions(filter, validatedMonth, limit)
+                .Select(row =>
+                {
+                    var rowCwd = row.Cwd.Length > 0 ? row.Cwd : null;
+                    return new RawItem(
+                        row.Id,
+                        row.Machine,
+                        row.Client,
+                        row.Started.Length > 0 ? row.Started : null,
+                        row.Ended.Length > 0 ? row.Ended : null,
+                        row.Entries,
+                        row.Title.Length > 0 ? row.Title : null,
+                        rowCwd,
+                        TranscriptFiles.ProjectName(rowCwd));
+                })
+                .ToList();
+        }
+
+        // Fallback for unit tests constructing MemoryReads without a SearchIndex.
         if (!Directory.Exists(rawPath))
             return [];
+        var cwdLower = filter.Cwd?.Replace('\\', '/').ToLowerInvariant();
         var sessions = Directory.EnumerateFiles(rawPath, "*.jsonl", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(rawPath, path).Replace('\\', '/'))
             .Where(relative => !relative.StartsWith(".git/", StringComparison.Ordinal) && relative.Count(c => c == '/') == 3)
             .Select(relative => (Id: relative[..^".jsonl".Length], Parts: relative.Split('/')))
-            .Where(file => (machineName is null || file.Parts[0] == machineName)
-                && (client is null || file.Parts[1] == client)
-                && (month is null || string.CompareOrdinal(file.Parts[2], month) <= 0))
+            .Where(file => (filter.Machine is null || file.Parts[0] == filter.Machine)
+                && (filter.Client is null || file.Parts[1] == filter.Client))
             .Select(file => (Item: Summary(file.Id, file.Parts[0], file.Parts[1]), FolderMonth: file.Parts[2]))
-            .Where(pair => pair.Item is not null && (month is null || ActiveMonth(pair.Item!, pair.FolderMonth) == month))
+            .Where(pair => pair.Item is not null
+                && (validatedMonth is null || ActiveMonth(pair.Item!, pair.FolderMonth) == validatedMonth)
+                && (cwdLower is null || (pair.Item!.Cwd is { } c && c.ToLowerInvariant().Contains(cwdLower, StringComparison.Ordinal)))
+                && (filter.SinceUtc is null || (pair.Item!.Ended is { Length: > 0 } e && string.CompareOrdinal(e, filter.SinceUtc) >= 0)))
             .Select(pair => pair.Item!)
             .OrderByDescending(item => item.Ended ?? item.Started ?? "", StringComparer.Ordinal)
             .ThenBy(item => item.Id, StringComparer.Ordinal);
@@ -158,51 +220,156 @@ internal sealed partial class MemoryReads(string memoryPath, string rawPath, str
     }
 
     /// <summary>
-    /// Lines of a transcript, 1-based. The id may carry "raw:" and a "#L&lt;from&gt;-&lt;to&gt;" suffix, which stands for
-    /// from and limit. Null when there is no such transcript.
+    /// Lines of a transcript, 1-based. Supports #L&lt;from&gt;[-&lt;to&gt;], --from, --to, --limit and --tail.
+    /// Throws <see cref="TacitException"/> with <see cref="TacitError.RequestInvalid"/> on invalid or conflicting ranges,
+    /// and returns null when the transcript does not exist.
     /// </summary>
-    public RawLines? Raw(string id, int? from, int? limit)
+    public RawLines? Raw(string id, int? from = null, int? limit = null, int? to = null, int? tail = null)
     {
         var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
-        var hash = bare.IndexOf("#L", StringComparison.Ordinal);
+        var hash = bare.IndexOf('#');
         if (hash >= 0)
         {
-            var range = bare[(hash + 2)..].Split('-');
+            if (tail.HasValue || from.HasValue || to.HasValue)
+                throw new TacitException(TacitError.RequestInvalid, "Cannot combine a #L line range with from, to or tail.");
+            var fragment = bare[hash..];
             bare = bare[..hash];
-            if (int.TryParse(range[0], out var start))
+            var match = LineRangeFragment().Match(fragment);
+            if (!match.Success
+                || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var start)
+                || start < 1)
+                throw new TacitException(TacitError.RequestInvalid, $"\"{fragment}\" is not a valid line range (use #L<from> or #L<from>-<to>).");
+            var end = start;
+            if (match.Groups[2].Success)
             {
-                from = start;
-                limit = range.Length > 1 && int.TryParse(range[1], out var end) && end >= start ? end - start + 1 : 1;
+                if (!int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start)
+                    throw new TacitException(TacitError.RequestInvalid, $"\"{fragment}\" is not a valid line range (end must be >= start).");
             }
+
+            from = start;
+            to = end;
         }
 
+        if (tail.HasValue && (from.HasValue || to.HasValue))
+            throw new TacitException(TacitError.RequestInvalid, "Cannot combine tail with from or to.");
+        if (from is <= 0)
+            throw new TacitException(TacitError.RequestInvalid, "from must be at least 1.");
+        if (to is <= 0)
+            throw new TacitException(TacitError.RequestInvalid, "to must be at least 1.");
+        if (limit is <= 0)
+            throw new TacitException(TacitError.RequestInvalid, "limit must be at least 1.");
+        if (tail is <= 0)
+            throw new TacitException(TacitError.RequestInvalid, "tail must be at least 1.");
+        if (from.HasValue && to.HasValue && to.Value < from.Value)
+            throw new TacitException(TacitError.RequestInvalid, "to must be greater than or equal to from.");
+
         // Four plain names: no drive, separator or dot segment can lead outside raw/.
-        if (bare.Split('/') is not { Length: 4 } parts || !parts.All(part => RawName().IsMatch(part)))
+        if (bare.Split('/') is not { Length: 4 } parts || !parts.All(part => TranscriptCollector.SafeId().IsMatch(part)))
             return null;
         if (ReadLines(bare) is not { } lines)
             return null;
-        var first = Math.Max(1, from ?? 1);
-        var count = Math.Max(0, limit ?? DefaultRawLimit);
-        var shown = lines.Skip(first - 1).Take(count).ToList();
-        return new RawLines(bare, first, first + shown.Count - 1, lines.Length, shown);
+
+        var (title, cwd) = ReadHeader(lines);
+
+        int first;
+        List<string> shown;
+        if (tail.HasValue)
+        {
+            if (lines.Length == 0)
+            {
+                first = 1;
+                shown = [];
+            }
+            else
+            {
+                first = Math.Max(1, lines.Length - tail.Value + 1);
+                var count = lines.Length - first + 1;
+                if (limit.HasValue)
+                    count = Math.Min(count, limit.Value);
+                shown = lines.Skip(first - 1).Take(count).ToList();
+            }
+        }
+        else if (to.HasValue)
+        {
+            first = from ?? 1;
+            var maxEnd = limit.HasValue ? Math.Min(to.Value, first + limit.Value - 1) : to.Value;
+            var count = Math.Max(0, maxEnd - first + 1);
+            shown = first > lines.Length ? [] : lines.Skip(first - 1).Take(count).ToList();
+        }
+        else
+        {
+            first = from ?? 1;
+            var count = limit ?? DefaultRawLimit;
+            shown = first > lines.Length ? [] : lines.Skip(first - 1).Take(count).ToList();
+        }
+
+        var actualTo = shown.Count == 0 ? first - 1 : first + shown.Count - 1;
+        return new RawLines(bare, first, actualTo, lines.Length, shown, title, cwd);
+    }
+
+    private static (string? Title, string? Cwd) ReadHeader(string[] lines)
+    {
+        string? title = null;
+        string? firstUser = null;
+        string? cwd = null;
+
+        foreach (var line in lines)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(line);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    continue;
+                var role = root.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+                if (role == "meta")
+                {
+                    if (title is null && root.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                        title = TranscriptFiles.Cut(t.GetString()!);
+                    if (cwd is null && root.TryGetProperty("cwd", out var c) && c.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(c.GetString()))
+                        cwd = c.GetString()!.Replace('\\', '/').Trim();
+                    if (title is not null && cwd is not null)
+                        break;
+                    continue;
+                }
+
+                if (title is null && firstUser is null && role == "user"
+                    && root.TryGetProperty("text", out var u) && u.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(u.GetString()))
+                    firstUser = TranscriptFiles.Cut(u.GetString()!);
+                if ((title ?? firstUser) is not null)
+                    break;
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+            }
+        }
+
+        return (title ?? firstUser, cwd);
     }
 
     private bool IsClient(string tag) =>
-        SessionFormats.Names.Contains(tag, StringComparer.OrdinalIgnoreCase)
-        || tag.Equals("agy", StringComparison.OrdinalIgnoreCase)
+        ClientPresets.IsKnownClient(tag)
         || clients.Contains(tag, StringComparer.OrdinalIgnoreCase);
 
-    // Single streaming pass over the transcript file; null when the file vanished between listing and reading.
     private RawItem? Summary(string id, string machineName, string client)
     {
         var path = Path.Combine(rawPath, id + ".jsonl");
-        return TranscriptFiles.ReadSummary(path) is { } summary
-            ? new RawItem(id, machineName, client, summary.Started, summary.Ended, summary.Entries, summary.Title)
-            : null;
+        if (TranscriptFiles.ReadSummary(path) is not { } summary)
+            return null;
+        string? cwd = null;
+        if (File.Exists(path))
+        {
+            using var reader = new StreamReader(path);
+            if (reader.ReadLine() is { } firstLine && TranscriptFiles.TryReadMeta(firstLine) is { Cwd: { Length: > 0 } c })
+                cwd = c;
+        }
+        var started = TranscriptCollector.NormalizeTimestamp(summary.Started);
+        var ended = TranscriptCollector.NormalizeTimestamp(summary.Ended) ?? started;
+        return new RawItem(id, machineName, client, started, ended, summary.Entries, summary.Title, cwd, TranscriptFiles.ProjectName(cwd));
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9._-]*$")]
-    private static partial System.Text.RegularExpressions.Regex RawName();
+    [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
+    private static partial Regex LineRangeFragment();
 
     // Null when the file is missing or not valid UTF-8: a read shows what it can.
     private static string? Load(string path) => File.Exists(path) ? TextFile.Read(path)?.Text : null;

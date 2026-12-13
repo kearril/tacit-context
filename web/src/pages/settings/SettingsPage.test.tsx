@@ -287,7 +287,7 @@ test("a model is tried as typed, before it is saved", async () => {
   expect(await within(decision).findByText(text.models.passed(42))).toBeTruthy();
 });
 
-test("a client is added from a preset, or filled in by hand with a format only beside a sessions folder", async () => {
+test("a client is added from a preset, or filled in by hand with a multiline capture command", async () => {
   const service = fakeService();
   open();
   await loaded();
@@ -311,44 +311,38 @@ test("a client is added from a preset, or filled in by hand with a format only b
   const custom = screen.getByRole("heading", { name: text.clients.custom }).closest("li")!;
   await userEvent.type(within(custom).getByRole("textbox", { name: text.clients.name }), "mine");
   await userEvent.type(within(custom).getByRole("textbox", { name: text.clients.contextFile }), "~/mine.md");
-  expect(within(custom).queryByRole("combobox", { name: text.clients.format })).toBeNull();
   await userEvent.type(within(custom).getByRole("textbox", { name: text.clients.sessionsDir }), "~/mine/sessions");
-  await userEvent.selectOptions(within(custom).getByRole("combobox", { name: text.clients.format }), "claude");
+  await userEvent.type(
+    within(custom).getByRole("textbox", { name: text.clients.capture }),
+    "python3{enter}~/scripts/mine.py",
+  );
 
   await userEvent.click(within(saveNote()).getByRole("button", { name: text.save.save }));
   expect(sentChanges(service)).toEqual([
     {
       clients: [
-        { name: "claude", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects", format: null },
-        { name: "codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: null, format: null },
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          sessionsDir: "~/.claude/projects",
+          capture: ["python3", "~/.tacit/plugins/claude.py"],
+        },
+        { name: "codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: null, capture: null },
         {
           name: "omp",
           contextFile: "/home/me/.omp/agent/AGENTS.md",
           sessionsDir: "/home/me/.omp/agent/sessions",
-          format: "omp",
+          capture: null,
         },
-        { name: "mine", contextFile: "~/mine.md", sessionsDir: "~/mine/sessions", format: "claude" },
+        {
+          name: "mine",
+          contextFile: "~/mine.md",
+          sessionsDir: "~/mine/sessions",
+          capture: ["python3", "~/scripts/mine.py"],
+        },
       ],
     },
   ]);
-});
-
-test("a client whose format the page cannot tell from its name is asked for one beside a sessions folder", async () => {
-  const service = fakeService();
-  open();
-  await loaded();
-
-  const codex = screen.getByRole("heading", { name: "Codex" }).closest("li")!;
-  await userEvent.click(within(codex).getByRole("button", { name: text.more }));
-  await userEvent.click(screen.getByRole("menuitem", { name: text.clients.edit }));
-  await userEvent.type(within(codex).getByRole("textbox", { name: text.clients.sessionsDir }), "~/.codex/sessions");
-  expect(within(codex).getByText(text.problems.format)).toBeTruthy();
-  await userEvent.selectOptions(within(codex).getByRole("combobox", { name: text.clients.format }), "claude");
-  await userEvent.click(within(saveNote()).getByRole("button", { name: text.save.save }));
-
-  expect(sentChanges(service)[0]).toMatchObject({
-    clients: [{ name: "claude" }, { name: "codex", sessionsDir: "~/.codex/sessions", format: "claude" }],
-  });
 });
 
 test("a client's marks tell whether its block is written and its sessions kept, and a removed one leaves on save", async () => {
@@ -370,7 +364,12 @@ test("a client's marks tell whether its block is written and its sessions kept, 
   expect(sentChanges(service)).toEqual([
     {
       clients: [
-        { name: "claude", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects", format: null },
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          sessionsDir: "~/.claude/projects",
+          capture: ["python3", "~/.tacit/plugins/claude.py"],
+        },
       ],
     },
   ]);

@@ -1,15 +1,27 @@
+using System.Text;
 using System.Text.Json;
 using TacitMemory.Core.Documents;
 
 namespace TacitMemory.Core.Search;
 
-/// <summary>A piece of a page or transcript as it is searched and returned. Lines are 1-based source file lines.</summary>
-internal sealed record Chunk(string Text, int? LineFrom = null, int? LineTo = null);
+/// <summary>
+/// A piece of a page or transcript as it is searched and returned. Lines are 1-based source file lines.
+/// For raw transcripts, <see cref="Text"/> carries folded tool placeholders for display/decision,
+/// <see cref="EmbedText"/> holds pure dialogue for vector embeddings, and <see cref="FtsSuffix"/> holds
+/// deduplicated, capped tool keywords appended only to FTS5.
+/// </summary>
+internal sealed record Chunk(
+    string Text,
+    int? LineFrom = null,
+    int? LineTo = null,
+    string? EmbedText = null,
+    string? FtsSuffix = null);
 
 /// <summary>
 /// Cuts pages and transcripts into the pieces search returns whole. A short page is one piece; a long one is cut at its
 /// sections, and a long section at paragraph or line boundaries while preserving 1-based original file line numbers. A
-/// transcript is cut into windows of whole turns with one short turn of overlap; a long turn is cut at natural boundaries.
+/// transcript is cut into windows of dialogue turns with one short dialogue turn of overlap, folding consecutive tools
+/// into placeholders while keeping pure dialogue for embeddings and bounded tool summaries for FTS5.
 /// </summary>
 internal static class Chunker
 {
@@ -17,6 +29,7 @@ internal static class Chunker
     private const int MaxPiece = 1500;
     private const int TranscriptWindow = 1200;
     private const int OverlapTurn = 300;
+    private const int MaxToolFtsLength = 250;
 
     public static List<Chunk> Page(string text)
     {
@@ -128,50 +141,184 @@ internal static class Chunker
         }
     }
 
+    private sealed record TranscriptItem(bool IsTool, int FirstLine, int LastLine, string DisplayText, List<string>? ToolSummaries);
+
     public static List<Chunk> Transcript(IReadOnlyList<string> jsonl)
     {
-        var turns = new List<(string Text, int Line)>();
-        for (var i = 0; i < jsonl.Count; i++)
-        {
-            if (Turn(jsonl[i]) is not { } turn)
-                continue;
-            turns.AddRange(Split(turn, TranscriptWindow).Select(piece => (piece, i + 1)));
-        }
+        var items = ParseTranscriptItems(jsonl);
+        if (!items.Any(item => !item.IsTool))
+            return [];
 
         var chunks = new List<Chunk>();
-        var window = new List<(string Text, int Line)>();
+        var window = new List<TranscriptItem>();
+        var hasDialogue = false;
         var length = 0;
+        TranscriptItem? pendingLeadingTool = null;
 
         void Flush()
         {
-            if (window.Count > 0)
-                chunks.Add(new Chunk(string.Join('\n', window.Select(turn => turn.Text)), window[0].Line, window[^1].Line));
+            if (!hasDialogue || window.Count == 0)
+                return;
+            var display = string.Join('\n', window.Select(item => item.DisplayText));
+            var embed = string.Join('\n', window.Where(item => !item.IsTool).Select(item => item.DisplayText));
+            var ftsSuffix = BuildToolFtsSuffix(window);
+            chunks.Add(new Chunk(display, window[0].FirstLine, window[^1].LastLine, embed, ftsSuffix));
         }
 
-        foreach (var turn in turns)
+        for (var i = 0; i < items.Count; i++)
         {
-            if (window.Count > 0 && length + turn.Text.Length + 1 > TranscriptWindow)
+            var item = items[i];
+            if (item.IsTool)
             {
-                Flush();
-                var carry = window[^1];
-                window.Clear();
-                length = 0;
-                if (carry.Text.Length <= OverlapTurn && carry.Text.Length + 1 + turn.Text.Length <= MaxPiece)
+                // Leading tools before the first dialogue or trailing tools at EOF attach to the adjacent dialogue chunk
+                // so no pure-tool chunk is ever emitted.
+                var hasLaterDialogue = false;
+                for (var j = i + 1; j < items.Count; j++)
                 {
-                    window.Add(carry);
-                    length = carry.Text.Length + 1;
+                    if (!items[j].IsTool)
+                    {
+                        hasLaterDialogue = true;
+                        break;
+                    }
                 }
+
+                if (!hasDialogue)
+                {
+                    window.Add(item);
+                    length += item.DisplayText.Length + 1;
+                }
+                else if (!hasLaterDialogue || length + item.DisplayText.Length + 1 <= TranscriptWindow)
+                {
+                    window.Add(item);
+                    length += item.DisplayText.Length + 1;
+                }
+                else
+                {
+                    pendingLeadingTool = item;
+                }
+
+                continue;
             }
 
-            window.Add(turn);
-            length += turn.Text.Length + 1;
+            if (hasDialogue && length + item.DisplayText.Length + 1 > TranscriptWindow)
+            {
+                var carry = window.LastOrDefault(entry => !entry.IsTool);
+                Flush();
+                window.Clear();
+                hasDialogue = false;
+                length = 0;
+
+                if (carry is not null
+                    && carry.DisplayText.Length <= OverlapTurn
+                    && carry.DisplayText.Length + 1 + item.DisplayText.Length <= MaxPiece)
+                {
+                    window.Add(carry);
+                    hasDialogue = true;
+                    length = carry.DisplayText.Length + 1;
+                }
+
+                if (pendingLeadingTool is not null)
+                {
+                    window.Add(pendingLeadingTool);
+                    length += pendingLeadingTool.DisplayText.Length + 1;
+                    pendingLeadingTool = null;
+                }
+            }
+            else if (pendingLeadingTool is not null)
+            {
+                window.Add(pendingLeadingTool);
+                length += pendingLeadingTool.DisplayText.Length + 1;
+                pendingLeadingTool = null;
+            }
+
+            window.Add(item);
+            hasDialogue = true;
+            length += item.DisplayText.Length + 1;
         }
 
+        if (pendingLeadingTool is not null && hasDialogue)
+            window.Add(pendingLeadingTool);
         Flush();
         return chunks;
     }
 
-    private static string? Turn(string line)
+    private static List<TranscriptItem> ParseTranscriptItems(IReadOnlyList<string> jsonl)
+    {
+        var items = new List<TranscriptItem>();
+        List<string>? toolRun = null;
+        var toolFirstLine = 0;
+        var toolLastLine = 0;
+
+        void FlushTools()
+        {
+            if (toolRun is not { Count: > 0 })
+                return;
+            var label = toolRun.Count == 1 ? "[1 tool]" : $"[{toolRun.Count} tools]";
+            items.Add(new TranscriptItem(IsTool: true, toolFirstLine, toolLastLine, label, toolRun));
+            toolRun = null;
+        }
+
+        for (var i = 0; i < jsonl.Count; i++)
+        {
+            var lineNumber = i + 1;
+            if (ParseLine(jsonl[i]) is not { } parsed)
+                continue;
+            if (parsed.IsTool)
+            {
+                if (toolRun is null)
+                {
+                    toolRun = [];
+                    toolFirstLine = lineNumber;
+                }
+                toolRun.Add(parsed.Text);
+                toolLastLine = lineNumber;
+            }
+            else
+            {
+                FlushTools();
+                foreach (var piece in Split(parsed.Text, TranscriptWindow))
+                    items.Add(new TranscriptItem(IsTool: false, lineNumber, lineNumber, piece, null));
+            }
+        }
+
+        FlushTools();
+        return items;
+    }
+
+    private static string? BuildToolFtsSuffix(List<TranscriptItem> window)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var builder = new StringBuilder();
+        foreach (var item in window)
+        {
+            if (item.ToolSummaries is null)
+                continue;
+            foreach (var summary in item.ToolSummaries)
+            {
+                if (!seen.Add(summary))
+                    continue;
+                if (builder.Length > 0)
+                    builder.Append(" | ");
+                builder.Append(summary);
+                if (builder.Length >= MaxToolFtsLength)
+                    return Truncate(builder.ToString(), MaxToolFtsLength);
+            }
+        }
+
+        return builder.Length == 0 ? null : builder.ToString();
+    }
+
+    private static string Truncate(string text, int max)
+    {
+        if (text.Length <= max)
+            return text;
+        var cut = max;
+        if (char.IsHighSurrogate(text[cut - 1]))
+            cut--;
+        return text[..cut].TrimEnd();
+    }
+
+    private static (bool IsTool, string Text)? ParseLine(string line)
     {
         if (line.Trim().Length == 0)
             return null;
@@ -179,12 +326,20 @@ internal static class Chunker
         {
             using var document = JsonDocument.Parse(line);
             var record = document.RootElement;
-            var role = record.TryGetProperty("role", out var r) ? r.GetString() : null;
+            if (record.ValueKind != JsonValueKind.Object)
+                return null;
+            var role = record.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
             if (role == "meta")
                 return null;
             if (role == "tool")
-                return record.TryGetProperty("summary", out var summary) && summary.GetString() is { Length: > 0 } text ? "[tool] " + text : null;
-            return record.TryGetProperty("text", out var said) && said.GetString() is { Length: > 0 } words ? $"{role}: {words}" : null;
+                return record.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
+                    && summary.GetString() is { } text && !string.IsNullOrWhiteSpace(text)
+                        ? (true, text.Trim())
+                        : null;
+            if (role is { Length: > 0 } && record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
+                && said.GetString() is { } words && !string.IsNullOrWhiteSpace(words))
+                return (false, $"{role}: {words.Trim()}");
+            return null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {

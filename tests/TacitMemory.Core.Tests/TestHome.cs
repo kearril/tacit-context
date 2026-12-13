@@ -71,6 +71,21 @@ internal sealed partial class TestHome : IDisposable
         return output;
     }
 
+    public static string PythonExecutable => OperatingSystem.IsWindows() ? "python" : "python3";
+
+    public static string RepoPlugin(string fileName)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "plugins", "capture", fileName);
+            if (File.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException($"Could not locate plugins/capture/{fileName} above {AppContext.BaseDirectory}.");
+    }
+
     public void Dispose()
     {
         try
@@ -93,7 +108,7 @@ internal sealed partial class TestHome : IDisposable
 /// <see cref="ITimer.Change"/>. <see cref="Advance"/> moves the clock without firing timers; <see cref="Elapse"/> moves it
 /// and fires the timers now due, so a test decides when an attempt times out, a pause ends or a refresh runs.
 /// </summary>
-internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
+internal sealed class FixedTime(DateTimeOffset now, TimeZoneInfo? localTimeZone = null) : TimeProvider
 {
     private readonly Lock _gate = new();
     private readonly List<PendingTimer> _pending = [];
@@ -108,7 +123,7 @@ internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
             return _now;
     }
 
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    public override TimeZoneInfo LocalTimeZone => localTimeZone ?? TimeZoneInfo.Utc;
 
     /// <summary>Moves the clock forward; no timer fires.</summary>
     public void Advance(TimeSpan by)

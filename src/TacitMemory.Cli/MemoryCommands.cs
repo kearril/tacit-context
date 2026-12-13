@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using ConsoleAppFramework;
 using TacitMemory.Core.Service;
+using TacitMemory.Core.Transcripts;
 using TacitMemory.Host.Api;
 
 namespace TacitMemory.Cli;
@@ -128,44 +130,212 @@ internal sealed class MemoryCommands(CommandRunner run)
         return text.ToString();
     }
 
-    /// <summary>Search captured transcripts.</summary>
+    /// <summary>Search captured transcripts with optional metadata pre-filters or fast lexical mode.</summary>
     /// <param name="query">What to look for.</param>
+    /// <param name="machine">Only transcripts from this machine.</param>
+    /// <param name="client">Only transcripts from this client.</param>
+    /// <param name="cwd">Only transcripts whose working directory contains this text (case-insensitive).</param>
+    /// <param name="since">Only transcripts active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
+    /// <param name="until">Only transcripts active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="limit">How many results, at most.</param>
+    /// <param name="fast">Use pure full-text FTS5 search without calling embedding or decision models.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw search")]
-    public Task<int> RawSearch([Argument] string query, int? limit = null, bool json = false, CancellationToken cancellationToken = default) =>
+    public Task<int> RawSearch(
+        [Argument] string query,
+        string? machine = null,
+        string? client = null,
+        string? cwd = null,
+        string? since = null,
+        string? until = null,
+        int? limit = null,
+        bool fast = false,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawSearchReply>(
-            await api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit), cancellationToken), json, reply => reply.Text));
+            await api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit, machine, client, cwd, since, until, fast), cancellationToken),
+            json,
+            reply => reply.Text));
 
-    /// <summary>List captured sessions: id, last active time, entry count and title.</summary>
+    /// <summary>List captured sessions: id, local active time, line count, project and title.</summary>
     /// <param name="machine">Only this machine's.</param>
     /// <param name="client">Only this client's.</param>
     /// <param name="month">Only this active month's, as YYYY-MM.</param>
+    /// <param name="cwd">Only sessions whose working directory contains this text (case-insensitive).</param>
+    /// <param name="since">Only sessions active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="limit">Maximum number of sessions to print.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw list")]
-    public Task<int> RawList(string? machine = null, string? client = null, string? month = null, int? limit = null, bool json = false, CancellationToken cancellationToken = default) =>
+    public Task<int> RawList(
+        string? machine = null,
+        string? client = null,
+        string? month = null,
+        string? cwd = null,
+        string? since = null,
+        int? limit = null,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawSessionsReply>(
-            await api.GetAsync("raw" + Query(("machine", machine), ("client", client), ("month", month), ("limit", Number(limit))), cancellationToken), json,
-            reply => reply.Sessions.Count == 0 ? "No transcripts." : string.Join('\n', reply.Sessions.Select(session =>
-                $"raw:{session.Id}  {session.Ended ?? session.Started ?? "-"}  {session.Entries} entries"
-                + (session.Title is { Length: > 0 } title ? $"  {title}" : "")))));
+            await api.GetAsync("raw" + Query(("machine", machine), ("client", client), ("month", month), ("cwd", cwd), ("since", since), ("limit", Number(limit))), cancellationToken),
+            json,
+            reply =>
+            {
+                if (reply.Sessions.Count == 0)
+                    return "No transcripts.";
+                var zone = run.Options.Time.LocalTimeZone;
+                return string.Join('\n', reply.Sessions.Select(session =>
+                    $"raw:{session.Id}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L"
+                    + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
+                    + (session.Title is { Length: > 0 } title ? $"  {title}" : "")));
+            }));
 
-    /// <summary>Print a captured session's entries, a page at a time. An id ending in #L40-52 reads those lines.</summary>
-    /// <param name="id">raw:machine/client/YYYY-MM/session, with or without raw:.</param>
+    /// <summary>Print a captured session as readable dialogue with folded tools. An id ending in #L40-52 reads those lines.</summary>
+    /// <param name="id">raw:machine/client/YYYY-MM/session[#L&lt;from&gt;[-&lt;to&gt;]], with or without raw:.</param>
     /// <param name="from">The first line, counted from 1.</param>
+    /// <param name="to">The last line, inclusive, counted from 1.</param>
     /// <param name="limit">How many lines, at most.</param>
+    /// <param name="tail">Read the last N lines of the session.</param>
+    /// <param name="tools">Expand tool summary lines instead of folding consecutive tool runs.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw show")]
-    public Task<int> RawShow([Argument] string id, int? from = null, int? limit = null, bool json = false, CancellationToken cancellationToken = default) =>
+    public Task<int> RawShow(
+        [Argument] string id,
+        int? from = null,
+        int? to = null,
+        int? limit = null,
+        int? tail = null,
+        bool tools = false,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawLines>(
-            await api.GetAsync("raw/lines" + Query(("id", id), ("from", Number(from)), ("limit", Number(limit))), cancellationToken), json, lines =>
+            await api.GetAsync("raw/lines" + Query(("id", id), ("from", Number(from)), ("to", Number(to)), ("limit", Number(limit)), ("tail", Number(tail))), cancellationToken),
+            json,
+            lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone)));
+
+    private static string FormatLocalListTime(string? iso, TimeZoneInfo zone) =>
+        iso is not null && DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? TimeZoneInfo.ConvertTime(parsed, zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : "-";
+
+    private readonly record struct ParsedShowLine(int LineNumber, string Raw, string? Role, DateTimeOffset? LocalTime, string? Content);
+
+    internal static string FormatRawShow(RawLines lines, bool expandTools, TimeZoneInfo zone)
+    {
+        if (lines.Lines.Count == 0)
+            return $"raw:{lines.Id}  no lines at L{lines.From} (total {lines.Total})";
+
+        var project = TranscriptFiles.ProjectName(lines.Cwd);
+        var header = new StringBuilder();
+        header.Append(CultureInfo.InvariantCulture, $"raw:{lines.Id}  lines {lines.From}-{lines.To} of {lines.Total}");
+        if (project is { Length: > 0 })
+            header.Append("  (").Append(project).Append(')');
+        if (lines.Title is { Length: > 0 })
+            header.Append("  ").Append(lines.Title);
+
+        var parsed = new List<ParsedShowLine>(lines.Lines.Count);
+        var days = new HashSet<DateOnly>();
+        for (var i = 0; i < lines.Lines.Count; i++)
+        {
+            var entry = ParseShowLine(lines.From + i, lines.Lines[i], zone);
+            parsed.Add(entry);
+            if (entry.Role != "meta" && entry.LocalTime is { } local)
+                days.Add(DateOnly.FromDateTime(local.DateTime));
+        }
+
+        var timeFormat = days.Count > 1 ? "MM-dd HH:mm" : "HH:mm";
+        var blocks = new List<string>();
+        var toolStart = 0;
+        var toolEnd = 0;
+        var toolCount = 0;
+
+        void FlushTools()
+        {
+            if (toolCount == 0)
+                return;
+            blocks.Add(toolCount == 1
+                ? $"[L{toolStart}: 1 tool — pass --tools to expand]"
+                : $"[L{toolStart}-L{toolEnd}: {toolCount} tools — pass --tools to expand]");
+            toolCount = 0;
+        }
+
+        foreach (var entry in parsed)
+        {
+            if (entry.Role == "meta")
+                continue;
+
+            var timePart = entry.LocalTime is { } local
+                ? $" [{local.ToString(timeFormat, CultureInfo.InvariantCulture)}]"
+                : "";
+
+            if (entry.Role == "tool")
             {
-                var text = new StringBuilder($"raw:{lines.Id} lines {lines.From}-{lines.To} of {lines.Total}\n");
-                for (var i = 0; i < lines.Lines.Count; i++)
-                    text.Append($"L{lines.From + i}: {lines.Lines[i]}\n");
-                return text.ToString();
-            }));
+                if (expandTools)
+                {
+                    blocks.Add($"L{entry.LineNumber}{timePart} tool: {entry.Content ?? ""}");
+                }
+                else
+                {
+                    if (toolCount == 0)
+                        toolStart = entry.LineNumber;
+                    toolEnd = entry.LineNumber;
+                    toolCount++;
+                }
+                continue;
+            }
+
+            FlushTools();
+
+            if (entry.Role is "user" or "assistant" && entry.Content is not null)
+                blocks.Add($"L{entry.LineNumber}{timePart} {entry.Role}:\n{entry.Content}");
+            else
+                blocks.Add($"L{entry.LineNumber}: {entry.Raw}");
+        }
+
+        FlushTools();
+
+        if (blocks.Count == 0)
+            return header.ToString();
+
+        var output = new StringBuilder();
+        output.Append(header).Append("\n\n");
+        output.Append(string.Join("\n\n", blocks));
+        return output.ToString();
+    }
+
+    private static ParsedShowLine ParseShowLine(int lineNumber, string raw, TimeZoneInfo zone)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new ParsedShowLine(lineNumber, raw, null, null, null);
+            var role = root.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            DateTimeOffset? local = null;
+            if (root.TryGetProperty("ts", out var tsProp) && tsProp.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParse(tsProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedTs))
+                local = TimeZoneInfo.ConvertTime(parsedTs, zone);
+
+            if (role == "meta")
+                return new ParsedShowLine(lineNumber, raw, "meta", local, null);
+            if (role == "tool")
+            {
+                var summary = root.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+                return new ParsedShowLine(lineNumber, raw, "tool", local, summary);
+            }
+            if (role is "user" or "assistant")
+            {
+                var text = root.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                return new ParsedShowLine(lineNumber, raw, role, local, text);
+            }
+
+            return new ParsedShowLine(lineNumber, raw, null, local, null);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return new ParsedShowLine(lineNumber, raw, null, null, null);
+        }
+    }
 
     private static void Require(params (string Option, string? Value)[] options)
     {

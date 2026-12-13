@@ -6,7 +6,7 @@ using YamlDotNet.RepresentationModel;
 namespace TacitMemory.Core.Settings;
 
 /// <summary>A client as config.yaml writes it: paths as written, `~` and all.</summary>
-internal sealed record ClientEntry(string Name, string ContextFile, string? SessionsDir = null, string? Format = null);
+internal sealed record ClientEntry(string Name, string ContextFile, string? SessionsDir = null, IReadOnlyList<string>? Capture = null);
 
 /// <summary>A model as config.yaml writes it; the API key is the file's own, never one from the environment.</summary>
 internal sealed record ModelEntryText(string Url, string Model, string? Provider, string? ApiKey);
@@ -69,7 +69,11 @@ internal sealed class ConfigFile
             IdleMinutes = Text(raw, "idleMinutes"),
             PullMinutes = Text(Map(root, "sync"), "pullMinutes"),
             Clients = List(root, "clients")?.OfType<YamlMappingNode>()
-                .Select(client => new ClientEntry(Text(client, "name")!, Text(client, "contextFile")!, Text(client, "sessionsDir"), Text(client, "format")))
+                .Select(client => new ClientEntry(
+                    Text(client, "name")!,
+                    Text(client, "contextFile")!,
+                    Text(client, "sessionsDir"),
+                    List(client, "capture")?.OfType<YamlScalarNode>().Select(node => (node.Value ?? "").Trim()).ToList()))
                 .ToList(),
             Embedding = Model(Map(models, "embedding")),
             Decision = Model(Map(models, "decision")),
@@ -97,7 +101,7 @@ internal sealed class ConfigFile
                 ("name", Scalar(client.Name)),
                 ("contextFile", Scalar(client.ContextFile)),
                 ("sessionsDir", Scalar(client.SessionsDir)),
-                ("format", Scalar(client.Format)))!).ToList())));
+                ("capture", client.Capture is { } capture ? new ListNode(capture.Select(arg => (Node)new ScalarNode(arg)).ToList()) : null))!).ToList())));
         }
         Add(sections, "models", Section(("embedding", ModelNode(Embedding)), ("decision", ModelNode(Decision))));
         Add(sections, "retrieval", Section(
@@ -181,7 +185,7 @@ internal sealed class ConfigFile
     {
         public override void Emit(IEmitter emitter)
         {
-            emitter.Emit(new SequenceStart(null, null, isImplicit: true, SequenceStyle.Block));
+            emitter.Emit(new SequenceStart(null, null, isImplicit: true, Items.Count == 0 ? SequenceStyle.Flow : SequenceStyle.Block));
             foreach (var item in Items)
                 item.Emit(emitter);
             emitter.Emit(new SequenceEnd());

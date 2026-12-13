@@ -5,7 +5,7 @@ import { BubblesDoodle, InfoDoodle, ReferenceDoodle, RummageDoodle, TeacupDoodle
 import { EmptyState, InkBar, SketchButton } from "../../components/pen";
 import { copy } from "../../copy";
 import { clientName } from "../../lib/client-name";
-import { markedWords, plainExcerpt } from "../../lib/memory";
+import { markedWords } from "../../lib/memory";
 import { setPaperRummaging } from "../../lib/paper-world";
 import { pagePath, rawPath } from "../../lib/routes";
 import { type PageSearchHit, type RawSearchHit, type SearchScope, useSearch } from "./queries";
@@ -133,6 +133,8 @@ function RawResult({
           </Link>
           <span className="text-[13px] text-ink-muted">
             {text.layers.raw}
+            {hit.date && ` · ${hit.date}`}
+            {hit.project && ` · ${hit.project}`}
             {hit.lineFrom !== null && `，${text.lines(hit.lineFrom, hit.lineTo ?? hit.lineFrom)}`}
           </span>
           {hit.probability !== null && (
@@ -142,7 +144,7 @@ function RawResult({
           )}
         </div>
         <p className="mt-1.5 mb-0 line-clamp-3 text-[15px] leading-relaxed [overflow-wrap:anywhere] text-ink-soft">
-          <Marked passage={plainExcerpt(hit.text)} query={query} />
+          <Marked passage={hit.match} query={query} />
         </p>
       </div>
       {hit.probability !== null && <Confidence probability={hit.probability} />}

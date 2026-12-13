@@ -22,27 +22,34 @@
 - **理由**：全局四节常驻上下文、Domain 条目精简，服务端规则查重与异步候选队列弊大于利且显著增加 Agent 判断心智；单层只读命令避免暗示写入子命令，原生文件编辑叠加现有文件监听即可闭环。
 - **弃选**：继续维护 `candidates.md` 审批流与 `tacit review`；为 Persona 设计结构化 CLI 增删改子命令；在托管区块内直接塞入本地文件路径。
 
-## 5. 独立 Pages/Raw 双管道检索，单次决策精排与精简卡片输出
-- **决定**：拆分原混池 `tacit search` 为对称的 `tacit page search`（`POST /api/pages/search`）与 `tacit raw search`（`POST /api/raw/search`）；Pages 检索在索引与向量编码中拼接 `title` + `summary` 上下文前缀，经 FTS5 + Embedding RRF 召回至多 16 篇纯 Pages 候选（不做 `[[slug]]` 自动扩池），交由决策模型一次性完成精排、自适应条数筛选（`P >= 0.01`，超限提示）与弃答（默认 `abstainThreshold = 0.85`），并输出带相对路径与 1-based 切块行号 `pages/<slug>.md#L<from>-<to>`、约 240 字单行 `Match:` 窗口及有效 `Links:` 提示的精简卡片；`ws show` 自动展开正文引用的 `[[slug]]` 页面摘要。
-- **理由**：Pages 与 Raw 的信噪比和阅读方式截然不同，分管道让 Agent 先查精炼手册、未命中再按需翻原始对话，互不挤占候选名额；精简卡片配行号方便 Agent 按需直接读取原文件对应行段，避免大块正文刷爆上下文；继续保留决策模型免去额外维护 Reranker 且保留高精度排序与干净弃答。
-- **弃选**：继续维持 Pages + Raw 混池检索与 1-hop 图扩池；输出整块原文或本机绝对路径；移除决策模型或引入 Rust/外部分词依赖。
+## 5. 独立 Pages/Raw 双管道检索：三路切块、SQL 预过滤、`--fast` 快搜与日期裁判
+- **决定**：Pages（`tacit page search`）与 Raw（`tacit raw search`）保持完全独立的检索管道：
+  - Pages 拼接 `title` + `summary` 前缀，纯 16 篇候选池（不做 `[[slug]]` 自动扩池）经单次决策模型精排与弃答（`abstainThreshold = 0.85`、`P >= 0.01`），返回约 240 字单行 `Match:` 与有效 `Links:` 的精简卡片；
+  - Raw 升级 `SearchIndex` 至 `v2-4` 新增 8 列 `raw_sessions` 表支持 SQL 前置过滤（`machine`/`client`/`cwd`/`since`/`until`）与 `raw list` 毫秒查询，并在切块层实现三路分离（`chunks.text` 折叠连续工具为 `[N tools]`、`chunks.embed` 仅含 `title (project)` + 纯对话、`chunks_fts` 轻附 ≤250 字去重工具线索，绝不产出纯工具块）；新增零模型调用的 `--fast` 纯词法快搜；完整模式不做数学时间衰减，而在送裁判的选项头附真实本地日期与时序偏好指令，由决策模型判定新旧演进，返回约 320 字 `Match:` 精简卡片；`raw show` 渲染还原真实换行的干净对话 Markdown 并默认折叠连续工具。
+- **理由**：原始对话包含大量重复工具调用且具有强时间演进性；将工具从向量层剥离同时保留 FTS5 词法线索可显著提升语义纯度又不丢精确命令召回；由决策模型结合真实日期判断新旧结论避免硬性时间衰减误杀久远但仍有效的决策；`--fast` 让精确词法排查在无模型或离线环境下零延迟可用。
+- **弃选**：继续维持 Pages + Raw 混池检索、1-hop 图扩池或 Raw 输出整块原始 JSONL；在 RRF 层做数学指数时间衰减；引入 Rust 引擎或将原生 SQLite 替换为 Turso（验证其 Tantivy FTS 仍处实验期且未进入 .NET 支持矩阵、向量索引仍在路线图且缺乏多线程与 VACUUM）。
 
-## 6. Pages 全面回归原生文件编辑，移除写前查重守门员
+## 6. 原始对话全员插件化采集与独立本机水位线库
+- **决定**：彻底移除核心内置的 `claude` / `omp` / `antigravity` C# 解析器与 `clients[].format` 配置键，改为源级单次调用 `stdin`/`stdout` 的外部插件协议（`clients[].capture`），宿主仅负责安全校验、强制脱敏、归档路径、Git 提交与索引同步；随仓库在 `plugins/capture/` 分发三份零依赖纯标准库 Python 3 参考插件（默认粒度：`meta` + `user` + `assistant` + 仅行动类 `tool`，丢弃 `thinking`、工具输出与只读探测）；将本机采集水位线迁至独立 SQLite `state/capture.db`（4 列 `capture_marks`），与可删重建的 `cache/index.db` 彻底隔离，并补齐本机范围的 `raw scan --client/--rescan` 与 `raw clear`。
+- **理由**：各 AI 客户端日志格式演化频繁且用户对采集粒度有个性化需求，硬编码在核心二进制中维护成本高；全员插件化让任意新客户端零改核心即可接入，同时由宿主统一守住脱敏与路径安全底线；独立 `capture.db` 防止 `tacit reindex` 清掉采集进度并支撑 `raw clear <id>` 精准防复活。
+- **弃选**：继续在核心内维护多端格式解析器或内置主观内容门槛；将 `raw/` 真相源改存 SQLite（会破坏多机 Git 文本合并并膨胀二进制历史）；将参考脚本内嵌进单文件二进制或由包管理器覆写；采集 `thinking` 块与工具原始输出。
+
+## 7. Pages 全面回归原生文件编辑，移除写前查重守门员
 - **决定**：移除全部 Page 写入/历史 CLI 与 HTTP 端点（`page new/update/corroborate/supersede/history/get`）、`Gatekeeper` 与 `PageEdit`；Agent 直接通过原生文件工具增删改 `pages/<slug>.md`，改前自行用 `tacit page search/list` 避免重复，改后跑 `tacit check`（含格式、双目录死链与高置信度秘钥校验），后台文件监听自动刷新索引、补向量、提交与推送；`MemoryWrites` 仅保留不依赖辅助模型的 Workstream 原子写入（解除 `ws` 写的模型门控）。
 - **理由**：现代 AI Agent 的原生文件读写远比拼装复杂 CLI `--body`/`--file` 参数可靠且无转义损耗；移除服务端写前查重与多套 Page 写端点显著收窄代码面，与 `persona.md` 的编辑范式保持统一。
 - **弃选**：继续维护服务端 `Gatekeeper` 与多子命令 Page 写入接口；为 Pages 保留极薄的 `page new` / `page delete` 包装命令。
 
-## 7. 原生系统 `git` + `origin` 单一远端 + 服务写入重放
+## 8. 原生系统 `git` + `origin` 单一远端 + 服务写入重放
 - **决定**：远端唯一来源为各仓原生 Git `origin`；外部调用 `git` CLI，拉取冲突时优先从 `WriteJournal` 在远端之上重放未推送的服务写入，手改冲突则暂停交回原生 `git`。
 - **理由**：避免 `config.yaml` 与 `.git/config` 漂移，复用本机 SSH/HTTPS 凭据且保持二进制轻巧；服务写入重放可自动消化绝大多数并发追加冲突。
 - **弃选**：在 `config.yaml` 冗余配置远端；引入 `LibGit2Sharp`；内置强制覆盖选边向导。
 
-## 8. 个人私网开箱即用：去登录密码、去内置备份、进程内整体重启
+## 9. 个人私网开箱即用：去登录密码、去内置备份、进程内整体重启
 - **决定**：监听 `0.0.0.0` 但按直连源 IP 仅服务回环与私网；移除登录密码、内置 zip/WebDAV 备份与热重载状态机；允许模型留空启动以便在网页配置并进程内整体重启生效（`config.yaml` 只落盘非默认差值）。
 - **理由**：双私有 Git 仓与私网已覆盖容灾与隔离需求，删去冗余子系统大幅降低故障面；秒级整体重启比逐项热重载更简单可靠，模型可后填解决首次启动死锁。
 - **弃选**：仅监听回环；保留 Cookie 登录、WebDAV 备份与配置原文编辑模板。
 
-## 9. 全英文结构词与单一内置文案
+## 10. 全英文结构词与单一内置文案
 - **决定**：Markdown 结构标题、页头键名、托管区块、CLI 帮助、决策指令与日志统一使用英文，移除 `language` 配置与外部 `prompts/` 目录；记忆正文由用户自由使用任意语言。
 - **理由**：消除双语模板同步负担与自定义提示词破坏模型契约的风险，跨语言 Agent 读取更稳定。
 - **弃选**：按配置动态切换双语结构词与外部提示词覆盖目录。

@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Fixture tests for the three official reference capture plugins."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+PLUGINS_DIR = Path(__file__).resolve().parent
+
+
+def run_plugin(script: str, payload: dict) -> list[dict]:
+    proc = subprocess.run(
+        [sys.executable, str(PLUGINS_DIR / script)],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+    )
+    if proc.returncode != 0:
+        raise AssertionError(f"{script} failed ({proc.returncode}): {proc.stderr}")
+    return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+
+def make_old(path: Path, seconds_ago: int = 600) -> None:
+    ts = time.time() - seconds_ago
+    os.utime(path, (ts, ts))
+
+
+class ReferencePluginTests(unittest.TestCase):
+    def test_claude_extracts_action_tools_cleans_noise_skips_subagents_and_known(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "my-app"
+            proj.mkdir()
+
+            main_file = proj / "sess-1.jsonl"
+            main_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "ai-title", "aiTitle": "\ue0b0 AI generated title"}),
+                        json.dumps({"type": "custom-title", "customTitle": "Fix SQLite lock"}),
+                        json.dumps(
+                            {
+                                "type": "user",
+                                "cwd": "/work/my-app",
+                                "timestamp": "2026-11-12T10:00:00Z",
+                                "message": {
+                                    "content": "<system-reminder>ignore</system-reminder><command-name>review</command-name><command-args>src/db.cs</command-args>"
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "assistant",
+                                "timestamp": "2026-11-12T10:00:05Z",
+                                "message": {
+                                    "content": [
+                                        {"type": "thinking", "thinking": "secret internal monologue"},
+                                        {"type": "tool_use", "name": "Read", "input": {"file_path": "/work/my-app/src/db.cs"}},
+                                        {"type": "tool_use", "name": "Grep", "input": {"pattern": "WAL"}},
+                                        {
+                                            "type": "tool_use",
+                                            "name": "Edit",
+                                            "input": {"file_path": "/work/my-app/src/db.cs", "description": "Disable pooling"},
+                                        },
+                                        {"type": "tool_use", "name": "Bash", "input": {"command": "dotnet test"}},
+                                        {"type": "text", "text": "Disabled SQLite connection pooling and verified tests."},
+                                    ]
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "user",
+                                "isSidechain": True,
+                                "timestamp": "2026-11-12T10:00:06Z",
+                                "message": {"content": "Subagent sidechain turn"},
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(main_file)
+
+            sub_dir = proj / "subagents"
+            sub_dir.mkdir()
+            sub_file = sub_dir / "agent-1.jsonl"
+            sub_file.write_text(main_file.read_text(encoding="utf-8"), encoding="utf-8")
+            make_old(sub_file)
+
+            tiny_file = proj / "tiny.jsonl"
+            tiny_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "user", "timestamp": "2026-11-12T10:01:00Z", "message": {"content": "hi"}}),
+                        json.dumps({"type": "assistant", "timestamp": "2026-11-12T10:01:01Z", "message": {"content": "hello"}}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(tiny_file)
+
+            active_file = proj / "active.jsonl"
+            active_file.write_text(main_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+            events = run_plugin(
+                "claude.py",
+                {
+                    "version": 1,
+                    "client": "claude",
+                    "machine": "dev-box",
+                    "sessionsDir": str(root),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+            )
+
+            sessions = [e for e in events if e["type"] == "session"]
+            skips = [e for e in events if e["type"] == "skip"]
+            waiting = [e for e in events if e["type"] == "waiting"]
+
+            self.assertEqual(len(sessions), 1)
+            sess = sessions[0]
+            self.assertEqual(sess["id"], "sess-1")
+            self.assertEqual(sess["meta"], {"title": "Fix SQLite lock", "cwd": "/work/my-app"})
+            self.assertEqual([e["role"] for e in sess["entries"]], ["user", "tool", "tool", "assistant"])
+            self.assertEqual(sess["entries"][0]["text"], "/review src/db.cs")
+            self.assertEqual(sess["entries"][1]["summary"], "Edit: Disable pooling (src/db.cs)")
+            self.assertEqual(sess["entries"][2]["summary"], "Bash: dotnet test")
+            self.assertNotIn("secret internal monologue", json.dumps(sess))
+
+            self.assertEqual(len(skips), 1)
+            self.assertEqual(skips[0]["key"], "my-app/tiny.jsonl")
+            self.assertEqual(waiting, [{"type": "waiting", "count": 1}])
+
+            # Incremental re-run with known cursors emits only waiting.
+            known = {sess["key"]: sess["cursor"], skips[0]["key"]: skips[0]["cursor"]}
+            second = run_plugin(
+                "claude.py",
+                {
+                    "version": 1,
+                    "client": "claude",
+                    "machine": "dev-box",
+                    "sessionsDir": str(root),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": known,
+                },
+            )
+            self.assertEqual(second, [{"type": "waiting", "count": 1}])
+
+    def test_omp_extracts_meta_action_tools_and_skips_subagent_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent_file = root / "session-a.jsonl"
+            parent_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "session", "cwd": "/work/my-app", "timestamp": "2026-11-12T11:00:00Z"}),
+                        json.dumps({"type": "title_change", "title": "\uf02d Refactor search"}),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:01Z",
+                                "message": {
+                                    "role": "user",
+                                    "content": "<system-reminder>skip</system-reminder>Split raw search into fast and full modes.",
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:05Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "thinking", "thinking": "hidden"},
+                                        {"type": "toolCall", "name": "read", "arguments": {"path": "src/Search.cs"}},
+                                        {
+                                            "type": "toolCall",
+                                            "name": "edit",
+                                            "intent": "Add fast FTS query",
+                                            "arguments": {"path": "src/Search.cs"},
+                                        },
+                                        {"type": "text", "text": "Implemented --fast FTS5 mode."},
+                                    ],
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(parent_file)
+
+            sub_folder = root / "session-a"
+            sub_folder.mkdir()
+            sub_file = sub_folder / "child.jsonl"
+            sub_file.write_text(parent_file.read_text(encoding="utf-8"), encoding="utf-8")
+            make_old(sub_file)
+
+            events = run_plugin(
+                "omp.py",
+                {
+                    "version": 1,
+                    "client": "omp",
+                    "machine": "dev-box",
+                    "sessionsDir": str(root),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+            )
+            self.assertEqual(len(events), 1)
+            sess = events[0]
+            self.assertEqual(sess["type"], "session")
+            self.assertEqual(sess["meta"], {"title": "Refactor search", "cwd": "/work/my-app"})
+            self.assertEqual([e["role"] for e in sess["entries"]], ["user", "tool", "assistant"])
+            self.assertEqual(sess["entries"][1]["summary"], "edit: Add fast FTS query (src/Search.cs)")
+
+    def test_antigravity_uses_summaries_db_for_meta_and_subagent_filtering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            brain = base / "brain"
+            brain.mkdir()
+
+            db_path = base / "conversation_summaries.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                """
+                CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    workspace_uris TEXT NOT NULL,
+                    parent_conversation_id TEXT NOT NULL,
+                    nesting_depth INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)",
+                ("conv-main", "Tune chunker", '["file:///work/my-app"]', "", 0),
+            )
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)",
+                ("conv-sub", "Subagent task", '["file:///work/my-app"]', "conv-main", 1),
+            )
+            conn.commit()
+            conn.close()
+
+            def write_conv(conv_id: str, filename: str, lines: list[dict]) -> Path:
+                logs = brain / conv_id / ".system_generated" / "logs"
+                logs.mkdir(parents=True)
+                fp = logs / filename
+                fp.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+                make_old(fp)
+                return fp
+
+            write_conv(
+                "conv-main",
+                "transcript_full.jsonl",
+                [
+                    {
+                        "type": "USER_INPUT",
+                        "created_at": "2026-11-12T12:00:00Z",
+                        "content": "<USER_REQUEST> Fold consecutive tools in raw chunks. </USER_REQUEST><ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>",
+                    },
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "created_at": "2026-11-12T12:00:08Z",
+                        "thinking": "internal thought",
+                        "content": "Updated chunker to collapse consecutive tools.",
+                        "tool_calls": [
+                            {"name": "read_file", "args": '{"Path": "/work/my-app/Chunker.cs"}'},
+                            {
+                                "name": "edit_file",
+                                "args": json.dumps({"Path": "/work/my-app/Chunker.cs", "toolSummary": '"Fold tool runs"'}),
+                            },
+                            {"name": "run_command", "args": json.dumps({"CommandLine": "dotnet test"})},
+                        ],
+                    },
+                    {"type": "GENERIC", "created_at": "2026-11-12T12:00:09Z", "content": "raw tool output"},
+                ],
+            )
+            write_conv(
+                "conv-sub",
+                "transcript.jsonl",
+                [
+                    {"type": "USER_INPUT", "created_at": "2026-11-12T12:01:00Z", "content": "<USER_REQUEST>Subtask prompt that is long enough</USER_REQUEST>"},
+                    {"type": "PLANNER_RESPONSE", "created_at": "2026-11-12T12:01:05Z", "content": "Subtask completed with full details."},
+                ],
+            )
+            write_conv(
+                "conv-sysonly",
+                "transcript.jsonl",
+                [
+                    {"type": "SYSTEM_MESSAGE", "source": "SYSTEM", "created_at": "2026-11-12T12:02:00Z", "content": "System prompt"},
+                    {"type": "PLANNER_RESPONSE", "created_at": "2026-11-12T12:02:05Z", "content": "Subagent without summaries row"},
+                ],
+            )
+
+            events = run_plugin(
+                "antigravity.py",
+                {
+                    "version": 1,
+                    "client": "agy",
+                    "machine": "dev-box",
+                    "sessionsDir": str(brain),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+            )
+            sessions = [e for e in events if e["type"] == "session"]
+            skips = {e["key"]: e["cursor"] for e in events if e["type"] == "skip"}
+
+            self.assertEqual(len(sessions), 1)
+            sess = sessions[0]
+            self.assertEqual(sess["id"], "conv-main")
+            self.assertEqual(sess["meta"], {"title": "Tune chunker", "cwd": "/work/my-app"})
+            self.assertEqual([e["role"] for e in sess["entries"]], ["user", "assistant", "tool", "tool"])
+            self.assertEqual(sess["entries"][2]["summary"], "edit_file: Fold tool runs (my-app/Chunker.cs)")
+            self.assertEqual(sess["entries"][3]["summary"], "run_command: dotnet test")
+            self.assertIn("conv-sub", skips)
+            self.assertIn("conv-sysonly", skips)
+
+
+if __name__ == "__main__":
+    unittest.main()

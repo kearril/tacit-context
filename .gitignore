@@ -26,3 +26,7 @@ benchmarks/results/
 # The throwaway instance `just web-dev` runs, and each developer's own dev settings
 .dev/
 .env
+
+# Python bytecode from reference capture plugin tests
+__pycache__/
+*.pyc
