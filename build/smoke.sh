@@ -4,11 +4,11 @@
 #   build/smoke.sh <publish-dir> [<expected-version>]
 #
 # Uses a throwaway TACIT_HOME and free ports, so it never touches the user's memory or a running service. Both models
-# are a small local stub (Python): embeddings are a fixed vector and the decision model always answers "none", which is
-# enough to pass the write path's duplicate check. It runs init, starts serve in the background, waits for it, then reads
-# and writes once through every kind of request: the API's reads, a settings save and restart, and the CLI's page, workstream
-# and persona commands. The release is trimmed, so this is where a part it lost would show. It stops the service and the
-# stub and removes the throwaway folder whatever happened. Without an expected version, any non-empty one passes.
+# are a small local stub (Python): embeddings are a fixed vector and the decision model picks the first candidate when
+# present (else "none"), exercising both search and probe end-to-end. It runs init, starts serve in the background, waits
+# for it, then exercises the API's reads, a settings save and restart, and the CLI's page, workstream, raw and persona
+# commands. The release is trimmed, so this is where a part it lost would show. It stops the service and the stub and
+# removes the throwaway folder whatever happened. Without an expected version, any non-empty one passes.
 # The web interface must be in the folder and served under /ui; set TACIT_SMOKE_SKIP_WEB=1 to check a folder published
 # with TacitSkipWebBuild=true. Exits non-zero on the first failed check, after printing the service's output and log. Needs bash 3.2 or later, curl,
 # jq and python3 (or python).
@@ -74,7 +74,7 @@ if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
 fi
 echo "version: $version"
 
-"$tacit" guide | grep -q "tacit page new" || fail "tacit guide did not print the manual"
+"$tacit" guide | grep -q "tacit page search" || fail "tacit guide did not print the manual"
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
 for folder in memory/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
@@ -113,8 +113,13 @@ class Models(BaseHTTPRequestHandler):
         if self.path == "/embeddings":
             answer = {"data": [{"index": i, "embedding": [1.0, 0.0, 0.0]} for i, _ in enumerate(body["input"])]}
         else:
-            keys = body["questions"]["q"]["criteria"].keys()
-            answer = {"answers": {"q": {"probabilities": {key: 1.0 if key == "none" else 0.0 for key in keys}}}}
+            keys = list(body["questions"]["q"]["criteria"].keys())
+            first = next((k for k in keys if k != "none"), None)
+            if first is not None:
+                probs = {k: (0.9 if k == first else (0.1 if k == "none" else 0.0)) for k in keys}
+            else:
+                probs = {k: (1.0 if k == "none" else 0.0) for k in keys}
+            answer = {"answers": {"q": {"probabilities": probs}}}
         data = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -196,7 +201,7 @@ done
 api GET persona > /dev/null
 api GET raw > /dev/null
 api POST raw/scan '{"dryRun": true}' > /dev/null
-for removed in mcp api/session api/backup api/rules api/candidates; do
+for removed in mcp api/session api/backup api/rules api/candidates api/search; do
     code=$(curl -s -o /dev/null -w '%{http_code}' "$base/$removed")
     [ "$code" = 404 ] || fail "/$removed answered $code, not 404"
 done
@@ -214,18 +219,36 @@ if [ "${TACIT_SMOKE_SKIP_WEB:-}" != 1 ]; then
 fi
 
 cli() { "$tacit" "$@" || fail "tacit $* exited with $?"; }
-cli page new smoke-check --type reference --title "Smoke check" --tags release --body "The release package answers every kind of request." > /dev/null
-case $(cli page get smoke-check) in
-    *"every kind of request"*) ;;
-    *) fail "tacit page get did not return the page it wrote" ;;
+mkdir -p "$tacit_home/memory/pages"
+cat > "$tacit_home/memory/pages/smoke-check.md" << 'MD'
+---
+title: Smoke check
+summary: Verifies every trimmed CLI and API path on a release build.
+updated: 2026-12-01
+---
+
+The release package answers every kind of request.
+MD
+cli check > /dev/null
+cli reindex > /dev/null
+api GET pages/smoke-check > /dev/null
+case $(cli page list) in
+    *"pages/smoke-check.md"*) ;;
+    *) fail "tacit page list did not return the page written on disk" ;;
 esac
-echo "Checked again." | cli page update smoke-check --append > /dev/null
-cli page corroborate smoke-check --sources raw:smoke-box/claude/2026-12/s1 > /dev/null
-cli page history smoke-check > /dev/null
 cli page list --json > /dev/null
-cli ws new smoke --summary "Smoke workstream" --state "Checking release" > /dev/null
+case $(cli page search "release package") in
+    *"pages/smoke-check.md"*) ;;
+    *) fail "tacit page search did not return the page written on disk" ;;
+esac
+cli page search "release package" --json > /dev/null
+cli raw search "release package" --json > /dev/null
+cli ws new smoke --summary "Smoke workstream" --state "Checking [[smoke-check]]" > /dev/null
 cli ws update smoke --status done --log "Smoke finished." > /dev/null
-cli ws show smoke > /dev/null
+case $(cli ws show smoke) in
+    *"--- Referenced pages ---"*"pages/smoke-check.md"*) ;;
+    *) fail "tacit ws show did not append referenced page summaries" ;;
+esac
 cli ws list > /dev/null
 cat >> "$tacit_home/memory/persona.md" << 'MD'
 
@@ -239,8 +262,6 @@ case $(cli persona release) in
     *"Run the smoke check before a release."*) ;;
     *) fail "tacit persona release did not return the domain rule" ;;
 esac
-cli search "release package" > /dev/null
-cli reindex > /dev/null
 cli sync > /dev/null
 cli status > /dev/null
 echo "CLI: ok"

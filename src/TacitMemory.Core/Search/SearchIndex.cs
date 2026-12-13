@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Dapper;
@@ -16,14 +17,8 @@ internal static class Layers
     public const string Raw = "raw";
 }
 
-/// <summary>
-/// Narrows a search. <see cref="Tag"/> and <see cref="Type"/> apply to pages; <see cref="ActiveOnly"/> leaves deprecated
-/// pages out; <see cref="Except"/> leaves one source out, such as the page being written; <see cref="Only"/> keeps one.
-/// </summary>
-internal sealed record SearchFilter(string? Tag = null, string? Type = null, bool ActiveOnly = false, string? Except = null, string? Only = null);
-
 /// <summary>What the index knows of a page without reading it.</summary>
-internal sealed record PageSummary(string Slug, string Title, string? Type, IReadOnlyList<string> Tags, DateOnly? Verified, bool Deprecated);
+internal sealed record PageSummary(string Slug, string Title, string Summary, DateOnly? Updated);
 
 /// <summary>
 /// A chunk found by a search. <see cref="Source"/> is a page slug or a transcript id
@@ -31,22 +26,16 @@ internal sealed record PageSummary(string Slug, string Title, string? Type, IRea
 /// </summary>
 internal sealed record ChunkHit(string Source, int Ordinal, string Text, int? LineFrom, int? LineTo, double Rrf);
 
-internal sealed record PageLink(string From, string To, string Kind);
-
-internal static class LinkKinds
-{
-    public const string Wikilink = "wikilink";
-    public const string Supersedes = "supersedes";
-}
+internal sealed record PageLink(string From, string To);
 
 /// <summary>
-/// The derived index of pages and transcripts at cache/index.db: chunks with FTS5 (CJK bigrams, as in v1) and vectors
-/// cached by the hash of the text they embed, plus the page link graph. It can be deleted at any time and is rebuilt
-/// from memory/ and raw/.
+/// The derived index of pages and transcripts at cache/index.db: chunks with FTS5 (CJK bigrams) and vectors cached by
+/// the hash of the contextual text they embed, plus outgoing page wikilinks. It can be deleted at any time and is
+/// rebuilt from memory/ and raw/.
 /// </summary>
 internal sealed class SearchIndex : IDisposable
 {
-    private const string SchemaVersion = "v2-2";
+    private const string SchemaVersion = "v2-3";
     private const int RrfK = 60;
 
     private readonly string _memoryPath;
@@ -141,11 +130,13 @@ internal sealed class SearchIndex : IDisposable
         return Sync(slug, Layers.Page, text =>
         {
             var page = PageText.Parse(text);
-            return (new SourceFields(page.Title ?? slug, page.Type, string.Join(',', page.Tags), page.Deprecated ? 1 : 0, page.Verified?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
+            var title = page.Title ?? slug;
+            var summary = page.Summary ?? "";
+            var embedPrefix = summary.Length > 0 ? $"{title}\n{summary}" : title;
+            return (
+                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), embedPrefix),
                 Chunker.Page(text),
-                page.Links.Select(target => new PageLink(slug, target, LinkKinds.Wikilink))
-                    .Concat(page.Supersedes.Select(target => new PageLink(slug, target, LinkKinds.Supersedes)))
-                    .ToList());
+                page.Links.Select(target => new PageLink(slug, target)).ToList());
         });
     }
 
@@ -163,7 +154,7 @@ internal sealed class SearchIndex : IDisposable
             var title = meta?.Title ?? "";
             var project = TranscriptFiles.ProjectName(meta?.Cwd);
             var embedPrefix = RawEmbedPrefix(title, project);
-            return (new SourceFields(title, null, "", 0, null, embedPrefix), Chunker.Transcript(lines), []);
+            return (new SourceFields(title, "", null, embedPrefix), Chunker.Transcript(lines), []);
         });
     }
 
@@ -177,7 +168,7 @@ internal sealed class SearchIndex : IDisposable
     private string PathOf(string id, string layer) =>
         layer == Layers.Page ? Path.Combine(_memoryPath, "pages", id + ".md") : Path.Combine(_rawPath, id + ".jsonl");
 
-    private sealed record SourceFields(string Title, string? Type, string Tags, int Deprecated, string? Verified, string? EmbedPrefix = null);
+    private sealed record SourceFields(string Title, string Summary, string? Updated, string? EmbedPrefix);
 
     private string? Sync(string id, string layer, Func<string, (SourceFields Source, List<Chunk> Chunks, List<PageLink> Links)> read)
     {
@@ -204,14 +195,13 @@ internal sealed class SearchIndex : IDisposable
             using var transaction = _connection.BeginTransaction();
             Remove(id, transaction);
             _connection.Execute(
-                "INSERT INTO sources (id, layer, hash, title, type, tags, deprecated, verified) VALUES (@id, @layer, @hash, @Title, @Type, @Tags, @Deprecated, @Verified)",
-                new { id, layer, hash, source.Title, source.Type, source.Tags, source.Deprecated, source.Verified },
+                "INSERT INTO sources (id, layer, hash, title, summary, updated) VALUES (@id, @layer, @hash, @Title, @Summary, @Updated)",
+                new { id, layer, hash, source.Title, source.Summary, source.Updated },
                 transaction);
             for (var i = 0; i < chunks.Count; i++)
             {
                 var chunk = chunks[i];
-                var prefix = layer == Layers.Page ? source.Title : source.EmbedPrefix;
-                var embed = prefix is { Length: > 0 } ? prefix + "\n" + chunk.Text : chunk.Text;
+                var embed = source.EmbedPrefix is { Length: > 0 } prefix ? prefix + "\n" + chunk.Text : chunk.Text;
                 var chunkId = _connection.ExecuteScalar<long>(
                     "INSERT INTO chunks (source, ordinal, text, embed, embed_hash, line_from, line_to) VALUES (@id, @i, @text, @embed, @embedHash, @from, @to) RETURNING id",
                     new { id, i, text = chunk.Text, embed, embedHash = ContentHash.Of(embed), from = chunk.LineFrom, to = chunk.LineTo },
@@ -221,7 +211,7 @@ internal sealed class SearchIndex : IDisposable
             }
 
             foreach (var link in links.Distinct())
-                _connection.Execute("INSERT OR IGNORE INTO links (source, target, kind) VALUES (@From, @To, @Kind)", link, transaction);
+                _connection.Execute("INSERT OR IGNORE INTO links (source, target) VALUES (@From, @To)", link, transaction);
             transaction.Commit();
             return id;
         }
@@ -249,7 +239,7 @@ internal sealed class SearchIndex : IDisposable
         lock (_gate)
         {
             // Vectors of another length come from a reconfigured model and cannot be compared with the stored ones.
-            var dimensions = vectors[0].Vector.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var dimensions = vectors[0].Vector.Length.ToString(CultureInfo.InvariantCulture);
             if (Meta("embedding_dimensions") != dimensions)
             {
                 _connection.Execute("DELETE FROM vectors");
@@ -283,7 +273,7 @@ internal sealed class SearchIndex : IDisposable
     /// Full-text and vector search over one layer, fused by reciprocal rank (k = 60): each side gives its top
     /// <paramref name="candidates"/>. With no query vector (the embedding model is down), full-text order alone.
     /// </summary>
-    public IReadOnlyList<ChunkHit> Search(string layer, string query, float[]? vector, SearchFilter filter, int candidates = 30)
+    public IReadOnlyList<ChunkHit> Search(string layer, string query, float[]? vector, int candidates = 30)
     {
         lock (_gate)
         {
@@ -292,15 +282,15 @@ internal sealed class SearchIndex : IDisposable
             {
                 var rank = 0;
                 foreach (var id in _connection.Query<long>(
-                    $"SELECT c.id FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN sources s ON s.id = c.source WHERE chunks_fts MATCH @match AND {Where} ORDER BY bm25(chunks_fts), c.source, c.ordinal LIMIT @candidates",
-                    Parameters(layer, filter, new { match, candidates })))
+                    "SELECT c.id FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN sources s ON s.id = c.source WHERE chunks_fts MATCH @match AND s.layer = @layer ORDER BY bm25(chunks_fts), c.source, c.ordinal LIMIT @candidates",
+                    new { match, layer, candidates }))
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
             }
 
             if (vector is not null)
             {
                 var rank = 0;
-                foreach (var id in Nearest(layer, filter, vector, candidates))
+                foreach (var id in Nearest(layer, vector, candidates))
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
             }
 
@@ -319,28 +309,12 @@ internal sealed class SearchIndex : IDisposable
         }
     }
 
-    private const string Where =
-        "s.layer = @layer AND (@tag IS NULL OR instr(',' || s.tags || ',', ',' || @tag || ',') > 0) AND (@type IS NULL OR s.type = @type) "
-        + "AND (@activeOnly = 0 OR s.deprecated = 0) AND (@except IS NULL OR s.id <> @except) AND (@only IS NULL OR s.id = @only)";
-
-    private static DynamicParameters Parameters(string layer, SearchFilter filter, object extra)
-    {
-        var parameters = new DynamicParameters(extra);
-        parameters.Add("layer", layer);
-        parameters.Add("tag", filter.Tag);
-        parameters.Add("type", filter.Type);
-        parameters.Add("activeOnly", filter.ActiveOnly ? 1 : 0);
-        parameters.Add("except", filter.Except);
-        parameters.Add("only", filter.Only);
-        return parameters;
-    }
-
-    private IEnumerable<long> Nearest(string layer, SearchFilter filter, float[] query, int count)
+    private IEnumerable<long> Nearest(string layer, float[] query, int count)
     {
         var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
         foreach (var (id, source, ordinal, blob) in _connection.Query<(long, string, long, byte[])>(
-            $"SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE {Where}",
-            Parameters(layer, filter, new { })))
+            "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE s.layer = @layer",
+            new { layer }))
             if (blob.Length == query.Length * sizeof(float))
                 scored.Add((id, source, ordinal, Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
         return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
@@ -383,14 +357,8 @@ internal sealed class SearchIndex : IDisposable
         get
         {
             lock (_gate)
-                return Meta("embedding_dimensions") is { } value ? int.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : null;
+                return Meta("embedding_dimensions") is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
         }
-    }
-
-    public string? Title(string source)
-    {
-        lock (_gate)
-            return _connection.ExecuteScalar<string?>("SELECT title FROM sources WHERE id = @source", new { source });
     }
 
     /// <summary>Native titles stored for the given raw transcript ids; transcripts without a title are left out.</summary>
@@ -408,33 +376,28 @@ internal sealed class SearchIndex : IDisposable
     /// <summary>The indexed pages among <paramref name="slugs"/>, in no particular order.</summary>
     public IReadOnlyList<PageSummary> Pages(IReadOnlyCollection<string> slugs)
     {
+        if (slugs.Count == 0)
+            return [];
         lock (_gate)
-            return _connection.Query<(string Id, string Title, string? Type, string Tags, string? Verified, long Deprecated)>(
-                    "SELECT id, title, type, tags, verified, deprecated FROM sources WHERE layer = @layer AND id IN @slugs",
+            return _connection.Query<(string Id, string Title, string Summary, string? Updated)>(
+                    "SELECT id, title, summary, updated FROM sources WHERE layer = @layer AND id IN @slugs",
                     new { layer = Layers.Page, slugs = slugs.ToArray() })
                 .Select(row => new PageSummary(
-                    row.Id, row.Title, row.Type, row.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries),
-                    row.Verified is { } day ? DateOnly.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null,
-                    row.Deprecated != 0))
+                    row.Id,
+                    row.Title,
+                    row.Summary,
+                    row.Updated is { } day ? DateOnly.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null))
                 .ToList();
     }
 
-    /// <summary>The first chunk of a source, for a page brought in by a link rather than by the query.</summary>
-    public ChunkHit? FirstChunk(string source)
+    /// <summary>Outgoing wikilinks of the given pages, in appearance order.</summary>
+    public IReadOnlyList<PageLink> Links(IReadOnlyCollection<string> pages)
     {
-        lock (_gate)
-            return _connection.Query<(string Source, long Ordinal, string Text, long? LineFrom, long? LineTo)>(
-                    "SELECT source, ordinal, text, line_from, line_to FROM chunks WHERE source = @source ORDER BY ordinal LIMIT 1", new { source })
-                .Select(row => new ChunkHit(row.Source, (int)row.Ordinal, row.Text, (int?)row.LineFrom, (int?)row.LineTo, 0))
-                .FirstOrDefault();
-    }
-
-    /// <summary>Links between pages: outgoing ones of the given pages, or incoming ones when <paramref name="incoming"/> is set.</summary>
-    public IReadOnlyList<PageLink> Links(IReadOnlyCollection<string> pages, bool incoming = false)
-    {
+        if (pages.Count == 0)
+            return [];
         lock (_gate)
             return _connection.Query<PageLink>(
-                $"SELECT source AS \"From\", target AS \"To\", kind AS Kind FROM links WHERE {(incoming ? "target" : "source")} IN @pages ORDER BY rowid",
+                "SELECT source AS \"From\", target AS \"To\" FROM links WHERE source IN @pages ORDER BY rowid",
                 new { pages = pages.ToArray() }).ToList();
     }
 
@@ -463,11 +426,7 @@ internal sealed class SearchIndex : IDisposable
             if (hasMeta
                 && existing.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = 'schema'") == SchemaVersion
                 && existing.ExecuteScalar<string?>("PRAGMA quick_check") == "ok")
-            {
-                // Earlier builds stored raw transcript ids in sources.title; clear them in place without dropping vectors.
-                existing.Execute("UPDATE sources SET title = '' WHERE layer = @layer AND title = id", new { layer = Layers.Raw });
                 return existing;
-            }
         }
         catch (SqliteException)
         {
@@ -485,14 +444,13 @@ internal sealed class SearchIndex : IDisposable
         var fresh = Connect();
         fresh.Execute($"""
             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, type TEXT, tags TEXT NOT NULL, deprecated INTEGER NOT NULL, verified TEXT);
+            CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
             CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER);
             CREATE INDEX chunks_source ON chunks (source);
             CREATE INDEX chunks_embed ON chunks (embed_hash);
             CREATE VIRTUAL TABLE chunks_fts USING fts5 (content, tokenize = 'unicode61');
             CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
-            CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (source, target, kind));
-            CREATE INDEX links_target ON links (target, kind);
+            CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (source, target));
             INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
             """);
         return fresh;

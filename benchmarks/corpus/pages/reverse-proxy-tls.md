@@ -1,8 +1,7 @@
 ---
 title: 反向代理内部证书链缺失导致客户端校验失败
-type: lesson
-tags: [ops-infra]
-verified: 2026-09-13
+summary: "命令行工具与新开 Chromium 实例访问测试网关 https://staging.example.internal 时均抛出 ERR_CERT_AUTHORITY_INVALID 拒绝建立连…"
+updated: 2026-09-13
 ---
 
 ## 现象

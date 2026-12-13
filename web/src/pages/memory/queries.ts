@@ -1,13 +1,20 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, call } from "../../api/client";
+import { api, call } from "../../api/client";
 import type { components } from "../../api/schema";
 import type { WorkstreamStatus } from "../../lib/memory";
 
 export type PageItem = components["schemas"]["PageItem"];
 export type WorkstreamItem = components["schemas"]["WorkstreamItem"];
 export type RawItem = components["schemas"]["RawItem"];
-export type SearchHit = components["schemas"]["SearchHit"];
-export type SearchScope = components["schemas"]["SearchScope"];
+export type PageSearchHit = components["schemas"]["PageSearchHit"];
+export type PageSearchReply = components["schemas"]["PageSearchReply"];
+export type RawSearchHit = components["schemas"]["RawSearchHit"];
+export type RawSearchReply = components["schemas"]["RawSearchReply"];
+export type SearchScope = "pages" | "raw";
+
+export type SearchResult =
+  | { readonly scope: "pages"; readonly reply: PageSearchReply }
+  | { readonly scope: "raw"; readonly reply: RawSearchReply };
 
 export function usePersona() {
   return useQuery({ queryKey: ["persona"], queryFn: () => call(api.GET("/api/persona")) });
@@ -37,11 +44,10 @@ export function useSetStatus(name: string) {
   });
 }
 
-/** Every page, deprecated ones too: the list filters them itself, and links need to know every page there is. */
 export function usePages() {
   return useQuery({
     queryKey: ["pages"],
-    queryFn: () => call(api.GET("/api/pages", { params: { query: { deprecated: true } } })),
+    queryFn: () => call(api.GET("/api/pages")),
   });
 }
 
@@ -54,40 +60,6 @@ export function usePage(slug: string) {
   return useQuery({
     queryKey: ["page", slug],
     queryFn: () => call(api.GET("/api/pages/{slug}", { params: { path: { slug } } })),
-  });
-}
-
-/** A page's commits with their patches; a page that was never committed has none rather than failing. */
-export function usePageHistory(slug: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["page-history", slug],
-    enabled,
-    queryFn: async () => {
-      try {
-        return (await call(api.GET("/api/pages/{slug}/history", { params: { path: { slug }, query: { limit: 20 } } })))
-          .text;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) {
-          return "";
-        }
-        throw error;
-      }
-    },
-  });
-}
-
-/** Confirms a page still holds: the service sets its verified day to today. */
-export function useCorroborate(slug: string) {
-  const queries = useQueryClient();
-  return useMutation({
-    mutationFn: () =>
-      call(api.POST("/api/pages/{slug}/corroborate", { params: { path: { slug } }, body: { sources: [] } })),
-    onSettled: () =>
-      Promise.all([
-        queries.invalidateQueries({ queryKey: ["pages"] }),
-        queries.invalidateQueries({ queryKey: ["page", slug] }),
-        queries.invalidateQueries({ queryKey: ["page-history", slug] }),
-      ]),
   });
 }
 
@@ -150,12 +122,17 @@ export function useTranscript(id: string, start: number) {
 }
 
 export function useSearch(query: string, scope: SearchScope) {
-  return useQuery({
+  return useQuery<SearchResult>({
     queryKey: ["search", query, scope],
     enabled: query.trim() !== "",
     // One search calls the models; asking again only on purpose, not when the window regains focus.
     staleTime: Infinity,
     retry: false,
-    queryFn: () => call(api.POST("/api/search", { body: { query, scope } })),
+    queryFn: async () => {
+      if (scope === "raw") {
+        return { scope: "raw", reply: await call(api.POST("/api/raw/search", { body: { query } })) };
+      }
+      return { scope: "pages", reply: await call(api.POST("/api/pages/search", { body: { query } })) };
+    },
   });
 }

@@ -1,8 +1,7 @@
 ---
 title: 上游字段类型变更引发 Parquet 合并报错
-type: lesson
-tags: [data-pipeline]
-verified: 2026-10-10
+summary: "夜间定时汇总作业中途失败，日志报 Binder Error: Cannot cast string 'N/A' to DOUBLE。排查发现上游遥测接口在未通知的情况下将 latency_ms…"
+updated: 2026-10-10
 ---
 
 ## 事故经过

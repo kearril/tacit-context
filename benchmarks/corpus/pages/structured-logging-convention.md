@@ -1,7 +1,7 @@
 ---
 title: 跨服务 JSON 结构化日志字段与链路追踪约定
-type: reference
-verified: 2026-09-30
+summary: 所有服务端进程与批处理任务统一向 stdout 输出单行 JSON（NDJSON）结构化日志，禁止混杂多行自由文本堆栈。每条记录必须包含以下小写下划线键名：ts（UTC ISO-8601 毫秒时…
+updated: 2026-09-30
 ---
 
 ## 必选字段与命名约定

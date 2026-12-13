@@ -1,8 +1,7 @@
 ---
 title: Linux Wayland 全局快捷键适配
-type: reference
-tags: [desktop-tool]
-verified: 2026-10-28
+summary: 通过 ashpd 封装调用 org.freedesktop.portal.GlobalShortcuts 的 D-Bus 接口，在会话初始化阶段申请绑定并持久化返回的 session_handl…
+updated: 2026-10-28
 ---
 
 ## 桌面门户接入实现

@@ -1,7 +1,7 @@
 ---
 title: 跨平台构建环境初始化脚本规范
-type: reference
-verified: 2026-10-16
+summary: Windows 开发机通过 PowerShell 7 加载 scripts/env.ps1 在当前会话内固定 DOTNET_ROOT、CARGO_HOME 与 Node 工具路径，不污染系统全局…
+updated: 2026-10-16
 ---
 
 ## Windows 与 Unix 脚本约定

@@ -4,6 +4,30 @@ All user-visible changes are recorded here starting from `1.0.0`. When a `v*` ta
 
 Format: each release has a `## <version> - <date>` heading (without the `v` prefix), with English above and Chinese below. Upcoming changes live under `## Unreleased`.
 
+## Unreleased
+
+### Breaking Changes & Removals
+- **Evergreen 3-key Page format**: Narrowed `pages/<slug>.md` frontmatter to `title` (required single-line), `summary` (required single-line), and `updated` (`YYYY-MM-DD`), with a non-empty body enforced by `tacit check`. Removed `type`, `tags`, `verified`, `supersedes`, `deprecated`, and special `## Sources` handling; obsolete pages are edited in place or deleted (history stays in Git and `raw/`).
+- **Native file editing for Pages**: Removed `tacit page new`, `update`, `corroborate`, `supersede`, `history`, `get`, their HTTP endpoints, `Gatekeeper`, and `PageEdit`. Agents edit `pages/<slug>.md` directly and validate with `tacit check`; the file watcher reindexes, embeds, commits, and pushes automatically. Removed model gating (`RequireModels`) from workstream writes (`POST /api/workstreams`, `PUT /api/workstreams/{name}`).
+- **Independent Pages & Raw search pipelines**: Removed mixed-pool `tacit search` and `POST /api/search`; added symmetric `tacit page search <query> [--limit N] [--json]` (`POST /api/pages/search`) and `tacit raw search <query> [--limit N] [--json]` (`POST /api/raw/search`) with dedicated DTOs. Removed `tag`/`type`/`deprecated` filtering from `tacit page list` and `GET /api/pages` (now supports `--limit` / `?limit=` sorted by `updated` desc with line counts and summaries).
+
+### Retrieval, Workstreams & Guardrails
+- **Contextual Pages search & compact cards**: Bumped `SearchIndex` schema to `v2-3` (rebuilds automatically on startup), indexing `title` + `summary` as contextual prefixes for both FTS5 and embeddings and recording 1-based original file line ranges (`pages/<slug>.md#L<from>-<to>`). Pages search uses a pure 16-page candidate pool (no `[[slug]]` graph expansion), keeps matches with `P >= 0.01` up to `--limit` (default `topK = 5`), appends an adaptive truncation notice when more matches exist, and renders compact cards with a ~240-character single-line `Match:` window and valid relative `Links:`.
+- **`ws show` referenced pages**: `tacit ws show <name>` and `GET /api/workstreams/{name}` now scan `[[slug]]` links outside code blocks and append a read-only `--- Referenced pages ---` summary list (`referencedPages` in JSON).
+- **Stronger `tacit check` & Web alignment**: `tacit check` now validates the 3-key Page schema, non-empty bodies, `[[slug]]` dead links in both `pages/` and `workstreams/`, and high-confidence secrets across `persona.md`, `workstreams/`, and `pages/`. Updated managed blocks, `tacit guide`, benchmark corpus, and Web UI (`Pages` view & `Pages`/`Raw` search switcher).
+
+---
+
+### 破坏性变更与移除
+- **常青三键 Page 格式**：`pages/<slug>.md` 页头收敛为 `title`（必填单行）、`summary`（必填单行）与 `updated`（`YYYY-MM-DD`），`tacit check` 校验正文非空；移除 `type`、`tags`、`verified`、`supersedes`、`deprecated` 与 `## Sources` 特殊解析，过时页面直接就地修改或删除文件（历史留存于 Git 与 `raw/`）。
+- **Pages 回归原生文件编辑**：移除 `tacit page new` / `update` / `corroborate` / `supersede` / `history` / `get`、对应 HTTP 端点、写入查重守门员（`Gatekeeper`）与 `PageEdit`；Agent 直接增删改 `pages/<slug>.md` 并运行 `tacit check`，后台文件监听自动刷新索引、补向量、提交并推送；同时解除主线写入（`POST /api/workstreams`、`PUT /api/workstreams/{name}`）的辅助模型门控。
+- **独立 Pages / Raw 检索双管道**：移除混池 `tacit search` 与 `POST /api/search`，新增对称入口 `tacit page search <query> [--limit N] [--json]`（`POST /api/pages/search`）与 `tacit raw search <query> [--limit N] [--json]`（`POST /api/raw/search`）及独立 DTO；`tacit page list` 与 `GET /api/pages` 移除 `tag` / `type` / `deprecated` 过滤，改按 `updated` 降序输出相对路径、更新日期、行数、标题与摘要并支持 `--limit` / `?limit=`。
+
+### 检索、主线联动与护栏
+- **Pages 上下文检索与精简卡片**：`SearchIndex` 升级至 `v2-3`（启动自动重建），FTS5 与向量编码均拼接 `title` + `summary` 上下文前缀，切块精确记录 1-based 原文件行号 `pages/<slug>.md#L<from>-<to>`；纯 Pages 16 篇候选池（不做 `[[slug]]` 图扩池）经决策模型精排，保留 `P >= 0.01` 的相关页并按 `--limit`（默认 `topK = 5`）输出精简卡片（约 240 字单行 `Match:` 窗口与去重有效的 `Links:`），发生截断时附带总数提示。
+- **`ws show` 附带引用页摘要**：`tacit ws show <name>` 与 `GET /api/workstreams/{name}` 自动扫描正文代码块之外的 `[[slug]]`，末尾追加只读 `--- Referenced pages ---` 摘要列表（JSON 附 `referencedPages`）。
+- **`tacit check` 护栏增强与 Web 对齐**：`tacit check` 新增三键 Page 校验、空正文报错、`pages/` 与 `workstreams/` 双目录 `[[slug]]` 死链检测，以及覆盖 `persona.md`、`workstreams/`、`pages/` 的高置信度秘钥检测；同步更新托管区块、`tacit guide`、基准语料与 Web 界面（Pages 列表/详情与 Pages/Raw 检索切换）。
+
 ## 2.0.1 - 2026-12-12
 
 ### Breaking Changes & Removals

@@ -8,6 +8,7 @@
 flowchart LR
     Agent["AI Agent"] -->|托管区块| Context["上下文文件"]
     Agent & User["用户"] -->|tacit CLI| Cli
+    Agent & User -->|原生文件编辑| Memory
     Browser["浏览器"] -->|/ui · /api| Host
     Cli -->|HTTP /api| Host
     Cli -->|离线命令| Core
@@ -17,7 +18,7 @@ flowchart LR
     Api --> Service
     subgraph Core["TacitMemory.Core"]
         Service["TacitService"]
-        Writes["MemoryWrites / Gatekeeper"]
+        Writes["MemoryWrites"]
         Search["MemorySearch / SearchIndex"]
         Injection["ContextInjector / ManagedBlock"]
         Capture["TranscriptCollector / SessionFormats"]
@@ -29,7 +30,7 @@ flowchart LR
     Sync --> Memory & Raw
     Injection --> Context
     Search --> Db[("cache/index.db")]
-    Search & Writes --> Models["Embedding / Decision"]
+    Search --> Models["Embedding / Decision"]
 ```
 
 | 程序集 | 职责与可见性 | 依赖 |
@@ -43,11 +44,11 @@ flowchart LR
 | 目录 | 核心职责 |
 | :--- | :--- |
 | `Settings/`、`Configuration/` | `SettingsLoader` 严检 `config.yaml`；`ConfigFile` 按固定顺序只落盘非默认项；`SettingsEditor` 组装 `/api/settings` 与哈希校验；`ClientPresets`；`TacitInit` |
-| `Documents/` | `PersonaText`、`WorkstreamText`、`PageText`、`ApplyTags`、`MemoryCheck`（`tacit check`） |
-| `Writing/`、`Decisions/` | `MemoryWrites` 串联 `CredentialCheck`、`Gatekeeper`（`NoneThreshold = 0.50`）、定点编辑与单次原子提交 |
-| `Search/`、`Index/` | `SearchIndex`（`Pooling=False`、损坏自愈、`Rebuild`）、`Chunker`、`MemorySearch`（双层 RRF、图扩展、17 选 1 门控） |
+| `Documents/` | `PersonaText`、`WorkstreamText`、`PageText`、`ApplyTags`、`MemoryCheck`（`tacit check`，含格式、双目录死链与高置信度秘钥校验） |
+| `Writing/`、`Decisions/` | `MemoryWrites`（主线原子写入与历史重放）、`CredentialCheck`（写入硬检与高置信度检查子集）、`WorkstreamEdit` / `MarkdownEdit` |
+| `Search/`、`Index/` | `SearchIndex`（schema `v2-3`、`Pooling=False`、损坏自愈、`Rebuild`）、`Chunker`（Page 1-based 行号与 Raw 轮次窗口）、`MemorySearch`（独立 Pages/Raw 管道、上下文前缀、17 选 1 决策精排与卡片渲染） |
 | `Transcripts/`、`Injection/` | `SessionFormats` 经 `Formats/ITranscriptFormat` 注册表分发解析；`Redaction`；`TranscriptCollector`；`TranscriptFiles`（O(1) 头尾读）；`ContextInjector` + `ManagedBlock` + `TextFile`（UTF-8 无 BOM / LF） |
-| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`TacitService` 与去重 `Background` 队列；`ModelClient`（429/5xx/网络短重试） |
+| `Sync/`、`Service/`、`Models/` | `RepoSync` + `WriteJournal`（`Tacit-Op` trailer 防重放）；`MemoryReads` / `ActivityReads` / `TacitService` 与去重 `Background` 队列；`ModelClient`（429/5xx/网络短重试） |
 
 ### 新增客户端会话采集格式（5 步）
 1. 在 `Core/Transcripts/Formats/` 实现 `ITranscriptFormat`（发现主会话并排除子代理、提取对话/工具意图与可选 `meta`、清洗客户端噪音）；
@@ -69,12 +70,12 @@ flowchart LR
 所有自动化测试使用进程内替身（`ReleaseDouble`、`ModelDouble`、本地临时裸仓）与 `FixedTime`，不访问公网或真实模型：
 - **`Core.Tests`**：独立临时 `TestHome` + 真实 `git`，通过 `TacitService.IdleAsync()` 与手动 `OnFileChanged` 确定性断言后台任务；
 - **`Host.Tests`**：真实 `TacitHost` + `PeerClients` 验证私网来源、DNS 重绑定、设置契约、503 拒收与 `OpenApiTests` 快照；
-- **`Cli.Tests`**：经 `CommandLine.RunAsync` + `CliConsole` 验证解析、TTY 快速失败与完整读写闭环；
+- **`Cli.Tests`**：经 `CommandLine.RunAsync` + `CliConsole` 验证解析、帮助目录对齐与完整读写检索闭环；
 - **`Benchmarks.Tests`**：校验基准语料与评测逻辑（详见 [`benchmarks.md`](benchmarks.md)）。
 
 > **macOS 提示**：首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（`sudo ifconfig lo0 alias 127.0.0.2 up`）。修改 `build/*.sh` 需兼容 macOS 自带 bash 3.2。
 
-**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`MemorySearch.Instructions`（`abstainThreshold = 0.85`）与 `Gatekeeper.Instructions`（`NoneThreshold = 0.50`）与决策模型标定结果（基准用 TypeSafe `jev-latest`）绑定，改措辞后须重跑回归标定。
+**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`MemorySearch.Instructions`（`abstainThreshold = 0.85`）与决策模型标定结果（基准用 TypeSafe `jev-latest`）绑定，改措辞后须重跑回归标定。
 
 ## 4. 易混术语速查
 
@@ -83,10 +84,9 @@ flowchart LR
 | 原始对话 / 原始仓 | Transcripts / `raw/` | 聊天记录、日志库、trace |
 | 画像 / 领域规则 | Persona / Domain rules | 人设、场景提示 |
 | 主线 / 交接记录 | Workstream / Log | 项目、流水账、日报 |
-| 细节页 / 页头 / 废弃 / 替代 | Page / Header / Deprecated / Supersedes | 笔记、卡片、front matter、删除 |
+| 细节页 / 页头 / 摘要 | Page / Header / Summary | 笔记、卡片、front matter |
 | 适用标签前缀 | Apply tags (`{expr}`) | 环境标签、作用域码 |
 | 派生索引 / 切块 / 弃答阈值 | Derived index / Chunk / Abstain threshold | 数据库、分片、最低分 |
-| 守门员 / 查重拦截 | Gatekeeper / Duplicate block | 路由器、自动合并、分类器 |
 | 托管区块 / 上下文文件 | Managed block / Context file | 注入区、系统提示、配置文件 |
 | 嵌入模型 / 决策模型 / 降级 | Embedding model / Decision model / Degraded | 小模型、reranker、分类器 |
 | 常驻服务 / 管理 API / 主机白名单 | Service (`tacit serve`) / API / Allowed hosts | 守护进程、MCP 服务、CORS 白名单 |

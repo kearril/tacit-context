@@ -142,19 +142,19 @@ public sealed class TacitApiTests : TacitApiTestBase
         using var refusedHost = await _local.SendAsync(host);
         Assert.Equal(HttpStatusCode.Forbidden, refusedHost.StatusCode);
 
-        using var text = await _local.PostAsync(Url("/api/pages"), new StringContent("{}", Encoding.UTF8, "text/plain"));
+        using var text = await _local.PostAsync(Url("/api/workstreams"), new StringContent("{}", Encoding.UTF8, "text/plain"));
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, text.StatusCode);
     }
 
     [Fact]
     public async Task Removed_routes_are_not_found()
     {
-        foreach (var path in new[] { "/mcp", "/api/session", "/api/backup", "/api/bindings", "/api/rules", "/api/rules/linux", "/api/candidates" })
+        foreach (var path in new[] { "/mcp", "/api/session", "/api/backup", "/api/bindings", "/api/rules", "/api/rules/linux", "/api/candidates", "/api/pages/cache/history" })
         {
             using var response = await _local.GetAsync(Url(path));
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
-        foreach (var path in new[] { "/api/rules", "/api/candidates/approve", "/api/candidates/reject", "/api/workstreams/app/log" })
+        foreach (var path in new[] { "/api/rules", "/api/candidates/approve", "/api/candidates/reject", "/api/workstreams/app/log", "/api/search", "/api/pages/cache/corroborate", "/api/pages/cache/supersede" })
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Url(path)) { Content = Json(new { }) };
             using var response = await _local.SendAsync(request);
@@ -166,30 +166,40 @@ public sealed class TacitApiTests : TacitApiTestBase
             using var response = await _local.SendAsync(request);
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
+
+        using var postPage = new HttpRequestMessage(HttpMethod.Post, Url("/api/pages")) { Content = Json(new { }) };
+        using var postPageResponse = await _local.SendAsync(postPage);
+        Assert.Contains(postPageResponse.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
+
+        using var putPage = new HttpRequestMessage(HttpMethod.Put, Url("/api/pages/cache")) { Content = Json(new { }) };
+        using var putPageResponse = await _local.SendAsync(putPage);
+        Assert.Contains(putPageResponse.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
     }
 
     [Fact]
-    public async Task Pages_are_written_read_updated_corroborated_and_listed()
+    public async Task Pages_are_listed_and_read_from_disk()
     {
-        var created = await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "test-dec", type = "decision", title = "Test", tags = new[] { "app" }, body = "Use Valkey.", force = true });
-        Assert.Equal(HttpStatusCode.OK, created.Status);
-        Assert.Equal("written", created.Body["status"]!.GetValue<string>());
+        var pagesDir = Path.Combine(_home.TacitHome, "memory", "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "older.md"), "---\ntitle: Older note\nsummary: Older summary\nupdated: 2026-01-01\n---\n\nLine one.\nLine two.\n");
+        File.WriteAllText(Path.Combine(pagesDir, "newer.md"), "---\ntitle: Newer note\nsummary: Newer summary\nupdated: 2026-10-15\n---\n\nBody.\n");
+        File.WriteAllText(Path.Combine(pagesDir, "undated.md"), "---\ntitle: Undated note\nsummary: No date\n---\n\nBody.\n");
 
-        var appended = await SendAsync(HttpMethod.Put, "/api/pages/test-dec", new { body = "Extra note.", append = true });
-        Assert.Equal(HttpStatusCode.OK, appended.Status);
-        var corroborated = await SendAsync(HttpMethod.Post, "/api/pages/test-dec/corroborate", new { sources = new[] { "raw:box/omp/2026-12/s1" } });
-        Assert.Equal(HttpStatusCode.OK, corroborated.Status);
+        var list = (await GetAsync("/api/pages"))["pages"]!.AsArray();
+        Assert.Equal(["newer", "older", "undated"], list.Select(item => item!["slug"]!.GetValue<string>()));
+        Assert.Equal("pages/older.md", list[1]!["path"]!.GetValue<string>());
+        Assert.Equal("Older summary", list[1]!["summary"]!.GetValue<string>());
+        Assert.Equal(8, list[1]!["lines"]!.GetValue<int>());
+        Assert.Null(list[2]!["updated"]);
 
-        var page = (await GetAsync("/api/pages/test-dec"))["text"]!.GetValue<string>();
-        Assert.Contains("Use Valkey.", page, StringComparison.Ordinal);
-        Assert.Contains("Extra note.", page, StringComparison.Ordinal);
-        Assert.Contains("raw:box/omp/2026-12/s1", page, StringComparison.Ordinal);
-        Assert.Contains("page: new test-dec", (await GetAsync("/api/pages/test-dec/history"))["text"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Equal("test-dec", (await GetAsync("/api/pages?tag=app"))["pages"]![0]!["slug"]!.GetValue<string>());
+        var limited = (await GetAsync("/api/pages?limit=2"))["pages"]!.AsArray();
+        Assert.Equal(["newer", "older"], limited.Select(item => item!["slug"]!.GetValue<string>()));
 
-        var again = await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "test-dec", type = "decision", title = "Test", body = "Again." });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, again.Status);
-        Assert.Equal("refused", again.Body["status"]!.GetValue<string>());
+        using var badLimit = await _local.GetAsync(Url("/api/pages?limit=0"));
+        Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+
+        var page = (await GetAsync("/api/pages/older"))["text"]!.GetValue<string>();
+        Assert.Contains("Line one.", page, StringComparison.Ordinal);
 
         using var missing = await _local.GetAsync(Url("/api/pages/missing"));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
@@ -198,11 +208,14 @@ public sealed class TacitApiTests : TacitApiTestBase
     [Fact]
     public async Task Workstreams_are_created_updated_listed_and_refused_when_invalid()
     {
+        var pagesDir = Path.Combine(_home.TacitHome, "memory", "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "done-ws", summary = "Done one" })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/done-ws", new { status = "done", log = "Finished." })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "paused-ws", summary = "Paused one" })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/paused-ws", new { status = "paused" })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "active-ws", summary = "Active one", state = "In flight." })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "active-ws", summary = "Active one", state = "See [[cache|Cache]] and [[missing]]." })).Status);
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "active-ws", summary = "Dup" })).Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/missing", new { log = "Hi" })).Status);
@@ -210,6 +223,10 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { status = "bogus" })).Status);
 
         Assert.Contains("(workstation): Finished.", (await GetAsync("/api/workstreams/done-ws"))["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        var active = await GetAsync("/api/workstreams/active-ws");
+        var referenced = Assert.Single(active["referencedPages"]!.AsArray())!;
+        Assert.Equal(("cache", "pages/cache.md", "Cache Guide", "Valkey setup"),
+            (referenced["slug"]!.GetValue<string>(), referenced["path"]!.GetValue<string>(), referenced["title"]!.GetValue<string>(), referenced["summary"]!.GetValue<string>()));
         var list = (await GetAsync("/api/workstreams"))["workstreams"]!.AsArray();
         Assert.Equal(["active-ws", "paused-ws", "done-ws"], list.Select(item => item!["name"]!.GetValue<string>()));
     }
@@ -277,16 +294,28 @@ public sealed class TacitApiTests : TacitApiTestBase
     }
 
     [Fact]
-    public async Task Search_answers_with_text_and_items()
+    public async Task Page_and_raw_search_answer_separately_and_validate_inputs()
     {
-        await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "cache", type = "decision", title = "Cache", body = "Use Valkey for the cache.", force = true });
+        var pagesDir = Path.Combine(_home.TacitHome, "memory", "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache\nsummary: Valkey cache decision\nupdated: 2026-10-15\n---\n\nUse Valkey for the cache.\n");
+        _service.Index.SyncPage("cache");
 
-        var (status, answer) = await SendAsync(HttpMethod.Post, "/api/search", new { query = "Valkey cache" });
+        var (pageStatus, pageAnswer) = await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey cache" });
+        Assert.Equal(HttpStatusCode.OK, pageStatus);
+        Assert.Equal("cache", pageAnswer["items"]![0]!["slug"]!.GetValue<string>());
+        Assert.Equal("pages/cache.md", pageAnswer["items"]![0]!["path"]!.GetValue<string>());
+        Assert.Equal(1, pageAnswer["totalMatches"]!.GetValue<int>());
+        Assert.Contains("pages/cache.md#L7-7", pageAnswer["text"]!.GetValue<string>(), StringComparison.Ordinal);
 
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal("cache", answer["items"]![0]!["source"]!.GetValue<string>());
-        Assert.Contains("[page cache]", answer["text"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/search", new { query = " " })).Status);
+        var (rawStatus, rawAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
+        Assert.Equal(HttpStatusCode.OK, rawStatus);
+        Assert.Equal("workstation/claude/2026-10/s1", rawAnswer["items"]![0]!["source"]!.GetValue<string>());
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = " " })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey", limit = 0 })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = " " })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line", limit = -1 })).Status);
     }
 
     [Fact]
@@ -408,17 +437,19 @@ public sealed class TacitApiTests : TacitApiTestBase
     }
 
     [Fact]
-    public async Task A_configured_model_that_does_not_answer_refuses_writes_and_notes_degraded_searches()
+    public async Task A_configured_model_that_does_not_answer_notes_degraded_searches()
     {
-        await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "cache", type = "decision", title = "Cache", body = "Use Valkey for the cache.", force = true });
-        // With a page to compare against, the duplicate check needs the decision model.
-        var write = await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "cache-2", type = "decision", title = "Cache again", body = "Use Valkey for the cache." });
-        var search = await SendAsync(HttpMethod.Post, "/api/search", new { query = "Valkey cache" });
+        var pagesDir = Path.Combine(_home.TacitHome, "memory", "pages");
+        Directory.CreateDirectory(pagesDir);
+        File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-10-15\n---\n\nUse Valkey for the cache.\n");
+        _service.Index.SyncPage("cache");
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, write.Status);
-        Assert.Contains("decision model did not answer", write.Body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+        var search = await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey cache" });
+
         Assert.Equal(HttpStatusCode.OK, search.Status);
-        Assert.Contains(search.Body["notes"]!.AsArray(), note => note!.GetValue<string>().Contains("unavailable", StringComparison.Ordinal));
+        var notes = search.Body["notes"]!.AsArray().Select(note => note!.GetValue<string>()).ToList();
+        Assert.Contains(notes, note => note.Contains("full-text only", StringComparison.Ordinal));
+        Assert.Contains(notes, note => note.Contains("unranked", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -467,22 +498,9 @@ public sealed class TacitApiTests : TacitApiTestBase
     [Fact]
     public async Task A_body_without_a_required_field_is_a_bad_request()
     {
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/search", new { })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/settings", new { })).Status);
-    }
-
-    [Fact]
-    public async Task Supersede_deprecates_the_old_page()
-    {
-        await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "old", type = "decision", title = "Old", body = "Use Redis.", force = true });
-
-        var superseded = await SendAsync(HttpMethod.Post, "/api/pages/old/supersede", new { slug = "new", type = "decision", title = "New", body = "Use Valkey." });
-
-        Assert.Equal(HttpStatusCode.OK, superseded.Status);
-        Assert.Equal(["new"], (await GetAsync("/api/pages"))["pages"]!.AsArray().Select(page => page!["slug"]!.GetValue<string>()));
-        var both = (await GetAsync("/api/pages?deprecated=true"))["pages"]!.AsArray();
-        Assert.Equal(2, both.Count);
-        Assert.Equal(["old"], both.Single(page => page!["slug"]!.GetValue<string>() == "new")!["supersedes"]!.AsArray().Select(slug => slug!.GetValue<string>()));
     }
 
     [Fact]
@@ -561,14 +579,12 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         """;
 
     [Fact]
-    public async Task Searches_and_every_write_are_refused_while_reads_still_answer()
+    public async Task Searches_are_refused_while_reads_and_workstream_writes_still_answer()
     {
-        var commits = TestHome.Git(Path.Combine(_home.TacitHome, "memory"), "rev-list", "--count", "HEAD");
         var refused = new[]
         {
-            await SendAsync(HttpMethod.Post, "/api/search", new { query = "anything" }),
-            await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "cache", type = "decision", title = "Cache", body = "Use Valkey.", force = true }),
-            await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." }),
+            await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "anything" }),
+            await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "anything" }),
         };
 
         foreach (var (status, body) in refused)
@@ -578,7 +594,10 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
             Assert.Contains("embedding and decision models are not configured", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
             Assert.Contains("settings page", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
         }
-        Assert.Equal(commits, TestHome.Git(Path.Combine(_home.TacitHome, "memory"), "rev-list", "--count", "HEAD"));
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/app", new { log = "Done." })).Status);
+
         var service = await GetAsync("/api/status");
         Assert.Null(service["embedding"]);
         Assert.Null(service["decision"]);
@@ -635,10 +654,11 @@ public sealed class OpenApiTests : TacitApiTestBase
         var paths = document["paths"]!.AsObject().Select(path => path.Key).ToList();
 
         Assert.Contains("/api/update-check", paths);
-        Assert.Contains("/api/pages/{slug}/supersede", paths);
+        Assert.Contains("/api/pages/search", paths);
+        Assert.Contains("/api/raw/search", paths);
         Assert.Contains("/api/persona", paths);
         Assert.Contains("/api/persona/{domain}", paths);
-        foreach (var removed in new[] { "/api/session", "/api/access-password", "/api/backup", "/api/restore", "/api/consolidation", "/api/prompts", "/api/recall/trace", "/api/bindings", "/api/sync/preview", "/api/sync/side", "/api/rules", "/api/candidates" })
+        foreach (var removed in new[] { "/api/session", "/api/access-password", "/api/backup", "/api/restore", "/api/consolidation", "/api/prompts", "/api/recall/trace", "/api/bindings", "/api/sync/preview", "/api/sync/side", "/api/rules", "/api/candidates", "/api/search", "/api/pages/{slug}/history", "/api/pages/{slug}/corroborate", "/api/pages/{slug}/supersede" })
             Assert.DoesNotContain(paths, path => path.StartsWith(removed, StringComparison.Ordinal));
         Assert.DoesNotContain("\"401\"", json, StringComparison.Ordinal);
 

@@ -1,8 +1,7 @@
 ---
 title: PostgreSQL 连接池耗尽与慢查询积压
-type: lesson
-tags: [ops-infra]
-verified: 2026-10-06
+summary: "早高峰期间接口 P99 延迟从 40ms 飙升到 8.5s，应用日志大量抛出 NpgsqlException: The connection pool has been exhausted，健康…"
+updated: 2026-10-06
 ---
 
 ## 现象

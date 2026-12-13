@@ -1,8 +1,7 @@
 ---
 title: 云端快照定时备份方案
-type: decision
-tags: [ops-infra]
-verified: 2026-09-28
+summary: "在 build-node 上通过 systemd timer 每日 UTC 03:20 触发归档任务，修剪参数固定为 --keep-daily 7 --keep-weekly 4 --keep-…"
+updated: 2026-09-28
 ---
 
 ## 保留策略与调度

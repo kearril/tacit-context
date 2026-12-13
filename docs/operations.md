@@ -50,13 +50,12 @@ CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。�
 | 现象 | 根因与处置 |
 | :--- | :--- |
 | 启动失败 / 配置报错 | `config.yaml` 含未知键（如旧版 `server.host`）、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
-| 检索/写入返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启 |
+| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启 |
 | 设置页重启后未生效 | 新配置启动失败（如端口被占用）已自动回退旧配置；查看 `tacit status` 与服务日志 |
 | 模型连通性异常 | 运行 `tacit probe [embedding\|decision]` 核对 `url`/`model`/`provider`/密钥；改环境变量后须重启终端与服务 |
 | 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）及 `server.allowedHosts` 中 |
 | 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 执行 `New-NetFirewallRule -DisplayName "TacitMemory" -Direction Inbound -Protocol TCP -LocalPort 18888 -Action Allow -Profile Private`（按实际端口/网络配置文件调整）；macOS 首次弹窗允许传入连接 |
 | 托管区块未更新 | 目标上下文文件非合法 UTF-8，或 `<!-- tacit:begin ... -->` / `<!-- tacit:end -->` 成对标记被破坏（见服务日志） |
-| Windows 管道传入中文乱码 | CLI 强制 UTF-8；Windows PowerShell 5.1 管道默认非 UTF-8，改用 PowerShell 7（`pwsh`）或改传 `--file <路径>` |
 
 ## 5. 升级与发布打包
 

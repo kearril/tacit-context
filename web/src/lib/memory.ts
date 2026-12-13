@@ -1,6 +1,6 @@
 // Reading the memory files the service hands over as text: a page's or workstream's header and sections, the persona's
-// parts, a workstream's log, a page's git history and a transcript's lines. The service checks their format when they
-// are written; these readers still take a hand-edited file as it comes and show what they can.
+// parts, a workstream's log and a transcript's lines. The service checks their format when they are written; these
+// readers still take a hand-edited file as it comes and show what they can.
 
 /** A file split into its YAML header (only `key: value` lines, which is all memory files use) and its body. */
 interface Fronted {
@@ -202,52 +202,6 @@ export function pageBody(text: string): string {
   return splitFrontMatter(text).body;
 }
 
-interface DiffLine {
-  readonly kind: "added" | "removed" | "context" | "gap";
-  readonly text: string;
-}
-
-export interface Revision {
-  readonly hash: string;
-  readonly date: string;
-  readonly subject: string;
-  readonly lines: readonly DiffLine[];
-}
-
-/** `git log -p` as the history endpoint formats it: `commit <hash>`, `Date: <day>`, the subject, then the patch. */
-export function parseHistory(text: string): Revision[] {
-  const revisions: Revision[] = [];
-  for (const chunk of text.split(/^commit (?=[0-9a-f]{4,}\s*$)/m)) {
-    const lines = chunk.split("\n");
-    const hash = lines[0]?.trim() ?? "";
-    if (!/^[0-9a-f]{4,}$/.test(hash)) {
-      continue;
-    }
-    const date = /^Date:\s*(.+)$/m.exec(chunk)?.[1]?.trim() ?? "";
-    const subject = lines.find((line) => line.startsWith("    "))?.trim() ?? "";
-    const patch: DiffLine[] = [];
-    let inHunk = false;
-    for (const line of lines) {
-      if (line.startsWith("@@")) {
-        if (patch.length > 0) {
-          patch.push({ kind: "gap", text: "" });
-        }
-        inHunk = true;
-      } else if (line.startsWith("diff --git")) {
-        inHunk = false;
-      } else if (inHunk && line.startsWith("+")) {
-        patch.push({ kind: "added", text: line.slice(1) });
-      } else if (inHunk && line.startsWith("-")) {
-        patch.push({ kind: "removed", text: line.slice(1) });
-      } else if (inHunk && line.startsWith(" ")) {
-        patch.push({ kind: "context", text: line.slice(1) });
-      }
-    }
-    revisions.push({ hash, date, subject, lines: patch });
-  }
-  return revisions;
-}
-
 /** One line of a transcript, numbered from 1 as the service counts them. */
 export type TranscriptLine =
   | {
@@ -289,9 +243,6 @@ export function parseTranscriptLine(json: string, line: number): TranscriptLine 
   }
   return null;
 }
-
-/** A page is stale once it has gone this many days without being confirmed. */
-export const STALE_DAYS = 180;
 
 /** A passage of markdown as plain words for a short excerpt: headings, code marks, list marks and table rules dropped. */
 export function plainExcerpt(markdown: string): string {

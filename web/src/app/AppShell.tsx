@@ -109,7 +109,8 @@ export function AppShell() {
                 event.preventDefault();
                 const query = new FormData(event.currentTarget).get("q")?.toString().trim() ?? "";
                 if (query !== "") {
-                  navigate(searchPath(query, onSearch ? params.get("scope") : null));
+                  const scope = onSearch && params.get("scope") === "raw" ? "raw" : "pages";
+                  navigate(searchPath(query, scope));
                 }
               }}
             >

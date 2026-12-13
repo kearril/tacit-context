@@ -165,17 +165,14 @@ public sealed class DocumentFormatTests
     }
 
     [Fact]
-    public void Page_reads_header_wikilinks_outside_code_and_sources()
+    public void Page_reads_header_body_and_wikilinks_outside_code()
     {
         var page = PageText.Parse(
             """
             ---
             title: Valkey replaces Redis
-            type: decision
-            tags: [my-app, cache]
-            verified: 2026-11-02
-            supersedes: [redis-choice]
-            deprecated: false
+            summary: Migrated session cache from Redis to Valkey.
+            updated: 2026-11-02
             ---
 
             ## Decision
@@ -185,40 +182,40 @@ public sealed class DocumentFormatTests
             ```text
             [[ignored-code]]
             ```
-
-            ## Sources
-            - raw:workstation/claude/2026-11/0f3c2a
-            - Notes from the vendor call
             """);
 
         Assert.Empty(page.Problems);
-        Assert.Equal(("Valkey replaces Redis", "decision"), (page.Title, page.Type));
-        Assert.Equal(["my-app", "cache"], page.Tags);
-        Assert.Equal(new DateOnly(2026, 11, 2), page.Verified);
-        Assert.Equal(["redis-choice"], page.Supersedes);
-        Assert.False(page.Deprecated);
+        Assert.Equal(("Valkey replaces Redis", "Migrated session cache from Redis to Valkey."), (page.Title, page.Summary));
+        Assert.Equal(new DateOnly(2026, 11, 2), page.Updated);
+        Assert.True(page.HasBody);
         Assert.Equal(["incident-a", "guide-b"], page.Links);
-        Assert.Equal(["raw:workstation/claude/2026-11/0f3c2a", "Notes from the vendor call"], page.Sources);
     }
 
     [Fact]
-    public void Only_the_deprecated_flag_marks_a_page_as_overturned()
+    public void Page_allows_missing_updated_and_detects_empty_body()
     {
-        var withSection = PageText.Parse("---\ntitle: T\ntype: lesson\n---\n## Overturned\nNo longer true.\n");
-        var flagged = PageText.Parse("---\ntitle: T\ntype: lesson\ndeprecated: true\n---\nBody\n");
+        var undated = PageText.Parse("---\ntitle: T\nsummary: Short summary\n---\nBody.\n");
+        var emptyBody = PageText.Parse("---\ntitle: T\nsummary: Short summary\nupdated: 2026-11-02\n---\n\n");
 
-        Assert.False(withSection.Deprecated);
-        Assert.Empty(withSection.Problems);
-        Assert.True(flagged.Deprecated);
+        Assert.Empty(undated.Problems);
+        Assert.Null(undated.Updated);
+        Assert.True(undated.HasBody);
+        Assert.Empty(emptyBody.Problems);
+        Assert.False(emptyBody.HasBody);
     }
 
     [Fact]
-    public void Page_reports_v1_keys_and_invalid_values()
+    public void Page_reports_retired_keys_missing_fields_multiline_values_and_bad_date()
     {
-        var page = PageText.Parse("---\ntitle: T\ntype: incident\naliases: [a, b]\nverified: 2026/11/02\ndeprecated: maybe\nsupersedes: [Old_Page]\n---\n");
-
+        var retired = PageText.Parse("---\ntitle: T\nsummary: S\ntype: decision\ntags: [a]\nverified: 2026-11-02\nsupersedes: [old]\ndeprecated: true\nupdated: 2026/11/02\n---\nBody.\n");
         Assert.Equal(
-            ["unknown key", "type", "verified", "supersedes", "deprecated"],
-            page.Problems.Select(problem => problem.Kind));
+            ["unknown key", "unknown key", "unknown key", "unknown key", "unknown key", "updated"],
+            retired.Problems.Select(problem => problem.Kind));
+
+        var missing = PageText.Parse("---\nupdated: 2026-11-02\n---\nBody.\n");
+        Assert.Equal(["title", "summary"], missing.Problems.Select(problem => problem.Kind));
+
+        var multiline = PageText.Parse("---\ntitle: |\n  Line 1\n  Line 2\nsummary: |\n  One\n  Two\nupdated: 2026-11-02\n---\nBody.\n");
+        Assert.Equal(["title", "summary"], multiline.Problems.Select(problem => problem.Kind));
     }
 }

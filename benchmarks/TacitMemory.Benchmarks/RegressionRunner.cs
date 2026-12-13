@@ -22,8 +22,8 @@ internal sealed record RegressionOptions(
     string? SavePath,
     string? BaselinePath);
 
-/// <summary>One query of a dataset: what to search, how, and which sources answer it (none for a negative query).</summary>
-internal sealed record RegressionQuery(string Id, string Category, string Query, SearchScope Scope, string? Tag, IReadOnlyList<string> Targets)
+/// <summary>One query of a dataset: what to search, which layer, and which sources answer it (none for a negative query).</summary>
+internal sealed record RegressionQuery(string Id, string Category, string Query, string Layer, IReadOnlyList<string> Targets)
 {
     public bool Negative => Targets.Count == 0;
 }
@@ -198,10 +198,22 @@ internal static partial class RegressionRunner
 
                 foreach (var threshold in options.AbstainThresholds)
                 {
-                    var answer = await new MemorySearch(index, embed, decide, threshold)
-                        .SearchAsync(new MemoryQuery(query.Query, query.Scope, query.Tag, TopK: TopK), cancellationToken);
-                    var returned = answer.Items.Select(item => item.Chunk.Source).Distinct(StringComparer.Ordinal).ToList();
-                    outcomes[threshold].Add(new QueryOutcome(query.Id, query.Category, query.Negative, query.Targets, returned, answer.Notes));
+                    var search = new MemorySearch(index, embed, decide, threshold);
+                    List<string> returned;
+                    IReadOnlyList<string> notes;
+                    if (query.Layer == Layers.Page)
+                    {
+                        var answer = await search.SearchPagesAsync(query.Query, TopK, cancellationToken);
+                        returned = answer.Items.Select(item => item.Slug).Distinct(StringComparer.Ordinal).ToList();
+                        notes = answer.Notes;
+                    }
+                    else
+                    {
+                        var answer = await search.SearchRawAsync(query.Query, TopK, cancellationToken);
+                        returned = answer.Items.Select(item => item.Chunk.Source).Distinct(StringComparer.Ordinal).ToList();
+                        notes = answer.Notes;
+                    }
+                    outcomes[threshold].Add(new QueryOutcome(query.Id, query.Category, query.Negative, query.Targets, returned, notes));
                 }
                 if ((i + 1) % 50 == 0 || i + 1 == queries.Count)
                     output.WriteLine($"  searched {i + 1}/{queries.Count}");
@@ -321,22 +333,30 @@ internal static partial class RegressionRunner
         }
         if ((Scalar("negative") == "true") == targets.Count > 0)
             Problem("a negative query has no targets, a positive one has some.");
-        var scope = Scalar("scope") switch
+        if (Scalar("tag") is not null)
+            Problem("tag filters were removed; remove tag from the query.");
+        var layer = Scalar("scope") switch
         {
-            null => SearchScope.All,
-            "pages" => SearchScope.Pages,
-            "raw" => SearchScope.Raw,
-            var other => Unknown(other),
+            "pages" => Layers.Page,
+            "raw" => Layers.Raw,
+            null => MissingScope(),
+            var other => UnknownScope(other),
         };
-        var query = new RegressionQuery(id, Scalar("category") ?? "uncategorized", Scalar("query") ?? "", scope, Scalar("tag"), targets);
-        if (new MemoryQuery(query.Query, query.Scope, query.Tag).Problem is { } invalid)
+        var query = new RegressionQuery(id, Scalar("category") ?? "uncategorized", Scalar("query") ?? "", layer, targets);
+        if (MemorySearch.ValidateQuery(query.Query, TopK) is { } invalid)
             Problem(invalid);
         return problems.Count == count ? query : null;
 
-        SearchScope Unknown(string other)
+        string MissingScope()
+        {
+            Problem("scope is required and must be pages or raw.");
+            return Layers.Page;
+        }
+
+        string UnknownScope(string other)
         {
             Problem($"scope {other} is not pages or raw.");
-            return SearchScope.All;
+            return Layers.Page;
         }
     }
 
@@ -415,8 +435,7 @@ internal static partial class RegressionRunner
                 questionId,
                 abstention ? "abstention" : item.GetProperty("question_type").GetString() ?? "unknown",
                 item.GetProperty("question").GetString()!,
-                SearchScope.Raw,
-                null,
+                Layers.Raw,
                 answers.Select(id => $"lme/user/{monthOf[id]}/{id}").ToList());
             questions.Add(new LongMemEvalQuestion(query, new Haystack("lme", "user", sessions)));
         }
@@ -493,7 +512,7 @@ internal static partial class RegressionRunner
                     skipped.Add($"{questionId}: {reason}.");
                     continue;
                 }
-                queries.Add(new RegressionQuery(questionId, LocomoCategory(category), question, SearchScope.Raw, null,
+                queries.Add(new RegressionQuery(questionId, LocomoCategory(category), question, Layers.Raw,
                     numbers.Order().Select(number => $"locomo/{id}/{monthOf[number]}/s{number}").ToList()));
             }
             conversations.Add(new LocomoConversation(id, new Haystack("locomo", id, sessions), queries));

@@ -178,17 +178,19 @@ public sealed class RegressionTests : IDisposable
     {
         var corpus = Path.Combine(_root, "corpus");
         Directory.CreateDirectory(Path.Combine(corpus, "pages"));
-        await File.WriteAllTextAsync(Path.Combine(corpus, "pages", "old.md"), "---\ntitle: Old\ntype: incident\naliases: [a]\n---\nBody\n");
+        await File.WriteAllTextAsync(Path.Combine(corpus, "pages", "old.md"), "---\ntitle: Old\nsummary: Old summary\ntype: incident\naliases: [a]\n---\nBody\n");
         await File.WriteAllTextAsync(Path.Combine(corpus, "queries.yaml"), """
             queries:
               - id: q1
                 category: c
                 query: old
+                scope: pages
                 negative: false
                 targets:
                   - page: missing
               - id: q2
                 query: old
+                scope: pages
                 negative: false
                 targets:
                   - [old]
@@ -210,7 +212,8 @@ public sealed class RegressionTests : IDisposable
         Assert.Contains("aliases", stderr.ToString(), StringComparison.Ordinal);
         Assert.Contains("target page: missing is not in the corpus", stderr.ToString(), StringComparison.Ordinal);
         Assert.Contains("q2: each target is one page: <slug> or raw: <id>.", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("q3: Tag and type filter pages", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("q3: tag filters were removed", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("scope is required", stderr.ToString(), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_root, "report.json")));
     }
 

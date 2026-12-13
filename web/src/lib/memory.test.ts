@@ -1,17 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  markedWords,
-  pageBody,
-  parseHistory,
-  parsePersona,
-  parseTranscriptLine,
-  parseWorkstream,
-  plainExcerpt,
-} from "./memory";
+import { markedWords, pageBody, parsePersona, parseTranscriptLine, parseWorkstream, plainExcerpt } from "./memory";
 
 describe("pageBody", () => {
   it("leaves the header out of the body", () => {
-    expect(pageBody("---\ntitle: Cache\ntype: decision\n---\n\n## Decision\nValkey.\n")).toBe(
+    expect(pageBody("---\ntitle: Cache\nsummary: Valkey cache\n---\n\n## Decision\nValkey.\n")).toBe(
       "\n## Decision\nValkey.\n",
     );
   });
@@ -96,44 +88,6 @@ describe("parseWorkstream", () => {
     expect(ws.summary).toBeNull();
     expect(ws.sections.map((section) => section.heading)).toEqual(["State", "Experiments"]);
     expect(ws.log).toHaveLength(1);
-  });
-});
-
-describe("parseHistory", () => {
-  it("reads each commit's day, subject and the lines it added and removed", () => {
-    const history = [
-      "commit a1b2c3d",
-      "Date: 2026-12-09",
-      "",
-      "    page: update cache",
-      "",
-      "diff --git a/pages/cache.md b/pages/cache.md",
-      "index 111..222 100644",
-      "--- a/pages/cache.md",
-      "+++ b/pages/cache.md",
-      "@@ -1,3 +1,3 @@",
-      " ## Decision",
-      "-Use Redis.",
-      "+Use Valkey.",
-      "commit 9f8e7d6",
-      "Date: 2026-12-01",
-      "",
-      "    page: new cache",
-      "",
-    ].join("\n");
-    expect(parseHistory(history)).toEqual([
-      {
-        hash: "a1b2c3d",
-        date: "2026-12-09",
-        subject: "page: update cache",
-        lines: [
-          { kind: "context", text: "## Decision" },
-          { kind: "removed", text: "Use Redis." },
-          { kind: "added", text: "Use Valkey." },
-        ],
-      },
-      { hash: "9f8e7d6", date: "2026-12-01", subject: "page: new cache", lines: [] },
-    ]);
   });
 });
 

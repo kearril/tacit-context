@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using TacitMemory.Core.Tests;
 
 namespace TacitMemory.Cli.Tests;
@@ -20,14 +21,25 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, result.ExitCode);
         Assert.Contains($"Memory directory on this machine: {memoryPath}", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(Path.Combine(memoryPath, "persona.md"), result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page search", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit persona <domain>", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws list", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws new <name>", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws update <name>", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit check", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Transcripts (raw/)", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page supersede <new-slug> <old-slug>", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--file", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("pages/<slug>.md", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Transcripts (`raw/`)", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit search", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page new", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page update", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page get", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page corroborate", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page supersede", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page history", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--body", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--file", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit rules", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit review", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("candidates.md", result.Stdout, StringComparison.Ordinal);
@@ -56,7 +68,7 @@ public sealed class CliTests : IAsyncLifetime
     [Fact]
     public async Task A_command_that_needs_the_service_fails_with_1_when_it_is_not_running()
     {
-        var result = await _cli.RunAsync("search", "foo");
+        var result = await _cli.RunAsync("page", "search", "foo");
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"tacit serve is not running on 127.0.0.1:{_cli.Port}", result.Stderr, StringComparison.Ordinal);
@@ -67,7 +79,7 @@ public sealed class CliTests : IAsyncLifetime
     {
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"server:\n  port: {_cli.Port}\n");
 
-        var result = await _cli.RunAsync("search", "foo");
+        var result = await _cli.RunAsync("page", "search", "foo");
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("tacit serve is not running", result.Stderr, StringComparison.Ordinal);
@@ -75,7 +87,17 @@ public sealed class CliTests : IAsyncLifetime
 
     [Theory]
     [InlineData("nonsense")]
-    [InlineData("page", "new", "x", "--title", "X", "--body", "text")]
+    [InlineData("search", "foo")]
+    [InlineData("search")]
+    [InlineData("page")]
+    [InlineData("page", "search")]
+    [InlineData("page", "get", "x")]
+    [InlineData("page", "new", "x", "--title", "X")]
+    [InlineData("page", "update", "x")]
+    [InlineData("page", "corroborate", "x")]
+    [InlineData("page", "supersede", "a", "b")]
+    [InlineData("page", "history", "x")]
+    [InlineData("raw", "search")]
     [InlineData("persona")]
     [InlineData("persona", "")]
     [InlineData("persona", "", "--json")]
@@ -86,19 +108,16 @@ public sealed class CliTests : IAsyncLifetime
     [InlineData("review")]
     [InlineData("review", "approve")]
     [InlineData("sync", "--repo", "elsewhere")]
-    [InlineData("search")]
-    [InlineData("page", "get", "..")]
-    [InlineData("page")]
     [InlineData("ws", "list", "--status", "active")]
-    [InlineData("ws", "set", "app", "--section", "State", "--body", "text")]
-    [InlineData("ws", "log", "app", "--body", "text")]
+    [InlineData("ws", "set", "app", "--section", "State")]
+    [InlineData("ws", "log", "app")]
     [InlineData("ws", "status", "app", "done")]
     [InlineData("ws", "new")]
     [InlineData("ws", "new", "app")]
     [InlineData("ws", "new", "app", "--summary", "   ")]
     [InlineData("ws", "update", "app")]
     [InlineData("ws", "update", "", "--log", "hi")]
-    public async Task Usage_errors_exit_with_2(params string[] args)
+    public async Task Usage_errors_and_removed_commands_exit_with_2(params string[] args)
     {
         var result = await _cli.RunAsync(args);
 
@@ -112,53 +131,117 @@ public sealed class CliTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), "nonsense: [");
 
         Assert.Equal(2, (await _cli.RunAsync("sync", "--repo", "elsewhere")).ExitCode);
-        Assert.Equal(2, (await _cli.RunAsync(["page", "new", "x", "--type", "decision", "--title", "X"], stdinIsTerminal: true)).ExitCode);
-        Assert.Equal(1, (await _cli.RunAsync("page", "get", "x")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "new", "app")).ExitCode);
+        Assert.Equal(1, (await _cli.RunAsync("page", "list")).ExitCode);
     }
 
     [Fact]
-    public async Task A_write_with_no_text_on_a_terminal_exits_2_without_waiting()
+    public async Task Page_list_and_search_use_relative_paths_and_validate_limits()
     {
+        CliHarness.Commit(_cli.Memory, "pages/older.md",
+            "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n");
+        CliHarness.Commit(_cli.Memory, "pages/alpha.md",
+            "---\ntitle: Alpha Note\nupdated: 2026-01-01\n---\n\nSame day, no summary.\n");
+        CliHarness.Commit(_cli.Memory, "pages/newer.md",
+            "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n");
+        CliHarness.Commit(_cli.Memory, "pages/undated.md",
+            "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n");
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
+            """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
+
+        _cli.Models.Choose = (query, options) =>
+        {
+            var result = options.Keys.ToDictionary(key => key, _ => 0.0);
+            var hit = options.FirstOrDefault(o => o.Key != "none" && o.Value.Contains(query, StringComparison.OrdinalIgnoreCase)).Key;
+            if (hit is not null)
+            {
+                result[hit] = 0.95;
+                result["none"] = 0.05;
+            }
+            else
+            {
+                result["none"] = 1.0;
+            }
+            return result;
+        };
+
         await _cli.StartServiceAsync();
 
-        var result = await _cli.RunAsync(["page", "new", "test-dec2", "--type", "decision", "--title", "X"], stdin: "never read", stdinIsTerminal: true);
+        var listed = await _cli.RunAsync("page", "list");
+        Assert.Equal(0, listed.ExitCode);
+        Assert.DoesNotContain(_cli.Memory, listed.Stdout, StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                "pages/newer.md  2026-10-15  7L  Newer Cache — Valkey setup",
+                "pages/alpha.md  2026-01-01  6L  Alpha Note",
+                "pages/older.md  2026-01-01  7L  Older Note — Earlier guide",
+                "pages/undated.md  -  7L  undated — No date yet",
+            ],
+            listed.Stdout.TrimEnd().Split('\n'));
 
-        Assert.Equal(2, result.ExitCode);
-        Assert.Contains("--body, --file or standard input", result.Stderr, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(_cli.Memory, "pages", "test-dec2.md")));
+        var limited = await _cli.RunAsync("page", "list", "--limit", "1");
+        Assert.Equal(0, limited.ExitCode);
+        Assert.Equal("pages/newer.md  2026-10-15  7L  Newer Cache — Valkey setup", limited.Stdout.TrimEnd());
+
+        var jsonList = await _cli.RunAsync("page", "list", "--json");
+        Assert.Equal(0, jsonList.ExitCode);
+        Assert.Equal(7, JsonNode.Parse(jsonList.Stdout)!["pages"]![0]!["lines"]!.GetValue<int>());
+
+        Assert.NotEqual(0, (await _cli.RunAsync("page", "list", "--limit", "0")).ExitCode);
+        Assert.NotEqual(0, (await _cli.RunAsync("page", "list", "--limit", "-1")).ExitCode);
+
+        var pageSearch = await _cli.RunAsync("page", "search", "Valkey");
+        Assert.Equal(0, pageSearch.ExitCode);
+        Assert.DoesNotContain(_cli.Memory, pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("1. pages/newer.md#L7-7  (2026-10-15)  Newer Cache", pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("   Summary: Valkey setup", pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("   Match: Use Valkey for the session cache.", pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("   Links: pages/older.md", pageSearch.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pages/missing.md", pageSearch.Stdout, StringComparison.Ordinal);
+
+        var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
+        Assert.Equal(0, rawSearch.ExitCode);
+        Assert.Contains("raw:workstation/claude/2026-10/s1", rawSearch.Stdout, StringComparison.Ordinal);
+
+        var pageMiss = await _cli.RunAsync("page", "search", "RawOnlyKeyword");
+        Assert.Equal(0, pageMiss.ExitCode);
+        Assert.Equal("No relevant memory.", pageMiss.Stdout.Trim());
+
+        Assert.NotEqual(0, (await _cli.RunAsync("page", "search", "   ")).ExitCode);
+        Assert.NotEqual(0, (await _cli.RunAsync("page", "search", "Valkey", "--limit", "0")).ExitCode);
+        Assert.NotEqual(0, (await _cli.RunAsync("raw", "search", "   ")).ExitCode);
+        Assert.NotEqual(0, (await _cli.RunAsync("raw", "search", "RawOnlyKeyword", "--limit", "-1")).ExitCode);
     }
 
     [Fact]
-    public async Task Pages_and_workstreams_go_round_trip_through_the_service()
+    public async Task Workstream_show_appends_referenced_page_summaries_and_omits_when_none()
     {
+        CliHarness.Commit(_cli.Memory, "pages/cache.md",
+            "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
+        CliHarness.Commit(_cli.Memory, "pages/tls.md",
+            "---\ntitle: TLS Guide\nupdated: 2026-10-16\n---\n\nUse fullchain.\n");
         await _cli.StartServiceAsync();
-        var page = Path.Combine(_cli.Memory, "pages", "test-dec.md");
 
-        Assert.Equal(0, (await _cli.RunAsync("page", "new", "test-dec", "--type", "decision", "--title", "Test", "--tags", "app", "--body", "Use Valkey.")).ExitCode);
-        Assert.Contains("verified: 2026-11-02", File.ReadAllText(page), StringComparison.Ordinal);
-        Assert.Contains("Use Valkey.", (await _cli.RunAsync("page", "get", "test-dec")).Stdout, StringComparison.Ordinal);
-        Assert.Contains("test-dec", (await _cli.RunAsync("page", "history", "test-dec")).Stdout, StringComparison.Ordinal);
-
-        Assert.Equal(0, (await _cli.RunAsync("page", "update", "test-dec", "--append", "--body", "Extra note.")).ExitCode);
-        var updated = File.ReadAllText(page);
-        Assert.Contains("Use Valkey.", updated, StringComparison.Ordinal);
-        Assert.Contains("Extra note.", updated, StringComparison.Ordinal);
-
-        Assert.Equal(0, (await _cli.RunAsync(["page", "corroborate", "test-dec", "--sources", "raw:box/omp/2026-12/s1"], stdin: "", stdinIsTerminal: true)).ExitCode);
-        Assert.Contains("raw:box/omp/2026-12/s1", File.ReadAllText(page), StringComparison.Ordinal);
-
-        // Text from standard input, when it is not a terminal.
-        Assert.Equal(0, (await _cli.RunAsync(["page", "update", "test-dec", "--append"], stdin: "From stdin.", stdinIsTerminal: false)).ExitCode);
-        Assert.Contains("From stdin.", File.ReadAllText(page), StringComparison.Ordinal);
-
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "app", "--summary", "App work", "--background", "App bg", "--conventions", "- Rule A", "--state", "Initial")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "app", "--status", "done", "--summary", "App done", "--state", "Wrapped", "--log", "done X")).ExitCode);
+        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "app", "--summary", "App work",
+            "--background", "See [[cache|Valkey]], [[missing]], [[tls]] and [[cache]] again. Ignore `[[tls]]`.",
+            "--state", "Initial")).ExitCode);
         var shown = await _cli.RunAsync("ws", "show", "app");
-        Assert.Contains("status: done", shown.Stdout, StringComparison.Ordinal);
-        Assert.Contains("summary: App done", shown.Stdout, StringComparison.Ordinal);
-        Assert.Contains("2026-11-02 (workstation): done X", shown.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Wrapped", shown.Stdout, StringComparison.Ordinal);
-        Assert.Contains("app  done  App done", (await _cli.RunAsync("ws", "list")).Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, shown.ExitCode);
+        Assert.Contains(
+            "--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup\n- pages/tls.md: TLS Guide",
+            shown.Stdout,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("TLS Guide —", shown.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("missing.md", shown.Stdout, StringComparison.Ordinal);
+
+        var shownJson = await _cli.RunAsync("ws", "show", "app", "--json");
+        var refs = JsonNode.Parse(shownJson.Stdout)!["referencedPages"]!.AsArray();
+        Assert.Equal(["cache", "tls"], refs.Select(item => item!["slug"]!.GetValue<string>()));
+
+        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "plain", "--summary", "No links", "--state", "Only `[[cache]]` in code.")).ExitCode);
+        var plainShown = await _cli.RunAsync("ws", "show", "plain");
+        Assert.Equal(0, plainShown.ExitCode);
+        Assert.DoesNotContain("--- Referenced pages ---", plainShown.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -209,9 +292,9 @@ public sealed class CliTests : IAsyncLifetime
     public async Task A_refused_write_exits_1_with_the_reason_on_stderr()
     {
         await _cli.StartServiceAsync();
-        await _cli.RunAsync("page", "new", "cache", "--type", "decision", "--title", "Cache", "--body", "Use Valkey.");
+        await _cli.RunAsync("ws", "new", "app", "--summary", "App work");
 
-        var again = await _cli.RunAsync("page", "new", "cache", "--type", "decision", "--title", "Cache", "--body", "Use Valkey.");
+        var again = await _cli.RunAsync("ws", "new", "app", "--summary", "App work");
 
         Assert.Equal(1, again.ExitCode);
         Assert.Empty(again.Stdout);
@@ -219,14 +302,17 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Json_prints_the_service_answer()
+    public async Task Empty_page_list_prints_no_pages_and_json_prints_service_answer()
     {
         await _cli.StartServiceAsync();
 
-        var result = await _cli.RunAsync("page", "list", "--json");
+        var plain = await _cli.RunAsync("page", "list");
+        var json = await _cli.RunAsync("page", "list", "--json");
 
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal("{\"pages\":[]}", result.Stdout.Trim());
+        Assert.Equal(0, plain.ExitCode);
+        Assert.Equal("No pages.", plain.Stdout.Trim());
+        Assert.Equal(0, json.ExitCode);
+        Assert.Equal("{\"pages\":[]}", json.Stdout.Trim());
     }
 
     [Fact]
@@ -365,6 +451,6 @@ public sealed class CliTests : IAsyncLifetime
         var scanHelp = await _cli.RunAsync("raw", "scan", "--help");
         Assert.Contains("--force", scanHelp.Stdout, StringComparison.Ordinal);
         var guide = await _cli.RunAsync("guide");
-        Assert.Contains("--force", guide.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw scan [--dry-run] [--force]", guide.Stdout, StringComparison.Ordinal);
     }
 }

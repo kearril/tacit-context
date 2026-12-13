@@ -1,8 +1,7 @@
 ---
 title: Tauri 命令层读写锁嵌套导致界面假死
-type: lesson
-tags: [desktop-tool]
-verified: 2026-09-06
+summary: "后台自动刷新进行期间，用户在界面点击 \"Sync Now\" 后整个主窗口彻底卡死无响应，开发者工具里所有 IPC invoke Promise 一直处于 pending 状态。"
+updated: 2026-09-06
 ---
 
 ## 复现现象

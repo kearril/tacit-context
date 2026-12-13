@@ -49,10 +49,13 @@ public sealed class MemorySearchTests : IDisposable
             return result;
         };
 
-    private void Page(string slug, string title, string body, string extra = "", string type = "decision")
+    private void Page(string slug, string title, string summary, string body, string? updated = "2026-11-01")
     {
         Directory.CreateDirectory(Path.Combine(Memory, "pages"));
-        File.WriteAllText(Path.Combine(Memory, "pages", slug + ".md"), $"---\ntitle: {title}\ntype: {type}\nverified: 2026-11-01\n{extra}---\n{body}\n");
+        var header = updated is null
+            ? $"---\ntitle: {title}\nsummary: {summary}\n---\n\n"
+            : $"---\ntitle: {title}\nsummary: {summary}\nupdated: {updated}\n---\n\n";
+        File.WriteAllText(Path.Combine(Memory, "pages", slug + ".md"), header + body + "\n");
     }
 
     private void Transcript(string id, params (string Role, string Text)[] turns)
@@ -69,23 +72,23 @@ public sealed class MemorySearchTests : IDisposable
         await _index.FillVectorsAsync((texts, ct) => EmbedAsync(texts, ct), CancellationToken.None);
     }
 
-    // The slug of each page option, in option order: "[page <slug>]" or "[page <slug> (deprecated)]".
-    private static List<string> PageSlugs(IReadOnlyDictionary<string, string> options) =>
-        options.Where(option => option.Key != "none").Select(option => option.Value.Split(' ', 3)[1].TrimEnd(']')).ToList();
+    private Task<PageSearchAnswer> SearchPages(string query, int limit = 5) =>
+        Search.SearchPagesAsync(query, limit, CancellationToken.None);
 
-    private Task<SearchAnswer> Ask(string query, SearchScope scope = SearchScope.All, string? tag = null) =>
-        Search.SearchAsync(new MemoryQuery(query, scope, tag), CancellationToken.None);
+    private Task<RawSearchAnswer> SearchRaw(string query, int limit = 5) =>
+        Search.SearchRawAsync(query, limit, CancellationToken.None);
 
     [Fact]
     public async Task Likely_none_returns_no_memory()
     {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
+        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
         await Index();
         _answer = Answer(0.88, ("Valkey", 0.12));
 
-        var answer = await Ask("session cache");
+        var answer = await SearchPages("session cache");
 
         Assert.Empty(answer.Items);
+        Assert.Equal(0, answer.TotalMatches);
         Assert.Equal("No relevant memory.\n", answer.Render());
         Assert.Single(_asked);
     }
@@ -93,45 +96,181 @@ public sealed class MemorySearchTests : IDisposable
     [Fact]
     public async Task No_option_reaching_one_percent_returns_no_memory()
     {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
-        Page("backup", "Backups", "Snapshot the session cache nightly.");
+        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
+        Page("backup", "Backups", "Nightly cache snapshot", "Snapshot the session cache nightly.");
         await Index();
         _answer = Answer(0.40, ("Valkey", 0.005), ("Snapshot", 0.009));
 
-        Assert.Empty((await Ask("session cache")).Items);
+        Assert.Empty((await SearchPages("session cache")).Items);
     }
 
     [Fact]
-    public async Task Kept_options_come_in_probability_order_with_full_chunks_and_dates()
+    public async Task Kept_pages_render_compact_cards_in_probability_order_without_truncation_notice()
     {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
-        Page("backup", "Backups", "Snapshot the session cache nightly.");
-        Page("eviction", "Eviction", "The session cache evicts with allkeys-lru.");
+        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
+        Page("backup", "Backups", "Nightly cache snapshot", "Snapshot the session cache nightly.");
+        Page("eviction", "Eviction", "Eviction policy", "The session cache evicts with allkeys-lru.");
         await Index();
         _answer = Answer(0.02, ("Snapshot", 0.94), ("Valkey", 0.03));
 
-        var answer = await Ask("session cache");
+        var answer = await SearchPages("session cache");
 
-        Assert.Equal(["backup", "valkey"], answer.Items.Select(item => item.Chunk.Source));
+        Assert.Equal(["backup", "valkey"], answer.Items.Select(item => item.Slug));
+        Assert.Equal(2, answer.TotalMatches);
         Assert.Equal([0.94, 0.03], answer.Items.Select(item => item.Probability!.Value));
         Assert.Equal(
-            "[page backup] Backups (decision, verified 2026-11-01)\nSnapshot the session cache nightly.\n\n"
-            + "[page valkey] Valkey (decision, verified 2026-11-01)\nUse Valkey for the session cache.\n",
+            "1. pages/backup.md#L7-7  (2026-11-01)  Backups\n"
+            + "   Summary: Nightly cache snapshot\n"
+            + "   Match: Snapshot the session cache nightly.\n\n"
+            + "2. pages/valkey.md#L7-7  (2026-11-01)  Valkey\n"
+            + "   Summary: Session cache engine\n"
+            + "   Match: Use Valkey for the session cache.\n",
             answer.Render());
+        // Decision options keep the [page <slug>] prefix and include title, summary, and chunk text.
+        Assert.Contains(_asked.Single().Values, opt => opt.StartsWith("[page backup] Backups\nNightly cache snapshot\nSnapshot the session cache nightly.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Truncation_notice_appears_when_relevant_matches_exceed_limit()
+    {
+        for (var i = 1; i <= 7; i++)
+            Page($"cache-{i}", $"Cache Note {i}", $"Summary {i}", $"Session cache detail number {i}.");
+        await Index();
+        _answer = Answer(0.01,
+            ("number 1.", 0.25), ("number 2.", 0.20), ("number 3.", 0.15),
+            ("number 4.", 0.12), ("number 5.", 0.10), ("number 6.", 0.09), ("number 7.", 0.08));
+
+        var answer = await SearchPages("session cache", limit: 5);
+
+        Assert.Equal(5, answer.Items.Count);
+        Assert.Equal(7, answer.TotalMatches);
+        Assert.EndsWith("\nShowing 5 of 7 matches (use --limit to see more).\n", answer.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Footer_orders_showing_then_full_text_only_then_unranked()
+    {
+        for (var i = 1; i <= 7; i++)
+            Page($"cache-{i}", $"Cache Note {i}", $"Summary {i}", $"Session cache detail number {i}.");
+        await Index();
+        _embedDown = true;
+
+        var answer = await SearchPages("session cache", limit: 5);
+
+        Assert.Equal(5, answer.Items.Count);
+        Assert.Equal(7, answer.TotalMatches);
+        Assert.Equal([MemorySearch.FullTextOnly, MemorySearch.Unranked], answer.Notes);
+        Assert.EndsWith(
+            "\nShowing 5 of 7 matches (use --limit to see more).\n"
+            + "Note: full-text only (embedding model unavailable).\n"
+            + "Note: unranked (decision model unavailable).\n",
+            answer.Render(),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wikilinks_do_not_expand_candidate_pool_and_render_valid_relative_paths()
+    {
+        Page("incident-a", "Incident A", "Gateway outage", "Outage caused by renewal. See [[incident-a]], [[missing-page]] and [[cert-runbook]].");
+        Page("cert-runbook", "Cert runbook", "TLS renewal", "Run certbot renew on the gateway.");
+        await Index();
+        _embedDown = true;
+        _answer = Answer(0.05, ("Outage", 0.95));
+
+        var answer = await SearchPages("outage");
+
+        // Only incident-a matched the query; cert-runbook was NOT injected into the decision options via graph expansion.
+        Assert.DoesNotContain(_asked.Single().Values, opt => opt.StartsWith("[page cert-runbook]", StringComparison.Ordinal));
+        var hit = Assert.Single(answer.Items);
+        Assert.Equal(["pages/cert-runbook.md"], hit.Links);
+        Assert.Contains("   Links: pages/cert-runbook.md\n", answer.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Long_page_chunk_reports_real_line_range_and_match_window()
+    {
+        var filler = string.Join('\n', Enumerable.Range(1, 35).Select(n => $"Filler paragraph line {n} with extra text about general configuration topics."));
+        var targetSection = "## Recovery\n" + new string('a', 300) + " dead-letter queue replay command " + new string('b', 300);
+        Page("long-guide", "Long Guide", "Operations handbook", "## Intro\n" + filler + "\n\n" + targetSection);
+        await Index();
+        _answer = Answer(0.05, ("dead-letter", 0.95));
+
+        var answer = await SearchPages("dead-letter queue");
+
+        var hit = Assert.Single(answer.Items);
+        Assert.True(hit.LineFrom > 40, $"Expected LineFrom > 40, got {hit.LineFrom}");
+        Assert.Contains("dead-letter queue replay command", hit.Match, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', hit.Match);
+        Assert.StartsWith("...", hit.Match, StringComparison.Ordinal);
+        Assert.EndsWith("...", hit.Match, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Match_excerpt_falls_back_to_chunk_start_on_pure_semantic_hit_and_keeps_short_chunks_whole()
+    {
+        var longChunk = "Opening sentence about connection pooling.\n\n" + new string('x', 400);
+        var semantic = MemorySearch.MatchExcerpt(longChunk, "completely unrelated terms");
+        Assert.StartsWith("Opening sentence about connection pooling.", semantic, StringComparison.Ordinal);
+        Assert.EndsWith("...", semantic, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', semantic);
+
+        var shortChunk = "Short line one.\n\nShort line two.";
+        Assert.Equal("Short line one. Short line two.", MemorySearch.MatchExcerpt(shortChunk, "unrelated"));
+    }
+
+    [Fact]
+    public async Task Pages_and_raw_pipelines_are_strictly_isolated()
+    {
+        Page("only-page", "Page Only", "Page summary", "AlphaKeyword lives strictly in pages.");
+        Transcript("workstation/claude/2026-10/s1", ("user", "BetaKeyword lives strictly in raw transcripts."));
+        await Index();
+        _embedDown = true;
+        _answer = Answer(0.05);
+
+        Assert.Empty((await SearchPages("BetaKeyword")).Items);
+        Assert.Empty((await SearchRaw("AlphaKeyword")).Items);
+    }
+
+    [Fact]
+    public async Task Undated_page_is_searchable_and_renders_without_date_parentheses()
+    {
+        Page("bare", "Bare Page", "Minimal note", "Outage notes.", updated: null);
+        await Index();
+        _answer = Answer(0.1, ("Outage", 0.9));
+
+        var rendered = (await SearchPages("outage")).Render();
+
+        Assert.StartsWith("1. pages/bare.md#L6-6  Bare Page\n", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("()", rendered, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task No_hits_skip_the_decision_model()
     {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
+        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
         _index.SyncAll();
         _embedDown = true;
 
-        var answer = await Ask("kubernetes");
+        var answer = await SearchPages("kubernetes");
 
         Assert.Empty(answer.Items);
         Assert.Empty(_asked);
-        Assert.StartsWith("No relevant memory.", answer.Render(), StringComparison.Ordinal);
+        Assert.Equal("No relevant memory.\n\nNote: full-text only (embedding model unavailable).\n", answer.Render());
+    }
+
+    [Fact]
+    public async Task Embedding_model_down_searches_full_text_and_still_ranks()
+    {
+        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
+        await Index();
+        _embedDown = true;
+        _answer = Answer(0.1, ("Valkey", 0.9));
+
+        var answer = await SearchPages("session cache");
+
+        Assert.Equal("valkey", Assert.Single(answer.Items).Slug);
+        Assert.Equal([MemorySearch.FullTextOnly], answer.Notes);
+        Assert.EndsWith("Note: full-text only (embedding model unavailable).\n", answer.Render(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -143,7 +282,7 @@ public sealed class MemorySearchTests : IDisposable
         await Index();
         _answer = Answer(0.05, ("rotates every friday", 0.9));
 
-        var answer = await Ask("rotation question");
+        var answer = await SearchRaw("rotation question");
 
         var option = _asked.Single().Values.Single(text => text.StartsWith("[raw ", StringComparison.Ordinal));
         Assert.True(option.IndexOf(fact, StringComparison.Ordinal) > 900, option.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -152,196 +291,14 @@ public sealed class MemorySearchTests : IDisposable
         Assert.StartsWith("[raw transcript, 2026-10] raw:workstation/claude/2026-10/s1#L1-1\n", answer.Render(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Curated_page_leads_the_pool_among_many_transcripts()
-    {
-        Page("deploy-steps", "Deploy steps", "Deploy with make release then tag the build.");
-        for (var n = 0; n < 520; n++)
-            Transcript($"workstation/claude/2026-10/s{n:000}", ("user", $"deploy again {n}"), ("assistant", "deploy finished"));
-        await Index();
-        _answer = Answer(0.1, ("make release", 0.9));
-
-        var answer = await Ask("deploy");
-
-        var options = _asked.Single();
-        Assert.Equal(17, options.Count);
-        Assert.StartsWith("[page deploy-steps]", options["o1"], StringComparison.Ordinal);
-        Assert.Equal(15, options.Values.Count(text => text.StartsWith("[raw ", StringComparison.Ordinal)));
-        Assert.Equal("deploy-steps", answer.Items.Single().Chunk.Source);
-    }
-
-    [Fact]
-    public async Task Deprecated_hit_brings_its_replacement_before_it()
-    {
-        Page("redis-choice", "Redis", "Memcached was dropped; use Redis.", "deprecated: true\n");
-        Page("valkey-choice", "Valkey", "Use Valkey for the cache.", "supersedes: [redis-choice]\n");
-        await Index();
-        _answer = Answer(0.1, ("Memcached", 0.6), ("Use Valkey", 0.3));
-
-        var answer = await Ask("Memcached", SearchScope.Pages, tag: null);
-
-        var options = _asked.Single();
-        Assert.StartsWith("[page valkey-choice] Valkey", options["o1"], StringComparison.Ordinal);
-        Assert.StartsWith("[page redis-choice (deprecated)] Redis", options["o2"], StringComparison.Ordinal);
-        Assert.Contains("Deprecated; replaced by valkey-choice.", answer.Render(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Replacement_is_brought_in_despite_the_tag_but_links_follow_it()
-    {
-        Page("redis-choice", "Redis", "Memcached was dropped; use Redis. See [[cache-howto]] and [[db-notes]].", "tags: [my-app]\ndeprecated: true\n");
-        Page("valkey-choice", "Valkey", "Use Valkey for the cache.", "supersedes: [redis-choice]\n");
-        Page("cache-howto", "Cache how-to", "Flush with FLUSHALL.", "tags: [my-app]\n");
-        Page("db-notes", "DB notes", "Postgres 17.", "tags: [db]\n");
-        await Index();
-        _answer = Answer(0.1, ("Memcached", 0.6));
-
-        await Ask("Memcached", tag: "my-app");
-
-        Assert.Equal(["valkey-choice", "redis-choice", "cache-howto"], PageSlugs(_asked.Single()));
-    }
-
-    [Fact]
-    public async Task Wikilink_neighbour_joins_the_pool_after_its_seed()
-    {
-        Page("incident-a", "Incident A", "Outage caused by the cert renewal. Fix in [[cert-runbook]].");
-        Page("cert-runbook", "Cert runbook", "Run certbot renew on the gateway.");
-        await Index();
-        _answer = Answer(0.1, ("Outage", 0.5), ("certbot", 0.4));
-
-        var answer = await Ask("outage");
-
-        Assert.Equal(["incident-a", "cert-runbook"], answer.Items.Select(item => item.Chunk.Source));
-        Assert.Contains("Links: cert-runbook", answer.Render(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Decision_model_down_returns_the_pool_order_unranked()
-    {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
-        for (var n = 0; n < 6; n++)
-            Transcript($"workstation/claude/2026-10/s{n}", ("user", $"session cache question {n}"));
-        await Index();
-
-        var answer = await Ask("session cache");
-
-        Assert.Equal(5, answer.Items.Count);
-        Assert.Equal("valkey", answer.Items[0].Chunk.Source);
-        Assert.All(answer.Items, item => Assert.Null(item.Probability));
-        Assert.Equal([MemorySearch.Unranked], answer.Notes);
-    }
-
-    [Fact]
-    public async Task Embedding_model_down_searches_full_text_and_still_ranks()
-    {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
-        await Index();
-        _embedDown = true;
-        _answer = Answer(0.1, ("Valkey", 0.9));
-
-        var answer = await Ask("session cache");
-
-        Assert.Equal("valkey", Assert.Single(answer.Items).Chunk.Source);
-        Assert.Equal([MemorySearch.FullTextOnly], answer.Notes);
-        Assert.EndsWith("Note: full-text only (embedding model unavailable).\n", answer.Render(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Both_models_down_give_full_text_order_with_both_notes()
-    {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.");
-        Transcript("workstation/claude/2026-10/s1", ("user", "session cache is cold"));
-        await Index();
-        _embedDown = true;
-
-        var answer = await Ask("session cache");
-
-        Assert.Equal(["valkey", "workstation/claude/2026-10/s1"], answer.Items.Select(item => item.Chunk.Source));
-        Assert.Equal([MemorySearch.FullTextOnly, MemorySearch.Unranked], answer.Notes);
-    }
-
-    [Fact]
-    public async Task Tag_or_raw_scope_keeps_to_one_layer()
-    {
-        Page("valkey", "Valkey", "Use Valkey for the session cache.", "tags: [my-app]\n");
-        Transcript("workstation/claude/2026-10/s1", ("user", "session cache is cold"));
-        await Index();
-
-        var tagged = await Ask("session cache", tag: "my-app");
-        var raw = await Ask("session cache", SearchScope.Raw);
-
-        Assert.Equal(["valkey"], tagged.Items.Select(item => item.Chunk.Source));
-        Assert.Equal(["workstation/claude/2026-10/s1"], raw.Items.Select(item => item.Chunk.Source));
-    }
-
-    [Fact]
-    public async Task Pool_takes_eight_of_each_layer_pages_first()
-    {
-        for (var n = 0; n < 10; n++)
-        {
-            Page($"page-{n}", $"Page {n}", $"release checklist item {n}");
-            Transcript($"workstation/omp/2026-10/s{n}", ("user", $"release checklist talk {n}"));
-        }
-
-        await Index();
-        _answer = Answer(0.9);
-
-        await Ask("release checklist");
-
-        var options = _asked.Single().Where(option => option.Key != "none").Select(option => option.Value).ToList();
-        Assert.Equal(16, options.Count);
-        Assert.All(options.Take(8), text => Assert.StartsWith("[page ", text, StringComparison.Ordinal));
-        Assert.All(options.Skip(8), text => Assert.StartsWith("[raw ", text, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Replacement_chain_is_followed_to_the_active_page()
-    {
-        Page("cache-c", "Memcached", "Memcached for sessions.", "deprecated: true\n");
-        Page("cache-b", "Redis", "Redis for sessions.", "supersedes: [cache-c]\ndeprecated: true\n");
-        Page("cache-a", "Valkey", "Valkey for sessions.", "supersedes: [cache-b, cache-a]\n");
-        await Index();
-        _embedDown = true;
-        _answer = Answer(0.1, ("Memcached", 0.9));
-
-        var answer = await Ask("Memcached");
-
-        Assert.Equal(["cache-a", "cache-c"], PageSlugs(_asked.Single()));
-        Assert.Contains("Deprecated; replaced by cache-a.", answer.Render(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Links_hint_names_only_other_existing_pages()
-    {
-        Page("incident-a", "Incident A", "Outage. See [[incident-a]], [[missing-page]] and [[cert-runbook]].");
-        Page("cert-runbook", "Cert runbook", "Run certbot renew.");
-        await Index();
-        _answer = Answer(0.1, ("Outage", 0.9));
-
-        var answer = await Ask("outage");
-
-        Assert.Equal(["cert-runbook"], answer.Items.Single().Links);
-    }
-
-    [Fact]
-    public async Task Page_without_type_or_date_renders_cleanly()
-    {
-        Directory.CreateDirectory(Path.Combine(Memory, "pages"));
-        File.WriteAllText(Path.Combine(Memory, "pages", "bare.md"), "---\ntitle: Bare\n---\nOutage notes.\n");
-        await Index();
-        _answer = Answer(0.1, ("Outage", 0.9));
-
-        Assert.StartsWith("[page bare] Bare\nOutage notes.", (await Ask("outage")).Render(), StringComparison.Ordinal);
-    }
-
     [Theory]
-    [InlineData("  ", false, null, 5)]
-    [InlineData("cache", false, null, 0)]
-    [InlineData("cache", true, "my-app", 5)]
-    public async Task Invalid_query_is_refused_before_any_model_call(string query, bool rawScope, string? tag, int topK)
+    [InlineData("  ", 5)]
+    [InlineData("cache", 0)]
+    [InlineData("cache", -1)]
+    public async Task Invalid_query_is_refused_before_any_model_call(string query, int limit)
     {
-        var request = new MemoryQuery(query, rawScope ? SearchScope.Raw : SearchScope.All, tag, TopK: topK);
-        await Assert.ThrowsAsync<ArgumentException>(() => Search.SearchAsync(request, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => SearchPages(query, limit));
+        await Assert.ThrowsAsync<ArgumentException>(() => SearchRaw(query, limit));
         Assert.Empty(_asked);
     }
 
@@ -358,8 +315,8 @@ public sealed class MemorySearchTests : IDisposable
         await Index();
         _answer = Answer(0.05, ("lighting curve", 0.95));
 
-        var byTitle = await Ask("Aurora shader", SearchScope.Raw);
-        var byProject = await Ask("helios-engine", SearchScope.Raw);
+        var byTitle = await SearchRaw("Aurora shader");
+        var byProject = await SearchRaw("helios-engine");
 
         var hit = Assert.Single(byTitle.Items);
         Assert.Equal("Aurora shader calibration", hit.RawTitle);
@@ -368,30 +325,5 @@ public sealed class MemorySearchTests : IDisposable
         Assert.StartsWith("[raw workstation/omp/2026-12/s1] Aurora shader calibration\n", _asked[0]["o1"], StringComparison.Ordinal);
         Assert.Contains("[raw transcript, 2026-12] raw:workstation/omp/2026-12/s1#L2-3 — Aurora shader calibration", byTitle.Render(), StringComparison.Ordinal);
         Assert.Single(byProject.Items);
-    }
-
-    [Fact]
-    public async Task Legacy_index_rows_storing_raw_id_as_title_do_not_leak_path_as_title()
-    {
-        const string id = "workstation/claude/2026-11/legacy";
-        Transcript(id, ("user", "Legacy indexed session about queue backpressure."));
-        await Index();
-
-        // Simulate an index.db created by an earlier build where sources.title held the raw id.
-        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_home.PathFor("cache/index.db")};Pooling=false"))
-        {
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE sources SET title = id WHERE id = @id";
-            cmd.Parameters.AddWithValue("@id", id);
-            cmd.ExecuteNonQuery();
-        }
-
-        _answer = Answer(0.05, ("backpressure", 0.95));
-        var answer = await Ask("queue backpressure", SearchScope.Raw);
-
-        var hit = Assert.Single(answer.Items);
-        Assert.Null(hit.RawTitle);
-        Assert.DoesNotContain($" — {id}", answer.Render(), StringComparison.Ordinal);
     }
 }

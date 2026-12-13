@@ -1,9 +1,7 @@
 ---
 title: 任务调度引擎从轮询改为事件驱动
-type: decision
-tags: [my-app]
-verified: 2026-09-20
-deprecated: true
+summary: 原版本每 5 秒轮询一次任务队列，空闲时也会持续唤醒数据库并造成最高数秒的派发延迟。新实现引入基于 System.Threading.Channels 的 SyncScheduler，挂在 Ba…
+updated: 2026-09-20
 ---
 
 ## 背景与方案

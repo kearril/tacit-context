@@ -1,8 +1,7 @@
 ---
 title: Parquet 小文件泛滥导致 DuckDB 聚合查询性能骤降
-type: lesson
-tags: [data-pipeline]
-verified: 2026-09-20
+summary: 原本 18 秒完成的 30 天指标汇总任务在两周内逐步退化到 6 分钟以上，且 build-node 在读取分区目录阶段出现大量文件描述符打开开销与高额 I/O 等待。
+updated: 2026-09-20
 ---
 
 ## 故障现象

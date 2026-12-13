@@ -1,17 +1,18 @@
 using TacitMemory.Core.Documents;
-using TacitMemory.Core.Git;
 using TacitMemory.Core.Injection;
 using TacitMemory.Core.Transcripts;
 
 namespace TacitMemory.Core.Service;
 
-internal sealed record PageItem(string Slug, string Title, string? Type, IReadOnlyList<string> Tags, DateOnly? Verified, bool Deprecated, IReadOnlyList<string> Supersedes);
+internal sealed record PageItem(string Slug, string Path, string Title, string Summary, DateOnly? Updated, int Lines);
 
 internal sealed record PageDocument(string Slug, string Text);
 
+internal sealed record ReferencedPage(string Slug, string Path, string Title, string Summary);
+
 internal sealed record WorkstreamItem(string Name, string Status, string Summary);
 
-internal sealed record WorkstreamDocument(string Name, string Text);
+internal sealed record WorkstreamDocument(string Name, string Text, IReadOnlyList<ReferencedPage> ReferencedPages);
 
 internal sealed record RuleGroup(string Section, IReadOnlyList<string> Rules);
 
@@ -30,35 +31,32 @@ internal sealed partial class MemoryReads(string memoryPath, string rawPath, str
 {
     public const int DefaultRawLimit = 50;
 
-    public IReadOnlyList<PageItem> Pages(string? tag, string? type, bool deprecated)
+    public IReadOnlyList<PageItem> Pages(int? limit = null)
     {
         var folder = Path.Combine(memoryPath, "pages");
         if (!Directory.Exists(folder))
             return [];
-        return Directory.EnumerateFiles(folder, "*.md")
+        var pages = Directory.EnumerateFiles(folder, "*.md")
             .Select(path => (Slug: Path.GetFileNameWithoutExtension(path), Text: Load(path)))
             .Where(file => Markdown.IsSlug(file.Slug))
-            .SelectMany(file => file.Text is { } text ? [(file.Slug, Page: PageText.Parse(text))] : Array.Empty<(string Slug, PageText Page)>())
-            .Where(file => (deprecated || !file.Page.Deprecated)
-                && (tag is null || file.Page.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
-                && (type is null || file.Page.Type == type))
-            .Select(file => new PageItem(file.Slug, file.Page.Title ?? file.Slug, file.Page.Type, file.Page.Tags, file.Page.Verified, file.Page.Deprecated, file.Page.Supersedes))
-            .OrderBy(page => page.Slug, StringComparer.Ordinal)
-            .ToList();
+            .SelectMany(file => file.Text is { } text
+                ? [(file.Slug, Page: PageText.Parse(text), Lines: Markdown.LineCount(Markdown.Lines(text)))]
+                : Array.Empty<(string Slug, PageText Page, int Lines)>())
+            .Select(file => new PageItem(
+                file.Slug,
+                $"pages/{file.Slug}.md",
+                file.Page.Title ?? file.Slug,
+                file.Page.Summary ?? "",
+                file.Page.Updated,
+                file.Lines))
+            .OrderByDescending(page => page.Updated.HasValue)
+            .ThenByDescending(page => page.Updated)
+            .ThenBy(page => page.Slug, StringComparer.Ordinal);
+        return limit is > 0 ? pages.Take(limit.Value).ToList() : pages.ToList();
     }
 
     public PageDocument? Page(string slug) =>
         Markdown.IsSlug(slug) && Load(Path.Combine(memoryPath, "pages", slug + ".md")) is { } text ? new PageDocument(slug, text) : null;
-
-    /// <summary>The page's git history with patches, newest first; null when the page never existed.</summary>
-    public async Task<string?> PageHistoryAsync(string slug, int limit, CancellationToken cancellationToken)
-    {
-        if (!Markdown.IsSlug(slug))
-            return null;
-        var history = await new GitCli(memoryPath)
-            .RunAsync(cancellationToken, "log", "-p", $"--max-count={Math.Max(1, limit)}", "--format=commit %h%nDate: %ad%n%n    %s%n", "--date=short", "--", $"pages/{slug}.md");
-        return history.Trim().Length == 0 ? null : history;
-    }
 
     public IReadOnlyList<WorkstreamItem> Workstreams()
     {
@@ -83,8 +81,26 @@ internal sealed partial class MemoryReads(string memoryPath, string rawPath, str
         _ => 3,
     };
 
-    public WorkstreamDocument? Workstream(string name) =>
-        Markdown.IsSlug(name) && Load(Path.Combine(memoryPath, "workstreams", name + ".md")) is { } text ? new WorkstreamDocument(name, text) : null;
+    public WorkstreamDocument? Workstream(string name)
+    {
+        if (!Markdown.IsSlug(name) || Load(Path.Combine(memoryPath, "workstreams", name + ".md")) is not { } text)
+            return null;
+        var lines = Markdown.Lines(text);
+        var lineCount = Markdown.LineCount(lines);
+        var bodyStart = Markdown.ReadFrontMatter(lines).BodyStart;
+        var referenced = new List<ReferencedPage>();
+        foreach (var slug in Markdown.WikilinkTargets(lines, bodyStart, lineCount))
+        {
+            if (!Markdown.IsSlug(slug))
+                continue;
+            if (Load(Path.Combine(memoryPath, "pages", slug + ".md")) is not { } pageText)
+                continue;
+            var page = PageText.Parse(pageText);
+            referenced.Add(new ReferencedPage(slug, $"pages/{slug}.md", page.Title ?? slug, page.Summary ?? ""));
+        }
+
+        return new WorkstreamDocument(name, text, referenced);
+    }
 
     public string? Persona() => Load(Path.Combine(memoryPath, "persona.md"));
 

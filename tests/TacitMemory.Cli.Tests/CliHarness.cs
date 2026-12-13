@@ -78,12 +78,10 @@ internal sealed class CliHarness : IAsyncDisposable
     /// <summary>Waits for the service's background work, such as refreshing the context files after a write.</summary>
     public Task IdleAsync() => _service?.IdleAsync() ?? Task.CompletedTask;
 
-    public Task<CliResult> RunAsync(params string[] args) => RunAsync(args, stdin: "");
+    public Task<CliResult> RunAsync(params string[] args) => RunAsync(args, outColor: false);
 
     public async Task<CliResult> RunAsync(
         string[] args,
-        string stdin = "",
-        bool stdinIsTerminal = false,
         bool outColor = false,
         bool errorColor = false,
         int width = TerminalStyle.DefaultWidth,
@@ -91,7 +89,7 @@ internal sealed class CliHarness : IAsyncDisposable
     {
         _stdout.Clear();
         _stderr.Clear();
-        var console = new CliConsole(_stdout, _stderr, new StringReader(stdin), stdinIsTerminal, outColor, errorColor, width);
+        var console = new CliConsole(_stdout, _stderr, outColor, errorColor, width);
         var exitCode = await CommandLine.RunAsync(args, Home.Options(), console, cancellationToken);
         return new CliResult(exitCode, _stdout.Text, _stderr.Text);
     }

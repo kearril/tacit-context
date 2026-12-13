@@ -6,14 +6,12 @@ using TacitMemory.Core;
 namespace TacitMemory.Cli;
 
 /// <summary>
-/// The process's streams and terminal capabilities; <see cref="InIsTerminal"/> says whether standard input could ever
-/// end without the user, while <see cref="OutColor"/> and <see cref="ErrorColor"/> control ANSI styling.
+/// The process's output streams and terminal capabilities; <see cref="OutColor"/> and <see cref="ErrorColor"/> control
+/// ANSI styling.
 /// </summary>
 internal sealed record CliConsole(
     TextWriter Out,
     TextWriter Error,
-    TextReader In,
-    bool InIsTerminal,
     bool OutColor = false,
     bool ErrorColor = false,
     int Width = TerminalStyle.DefaultWidth)

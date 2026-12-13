@@ -7,7 +7,7 @@
 | 模式 / 数据集 | 评测对象 | 关键指标 | 数据来源 |
 | :--- | :--- | :--- | :--- |
 | **`perf`**（本地性能） | 合成语料（500 / 2,000 / 10,000 切块，`1024` 维向量），使用进程内模型替身剥离外部推理耗时 | 冷建/增量同步、`FTS5`、`Hybrid`、`EndToEnd` 的 P50 / P95 延迟与托管堆分配 | 确定性合成 |
-| **`regress` · `own`** | 真实 `MemorySearch` 双层检索管线（Pages + Transcripts + 图扩展 + 17 选 1 决策门控），共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
+| **`regress` · `own`** | 真实 `MemorySearch` 独立双管道检索（按 `scope: pages` / `scope: raw` 分发至 Pages 或 Transcripts + 17 选 1 决策门控），共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
 | **`regress` · `longmemeval`** | LongMemEval-S 全量长对话单层（Transcripts）检索与弃答，共 487 题（458 正 / 29 负） | 同上（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
 | **`regress` · `locomo`** | LoCoMo 10 段超长对话检索与排序，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
 
@@ -87,14 +87,14 @@
 
 ## 3. 内置语料设计
 
-`benchmarks/corpus/` 为完全脱敏、中文为主并混有英文技术术语的语料，含 38 篇 Pages（含 4 组 `supersedes` 演进链与 `[[slug]]` 互链）、6 段原始对话与 92 条查询，覆盖五个核心维度：
+`benchmarks/corpus/` 为完全脱敏、中文为主并混有英文技术术语的语料，含 38 篇三键 Pages（含 `[[slug]]` 互链）、6 段原始对话与 92 条显式标注 `scope: pages` / `scope: raw` 的查询，覆盖五个核心维度：
 
 | 维度 | 题数 | 覆盖类别与验证目标 |
 | :--- | ---: | :--- |
-| **词面、语义与双语** | 30 | `exact-code`、`paraphrase-zh`、`bilingual`、`cross-field`、`filtered` — 精确代码标识、中文改写、跨语言、跨字段与标签/范围过滤 |
-| **混淆区分与时序现状** | 25 | `distractor`、`temporal`、`current-state`、`activity-vs-page` — 同主题近邻排序、跨月演进追溯、现行替代页压过废弃旧页 |
-| **图扩展与多跳复合** | 10 | `graph-hop`、`multi-hop` — 沿 `supersedes` / `[[slug]]` 跨页召回与双页同进前 5（`All@5`） |
-| **双层优先级与原始兜底** | 8 | `raw-only`、`c-vs-raw` — 仅存于原始对话的细节召回，以及两层同有记录时 Pages 排前 |
+| **词面、语义与双语** | 30 | `exact-code`、`paraphrase-zh`、`bilingual`、`cross-field`、`filtered` — 精确代码标识、中文改写、跨语言、跨字段与范围检索 |
+| **混淆区分与时序现状** | 25 | `distractor`、`temporal`、`current-state`、`activity-vs-page` — 同主题近邻排序、跨月演进追溯与现行结论区分 |
+| **关联与多跳复合** | 10 | `graph-hop`、`multi-hop` — 跨页关联语义检索与双页同进前 5（`All@5`） |
+| **Pages 与 Raw 管道** | 8 | `raw-only`、`c-vs-raw` — 仅存于原始对话的细节召回（`scope: raw`）与细节页定位（`scope: pages`） |
 | **负例弃答** | 19 | `negative`、`raw-negative` — 未记录主题与同技术栈近邻陷阱的正确拒答 |
 
 ## 4. 复现方法

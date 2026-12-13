@@ -1,7 +1,7 @@
 ---
 title: SQLite WAL 模式并发调优与文件膨胀治理
-type: reference
-verified: 2026-10-12
+summary: 每个数据库连接打开后统一执行初始化语句：PRAGMA journal_mode=WAL;、PRAGMA synchronous=NORMAL;、PRAGMA busy_timeout=5000;…
+updated: 2026-10-12
 ---
 
 ## 推荐连接参数

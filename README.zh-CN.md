@@ -28,9 +28,9 @@ TacitMemory 将个人记忆从工具里抽离出来，变成归你所有、人�
 - **围绕人本身，而非单一代码库或编程任务**：大多数规则与记忆工具绑在单个代码仓库或编码会话里；TacitMemory 围绕用户本人及其所有持续事务（研究、规划、运维、写作、开发等）组织记忆，兼容通用个人 Agent（如 Hermes）与各类开发客户端，让记忆真正跟着人走。
 - **纯 CLI + 托管区块，彻底去协议粘合**：不维护 MCP 服务端（避免每轮对话加载冗长工具 schema 占用上下文），也不维护脆弱的客户端 Skill 符号链接。只要 Agent 能运行命令、读取上下文文件即可零摩擦接入；同一份画像支持 `{machine,client|client}` 表达式过滤，各端只加载与自身相关的规则。
 - **双 Git 仓白盒分层 + 原始对话自动兜底**：长期提炼记忆（`memory/`：画像、主线、细节页）与自动采集并脱敏的原始对话（`raw/`）拆分为两个独立私有 Git 仓库。提炼层保持清爽、随时可用任意编辑器手改；即便某次对话没来得及写笔记，原始对话也会在后台自动归档（当前内置支持 Claude Code、Oh My Pi 与 Antigravity，后续将开放外部插件协议以支持任意客户端），跨端依然能搜回原话并精确定位到行号区间。
-- **零后台生成式 LLM，单次决策门控替代 Reranker**：不运行后台大模型偷偷总结或篡改旧记忆，也不产生隐性对话 Token 成本。检索在细节页（含 `supersedes` 与 `[[slug]]` 演进图扩展）和原始对话双层融合后，将至多 16 个完整切块原文一次性交给轻量概率型决策模型完成精排与弃答（无需额外维护 Reranker）；写入前同样只做 1 步查重拦截，把合并、更新或替代的决定权留给当前对话。
-- **单进程零外置库，私网开箱即用**：内置 SQLite FTS5 全文与零拷贝 SIMD 向量派生索引（可随时删库重建），双仓直接通过你的私有 Git 远端多机同步（含写入冲突自动重放）；面向个人局域网与私网（如 Tailscale）免登录直连，辅以写前凭据硬拦截与采集自动脱敏。
-- **白盒纸面书桌 Web 界面**：把记忆从冷冰冰的目录树变成一本可随时翻看的纸面书桌——按天回看对话与记下的事、浏览知识演进链与原始对话、在浏览器直测模型并即时重启生效，底层附带可按需开关的原生 WebGL2 纸面质感引擎。
+- **零后台生成式 LLM，独立双管道决策精排**：不运行后台大模型偷偷总结或篡改旧记忆，也不产生隐性对话 Token 成本。细节页（`tacit page search`）与原始对话（`tacit raw search`）各自运行独立的 FTS5 + SIMD 混合召回，将至多 16 个完整切块一次性交给轻量概率型决策模型完成精排、自适应条数筛选与弃答（无需额外维护 Reranker），返回带相对路径与切块行号的精简卡片。
+- **单进程零外置库，私网开箱即用**：内置 SQLite FTS5 全文与零拷贝 SIMD 向量派生索引（可随时删库重建），双仓直接通过你的私有 Git 远端多机同步（含写入冲突自动重放）；面向个人局域网与私网（如 Tailscale）免登录直连，辅以 `tacit check` 高置信度秘钥校验、主线写前凭据拦截与采集自动脱敏。
+- **白盒纸面书桌 Web 界面**：把记忆从冷冰冰的目录树变成一本可随时翻看的纸面书桌——按天回看对话与记下的事、浏览常青细节页与原始对话、在浏览器直测模型并即时重启生效，底层附带可按需开关的原生 WebGL2 纸面质感引擎。
 
 ## 基准表现
 
@@ -54,20 +54,21 @@ TacitMemory 将个人记忆从工具里抽离出来，变成归你所有、人�
 | 层级 | 存储位置 | 内容 | 进入上下文方式 |
 | :--- | :--- | :--- | :--- |
 | **画像（Persona）** | `memory/persona.md` | 长期红线（`Must`）、默认偏好（`Defaults`）、个人背景（`About me`）、工具环境（`Capabilities`）与按场景触发的 `Domain` 规则 | 按当前机器与客户端过滤后注入托管区块；`Domain` 仅注入触发器，正文按需经 `tacit persona <domain>` 读取 |
-| **主线（Workstreams）** | `memory/workstreams/<slug>.md` | 持续推进事项（`Background`、`Conventions`、`State`、滚动 4 条 `Log`）与 `active \| paused \| done` 状态 | 活跃主线的一行摘要常驻托管区块；进入主线时 `tacit ws show` 读取全文 |
-| **细节页（Pages）** | `memory/pages/<slug>.md` | 扁平存放的决策（`decision`）、教训（`lesson`）与参考（`reference`），含 `[[slug]]` 互链、`supersedes` 演进链与 `## Sources` | 按需经 `tacit search` 检索，优先于原始对话返回 |
-| **原始对话（Transcripts）** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | 带原生标题与单行工具意图摘要的脱敏主会话归档 | 不注入上下文；作为兜底检索层，返回精确行号引用 `raw:<id>#L<from>-<to>` |
+| **主线（Workstreams）** | `memory/workstreams/<slug>.md` | 持续推进事项（`Background`、`Conventions`、`State`、滚动 4 条 `Log`）与 `active \| paused \| done` 状态 | 活跃主线的一行摘要常驻托管区块；进入主线时 `tacit ws show` 读取全文并自动附带引用页摘要 |
+| **细节页（Pages）** | `memory/pages/<slug>.md` | 扁平存放的常青手册（`title`、`summary`、`updated`）与 `[[slug]]` 互链，原生文件直接增删改 | 按需经 `tacit page search` / `tacit page list` 检索，返回带相对路径与切块行号的精简卡片 |
+| **原始对话（Transcripts）** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | 带原生标题与单行工具意图摘要的脱敏主会话归档 | 不注入上下文；按需经 `tacit raw search` 独立检索，返回精确行号引用 `raw:<id>#L<from>-<to>` |
 
 ### 系统流转
 
 ```mermaid
 flowchart LR
     Session["Agent 会话"] <-->|托管区块| Context["客户端上下文文件"]
-    Session -->|tacit 检索 / 写入 CLI| Service["TacitMemory 本地服务"]
-    Service -->|"凭据硬检 + 1 步查重守门"| Memory[("memory/<br>Markdown + Git")]
+    Session -->|tacit 检索 / 主线 CLI| Service["TacitMemory 本地服务"]
+    Session -->|"原生文件编辑（persona / pages）"| Memory[("memory/<br>Markdown + Git")]
+    Service -->|"主线写入 + 文件监听同步"| Memory
     Clients["客户端原始会话"] -->|"后台采集 + 自动脱敏"| Raw[("raw/<br>JSONL + Git")]
     Memory & Raw -->|增量同步| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
-    Index -->|"双层融合 + 17 选 1 决策"| Service
+    Index -->|"独立 Pages / Raw 17 选 1 决策"| Service
     Service <-->|私网 HTTP| Web["纸面书桌 Web 界面"]
 ```
 
@@ -167,12 +168,12 @@ dotnet publish src/TacitMemory.Cli -c Release -o <安装目录>
 
 ### 辅助模型
 
-TacitMemory 需要 **两个轻量级 HTTP 模型**（无需 Reranker）。模型留空时服务仍可启动以便在网页填写；配齐后启用检索与写入，运行时若模型临时不可用，检索会自动降级为纯全文或未精排结果。
+TacitMemory 检索需要 **两个轻量级 HTTP 模型**（无需 Reranker）。模型留空时服务仍可启动以便在网页填写（期间主线写入与只读命令正常可用）；配齐后启用检索，运行时若模型临时不可用，检索会自动降级为纯全文或未精排结果。
 
 | 模型 | 职责 | 支持协议与常见参考 |
 | :--- | :--- | :--- |
-| **嵌入模型（Embedding）** | 为细节页与原始对话生成向量，用于语义召回与查重近邻筛选 | **OpenAI Embeddings**（兼容 OpenAI、Ollama、`llama.cpp`、vLLM、Cloudflare Workers AI 等）；常见参考如 `BGE-M3`（如 `@cf/baai/bge-m3`）、`Qwen3-Embedding`（如 `0.6B` / `4B`） |
-| **决策模型（Decision）** | 单次概率多选打分：负责检索排序与弃答（`17 选 1`，默认 `abstainThreshold = 0.85`）及写前查重（`6 选 1`，`0.50`），不生成自由文本 | **System One** 协议与内置 `provider: cloudflare` 适配；常见参考如 TypeSafe `jev-latest`、Cloudflare `clef` / `clef-flash`（`@cf/cloudflare/clef`、`@cf/cloudflare/clef-flash`） |
+| **嵌入模型（Embedding）** | 为细节页（含 `title` + `summary` 上下文前缀）与原始对话生成向量，用于语义召回 | **OpenAI Embeddings**（兼容 OpenAI、Ollama、`llama.cpp`、vLLM、Cloudflare Workers AI 等）；常见参考如 `BGE-M3`（如 `@cf/baai/bge-m3`）、`Qwen3-Embedding`（如 `0.6B` / `4B`） |
+| **决策模型（Decision）** | 单次概率多选打分：负责检索精排、自适应条数筛选与弃答（`17 选 1`，默认 `abstainThreshold = 0.85`），不生成自由文本 | **System One** 协议与内置 `provider: cloudflare` 适配；常见参考如 TypeSafe `jev-latest`、Cloudflare `clef` / `clef-flash`（`@cf/cloudflare/clef`、`@cf/cloudflare/clef-flash`） |
 
 > 任意兼容的本地推理服务或云端 API 均可接入。密钥可存入 `config.yaml`（设置接口永不回显明文），也可通过环境变量 `TACIT_EMBEDDING_API_KEY`、`TACIT_DECISION_API_KEY` 提供。默认阈值基于 `jev-latest` 标定，换用其他决策模型时可参阅 [`docs/configuration.md`](docs/configuration.md) 核对 `retrieval.abstainThreshold` 或直接使用默认阈值。
 
@@ -182,12 +183,14 @@ TacitMemory 需要 **两个轻量级 HTTP 模型**（无需 Reranker）。模型
 Agent 随时可运行 `tacit guide` 获取完整写入指南，或 `tacit <命令> --help` 查看选项：
 
 ```bash
-tacit search "缓存 TTL 抖动"                 # 双层混合检索（细节页 + 原始对话）
-tacit page new <slug> --type decision ...    # 新建细节页（触发 1 步查重守门员）
-tacit ws show <name>                         # 读取活跃主线完整交接记录
+tacit page search "缓存 TTL 抖动"            # 独立检索细节页（精简卡片 + 相对路径与切块行号）
+tacit page list --limit 20                   # 按更新日期倒序列出细节页、行数与摘要
+tacit raw search "systemd oom"               # 独立检索原始对话
+tacit ws show <name>                         # 读取主线完整交接记录与引用页摘要
 tacit persona <domain> --client claude       # 按需拉取领域规则
 tacit raw list --limit 10                    # 按最后活跃时间查看近期原始对话
 tacit raw scan --force && tacit sync         # 切机前强制采集活跃会话并同步双仓
+tacit check                                  # 校验格式、双目录死链与高置信度秘钥
 tacit status                                 # 检查版本、双仓同步、模型与客户端状态
 ```
 
@@ -203,7 +206,7 @@ v2 为架构级大版本（纯 CLI + 托管区块、双 Git 仓库、两类辅�
 
 ## 文档导航
 
-- [`docs/design.md`](docs/design.md) — 四层记忆、1 步守门员、双层检索、Web 界面与安全边界
+- [`docs/design.md`](docs/design.md) — 四层记忆、独立双管道检索、原生文件编辑、Web 界面与安全边界
 - [`docs/decisions.md`](docs/decisions.md) — 当前有效的设计决策、权衡依据与未选方案
 - [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`、环境变量、`config.yaml` 校验与网页设置范围
 - [`docs/memory-files.md`](docs/memory-files.md) — `memory/` Markdown 与 `raw/` JSONL 文件格式

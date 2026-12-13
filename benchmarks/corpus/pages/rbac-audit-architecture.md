@@ -1,8 +1,7 @@
 ---
 title: 控制台权限模型与操作审计设计
-type: reference
-tags: [my-app]
-verified: 2026-10-08
+summary: "系统内置 Viewer、Operator、Admin 三类角色，按资源作用域拆分为 jobs:read、jobs:trigger 与 system:config。只读成员仅可查看作业状态与日志…"
+updated: 2026-10-08
 ---
 
 ## 角色与权限矩阵

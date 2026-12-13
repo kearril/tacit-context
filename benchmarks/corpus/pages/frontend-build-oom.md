@@ -1,8 +1,7 @@
 ---
 title: Web 控制台打包时 Node 进程内存溢出
-type: lesson
-tags: [my-app]
-verified: 2026-09-05
+summary: "在 4GB 内存的 build-node 容器中执行 pnpm build 时，打包阶段反复在 Rollup 代码分块与 TypeScript 检查并行阶段中止，日志报 FATAL ERROR:…"
+updated: 2026-09-05
 ---
 
 ## 现象

@@ -16,19 +16,15 @@ internal sealed record FrontMatter(YamlMappingNode? Root, int BodyStart)
         Root is not null && Root.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node : null;
 
     public string? Scalar(string key) => (Node(key) as YamlScalarNode)?.Value;
-
-    public IReadOnlyList<string> List(string key) => Node(key) switch
-    {
-        YamlSequenceNode sequence => sequence.Children.OfType<YamlScalarNode>()
-            .Select(item => item.Value?.Trim() ?? "").Where(item => item.Length > 0).ToList(),
-        YamlScalarNode { Value: { Length: > 0 } single } => [single.Trim()],
-        _ => [],
-    };
 }
 
 internal static partial class Markdown
 {
     public static string[] Lines(string text) => text.TrimStart('\uFEFF').ReplaceLineEndings("\n").Split('\n');
+
+    /// <summary>True text line count of <see cref="Lines"/> without counting the empty element after a trailing LF.</summary>
+    public static int LineCount(IReadOnlyList<string> lines) =>
+        lines.Count > 0 && lines[^1].Length == 0 ? lines.Count - 1 : lines.Count;
 
     public static FrontMatter ReadFrontMatter(IReadOnlyList<string> lines)
     {

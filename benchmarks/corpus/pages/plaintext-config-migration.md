@@ -1,9 +1,7 @@
 ---
 title: 早期桌面端在本地 JSON 配置文件明文保存同步令牌
-type: decision
-tags: [desktop-tool]
-verified: 2026-07-20
-deprecated: true
+summary: 桌面端初版开发周期紧张，为快速打通多端后台同步功能，直接将同步服务刷新令牌与用户配置一同序列化存放在用户目录的 config.json 中，仅在 Unix 平台写入后调用 chmod 600 限…
+updated: 2026-07-20
 ---
 
 ## 早期实现方式

@@ -1,8 +1,7 @@
 ---
 title: 内网服务间 mTLS 双向认证与私有 CA 签发策略
-type: decision
-tags: [ops-infra]
-verified: 2026-10-15
+summary: "面向内部管理接口与跨节点任务回调端点，在 Caddy 反代上启用 tls { client_auth { mode require_and_verify trust_pool file /etc…"
+updated: 2026-10-15
 ---
 
 ## 双向认证架构

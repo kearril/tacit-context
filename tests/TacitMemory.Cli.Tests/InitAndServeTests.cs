@@ -136,7 +136,7 @@ public sealed class InitAndServeTests : IAsyncLifetime
         var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
         var status = await StatusAsync(_cli.Port);
         using var http = new HttpClient();
-        using var search = await http.PostAsync($"http://127.0.0.1:{_cli.Port}/api/search", Body("""{"query":"anything"}"""));
+        using var search = await http.PostAsync($"http://127.0.0.1:{_cli.Port}/api/pages/search", Body("""{"query":"anything"}"""));
         await stop.CancelAsync();
         var served = await serving;
 

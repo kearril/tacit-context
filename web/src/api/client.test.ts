@@ -44,13 +44,13 @@ describe("call", () => {
   });
 
   it("throws a refused write's message without an error name", async () => {
-    answerWith(json({ status: "refused", message: "Page exists.", similar: [] }, 422));
+    answerWith(json({ status: "refused", message: "Workstream exists." }, 422));
 
-    const failure = await call(
-      api.POST("/api/pages", { body: { slug: "dup", type: "decision", title: "Dup", body: "Text" } }),
-    ).catch((error: unknown) => error);
+    const failure = await call(api.POST("/api/workstreams", { body: { name: "dup", summary: "Dup" } })).catch(
+      (error: unknown) => error,
+    );
 
-    expect(failure).toMatchObject({ status: 422, error: null, message: "Page exists." });
+    expect(failure).toMatchObject({ status: 422, error: null, message: "Workstream exists." });
   });
 
   it("throws an unnamed error when the failure is not the service's", async () => {

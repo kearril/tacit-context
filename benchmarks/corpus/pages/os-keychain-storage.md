@@ -1,9 +1,7 @@
 ---
 title: 桌面端认证令牌接入系统钥匙串并保留无头降级机制
-type: decision
-tags: [desktop-tool]
-verified: 2026-09-22
-supersedes: [plaintext-config-migration]
+summary: 废弃早期在 config.json 中明文存放同步令牌的做法，通过 Rust keyring crate 统一对接三大桌面平台原生安全存储：macOS Keychain、Windows Cred…
+updated: 2026-09-22
 ---
 
 ## 跨平台安全存储方案

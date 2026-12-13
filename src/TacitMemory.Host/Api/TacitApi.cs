@@ -21,19 +21,33 @@ using TacitMemory.Core.Writing;
 
 namespace TacitMemory.Host.Api;
 
-internal sealed record SearchBody(string Query, SearchScope Scope = SearchScope.All, string? Tag = null, string? Type = null, int? Limit = null);
+internal sealed record PageSearchBody(string Query, int? Limit = null);
 
-internal sealed record SearchHit(
-    string Label, string Source, string Layer, int? LineFrom, int? LineTo, string Text, string? Title, string? Type, DateOnly? Verified,
-    bool Deprecated, IReadOnlyList<string> ReplacedBy, IReadOnlyList<string> Links, double? Probability);
+internal sealed record PageSearchHit(
+    string Slug,
+    string Path,
+    int? LineFrom,
+    int? LineTo,
+    string Title,
+    string Summary,
+    DateOnly? Updated,
+    string Match,
+    IReadOnlyList<string> Links,
+    double? Probability);
 
-internal sealed record SearchReply(IReadOnlyList<SearchHit> Items, IReadOnlyList<string> Notes, string Text);
+internal sealed record PageSearchReply(IReadOnlyList<PageSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
-internal sealed record PageBody(
-    string? Slug = null, string? Title = null, string? Type = null, string? Body = null, IReadOnlyList<string>? Tags = null,
-    IReadOnlyList<string>? Sources = null, string? Section = null, bool Append = false, bool Force = false, bool ConfirmNoSecret = false);
+internal sealed record RawSearchBody(string Query, int? Limit = null);
 
-internal sealed record CorroborateBody(IReadOnlyList<string>? Sources = null, bool ConfirmNoSecret = false);
+internal sealed record RawSearchHit(
+    string Source,
+    int? LineFrom,
+    int? LineTo,
+    string? Title,
+    string Text,
+    double? Probability);
+
+internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, IReadOnlyList<string> Notes, string Text);
 
 internal sealed record WorkstreamBody(
     string? Name = null, string? Status = null, string? Summary = null, string? Background = null, string? Conventions = null,
@@ -48,8 +62,6 @@ internal sealed record SettingsBody(string Hash, SettingsChanges Changes);
 internal sealed record RestartReply(string Message);
 
 internal sealed record PagesReply(IReadOnlyList<PageItem> Pages);
-
-internal sealed record HistoryReply(string Slug, string Text);
 
 internal sealed record WorkstreamsReply(IReadOnlyList<WorkstreamItem> Workstreams);
 
@@ -226,18 +238,6 @@ internal static class TacitApi
             return Reply(new RestartReply("Restarting with the saved settings."), StatusCodes.Status202Accepted);
         }).Produces<RestartReply>(StatusCodes.Status202Accepted).Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
 
-        api.MapPost("/search", async Task<IResult> (HttpContext context) =>
-        {
-            var body = await Body<SearchBody>(context);
-            var query = new MemoryQuery(body.Query, body.Scope, body.Tag, body.Type, body.Limit ?? service.TopK);
-            if (query.Problem is { } problem)
-                throw new TacitException(TacitError.RequestInvalid, problem);
-            service.RequireModels();
-            var answer = await service.Search.SearchAsync(query, context.RequestAborted);
-            return Reply(new SearchReply(answer.Items.Select(Hit).ToList(), answer.Notes, answer.Render()));
-        }).Accepts<SearchBody>("application/json").Produces<SearchReply>()
-            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
-
         api.MapGet("/persona", () => Reply(new PersonaReply(reads.Persona() ?? throw NotFound("persona.md is missing or not valid UTF-8."))))
             .Produces<PersonaReply>().Errors(StatusCodes.Status404NotFound);
         api.MapGet("/persona/{domain}", (string domain, string? client) =>
@@ -252,7 +252,7 @@ internal static class TacitApi
             return Written(await writes.NewWorkstreamAsync(
                 new WorkstreamInput(body.Name ?? "", Summary: body.Summary, Background: body.Background, Conventions: body.Conventions, State: body.State, ConfirmNoSecret: body.ConfirmNoSecret),
                 context.RequestAborted));
-        }).Accepts<WorkstreamBody>("application/json").Writes(service);
+        }).Accepts<WorkstreamBody>("application/json").Writes();
         api.MapGet("/workstreams/{name}", (string name) => Reply(reads.Workstream(name) ?? throw NotFound($"There is no workstream {name}.")))
             .Produces<WorkstreamDocument>().Errors(StatusCodes.Status404NotFound);
         api.MapPut("/workstreams/{name}", async (string name, HttpContext context) =>
@@ -261,33 +261,27 @@ internal static class TacitApi
             return Written(await writes.UpdateWorkstreamAsync(
                 new WorkstreamInput(name, body.Status, body.Summary, body.Background, body.Conventions, body.State, body.Log, body.ConfirmNoSecret),
                 context.RequestAborted));
-        }).Accepts<WorkstreamBody>("application/json").Writes(service);
+        }).Accepts<WorkstreamBody>("application/json").Writes();
 
-        api.MapGet("/pages", (string? tag, string? type, bool? deprecated) => Reply(new PagesReply(reads.Pages(tag, type, deprecated ?? false))))
-            .Produces<PagesReply>().Errors();
-        api.MapPost("/pages", async Task<IResult> (HttpContext context) =>
+        api.MapGet("/pages", (int? limit) =>
         {
-            var body = await Body<PageBody>(context);
-            return Written(await writes.NewPageAsync(Input(body.Slug ?? "", body), context.RequestAborted));
-        }).Accepts<PageBody>("application/json").Writes(service);
+            if (limit is <= 0)
+                throw new TacitException(TacitError.RequestInvalid, "The limit must be at least 1.");
+            return Reply(new PagesReply(reads.Pages(limit)));
+        }).Produces<PagesReply>().Errors(StatusCodes.Status400BadRequest);
+        api.MapPost("/pages/search", async Task<IResult> (HttpContext context) =>
+        {
+            var body = await Body<PageSearchBody>(context);
+            var limit = body.Limit ?? service.TopK;
+            if (MemorySearch.ValidateQuery(body.Query, limit) is { } problem)
+                throw new TacitException(TacitError.RequestInvalid, problem);
+            service.RequireModels();
+            var answer = await service.Search.SearchPagesAsync(body.Query, limit, context.RequestAborted);
+            return Reply(new PageSearchReply(answer.Items.Select(PageHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
+        }).Accepts<PageSearchBody>("application/json").Produces<PageSearchReply>()
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
-        api.MapPut("/pages/{slug}", async (string slug, HttpContext context) =>
-            Written(await writes.UpdatePageAsync(Input(slug, await Body<PageBody>(context)), context.RequestAborted)))
-            .Accepts<PageBody>("application/json").Writes(service);
-        api.MapGet("/pages/{slug}/history", async (string slug, int? limit, HttpContext context) =>
-            Reply(new HistoryReply(slug, await reads.PageHistoryAsync(slug, limit ?? 10, context.RequestAborted) ?? throw NotFound($"Page {slug} has no history."))))
-            .Produces<HistoryReply>().Errors(StatusCodes.Status404NotFound);
-        api.MapPost("/pages/{slug}/corroborate", async (string slug, HttpContext context) =>
-        {
-            var body = await Body<CorroborateBody>(context);
-            return Written(await writes.CorroboratePageAsync(slug, body.Sources ?? [], body.ConfirmNoSecret, context.RequestAborted));
-        }).Accepts<CorroborateBody>("application/json").Writes(service);
-        api.MapPost("/pages/{slug}/supersede", async (string slug, HttpContext context) =>
-        {
-            var body = await Body<PageBody>(context);
-            return Written(await writes.SupersedePageAsync(Input(body.Slug ?? "", body), slug, context.RequestAborted));
-        }).Accepts<PageBody>("application/json").Writes(service);
 
         api.MapGet("/raw", (string? machine, string? client, string? month, int? limit) =>
         {
@@ -295,6 +289,17 @@ internal static class TacitApi
                 throw new TacitException(TacitError.RequestInvalid, "The limit must be at least 1.");
             return Reply(new RawSessionsReply(reads.RawSessions(machine, client, month, limit)));
         }).Produces<RawSessionsReply>().Errors(StatusCodes.Status400BadRequest);
+        api.MapPost("/raw/search", async Task<IResult> (HttpContext context) =>
+        {
+            var body = await Body<RawSearchBody>(context);
+            var limit = body.Limit ?? service.TopK;
+            if (MemorySearch.ValidateQuery(body.Query, limit) is { } problem)
+                throw new TacitException(TacitError.RequestInvalid, problem);
+            service.RequireModels();
+            var answer = await service.Search.SearchRawAsync(body.Query, limit, context.RequestAborted);
+            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.Notes, answer.Render()));
+        }).Accepts<RawSearchBody>("application/json").Produces<RawSearchReply>()
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
         api.MapGet("/raw/lines", (string id, int? from, int? limit) => Reply(reads.Raw(id, from, limit) ?? throw NotFound($"There is no transcript {id}.")))
             .Produces<RawLines>().Errors(StatusCodes.Status404NotFound);
 
@@ -309,12 +314,11 @@ internal static class TacitApi
         app.MapOpenApi(Prefix + "/openapi.json");
     }
 
-    private static PageInput Input(string slug, PageBody body) => new(
-        slug, body.Title, body.Type, body.Body, body.Tags, body.Sources, body.Section, body.Append, body.Force, body.ConfirmNoSecret);
+    private static PageSearchHit PageHit(PageSearchItem item) => new(
+        item.Slug, item.Path, item.LineFrom, item.LineTo, item.Title, item.Summary, item.Updated, item.Match, item.Links, item.Probability);
 
-    private static SearchHit Hit(SearchItem item) => new(
-        item.Label, item.Chunk.Source, item.Page is null ? Layers.Raw : Layers.Page, item.Chunk.LineFrom, item.Chunk.LineTo, item.Chunk.Text,
-        item.Page?.Title ?? item.RawTitle, item.Page?.Type, item.Page?.Verified, item.Page?.Deprecated ?? false, item.ReplacedBy, item.Links, item.Probability);
+    private static RawSearchHit RawHit(RawSearchItem item) => new(
+        item.Chunk.Source, item.Chunk.LineFrom, item.Chunk.LineTo, item.RawTitle, item.Chunk.Text, item.Probability);
 
     private static DateOnly Date(string text) =>
         // The first and last years are left out: reading a day needs days on both sides of it, in any time zone.
@@ -341,30 +345,17 @@ internal static class TacitApi
 
     private static TacitException NotFound(string message) => new(TacitError.MemoryNotFound, message);
 
-    /// <summary>
-    /// A write answers with its result: 200 written, 422 refused, 409 blocked as a likely duplicate, 503 when the
-    /// decision model is down.
-    /// </summary>
+    /// <summary>A write answers with its result: 200 written, 422 refused.</summary>
     private static IResult Written(WriteResult result) => Reply(result, result.Status switch
     {
         WriteStatus.Written => StatusCodes.Status200OK,
-        WriteStatus.Blocked => StatusCodes.Status409Conflict,
-        WriteStatus.DecisionDown => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status422UnprocessableEntity,
     });
 
-    // A write goes through the same gate as a search: memory is not written without both models.
-    private static RouteHandlerBuilder Writes(this RouteHandlerBuilder builder, TacitService service) =>
-        builder.AddEndpointFilter((context, next) =>
-            {
-                service.RequireModels();
-                return next(context);
-            })
-            .Produces<WriteResult>()
-            .Produces<WriteResult>(StatusCodes.Status409Conflict)
+    private static RouteHandlerBuilder Writes(this RouteHandlerBuilder builder) =>
+        builder.Produces<WriteResult>()
             .Produces<WriteResult>(StatusCodes.Status422UnprocessableEntity)
-            .Produces<WriteResult>(StatusCodes.Status503ServiceUnavailable)
-            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
 
     private static RouteHandlerBuilder Errors(this RouteHandlerBuilder builder, params int[] statuses)
     {

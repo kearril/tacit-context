@@ -14,9 +14,9 @@ public sealed class MemoryCheckTests : IDisposable
     public void A_clean_v2_repository_has_no_problems()
     {
         Write("persona.md", "## Must\n- Answer briefly.\n- {\"foo\": \"bar\"} starts the config example.\n- {workstation,claude|omp} Use pwsh.\n");
-        Write("workstreams/my-app.md", "---\nstatus: active\n---\n\n## Background\nA web app.\n");
-        Write("pages/cache-choice.md", Page("reference", "See [[old-cache]]."));
-        Write("pages/old-cache.md", Page("decision", "Superseded."));
+        Write("workstreams/my-app.md", "---\nstatus: active\n---\n\n## Background\nA web app, see [[cache-choice]] and `[[ignored-inline]]`.\n\n```text\n[[ignored-fence]]\n```\n");
+        Write("pages/cache-choice.md", Page("See [[old-cache]]."));
+        Write("pages/old-cache.md", Page("Previous cache notes."));
         Write("pages/.obsidian/workspace.md", "editor state");
         Write("pages/.DS_Store", "finder");
         Write("candidates.md", "- [defaults] leftover candidate\n");
@@ -42,25 +42,28 @@ public sealed class MemoryCheckTests : IDisposable
     }
 
     [Fact]
-    public void V1_leftovers_misplaced_files_bad_text_and_dangling_links_are_each_reported()
+    public void V1_leftovers_misplaced_files_bad_text_empty_body_and_dangling_links_are_each_reported()
     {
         Write("recent/2026-11-01.md", "- did things\n");
         Write("workstreams.md", "# Workstreams\n");
         Write("workstreams/My App.md", "## Background\n");
-        Write("pages/work/deploy.md", Page("reference", "Nested."));
-        Write("pages/notes.md", Page("reference", "See [[missing-page]] and [[missing-page]]."));
+        Write("workstreams/app.md", "---\nstatus: active\n---\n\n## State\nSee [[missing-ws-link]] and `[[in-code]]`.\n");
+        Write("pages/work/deploy.md", Page("Nested."));
+        Write("pages/notes.md", Page("See [[missing-page]] and [[missing-page]]."));
         Write("pages/broken.md", "no front matter\n");
         File.WriteAllBytes(Path.Combine(Memory, "candidates.md"), [0x2D, 0x20, 0xFF, 0xFE, 0x0A]);
         Write("persona.md", "## Must\n- {dev_box} Use tmux.\n  <!-- 2026-10-25 quote「用 tmux」 -->\n\n## Domain: network\nTrigger: Editing proxies\n### Working rules\n- Verify TLS.\n");
-        Write("pages/old.md", "---\ntitle: Old\ntype: decision\n---\n\n## Overturned\nNo longer true.\n");
+        Write("pages/undated-empty.md", "---\ntitle: Empty\nsummary: Has no body or date\n---\n\n");
+        Write("pages/retired.md", "---\ntitle: Retired\nsummary: Old keys\ntype: decision\nupdated: 2026-11-01\n---\n\nBody.\n");
 
         var problems = MemoryCheck.Run(Memory);
 
         Assert.Equal(
             [
                 "pages/notes.md: links to [[missing-page]], which is not a page.",
-                "pages/old.md: has an Overturned section but no deprecated: true; v2 reads only the header.",
-                "pages/old.md: no verified date.",
+                "pages/retired.md: YAML header (unknown key): \"type\" is not a header key; allowed: title, summary, updated.",
+                "pages/undated-empty.md: no updated date.",
+                "pages/undated-empty.md: the page has no body.",
                 "pages/work/deploy.md: not read; a page is pages/<slug>.md, flat, with a lowercase slug name.",
                 "persona.md: line 2: the {...} prefix is not a tag list (a-z, 0-9, '-', joined by ',' or '|'), so the rule would apply everywhere.",
                 "persona.md: line 3: a v1 source comment; v2 would read it as part of the rule above.",
@@ -68,9 +71,27 @@ public sealed class MemoryCheckTests : IDisposable
                 "recent: v1 only; v2 keeps work in workstreams/<name>.md and does not read this.",
                 "workstreams.md: v1 only; v2 keeps work in workstreams/<name>.md and does not read this.",
                 "workstreams/My App.md: not read; a workstream is workstreams/<name>.md, flat, with a lowercase slug name.",
+                "workstreams/app.md: links to [[missing-ws-link]], which is not a page.",
             ],
             problems.Where(problem => !problem.StartsWith("pages/broken.md:", StringComparison.Ordinal)));
         Assert.Contains(problems, problem => problem.StartsWith("pages/broken.md:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void High_confidence_secrets_are_reported_while_ordinary_hashes_and_examples_pass()
+    {
+        Write("persona.md", "## Must\n- Never paste sk-proj-abcdefghijklmnopqrstuvwxyz0123456789.\n");
+        Write("workstreams/app.md", "---\nstatus: active\n---\n\n## State\nToken ghp_abcdefghijklmnopqrstuvwxyz1234567890.\n");
+        Write("pages/pem.md", Page("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"));
+        Write("pages/safe.md", Page("Commit hash AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGh and password=placeholder example."));
+
+        var problems = MemoryCheck.Run(Memory);
+
+        Assert.Contains(problems, p => p.StartsWith("persona.md: possible API key:", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("workstreams/app.md: possible GitHub token:", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("pages/pem.md: possible private key:", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("pages/safe.md:", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("--confirm-no-secret", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -83,7 +104,7 @@ public sealed class MemoryCheckTests : IDisposable
         Assert.Equal([$"{file}: a file, not a folder."], MemoryCheck.Run(file));
     }
 
-    private static string Page(string type, string body) => $"---\ntitle: A page\ntype: {type}\nverified: 2026-11-01\n---\n\n{body}\n";
+    private static string Page(string body) => $"---\ntitle: A page\nsummary: Short summary\nupdated: 2026-11-01\n---\n\n{body}\n";
 
     private void Write(string relative, string text)
     {
