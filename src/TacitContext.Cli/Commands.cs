@@ -142,9 +142,10 @@ internal sealed class Commands(CommandRunner run)
         using var restarts = new SemaphoreSlim(0);
         var logger = log.Factory.CreateLogger("TacitContext.Service");
         var generation = 0;
-        Task<Running?> Start(TacitSettings from, int gen, string? restartProblem = null) =>
-            StartAsync(from, gen, restartProblem, http, logger, log, () => restarts.Release(), cancellationToken);
-        var running = await Start(settings, generation);
+        var appliedGeneration = 0;
+        Task<Running?> Start(TacitSettings from, int appliedGen, int gen, string? restartProblem = null) =>
+            StartAsync(from, appliedGen, gen, restartProblem, http, logger, log, () => restarts.Release(), cancellationToken);
+        var running = await Start(settings, appliedGeneration, generation);
         if (running is null)
             return Busy(log, PortBusy(settings.Port));
         Announce(running, settings, log);
@@ -176,7 +177,7 @@ internal sealed class Commands(CommandRunner run)
                 string? failure = null;
                 try
                 {
-                    running = await Start(next, generation);
+                    running = await Start(next, generation, generation);
                     failure = running is null ? PortBusy(next.Port) : null;
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
@@ -187,13 +188,14 @@ internal sealed class Commands(CommandRunner run)
                 if (running is null)
                 {
                     var problem = $"The restart kept the running settings: {failure!}";
-                    running = await Start(settings, generation, problem)
+                    running = await Start(settings, appliedGeneration, generation, problem)
                         ?? throw new TacitException(TacitError.InternalFailure, $"The restart failed ({failure}), and port {settings.Port} was taken before the running settings could start again.");
                     log.Output.LogWarning("{Text}", problem);
                     continue;
                 }
 
                 settings = next;
+                appliedGeneration = generation;
                 log.Output.LogInformation("{Text}", "Restarted with the saved settings.");
                 Announce(running, settings, log);
             }
@@ -227,25 +229,20 @@ internal sealed class Commands(CommandRunner run)
     private static void Kept(Running running, ServeLog log, string why, int generation)
     {
         var problem = $"The restart kept the running settings: {why}";
-        // Write RestartProblem before bumping Generation (release store) so pollers observing the new generation always see the problem.
-        running.Service.RestartProblem = problem;
-        running.Service.Generation = generation;
+        running.Service.RecordRestartRollback(generation, problem);
         log.Output.LogWarning("{Text}", problem);
     }
 
     // Null when the port is taken. The port is checked first: opening the service opens the index, and a second serve
     // must not touch the first one's.
     private async Task<Running?> StartAsync(
-        TacitSettings settings, int generation, string? restartProblem, HttpClient http, ILogger logger, ServeLog log, Action restart, CancellationToken cancellationToken)
+        TacitSettings settings, int appliedGeneration, int generation, string? restartProblem, HttpClient http, ILogger logger, ServeLog log, Action restart, CancellationToken cancellationToken)
     {
         if (TacitHost.PortTaken(settings.Port))
             return null;
         var (embed, decide) = TacitService.Models(settings, http, run.Options.Time, logger);
-        var service = new TacitService(settings, run.Options.Time, logger, embed, decide)
-        {
-            RestartProblem = restartProblem,
-            Generation = generation,
-        };
+        var service = new TacitService(settings, run.Options.Time, logger, embed, decide);
+        service.SetRestartState(appliedGeneration, generation, restartProblem);
         try
         {
             service.Start();
@@ -285,8 +282,9 @@ internal sealed class Commands(CommandRunner run)
         var before = (await api.GetAsync("status", cancellationToken)).Read<TacitStatus>().Generation;
         await api.PostAsync("restart", cancellationToken);
 
+        // Wall-clock timeout matches ServiceClient and avoids stalling under FixedTime in end-to-end tests.
         var elapsed = Stopwatch.StartNew();
-        while (elapsed.Elapsed < RestartTimeout)
+        while (true)
         {
             var remaining = RestartTimeout - elapsed.Elapsed;
             if (remaining <= TimeSpan.Zero)

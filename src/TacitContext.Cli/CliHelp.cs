@@ -47,7 +47,7 @@ internal static class CliHelp
             ("page", "List and search knowledge pages (list, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Search, browse and manage transcripts (search, list, show, scan, clear)"),
+            ("raw", "Search and manage transcripts (search, list, show, scan, clear)"),
         ]),
         ("Service & Setup", [
             ("serve", "Run the background HTTP API, watcher, sync and capture"),

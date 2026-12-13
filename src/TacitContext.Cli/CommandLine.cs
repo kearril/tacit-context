@@ -36,6 +36,11 @@ internal static class CommandLine
             console.Out.WriteLine(ProductVersion.Current);
             return 0;
         }
+        if (args[0] is "-v" or "--version")
+        {
+            WriteError(console.Error, console.ErrorStyle, $"'{args[0]}' takes no additional arguments.", "Run 'tacit --help' for details.");
+            return 2;
+        }
 
         args = WithCanonicalWords(args);
         if (TryHandleHelp(args, console, out var helpExit))
@@ -144,13 +149,6 @@ internal static class CommandLine
     {
         exitCode = 0;
         var errStyle = console.ErrorStyle;
-
-        if (args[0] is "-v" or "--version")
-        {
-            WriteError(console.Error, errStyle, $"'{args[0]}' takes no additional arguments.", "Run 'tacit --help' for details.");
-            exitCode = 2;
-            return true;
-        }
 
         if (!args[0].StartsWith('-') && !CliHelp.Words.ContainsKey(args[0]))
         {

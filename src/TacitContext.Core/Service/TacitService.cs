@@ -52,8 +52,10 @@ internal sealed class TacitService : IAsyncDisposable
     private readonly ContextInjector _injector;
     private readonly TranscriptCollector _collector;
     private FileSystemWatcher? _watcher;
-    private volatile string? _restartProblem;
-    private int _generation;
+    private int _appliedGeneration;
+    private volatile RestartSnapshot _restart = new(0, null);
+
+    private sealed record RestartSnapshot(int Generation, string? Problem);
 
     public TacitService(TacitSettings settings, TimeProvider time, ILogger logger, Embed embed, Decide decide)
     {
@@ -103,19 +105,24 @@ internal sealed class TacitService : IAsyncDisposable
     /// <summary>Why only 127.0.0.1 is listened on, when the other addresses could not be; the host sets it.</summary>
     public string? ListenerProblem { get; set; }
 
-    /// <summary>Why the last restart kept these settings instead of the saved ones; `tacit serve` sets it.</summary>
-    public string? RestartProblem
+    /// <summary>Records the initial state of this service instance before its listener accepts traffic.</summary>
+    public void SetRestartState(int appliedGeneration, int generation, string? problem = null)
     {
-        get => _restartProblem;
-        set => _restartProblem = value;
+        Volatile.Write(ref _appliedGeneration, appliedGeneration);
+        _restart = new RestartSnapshot(generation, problem);
     }
 
-    /// <summary>Monotonic process-lifetime generation incremented after every restart attempt (applied or rolled back).</summary>
-    public int Generation
-    {
-        get => Volatile.Read(ref _generation);
-        set => Volatile.Write(ref _generation, value);
-    }
+    /// <summary>Atomically records a rolled-back restart attempt on the still-running service.</summary>
+    public void RecordRestartRollback(int generation, string problem) =>
+        _restart = new RestartSnapshot(generation, problem);
+
+    /// <summary>
+    /// Marks that a new restart has been accepted: clears any earlier problem and resets the reported generation
+    /// back to the last applied generation so a poller waiting on an earlier rollback cannot misread the cleared
+    /// problem as a successful restart.
+    /// </summary>
+    public void BeginRestart() =>
+        _restart = new RestartSnapshot(Volatile.Read(ref _appliedGeneration), null);
 
     /// <summary>
     /// Refuses a search while a model is not configured: without both, search would silently degrade below the standard
@@ -138,18 +145,25 @@ internal sealed class TacitService : IAsyncDisposable
 
     public TacitStatus Status()
     {
-        // Read generation before restartProblem to pair with the writer's store-release order on rollback.
-        var generation = Generation;
-        var restartProblem = RestartProblem;
-        var transcripts = Path.Combine(_settings.RawPath, _settings.Machine.Name);
+        var restart = _restart;
         var pagesDir = Path.Combine(_settings.ContextPath, "pages");
         var pages = Directory.Exists(pagesDir)
             ? Directory.EnumerateFiles(pagesDir, "*.md").Count(file => Markdown.IsSlug(Path.GetFileNameWithoutExtension(file)))
             : 0;
         var workstreams = Reads.Workstreams();
-        var totalTranscripts = Directory.Exists(_settings.RawPath)
-            ? Directory.EnumerateFiles(_settings.RawPath, "*.jsonl", SearchOption.AllDirectories).Count()
-            : 0;
+        var localTranscripts = 0;
+        var totalTranscripts = 0;
+        if (Directory.Exists(_settings.RawPath))
+        {
+            var machinePrefix = Path.TrimEndingDirectorySeparator(Path.Combine(_settings.RawPath, _settings.Machine.Name)) + Path.DirectorySeparatorChar;
+            var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            foreach (var file in Directory.EnumerateFiles(_settings.RawPath, "*.jsonl", SearchOption.AllDirectories))
+            {
+                totalTranscripts++;
+                if (file.StartsWith(machinePrefix, pathComparison))
+                    localTranscripts++;
+            }
+        }
         var (embeddedChunks, totalChunks) = Index.ChunkStats();
         return new TacitStatus(
             ProductVersion.Current,
@@ -160,7 +174,7 @@ internal sealed class TacitService : IAsyncDisposable
             [Context.Status, Raw.Status],
             ModelStatusOf(_settings.Embedding),
             ModelStatusOf(_settings.Decision),
-            Directory.Exists(transcripts) ? Directory.EnumerateFiles(transcripts, "*.jsonl", SearchOption.AllDirectories).Count() : 0,
+            localTranscripts,
             new ContextStatus(
                 pages,
                 workstreams.Count(workstream => workstream.Status == "active"),
@@ -172,8 +186,8 @@ internal sealed class TacitService : IAsyncDisposable
                 client.Name, client.ContextFile, HasBlock(client.ContextFile), client.Capture is { Count: > 0 })).ToList(),
             ListenerProblem,
             RestartNeeded(),
-            restartProblem,
-            generation);
+            restart.Problem,
+            restart.Generation);
     }
 
     private static ModelStatus? ModelStatusOf(ModelConfig? model) =>

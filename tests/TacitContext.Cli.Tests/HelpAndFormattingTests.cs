@@ -42,6 +42,10 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
 
         var lineCount = result.Stdout.TrimEnd().Split('\n').Length;
         Assert.True(lineCount <= 30, $"Root help has {lineCount} lines, expected at most 30.");
+
+        var narrow = await _cli.RunAsync(args, width: 80);
+        var narrowLines = narrow.Stdout.TrimEnd().Split('\n').Length;
+        Assert.True(narrowLines <= 30, $"Root help at width 80 has {narrowLines} lines, expected at most 30.");
     }
 
     [Theory]
@@ -134,7 +138,9 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [InlineData("probe", "invalid")]
     [InlineData("probe", "0")]
     [InlineData("-v", "extra")]
+    [InlineData("-v", "--help")]
     [InlineData("--version", "extra")]
+    [InlineData("--version", "-h")]
     public async Task Usage_exceptions_print_consistent_error_and_help_hint(params string[] args)
     {
         var result = await _cli.RunAsync(args);
@@ -143,6 +149,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Empty(result.Stdout);
         Assert.Contains("Error:", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("--help", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unknown command", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]

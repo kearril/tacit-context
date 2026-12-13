@@ -245,8 +245,8 @@ internal static class TacitApi
         {
             if (restart is null)
                 throw new TacitException(TacitError.RequestInvalid, "This service cannot restart itself.");
-            // An earlier failure no longer stands: whoever waits on this restart reads its own outcome from the status.
-            service.RestartProblem = null;
+            // An earlier failure no longer stands: clear it and drop any rolled-back generation back to the last applied one.
+            service.BeginRestart();
             // After the answer has gone out: the restart stops the listener this request came in on.
             context.Response.OnCompleted(() =>
             {

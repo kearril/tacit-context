@@ -473,7 +473,7 @@ public sealed class TacitApiTests : TacitApiTestBase
     [Fact]
     public async Task Restart_answers_first_then_asks_the_service_to_restart()
     {
-        _service.RestartProblem = "The restart kept the running settings: port 1 is in use.";
+        _service.SetRestartState(appliedGeneration: 0, generation: 1, problem: "The restart kept the running settings: port 1 is in use.");
         using var request = new HttpRequestMessage(HttpMethod.Post, Url("/api/restart")) { Content = Json(new { }) };
         using var response = await _local.SendAsync(request);
 
@@ -481,7 +481,10 @@ public sealed class TacitApiTests : TacitApiTestBase
         for (var i = 0; i < 100 && Volatile.Read(ref _restarts) == 0; i++)
             await Task.Delay(20);
         Assert.Equal(1, Volatile.Read(ref _restarts));
-        Assert.Null((await GetAsync("/api/status"))["restartProblem"]);
+        var status = await GetAsync("/api/status");
+        Assert.Null(status["restartProblem"]);
+        // Generation drops back to appliedGeneration while the new restart is in flight so earlier pollers cannot misread null problem as success.
+        Assert.Equal(0, status["generation"]!.GetValue<int>());
     }
 
     [Fact]
