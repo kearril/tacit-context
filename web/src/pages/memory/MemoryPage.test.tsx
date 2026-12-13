@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { copy } from "../../copy";
-import { getPaperScene, type PaperEvent, resetPaperScene, subscribePaperWorld } from "../../lib/paper-world";
+import { getPaperScene, resetPaperScene } from "../../lib/paper-world";
 import { fakeMemory } from "./fake-memory";
 import { MemoryPage } from "./MemoryPage";
 
@@ -217,16 +217,13 @@ function listed() {
     .map((link) => link.getAttribute("href"));
 }
 
-test("pages are listed newest verified first, without the overturned ones unless asked", async () => {
+test("pages are listed newest updated first with summaries", async () => {
   fakeMemory();
   open("/memory/pages");
-  await screen.findByText(text.pages.count(3, 3));
-  expect(listed()).toEqual(["/memory/pages/cache", "/memory/pages/pwsh", "/memory/pages/crlf"]);
-
-  await userEvent.click(screen.getByRole("switch", { name: text.pages.showDeprecated }));
-  await waitFor(() => expect(listed()).toContain("/memory/pages/redis"));
+  await screen.findByText(text.pages.count(4, 4));
+  expect(listed()).toEqual(["/memory/pages/cache", "/memory/pages/pwsh", "/memory/pages/crlf", "/memory/pages/redis"]);
   const list = screen.getByRole("navigation", { name: text.tabs.pages });
-  expect(within(list).getByText("Cache uses Redis").className).toContain("line-through");
+  expect(list.textContent).toContain("Moved session cache to Valkey.");
 });
 
 test("after opening one page after another beside the list, the way back goes to the list in one step", async () => {
@@ -243,108 +240,32 @@ test("after opening one page after another beside the list, the way back goes to
   expect(router.state.historyAction).toBe("POP");
 });
 
-test("a list row marks a page unconfirmed for more than 180 days", async () => {
-  fakeMemory();
-  open("/memory/pages");
-  const list = await screen.findByRole("navigation", { name: text.tabs.pages });
-  const row = (title: string) => within(list).getByRole("link", { name: new RegExp(title) });
-  expect(row("CRLF breaks hashes").textContent).toContain(text.pages.stale);
-  expect(row("Use PowerShell 7").textContent).not.toContain(text.pages.stale);
-});
-
 test("filters that leave nothing say so, and clearing them brings the pages back", async () => {
   fakeMemory();
   open("/memory/pages");
-  await screen.findByText(text.pages.count(3, 3));
+  await screen.findByText(text.pages.count(4, 4));
   await userEvent.type(screen.getByRole("searchbox", { name: text.filter }), "nothing like this");
   expect(await screen.findByText(text.pages.noMatch)).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: copy.memory.clearFilters }));
-  await waitFor(() => expect(listed()).toHaveLength(3));
+  await waitFor(() => expect(listed()).toHaveLength(4));
 });
 
-test("pages filter by type, by tag and by words in the title", async () => {
+test("pages filter by words in the title, slug or summary", async () => {
   fakeMemory();
   open("/memory/pages");
-  await screen.findByText(text.pages.count(3, 3));
+  await screen.findByText(text.pages.count(4, 4));
 
-  // A row that leaves is animated out, so it stays a moment after the filter changes.
-  await userEvent.click(screen.getByRole("radio", { name: text.pages.types.lesson }));
-  await waitFor(() => expect(listed()).toEqual(["/memory/pages/crlf"]));
-  await userEvent.click(screen.getByRole("radio", { name: text.pages.allTypes }));
-
-  await userEvent.click(
-    within(screen.getByRole("group", { name: text.pages.tagFilter })).getByRole("button", { name: "windows" }),
-  );
-  await waitFor(() => expect(listed()).toEqual(["/memory/pages/pwsh", "/memory/pages/crlf"]));
-
-  await userEvent.type(screen.getByRole("searchbox", { name: text.filter }), "powershell");
+  await userEvent.type(screen.getByRole("searchbox", { name: text.filter }), "utf-8");
   await waitFor(() => expect(listed()).toEqual(["/memory/pages/pwsh"]));
 });
 
-test("a page unconfirmed for more than 180 days asks whether it still holds, and confirming it is sent", async () => {
-  const memory = fakeMemory();
-  const router = open("/memory/pages/pwsh");
-  await screen.findByRole("heading", { name: "Use PowerShell 7" });
-  expect(screen.queryByRole("button", { name: text.pages.stillHolds })).toBeNull();
-
-  await router.navigate("/memory/pages/crlf");
-  await screen.findByRole("heading", { name: "CRLF breaks hashes" });
-  expect(screen.getByText(text.pages.staleWhy(181))).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: text.pages.stillHolds }));
-
-  expect(await screen.findByText(text.pages.confirmed)).toBeTruthy();
-  expect(memory.sentTo("POST", "/api/pages/crlf/corroborate")).toHaveLength(1);
-});
-
-test("an overturned page is struck and points to the page that replaced it", async () => {
-  fakeMemory();
-  open("/memory/pages/redis");
-  await screen.findByRole("heading", { name: "Cache uses Redis" });
-  expect(screen.getByText(text.pages.deprecated)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Cache uses Valkey" }).getAttribute("href")).toBe("/memory/pages/cache");
-});
-
-test("a page's links lead to other pages and to its sources", async () => {
+test("a page's wikilinks lead to other pages", async () => {
   fakeMemory();
   open("/memory/pages/cache");
   await screen.findByRole("heading", { name: "Cache uses Valkey" });
   const body = screen.getByRole("article");
   const named = within(body).getAllByRole("link", { name: "Cache uses Redis" });
   expect(named.map((link) => link.getAttribute("href"))).toEqual(named.map(() => "/memory/pages/redis"));
-  expect(
-    within(body)
-      .getByRole("link", { name: /raw:box\/claude\/2026-11\/s1/ })
-      .getAttribute("href"),
-  ).toBe("/memory/raw/box/claude/2026-11/s1?line=40&to=52");
-});
-
-test("a page's history is read only when opened, and shows what each commit changed", async () => {
-  const memory = fakeMemory();
-  const cache = memory.pages.get("cache");
-  if (cache) {
-    cache.history =
-      "commit abc1234\nDate: 2026-12-08\n\n    page: update cache\n\n@@ -1 +1 @@\n-Use Redis.\n+Use Valkey.\n";
-  }
-  open("/memory/pages/cache");
-  await screen.findByRole("heading", { name: "Cache uses Valkey" });
-  expect(memory.sentTo("GET", "/api/pages/cache/history")).toHaveLength(0);
-
-  await userEvent.click(screen.getByRole("button", { name: text.pages.history }));
-  const revision = await screen.findByRole("button", { name: new RegExp(text.pages.subjects.update ?? "") });
-  expect(revision.textContent).toContain("2026-12-08");
-  expect(revision.textContent).toContain("+1 −1");
-  await userEvent.click(revision);
-  const added = screen.getByText("Use Valkey.", { selector: "li *, li" });
-  const removed = screen.getByText("Use Redis.", { selector: "li *, li" });
-  expect(added.className).not.toBe(removed.className);
-});
-
-test("a page without history says so", async () => {
-  fakeMemory();
-  open("/memory/pages/crlf");
-  await screen.findByRole("heading", { name: "CRLF breaks hashes" });
-  await userEvent.click(screen.getByRole("button", { name: text.pages.history }));
-  expect(await screen.findByText(text.pages.historyEmpty)).toBeTruthy();
 });
 
 test("a page that does not exist offers the way back to the list", async () => {
@@ -361,18 +282,16 @@ test("workstreams open with the first active one previewed beside the list while
   expect(router.state.location.pathname).toBe("/memory/workstreams");
 });
 
-test("pages open with the newest verified page previewed beside the list and show explicit verified dates", async () => {
+test("pages open with the newest updated page previewed beside the list and show explicit updated dates", async () => {
   fakeMemory();
   const router = open("/memory/pages");
   expect(await screen.findByRole("heading", { name: "Cache uses Valkey" })).toBeTruthy();
   expect(router.state.location.pathname).toBe("/memory/pages");
   const list = screen.getByRole("navigation", { name: text.tabs.pages });
-  expect(list.textContent).toContain("12 月 8 日 校验");
-  expect(list.textContent).not.toContain("昨天 确认过");
-  expect(list.textContent).not.toContain("今天 确认过");
+  expect(list.textContent).toContain("12 月 8 日 更新");
 
   // Filtering the list keeps the wide-screen default preview in sync with the first matching page.
-  await userEvent.click(screen.getByRole("radio", { name: text.pages.types.lesson }));
+  await userEvent.type(screen.getByRole("searchbox", { name: text.filter }), "crlf");
   expect(await screen.findByRole("heading", { name: "CRLF breaks hashes" })).toBeTruthy();
 });
 
@@ -503,22 +422,32 @@ test("the reader skips meta header lines without reporting unreadable, scrolls #
   expect(memory.sentTo("GET", "/api/raw").every((sent) => !sent.query.has("month"))).toBe(true);
 });
 
-type Hit = components["schemas"]["SearchHit"];
+type PageHit = components["schemas"]["PageSearchHit"];
+type RawHit = components["schemas"]["RawSearchHit"];
 
-function hit(label: string, probability: number, fields: Partial<Hit> = {}): Hit {
+function pageHit(slug: string, probability: number, fields: Partial<PageHit> = {}): PageHit {
   return {
-    label,
-    source: label,
-    layer: "page",
-    lineFrom: null,
-    lineTo: null,
-    text: `## Decision\n${label} text.`,
-    title: label,
-    type: "decision",
-    verified: "2026-12-01",
-    deprecated: false,
-    replacedBy: [],
+    slug,
+    path: `pages/${slug}.md`,
+    lineFrom: 7,
+    lineTo: 12,
+    title: slug,
+    summary: `${slug} summary.`,
+    updated: "2026-12-01",
+    match: `${slug} matched excerpt.`,
     links: [],
+    probability,
+    ...fields,
+  };
+}
+
+function rawHit(source: string, probability: number, fields: Partial<RawHit> = {}): RawHit {
+  return {
+    source,
+    lineFrom: 2,
+    lineTo: 4,
+    title: null,
+    text: `${source} text.`,
     probability,
     ...fields,
   };
@@ -527,8 +456,13 @@ function hit(label: string, probability: number, fields: Partial<Hit> = {}): Hit
 test("search shows it is looking, then the results by confidence, drawn rather than numbered", async () => {
   const memory = fakeMemory();
   let release = () => {};
-  memory.held.set("/api/search", new Promise((resolve) => (release = () => resolve())));
-  memory.search = () => ({ items: [hit("low", 0.05), hit("high", 0.7)], notes: [], text: "" });
+  memory.held.set("/api/pages/search", new Promise((resolve) => (release = () => resolve())));
+  memory.pageSearch = () => ({
+    items: [pageHit("low", 0.05), pageHit("high", 0.7)],
+    totalMatches: 2,
+    notes: [],
+    text: "",
+  });
   open("/memory/search?q=cache");
 
   expect(await screen.findByText(text.search.searching)).toBeTruthy();
@@ -544,7 +478,12 @@ test("search shows it is looking, then the results by confidence, drawn rather t
 
 test("search says plainly when nothing was found, and what the service's notes mean", async () => {
   const memory = fakeMemory();
-  memory.search = () => ({ items: [], notes: ["Note: full-text only (embedding model unavailable)."], text: "" });
+  memory.pageSearch = () => ({
+    items: [],
+    totalMatches: 0,
+    notes: ["Note: full-text only (embedding model unavailable)."],
+    text: "",
+  });
   open("/memory/search?q=weather");
   expect(await screen.findByText(text.search.none)).toBeTruthy();
   expect(screen.getByText(text.search.notes["Note: full-text only (embedding model unavailable)."] ?? "")).toBeTruthy();
@@ -552,17 +491,16 @@ test("search says plainly when nothing was found, and what the service's notes m
 
 test("a result leads to where it was found: a page, or the lines of a conversation", async () => {
   const memory = fakeMemory();
-  memory.search = () => ({
+  memory.pageSearch = () => ({
+    items: [pageHit("cache", 0.7, { title: "Cache uses Valkey" })],
+    totalMatches: 1,
+    notes: [],
+    text: "",
+  });
+  memory.rawSearch = () => ({
     items: [
-      hit("cache", 0.7, { title: "Cache uses Valkey" }),
-      hit("s1", 0.5, {
-        layer: "raw",
-        source: "box/omp/2026-12/s2",
-        lineFrom: 2,
-        lineTo: 4,
-        title: "Aurora shader calibration",
-      }),
-      hit("s1", 0.4, { layer: "raw", source: "box/claude/2026-11/s1", lineFrom: 40, lineTo: 52, title: null }),
+      rawHit("box/omp/2026-12/s2", 0.5, { title: "Aurora shader calibration" }),
+      rawHit("box/claude/2026-11/s1", 0.4, { lineFrom: 40, lineTo: 52, title: null }),
     ],
     notes: [],
     text: "",
@@ -571,7 +509,7 @@ test("a result leads to where it was found: a page, or the lines of a conversati
   await userEvent.click(await screen.findByRole("link", { name: /Cache uses Valkey/ }));
   expect(router.state.location.pathname).toBe("/memory/pages/cache");
 
-  await router.navigate(-1);
+  await router.navigate("/memory/search?q=cache&scope=raw");
   expect(await screen.findByRole("link", { name: "Aurora shader calibration" })).toBeTruthy();
   await userEvent.click(await screen.findByRole("link", { name: text.search.rawTitle("Claude Code", "2026-11") }));
   expect(router.state.location.pathname + router.state.location.search).toBe(
@@ -581,8 +519,9 @@ test("a result leads to where it was found: a page, or the lines of a conversati
 
 test("the unranked note is told in plain words", async () => {
   const memory = fakeMemory();
-  memory.search = () => ({
-    items: [hit("cache", 0.7)],
+  memory.pageSearch = () => ({
+    items: [pageHit("cache", 0.7)],
+    totalMatches: 1,
     notes: ["Note: unranked (decision model unavailable)."],
     text: "",
   });
@@ -590,59 +529,48 @@ test("the unranked note is told in plain words", async () => {
   expect(await screen.findByText(text.search.notes["Note: unranked (decision model unavailable)."] ?? "")).toBeTruthy();
 });
 
-test("the search scope is part of the address and is sent with the query", async () => {
+test("search defaults to pages, falls back legacy scope=all to pages, and switches to raw", async () => {
   const memory = fakeMemory();
-  const router = open("/memory/search?q=cache");
+  const router = open("/memory/search?q=cache&scope=all");
   await screen.findByText(text.search.none);
+  expect(memory.sentTo("POST", "/api/pages/search")).toHaveLength(1);
+
   await userEvent.click(screen.getByRole("radio", { name: text.search.scopes.raw }));
   await waitFor(() => expect(router.state.location.search).toContain("scope=raw"));
-  await waitFor(() =>
-    expect(memory.sentTo("POST", "/api/search").map((sent) => (sent.body as { scope: string }).scope)).toEqual([
-      "all",
-      "raw",
-    ]),
-  );
+  await waitFor(() => expect(memory.sentTo("POST", "/api/raw/search")).toHaveLength(1));
 });
 
 test("a failed search says why", async () => {
   const memory = fakeMemory();
-  memory.search = () => ({ status: 503, body: { error: "ModelsNotConfigured", message: "models are not configured" } });
+  memory.pageSearch = () => ({
+    status: 503,
+    body: { error: "ModelsNotConfigured", message: "models are not configured" },
+  });
   open("/memory/search?q=cache");
   expect(await screen.findByText(text.search.failed("models are not configured"))).toBeTruthy();
 
-  memory.search = () => ({ items: [], notes: [], text: "" });
+  memory.pageSearch = () => ({ items: [], totalMatches: 0, notes: [], text: "" });
   await userEvent.click(screen.getByRole("button", { name: copy.memory.retry }));
   expect(await screen.findByText(text.search.none)).toBeTruthy();
 });
 
-test("corroborating a stale page emits a forest ink drop and searching toggles rummage mist", async () => {
+test("searching toggles rummage mist until results arrive", async () => {
   resetPaperScene();
   const memory = fakeMemory();
-  const events: PaperEvent[] = [];
-  const off = subscribePaperWorld((event) => events.push(event));
   try {
-    const router = open("/memory/pages/crlf");
-    const confirm = await screen.findByRole("button", { name: text.pages.stillHolds });
-    expect(getPaperScene().age).toBeGreaterThan(0);
-
-    await userEvent.click(confirm);
-    await waitFor(() => expect(events.some((event) => event.type === "ink" && event.kind === "forest")).toBe(true));
-
-    // A pending search turns rummaging on, then clears it once results arrive.
     const gate = { resolve: () => {} };
     memory.held.set(
-      "/api/search",
+      "/api/pages/search",
       new Promise<void>((resolve) => {
         gate.resolve = resolve;
       }),
     );
-    await router.navigate("/memory/search?q=cache");
+    open("/memory/search?q=cache");
     await waitFor(() => expect(getPaperScene().rummaging).toBe(true));
     gate.resolve();
     await screen.findByText(text.search.none);
     expect(getPaperScene().rummaging).toBe(false);
   } finally {
-    off();
     resetPaperScene();
   }
 });

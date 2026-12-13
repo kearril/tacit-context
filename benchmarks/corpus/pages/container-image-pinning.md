@@ -1,8 +1,7 @@
 ---
 title: 容器基础镜像按 SHA256 摘要锁定与定期更新策略
-type: decision
-tags: [ops-infra]
-verified: 2026-09-05
+summary: "所有 compose.yaml 与 Dockerfile 中引用的第三方镜像严禁使用 :latest 或浮动小版本标签，必须采用 image:tag@sha256:<digest> 形式显式锁定…"
+updated: 2026-09-05
 ---
 
 ## 摘要锁定规则

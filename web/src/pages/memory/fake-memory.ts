@@ -6,7 +6,8 @@ import type { components } from "../../api/schema";
 
 type PageItem = components["schemas"]["PageItem"];
 type RawItem = components["schemas"]["RawItem"];
-type SearchReply = components["schemas"]["SearchReply"];
+type PageSearchReply = components["schemas"]["PageSearchReply"];
+type RawSearchReply = components["schemas"]["RawSearchReply"];
 
 export interface Sent {
   readonly method: string;
@@ -20,10 +21,11 @@ type Answer = { readonly status: number; readonly body: unknown };
 interface FakeMemory {
   persona: string | null;
   workstreams: Map<string, string>;
-  pages: Map<string, { item: PageItem; text: string; history: string }>;
+  pages: Map<string, { item: PageItem; text: string }>;
   raw: RawItem[];
   transcripts: Map<string, string[]>;
-  search: (query: string, scope: string) => SearchReply | Answer;
+  pageSearch: (query: string) => PageSearchReply | Answer;
+  rawSearch: (query: string) => RawSearchReply | Answer;
   /** Held until released: a request to a path here waits for the test to let it through. */
   readonly held: Map<string, Promise<void>>;
   readonly sent: Sent[];
@@ -57,17 +59,23 @@ Trigger: When editing proxy rules.
 `;
 
 export function page(slug: string, fields: Partial<PageItem> = {}, body = `## Decision\n${slug} body.\n`) {
+  const title = fields.title ?? slug;
+  const summary = fields.summary ?? `${title} summary.`;
+  const updated = fields.updated === undefined ? "2026-12-01" : fields.updated;
+  const header = updated
+    ? `---\ntitle: ${title}\nsummary: ${summary}\nupdated: ${updated}\n---\n\n`
+    : `---\ntitle: ${title}\nsummary: ${summary}\n---\n\n`;
+  const text = `${header}${body}`;
   const item: PageItem = {
     slug,
-    title: slug,
-    type: "decision",
-    tags: [],
-    verified: "2026-12-01",
-    deprecated: false,
-    supersedes: [],
+    path: `pages/${slug}.md`,
+    title,
+    summary,
+    updated,
+    lines: text.trimEnd().split("\n").length,
     ...fields,
   };
-  return { item, text: `---\ntitle: ${item.title}\ntype: ${item.type}\n---\n\n${body}`, history: "" };
+  return { item, text };
 }
 
 export function transcript(lines: number): string[] {
@@ -97,12 +105,16 @@ export function fakeMemory(): FakeMemory {
       [
         page(
           "cache",
-          { title: "Cache uses Valkey", tags: ["app"], verified: "2026-12-08", supersedes: ["redis"] },
-          "## Decision\nUse Valkey, not [[redis]].\n\n## Sources\n- raw:box/claude/2026-11/s1#L40-52\n",
+          { title: "Cache uses Valkey", summary: "Moved session cache to Valkey.", updated: "2026-12-08" },
+          "## Decision\nUse Valkey, not [[redis]].\n",
         ),
-        page("redis", { title: "Cache uses Redis", tags: ["app"], verified: "2025-01-01", deprecated: true }),
-        page("crlf", { title: "CRLF breaks hashes", type: "lesson", tags: ["windows"], verified: "2026-06-11" }),
-        page("pwsh", { title: "Use PowerShell 7", type: "reference", tags: ["windows"], verified: "2026-06-12" }),
+        page("redis", {
+          title: "Cache uses Redis",
+          summary: "Earlier single-node Redis notes.",
+          updated: "2025-01-01",
+        }),
+        page("crlf", { title: "CRLF breaks hashes", summary: "Normalize to LF in git.", updated: "2026-06-11" }),
+        page("pwsh", { title: "Use PowerShell 7", summary: "UTF-8 safe shell on Windows.", updated: "2026-06-12" }),
       ].map((entry) => [entry.item.slug, entry]),
     ),
     raw: [
@@ -144,7 +156,8 @@ export function fakeMemory(): FakeMemory {
       },
     ],
     transcripts: new Map([["box/claude/2026-11/s1", transcript(2000)]]),
-    search: () => ({ items: [], notes: [], text: "No relevant memory.\n" }),
+    pageSearch: () => ({ items: [], totalMatches: 0, notes: [], text: "No relevant memory.\n" }),
+    rawSearch: () => ({ items: [], notes: [], text: "No relevant memory.\n" }),
     held: new Map(),
     sent: [],
     sentTo: (method, path) => memory.sent.filter((item) => item.method === method && item.path === path),
@@ -176,27 +189,23 @@ export function fakeMemory(): FakeMemory {
       }
       if (method === "PUT") {
         memory.workstreams.set(ws[1], text.replace(/status: \w+/, `status: ${(body as { status: string }).status}`));
-        return json(200, { status: "written", message: "Written.", similar: [] });
+        return json(200, { status: "written", message: "Written." });
       }
-      return json(200, { name: ws[1], text });
+      return json(200, { name: ws[1], text, referencedPages: [] });
     }
     if (method === "GET" && path === "/api/pages") {
       return json(200, { pages: [...memory.pages.values()].map((entry) => entry.item) });
     }
-    const pg = /^\/api\/pages\/([^/]+)(\/history|\/corroborate)?$/.exec(path);
+    if (method === "POST" && path === "/api/pages/search") {
+      const { query: asked } = body as { query: string };
+      const reply = memory.pageSearch(asked);
+      return "status" in reply ? reply : json(200, reply);
+    }
+    const pg = /^\/api\/pages\/([^/]+)$/.exec(path);
     if (pg?.[1] !== undefined) {
       const entry = memory.pages.get(pg[1]);
       if (entry === undefined) {
         return json(404, { error: "MemoryNotFound", message: `There is no page ${pg[1]}.` });
-      }
-      if (pg[2] === "/history") {
-        return entry.history === ""
-          ? json(404, { error: "MemoryNotFound", message: `Page ${pg[1]} has no history.` })
-          : json(200, { slug: pg[1], text: entry.history });
-      }
-      if (pg[2] === "/corroborate") {
-        entry.item = { ...entry.item, verified: "2026-12-09" };
-        return json(200, { status: "written", message: "Written.", similar: [] });
       }
       return json(200, { slug: pg[1], text: entry.text });
     }
@@ -211,6 +220,11 @@ export function fakeMemory(): FakeMemory {
         ),
       });
     }
+    if (method === "POST" && path === "/api/raw/search") {
+      const { query: asked } = body as { query: string };
+      const reply = memory.rawSearch(asked);
+      return "status" in reply ? reply : json(200, reply);
+    }
     if (method === "GET" && path === "/api/raw/lines") {
       const id = query.get("id") ?? "";
       const lines = memory.transcripts.get(id);
@@ -220,11 +234,6 @@ export function fakeMemory(): FakeMemory {
       const from = Number(query.get("from") ?? 1);
       const shown = lines.slice(from - 1, from - 1 + Number(query.get("limit") ?? 50));
       return json(200, { id, from, to: from + shown.length - 1, total: lines.length, lines: shown });
-    }
-    if (method === "POST" && path === "/api/search") {
-      const { query: asked, scope } = body as { query: string; scope: string };
-      const reply = memory.search(asked, scope);
-      return "status" in reply ? reply : json(200, reply);
     }
     return json(404, { error: "RequestInvalid", message: `No fake for ${method} ${path}.` });
   };

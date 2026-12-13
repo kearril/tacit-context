@@ -149,7 +149,11 @@ public sealed class TacitServiceTests : IAsyncDisposable
     {
         var a = Start("box-a");
         var b = Start("box-b");
-        await a.Writes.NewPageAsync(new Writing.PageInput("cache", "Cache", "decision", "Use Valkey for the cache.\n", Force: true), CancellationToken.None);
+        var pagePath = Path.Combine(_home.PathFor("box-a"), "memory", "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for the cache.\n");
+        a.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
         await a.IdleAsync();
         await b.IdleAsync();
         Assert.Empty(b.Index.Pages(["cache"]));
@@ -175,7 +179,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         await service.IdleAsync();
 
         Assert.StartsWith("raw: capture sessions on box-a", Remote("raw", "log", "-1", "--format=%s"), StringComparison.Ordinal);
-        var hits = service.Index.Search(Layers.Raw, "cache miss", null, new SearchFilter());
+        var hits = service.Index.Search(Layers.Raw, "cache miss", null);
         Assert.NotEmpty(hits);
         Assert.Equal(RepoState.Synced, service.Raw.Status.State);
     }
@@ -229,7 +233,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var service = Start("box-a");
         await service.IdleAsync();
 
-        Assert.NotEmpty(service.Index.Search(Layers.Raw, "cache miss", null, new SearchFilter()));
+        Assert.NotEmpty(service.Index.Search(Layers.Raw, "cache miss", null));
     }
 
     [Fact]
@@ -242,7 +246,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var a = Start("box-a");
         await a.IdleAsync();
         // B pushed first, so A's start pulled it already.
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "cache miss", null, new SearchFilter()));
+        Assert.NotEmpty(a.Index.Search(Layers.Raw, "cache miss", null));
 
         WriteSession("s2", "Where is the queue config?");
         await b.ScanAsync(dryRun: false, CancellationToken.None);
@@ -252,7 +256,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         await a.ScanAsync(dryRun: false, CancellationToken.None);
         await a.IdleAsync();
 
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "queue config", null, new SearchFilter()));
+        Assert.NotEmpty(a.Index.Search(Layers.Raw, "queue config", null));
     }
 
     [Fact]
@@ -260,11 +264,15 @@ public sealed class TacitServiceTests : IAsyncDisposable
     {
         var a = Start("box-a");
         var b = Start("box-b");
-        await a.Writes.NewPageAsync(new Writing.PageInput("cache", "Cache", "decision", "Use Valkey.\n", Force: true), CancellationToken.None);
+        var pagePath = Path.Combine(_home.PathFor("box-a"), "memory", "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey.\n");
+        a.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
         await a.IdleAsync();
         await b.IdleAsync();
 
-        var refused = await b.Writes.NewPageAsync(new Writing.PageInput("cache", "Cache", "decision", "Use Redis.\n", Force: true), CancellationToken.None);
+        var refused = await b.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("missing", Log: "hi"), CancellationToken.None);
         await b.IdleAsync();
 
         Assert.Equal(Writing.WriteStatus.Refused, refused.Status);

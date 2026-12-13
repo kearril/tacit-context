@@ -1,8 +1,7 @@
 ---
 title: Restic 仓库独占锁残留导致定时 prune 失败
-type: lesson
-tags: [ops-infra]
-verified: 2026-09-23
+summary: "连续两晚的备份归档与修剪作业在 build-node 上报错退出，systemd 日志输出 unable to create lock in backend: repository is alr…"
+updated: 2026-09-23
 ---
 
 ## 故障现象

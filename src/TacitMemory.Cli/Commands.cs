@@ -331,7 +331,7 @@ internal sealed class Commands(CommandRunner run)
     }
 
     private static string ModelLine(Core.Service.ModelStatus? model, TerminalStyle style) => model is null
-        ? style.Yellow("not configured; searches and writes are refused until set on the settings page")
+        ? style.Yellow("not configured; searches are refused until set on the settings page")
         : $"{model.Model} at {model.Url} " + style.Dim("(" + model.Key switch
         {
             null => "no API key",

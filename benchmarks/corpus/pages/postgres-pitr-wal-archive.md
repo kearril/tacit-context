@@ -1,8 +1,7 @@
 ---
 title: PostgreSQL WAL 归档与时间点恢复改造
-type: reference
-tags: [ops-infra]
-verified: 2026-10-18
+summary: 在 build-node 的 PostgreSQL 主库上启用 archive_mode = on 与 wal_level = replica，通过 pgBackRest 执行 archive-…
+updated: 2026-10-18
 ---
 
 ## 已落地架构

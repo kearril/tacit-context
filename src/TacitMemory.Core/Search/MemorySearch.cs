@@ -3,35 +3,56 @@ using System.Text;
 
 namespace TacitMemory.Core.Search;
 
-internal enum SearchScope
+internal sealed record PageSearchItem(
+    string Slug,
+    string Path,
+    int? LineFrom,
+    int? LineTo,
+    string Title,
+    string Summary,
+    DateOnly? Updated,
+    string Match,
+    IReadOnlyList<string> Links,
+    double? Probability,
+    string ChunkText);
+
+internal sealed record PageSearchAnswer(IReadOnlyList<PageSearchItem> Items, int TotalMatches, IReadOnlyList<string> Notes)
 {
-    All,
-    Pages,
-    Raw,
+    public string Render()
+    {
+        var text = new StringBuilder();
+        if (Items.Count == 0)
+            text.Append(MemorySearch.NoMemory).Append('\n');
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (i > 0)
+                text.Append('\n');
+            var item = Items[i];
+            var location = item.LineFrom is { } from && item.LineTo is { } to
+                ? $"{item.Path}#L{from}-{to}"
+                : item.Path;
+            var date = item.Updated is { } day ? $"  ({day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})" : "";
+            text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {location}{date}  {item.Title}\n");
+            if (item.Summary.Length > 0)
+                text.Append(CultureInfo.InvariantCulture, $"   Summary: {item.Summary}\n");
+            text.Append(CultureInfo.InvariantCulture, $"   Match: {item.Match}\n");
+            if (item.Links.Count > 0)
+                text.Append(CultureInfo.InvariantCulture, $"   Links: {string.Join(", ", item.Links)}\n");
+        }
+
+        var footer = new List<string>();
+        if (Items.Count > 0 && TotalMatches > Items.Count)
+            footer.Add(string.Format(CultureInfo.InvariantCulture, "Showing {0} of {1} matches (use --limit to see more).", Items.Count, TotalMatches));
+        footer.AddRange(Notes);
+        if (footer.Count > 0)
+            text.Append('\n').Append(string.Join('\n', footer)).Append('\n');
+        return text.ToString();
+    }
 }
 
-/// <summary>A search as the main session asks it. A tag or type narrows the search to pages.</summary>
-internal sealed record MemoryQuery(string Query, SearchScope Scope = SearchScope.All, string? Tag = null, string? Type = null, int TopK = 5)
-{
-    /// <summary>Why the query cannot run, or null when it can.</summary>
-    public string? Problem =>
-        Query.Trim().Length == 0 ? "The query is empty."
-        : TopK < 1 ? "The limit must be at least 1."
-        : Scope == SearchScope.Raw && (Tag is not null || Type is not null) ? "Tag and type filter pages; they cannot go with the raw scope."
-        : null;
-}
+internal sealed record RawSearchItem(ChunkHit Chunk, string? RawTitle, double? Probability);
 
-/// <summary>
-/// A returned chunk with what the answer shows about its source: the page facts, the active pages that replace a
-/// deprecated page, the pages it links to, and the decision model's probability when it ranked the chunk.
-/// </summary>
-internal sealed record SearchItem(
-    ChunkHit Chunk, PageSummary? Page, IReadOnlyList<string> ReplacedBy, IReadOnlyList<string> Links, double? Probability, string? RawTitle = null)
-{
-    public string Label => Page is null ? $"[raw {Chunk.Source}]" : Page.Deprecated ? $"[page {Page.Slug} (deprecated)]" : $"[page {Page.Slug}]";
-}
-
-internal sealed record SearchAnswer(IReadOnlyList<SearchItem> Items, IReadOnlyList<string> Notes)
+internal sealed record RawSearchAnswer(IReadOnlyList<RawSearchItem> Items, IReadOnlyList<string> Notes)
 {
     public string Render()
     {
@@ -42,23 +63,9 @@ internal sealed record SearchAnswer(IReadOnlyList<SearchItem> Items, IReadOnlyLi
         {
             if (text.Length > 0)
                 text.Append('\n');
-            if (item.Page is { } page)
-            {
-                string[] facts = [page.Type ?? "", page.Verified is { } day ? "verified " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : ""];
-                var shown = string.Join(", ", facts.Where(fact => fact.Length > 0));
-                text.Append(CultureInfo.InvariantCulture, $"{item.Label} {page.Title}{(shown.Length > 0 ? $" ({shown})" : "")}\n");
-                if (page.Deprecated && item.ReplacedBy.Count > 0)
-                    text.Append(CultureInfo.InvariantCulture, $"Deprecated; replaced by {string.Join(", ", item.ReplacedBy)}.\n");
-                if (item.Links.Count > 0)
-                    text.Append(CultureInfo.InvariantCulture, $"Links: {string.Join(", ", item.Links)}\n");
-            }
-            else
-            {
-                var month = item.Chunk.Source.Split('/')[2];
-                var suffix = item.RawTitle is { Length: > 0 } title ? $" — {title}" : "";
-                text.Append(CultureInfo.InvariantCulture, $"[raw transcript, {month}] raw:{item.Chunk.Source}#L{item.Chunk.LineFrom}-{item.Chunk.LineTo}{suffix}\n");
-            }
-
+            var month = item.Chunk.Source.Split('/')[2];
+            var suffix = item.RawTitle is { Length: > 0 } title ? $" — {title}" : "";
+            text.Append(CultureInfo.InvariantCulture, $"[raw transcript, {month}] raw:{item.Chunk.Source}#L{item.Chunk.LineFrom}-{item.Chunk.LineTo}{suffix}\n");
             text.Append(item.Chunk.Text.TrimEnd()).Append('\n');
         }
 
@@ -69,19 +76,18 @@ internal sealed record SearchAnswer(IReadOnlyList<SearchItem> Items, IReadOnlyLi
 }
 
 /// <summary>
-/// The v2 search: pages and transcripts are searched apart, page hits are expanded along supersedes and wikilinks, the
-/// best eight of each layer form one pool of up to sixteen, and the decision model picks from it in one choice question
-/// with "none". Without the embedding model it searches full text only; without the decision model it returns the pool
-/// order unranked.
+/// Independent search pipelines for pages and raw transcripts. Each runs FTS5 + embedding RRF recall over its own layer,
+/// keeps the best chunk per source (up to 16 candidates), and asks the decision model in one choice question with "none".
+/// Without the embedding model it searches full text only; without the decision model it returns the RRF order unranked.
 /// </summary>
 internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide, double abstainThreshold = MemorySearch.DefaultAbstain)
 {
     public const double DefaultAbstain = 0.85;
     private const double MinOption = 0.01;
-    private const int LayerQuota = 8;
     private const int PoolSize = 16;
     private const int Candidates = 30;
-    private const int NeighboursPerSeed = 2;
+    private const int MatchLength = 240;
+    private const int MatchLead = 80;
 
     public const string NoMemory = "No relevant memory.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
@@ -93,55 +99,106 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
 
     private const string NoneText = "None of the excerpts helps answer the question.";
 
-    public async Task<SearchAnswer> SearchAsync(MemoryQuery request, CancellationToken cancellationToken)
+    public static string? ValidateQuery(string query, int limit) =>
+        query.Trim().Length == 0 ? "The query is empty."
+        : limit < 1 ? "The limit must be at least 1."
+        : null;
+
+    public async Task<PageSearchAnswer> SearchPagesAsync(string query, int limit, CancellationToken cancellationToken)
     {
-        if (request.Problem is { } problem)
-            throw new ArgumentException(problem, nameof(request));
+        if (ValidateQuery(query, limit) is { } problem)
+            throw new ArgumentException(problem, nameof(query));
+
         var notes = new List<string>();
-        // A vector of another length than the stored ones (the model changed, vectors not refilled yet) matches nothing.
-        var vector = await embed([request.Query], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
-            ? first
-            : null;
-        if (vector is null)
-            notes.Add(FullTextOnly);
-
-        var pagesOnly = request.Tag is not null || request.Type is not null;
-        var filter = new SearchFilter(request.Tag, request.Type);
-        var pages = request.Scope == SearchScope.Raw ? [] : Expand(BestPerSource(index.Search(Layers.Page, request.Query, vector, filter, Candidates)), request.Query, vector, filter);
-        var raws = request.Scope == SearchScope.Pages || pagesOnly ? [] : BestPerSource(index.Search(Layers.Raw, request.Query, vector, filter, Candidates));
-        var pool = Pool(pages, raws);
+        var vector = await EmbedQueryAsync(query, notes, cancellationToken);
+        var pool = BestPerSource(index.Search(Layers.Page, query, vector, Candidates)).Take(PoolSize).ToList();
         if (pool.Count == 0)
-            return new SearchAnswer([], notes);
+            return new PageSearchAnswer([], 0, notes);
 
-        var items = Describe(pool);
-        var options = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var i = 0; i < items.Count; i++)
-            options[Key(i)] = Option(items[i]);
-        options["none"] = NoneText;
-
-        if (await decide(request.Query, Instructions, options, cancellationToken) is not { } probabilities)
+        var items = DescribePages(pool, query);
+        var options = BuildOptions(items, PageOption);
+        if (await decide(query, Instructions, options, cancellationToken) is not { } probabilities)
         {
             notes.Add(Unranked);
-            return new SearchAnswer(items.Take(request.TopK).ToList(), notes);
+            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
         }
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
-            return new SearchAnswer([], notes);
+            return new PageSearchAnswer([], 0, notes);
+
+        var matched = items
+            .Select((item, i) => item with { Probability = probabilities.GetValueOrDefault(Key(i)) })
+            .Where(item => item.Probability >= MinOption)
+            .OrderByDescending(item => item.Probability)
+            .ToList();
+        return new PageSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
+    }
+
+    public async Task<RawSearchAnswer> SearchRawAsync(string query, int limit, CancellationToken cancellationToken)
+    {
+        if (ValidateQuery(query, limit) is { } problem)
+            throw new ArgumentException(problem, nameof(query));
+
+        var notes = new List<string>();
+        var vector = await EmbedQueryAsync(query, notes, cancellationToken);
+        var pool = BestPerSource(index.Search(Layers.Raw, query, vector, Candidates)).Take(PoolSize).ToList();
+        if (pool.Count == 0)
+            return new RawSearchAnswer([], notes);
+
+        var rawTitles = index.RawTitles(pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
+        var items = pool.Select(hit => new RawSearchItem(hit, rawTitles.GetValueOrDefault(hit.Source), null)).ToList();
+        var options = BuildOptions(items, RawOption);
+        if (await decide(query, Instructions, options, cancellationToken) is not { } probabilities)
+        {
+            notes.Add(Unranked);
+            return new RawSearchAnswer(items.Take(limit).ToList(), notes);
+        }
+
+        if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
+            return new RawSearchAnswer([], notes);
+
         var kept = items
             .Select((item, i) => item with { Probability = probabilities.GetValueOrDefault(Key(i)) })
             .Where(item => item.Probability >= MinOption)
             .OrderByDescending(item => item.Probability)
-            .Take(request.TopK)
+            .Take(limit)
             .ToList();
-        return new SearchAnswer(kept, notes);
+        return new RawSearchAnswer(kept, notes);
+    }
+
+    private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
+    {
+        // A vector of another length than the stored ones (the model changed, vectors not refilled yet) matches nothing.
+        var vector = await embed([query], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
+            ? first
+            : null;
+        if (vector is null)
+            notes.Add(FullTextOnly);
+        return vector;
+    }
+
+    private static Dictionary<string, string> BuildOptions<T>(IReadOnlyList<T> items, Func<T, string> format)
+    {
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 0; i < items.Count; i++)
+            options[Key(i)] = format(items[i]);
+        options["none"] = NoneText;
+        return options;
     }
 
     private static string Key(int i) => "o" + (i + 1).ToString(CultureInfo.InvariantCulture);
 
-    private static string Option(SearchItem item) =>
-        item.Page is { } page ? $"{item.Label} {page.Title}\n{item.Chunk.Text}"
-        : item.RawTitle is { Length: > 0 } title ? $"{item.Label} {title}\n{item.Chunk.Text}"
-        : $"{item.Label}\n{item.Chunk.Text}";
+    private static string PageOption(PageSearchItem item)
+    {
+        var header = item.Summary.Length > 0
+            ? $"[page {item.Slug}] {item.Title}\n{item.Summary}"
+            : $"[page {item.Slug}] {item.Title}";
+        return $"{header}\n{item.ChunkText}";
+    }
+
+    private static string RawOption(RawSearchItem item) =>
+        item.RawTitle is { Length: > 0 } title ? $"[raw {item.Chunk.Source}] {title}\n{item.Chunk.Text}"
+        : $"[raw {item.Chunk.Source}]\n{item.Chunk.Text}";
 
     // Hits come best first; a source keeps its best chunk.
     private static List<ChunkHit> BestPerSource(IReadOnlyList<ChunkHit> hits)
@@ -150,99 +207,210 @@ internal sealed class MemorySearch(SearchIndex index, Embed embed, Decide decide
         return hits.Where(hit => seen.Add(hit.Source)).ToList();
     }
 
-    /// <summary>
-    /// Puts the active pages that replace a deprecated hit before it (whatever the filter) and up to two linked pages that
-    /// pass the filter after each hit; a page already listed is not repeated. Stops once the pool could not take more.
-    /// </summary>
-    private List<ChunkHit> Expand(List<ChunkHit> seeds, string query, float[]? vector, SearchFilter filter)
+    private List<PageSearchItem> DescribePages(List<ChunkHit> pool, string query)
     {
-        var listed = new HashSet<string>(StringComparer.Ordinal);
-        var expanded = new List<ChunkHit>();
+        var pages = index.Pages(pool.Select(hit => hit.Source).ToList()).ToDictionary(page => page.Slug, StringComparer.Ordinal);
+        var links = index.Links(pages.Keys).Where(link => link.To != link.From).ToList();
+        var existing = index.Pages(links.Select(link => link.To).Distinct(StringComparer.Ordinal).ToList())
+            .Select(page => page.Slug)
+            .ToHashSet(StringComparer.Ordinal);
 
-        void Add(string slug, ChunkHit? hit)
+        return pool.Select(hit =>
         {
-            if (listed.Contains(slug))
-                return;
-            if ((hit ?? BestChunk(slug, query, vector)) is { } chunk)
+            var page = pages.GetValueOrDefault(hit.Source);
+            var slug = page?.Slug ?? hit.Source;
+            var linked = links
+                .Where(link => link.From == slug && existing.Contains(link.To))
+                .Select(link => $"pages/{link.To}.md")
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            return new PageSearchItem(
+                slug,
+                $"pages/{slug}.md",
+                hit.LineFrom,
+                hit.LineTo,
+                page?.Title ?? slug,
+                page?.Summary ?? "",
+                page?.Updated,
+                MatchExcerpt(hit.Text, query),
+                linked,
+                null,
+                hit.Text);
+        }).ToList();
+    }
+
+    internal static string MatchExcerpt(string chunkText, string query)
+    {
+        var folded = CollapseWhitespace(chunkText);
+        if (folded.Length <= MatchLength)
+            return folded;
+
+        var hit = FindQueryHit(folded, query);
+        int start;
+        int end;
+        if (hit >= 0)
+        {
+            start = Math.Max(0, hit - MatchLead);
+            end = Math.Min(folded.Length, start + MatchLength);
+            if (end == folded.Length)
+                start = Math.Max(0, end - MatchLength);
+            if (start > 0)
+                start = SnapStart(folded, start, hit);
+            if (end < folded.Length)
+                end = SnapEnd(folded, end, hit + 1);
+        }
+        else
+        {
+            start = 0;
+            end = SnapEnd(folded, MatchLength, 1);
+        }
+
+        var snippet = folded[start..end].Trim();
+        var prefix = start > 0 ? "..." : "";
+        var suffix = end < folded.Length ? "..." : "";
+        return prefix + snippet + suffix;
+    }
+
+    private static string CollapseWhitespace(string text)
+    {
+        var output = new StringBuilder(text.Length);
+        var inSpace = true;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c))
             {
-                listed.Add(slug);
-                expanded.Add(chunk);
+                if (!inSpace)
+                {
+                    output.Append(' ');
+                    inSpace = true;
+                }
+            }
+            else
+            {
+                output.Append(c);
+                inSpace = false;
             }
         }
 
-        var seedPages = index.Pages(seeds.Select(seed => seed.Source).ToList()).ToDictionary(page => page.Slug, StringComparer.Ordinal);
-        var links = index.Links(seedPages.Keys).Where(link => link.Kind == LinkKinds.Wikilink && link.To != link.From).ToList();
-        var linkedPages = index.Pages(links.Select(link => link.To).Distinct().ToList()).ToDictionary(page => page.Slug, StringComparer.Ordinal);
-        foreach (var seed in seeds)
-        {
-            if (expanded.Count >= PoolSize)
-                break;
-            if (seedPages.TryGetValue(seed.Source, out var page) && page.Deprecated)
-                foreach (var replacement in Replacements(seed.Source))
-                    Add(replacement, null);
-            Add(seed.Source, seed);
+        if (output.Length > 0 && output[^1] == ' ')
+            output.Length--;
+        return output.ToString();
+    }
 
-            var neighbours = links.Where(link => link.From == seed.Source)
-                .Select(link => link.To)
-                .Distinct()
-                .Where(slug => linkedPages.TryGetValue(slug, out var linked)
-                    && (filter.Tag is null || linked.Tags.Contains(filter.Tag)) && (filter.Type is null || linked.Type == filter.Type))
-                .Where(slug => !listed.Contains(slug))
-                .Take(NeighboursPerSeed)
-                .ToList();
-            foreach (var neighbour in neighbours)
-                Add(neighbour, null);
+    private static int FindQueryHit(string folded, string query)
+    {
+        var trimmed = CollapseWhitespace(query);
+        if (trimmed.Length >= 2)
+        {
+            var direct = folded.IndexOf(trimmed, StringComparison.OrdinalIgnoreCase);
+            if (direct >= 0)
+                return direct;
         }
 
-        return expanded;
-    }
+        var primary = new List<string>();
+        var secondary = new List<string>();
+        var token = new StringBuilder();
+        var cjkRun = new StringBuilder();
 
-    private ChunkHit? BestChunk(string slug, string query, float[]? vector) =>
-        index.Search(Layers.Page, query, vector, new SearchFilter(Only: slug), Candidates).FirstOrDefault() ?? index.FirstChunk(slug);
-
-    /// <summary>
-    /// The active pages that replace a deprecated one, following the chain through pages that were deprecated in turn
-    /// (c ← b ← a gives a for c). A cycle ends where it comes back.
-    /// </summary>
-    private List<string> Replacements(string slug)
-    {
-        var found = new List<string>();
-        var visited = new HashSet<string>(StringComparer.Ordinal) { slug };
-        var frontier = new List<string> { slug };
-        while (frontier.Count > 0)
+        void FlushToken()
         {
-            var replacing = index.Links(frontier, incoming: true)
-                .Where(link => link.Kind == LinkKinds.Supersedes && visited.Add(link.From))
-                .Select(link => link.From)
-                .ToList();
-            var pages = index.Pages(replacing).ToDictionary(page => page.Slug, StringComparer.Ordinal);
-            found.AddRange(replacing.Where(from => pages.TryGetValue(from, out var page) && !page.Deprecated));
-            frontier = replacing.Where(from => pages.TryGetValue(from, out var page) && page.Deprecated).ToList();
+            if (token.Length >= 2)
+                primary.Add(token.ToString());
+            else if (token.Length == 1)
+                secondary.Add(token.ToString());
+            token.Clear();
         }
 
-        return found;
-    }
-
-    // Eight of each layer; a layer with fewer leaves its places to the other. Pages come first.
-    private static List<ChunkHit> Pool(List<ChunkHit> pages, List<ChunkHit> raws)
-    {
-        var pageCount = Math.Min(pages.Count, Math.Max(LayerQuota, PoolSize - raws.Count));
-        var rawCount = Math.Min(raws.Count, PoolSize - pageCount);
-        return [.. pages.Take(pageCount), .. raws.Take(rawCount)];
-    }
-
-    private List<SearchItem> Describe(List<ChunkHit> pool)
-    {
-        var pages = index.Pages(pool.Select(hit => hit.Source).ToList()).ToDictionary(page => page.Slug, StringComparer.Ordinal);
-        var rawTitles = index.RawTitles(pool.Where(hit => !pages.ContainsKey(hit.Source)).Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
-        var links = index.Links(pages.Keys).Where(link => link.Kind == LinkKinds.Wikilink && link.To != link.From).ToList();
-        var existing = index.Pages(links.Select(link => link.To).Distinct().ToList()).Select(page => page.Slug).ToHashSet(StringComparer.Ordinal);
-        return pool.Select(hit =>
+        void FlushCjk()
         {
-            if (!pages.TryGetValue(hit.Source, out var page))
-                return new SearchItem(hit, null, [], [], null, rawTitles.GetValueOrDefault(hit.Source));
-            var linked = links.Where(link => link.From == page.Slug && existing.Contains(link.To)).Select(link => link.To).Distinct().ToList();
-            return new SearchItem(hit, page, page.Deprecated ? Replacements(page.Slug) : [], linked, null);
-        }).ToList();
+            if (cjkRun.Length == 0)
+                return;
+            var run = cjkRun.ToString();
+            if (run.Length >= 2)
+            {
+                primary.Add(run);
+                for (var i = 0; i + 1 < run.Length; i++)
+                    secondary.Add(run.Substring(i, 2));
+            }
+            else
+            {
+                secondary.Add(run);
+            }
+            cjkRun.Clear();
+        }
+
+        foreach (var c in trimmed)
+        {
+            if (IsCjk(c))
+            {
+                FlushToken();
+                cjkRun.Append(c);
+            }
+            else if (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/')
+            {
+                FlushCjk();
+                token.Append(c);
+            }
+            else
+            {
+                FlushToken();
+                FlushCjk();
+            }
+        }
+        FlushToken();
+        FlushCjk();
+
+        foreach (var term in primary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
+        {
+            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (index >= 0)
+                return index;
+        }
+
+        foreach (var term in secondary.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (index >= 0)
+                return index;
+        }
+
+        return -1;
     }
+
+    private static int SnapStart(string text, int start, int maxStart)
+    {
+        if (char.IsLowSurrogate(text[start]))
+            start++;
+        if (start > 0 && IsAsciiWord(text[start]) && IsAsciiWord(text[start - 1]))
+        {
+            var space = text.IndexOf(' ', start, Math.Min(15, text.Length - start));
+            if (space > start && space + 1 <= maxStart)
+                return space + 1;
+        }
+        return start;
+    }
+
+    private static int SnapEnd(string text, int end, int minEnd)
+    {
+        if (end < text.Length && char.IsHighSurrogate(text[end - 1]))
+            end--;
+        if (end < text.Length && IsAsciiWord(text[end - 1]) && IsAsciiWord(text[end]))
+        {
+            var lookback = Math.Min(15, end - minEnd);
+            if (lookback > 0)
+            {
+                var space = text.LastIndexOf(' ', end - 1, lookback);
+                if (space >= minEnd)
+                    return space;
+            }
+        }
+        return end;
+    }
+
+    private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
+
+    private static bool IsCjk(char c) =>
+        CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.OtherLetter
+        && c is (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or (>= '\u4E00' and <= '\u9FFF')
+            or (>= '\uAC00' and <= '\uD7AF') or (>= '\uF900' and <= '\uFAFF');
 }

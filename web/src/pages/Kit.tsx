@@ -337,13 +337,13 @@ export function Kit() {
           <CardHeading>{text.pageTypes}</CardHeading>
           <p className="m-0 flex items-center gap-5">
             <span className="flex items-center gap-1.5">
-              <DecisionDoodle /> {copy.memory.pages.types.decision}
+              <DecisionDoodle /> 决定
             </span>
             <span className="flex items-center gap-1.5">
-              <LessonDoodle /> {copy.memory.pages.types.lesson}
+              <LessonDoodle /> 教训
             </span>
             <span className="flex items-center gap-1.5">
-              <ReferenceDoodle /> {copy.memory.pages.types.reference}
+              <ReferenceDoodle /> 参考
             </span>
           </p>
           <div className="mt-5 flex items-center gap-3">

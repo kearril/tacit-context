@@ -3,78 +3,91 @@ queries:
 - id: exact-01
   category: exact-code
   query: ERR_CERT_AUTHORITY_INVALID fullchain.pem
+  scope: pages
   negative: false
   targets:
   - page: reverse-proxy-tls
 - id: exact-02
   category: exact-code
   query: NODE_OPTIONS --max-old-space-size
+  scope: pages
   negative: false
   targets:
   - page: frontend-build-oom
 - id: exact-03
   category: exact-code
   query: tokio::sync::RwLock spawn_blocking
+  scope: pages
   negative: false
   targets:
   - page: tauri-ipc-locking
 - id: exact-04
   category: exact-code
   query: WAL_CHECKPOINT_TRUNCATE busy_timeout
+  scope: pages
   negative: false
   targets:
   - page: sqlite-wal-tuning
 - id: exact-05
   category: exact-code
   query: env.ps1 --frozen-lockfile
+  scope: pages
   negative: false
   targets:
   - page: ci-env-bootstrap
 - id: exact-06
   category: exact-code
   query: pg_stat_statements statement_timeout work_mem
+  scope: pages
   negative: false
   targets:
   - page: postgres-slow-query
 - id: para-01
   category: paraphrase-zh
   query: 电脑睡了一觉起来，原本定好点要跑的作业会不会漏掉或者连着触发好几次
+  scope: pages
   negative: false
   targets:
   - page: cron-persistence-work
 - id: para-02
   category: paraphrase-zh
   query: 界面点同步按钮直接冻住没反应，最后查出来是什么原因
+  scope: pages
   negative: false
   targets:
   - page: tauri-ipc-locking
 - id: para-03
   category: paraphrase-zh
   query: 为什么不直接把数据盘挂成匿名卷，服务目录平时怎么摆
+  scope: pages
   negative: false
   targets:
   - page: container-compose-layout
 - id: para-04
   category: paraphrase-zh
   query: 客户端下完新版安装包会不会马上把人踢重启打断干活
+  scope: pages
   negative: false
   targets:
   - page: auto-update-signing
 - id: para-05
   category: paraphrase-zh
   query: 上游接口突然把数字改成文字把夜间任务搞挂了，后来怎么兜底的
+  scope: pages
   negative: false
   targets:
   - page: schema-drift-incident
 - id: para-06
   category: paraphrase-zh
   query: 代码合进主干前要整理提交，合并时又想留个节点方便整块撤回，是怎么约定的
+  scope: pages
   negative: false
   targets:
   - page: git-rebase-workflow
 - id: bi-01
   category: bilingual
   query: How do we rotate JWT signing keys and handle access token expiration in my-app?
+  scope: pages
   negative: false
   targets:
   - page: rbac-audit-architecture
@@ -82,61 +95,69 @@ queries:
 - id: bi-02
   category: bilingual
   query: Why did we switch offline ETL aggregation from Pandas to DuckDB Parquet partitions?
+  scope: pages
   negative: false
   targets:
   - page: duckdb-parquet-engine
 - id: bi-03
   category: bilingual
   query: data-pipeline 的 data quality 异常拦截和 null ratio 告警阈值是多少
+  scope: pages
   negative: false
   targets:
   - page: dq-validation-rules
 - id: bi-04
   category: bilingual
   query: login endpoint brute-force rate limiting and 429 Retry-After policy
+  scope: pages
   negative: false
   targets:
   - page: rbac-audit-architecture
 - id: bi-05
   category: bilingual
   query: SyncScheduler 事件驱动改造里，为什么当初没选 Quartz 或 Hangfire，后来又推翻了什么
+  scope: pages
   negative: false
   targets:
   - page: job-scheduler-migration
 - id: cross-01
   category: cross-field
   query: 云端快照定时备份 抽样核验数据块完整性
+  scope: pages
   negative: false
   targets:
   - page: cloud-snapshot-backup
 - id: cross-02
   category: cross-field
   query: 增量水位线改造 原子重命名推进游标
+  scope: pages
   negative: false
   targets:
   - page: incremental-watermark
 - id: cross-03
   category: cross-field
   query: Linux Wayland 全局快捷键 D-Bus session_handle 置顶聚焦
+  scope: pages
   negative: false
   targets:
   - page: global-hotkey-wayland
 - id: cross-04
   category: cross-field
   query: 控制台操作审计日志 JSONL 落盘字段 trace_id
+  scope: pages
   negative: false
   targets:
   - page: rbac-audit-architecture
 - id: cross-05
   category: cross-field
   query: 异地冷备策略 限速上传 S3 远端桶
+  scope: pages
   negative: false
   targets:
   - page: cloud-snapshot-backup
 - id: filt-01
   category: filtered
   query: 连接池 慢查询 索引
-  tag: ops-infra
   scope: pages
   negative: false
   targets:
@@ -144,7 +165,6 @@ queries:
 - id: filt-05
   category: filtered
   query: Leftovers 还没做的遗留项
-  tag: desktop-tool
   scope: pages
   negative: false
   targets:
@@ -152,94 +172,112 @@ queries:
 - id: neg-01
   category: negative
   query: Kubernetes Helm chart Ingress Controller 自动扩缩容 HPA 配置
+  scope: pages
   negative: true
 - id: neg-02
   category: negative
   query: my-app 接入 GraphQL Federation 与 Apollo Router 网关方案
+  scope: pages
   negative: true
 - id: neg-03
   category: negative
   query: Apache Kafka Consumer Group 消费积压与分区再均衡排查
+  scope: pages
   negative: true
 - id: neg-04
   category: negative
   query: macOS App Store 公证 notarization 与 Apple Developer 证书续期
+  scope: pages
   negative: true
 - id: neg-05
   category: negative
   query: Elasticsearch 倒排索引分片数规划与 IK 中文分词词典热更新
+  scope: pages
   negative: true
 - id: neg-06
   category: negative
   query: iOS SwiftUI CoreData CloudKit 同步冲突处理
+  scope: pages
   negative: true
 - id: neg-07
   category: negative
   query: GPU CUDA 显存碎片整理与 vLLM 张量并行启动参数
+  scope: pages
   negative: true
 - id: dist-01
   category: distractor
   query: PgBouncer 连接池为什么改用 transaction 模式而不是 session 模式，连接数上限怎么设的
+  scope: pages
   negative: false
   targets:
   - page: pgbouncer-pool-tuning
 - id: dist-02
   category: distractor
   query: PostgreSQL 误删表后如何通过 WAL 归档和 pgBackRest 演练任意时间点恢复
+  scope: pages
   negative: false
   targets:
   - page: postgres-pitr-wal-archive
 - id: dist-03
   category: distractor
   query: Caddy 内网管理接口如何配置 mTLS 双向客户端证书校验以及私有 CA 信任池
+  scope: pages
   negative: false
   targets:
   - page: caddy-mtls-internal-ca
 - id: dist-04
   category: distractor
   query: Restic 定时 prune 被 OOM 杀掉后仓库残留独占锁报错怎么解锁和限制重打包体积
+  scope: pages
   negative: false
   targets:
   - page: restic-prune-lock-incident
 - id: dist-05
   category: distractor
   query: Webhook 通知为什么先写 outbox_messages 事务发件箱表再由后台协程认领投递
+  scope: pages
   negative: false
   targets:
   - page: webhook-idempotency-outbox
 - id: dist-06
   category: distractor
   query: 异步作业遇到上游 503 或 429 瞬态失败时如何做带抖动的指数退避重试，最多重试几次
+  scope: pages
   negative: false
   targets:
   - page: async-retry-dead-letter
 - id: dist-07
   category: distractor
   query: 控制台切换子域后写请求全部报 403 Invalid CSRF token 是怎么排查出同名 Cookie 遮蔽的
+  scope: pages
   negative: false
   targets:
   - page: session-cookie-csrf-incident
 - id: dist-08
   category: distractor
   query: 微批写入产生大量 Parquet 小文件导致 DuckDB 聚合退化到 6 分钟，夜间 Compaction 怎么合并治理的
+  scope: pages
   negative: false
   targets:
   - page: parquet-small-files-compaction
 - id: dist-09
   category: distractor
   query: 超过 6 小时常规窗口的跨天迟到 CDC 退款记录如何标记 dirty_partitions 并触发局部重物化
+  scope: pages
   negative: false
   targets:
   - page: cdc-late-arriving-events
 - id: dist-10
   category: distractor
   query: 桌面端本地全文搜索的 SQLite FTS5 虚表结构与中文 trigram 分词是怎么设计的
+  scope: pages
   negative: false
   targets:
   - page: sqlite-fts-local-index
 - id: temp-01
   category: temporal
   query: 现在线上缓存用什么方案，为什么放弃了最初的单机内存方案
+  scope: pages
   negative: false
   targets:
   - page: valkey-shared-cache-decision
@@ -247,18 +285,21 @@ queries:
 - id: temp-02
   category: temporal
   query: 7 月最初定下的 ETL 定时触发方案后来为什么被推翻
+  scope: pages
   negative: false
   targets:
   - page: crontab-shell-runner
 - id: temp-03
   category: temporal
   query: 目前有效的数据流水线编排与分区回填方案是什么
+  scope: pages
   negative: false
   targets:
   - page: dag-orchestrator-migration
 - id: temp-04
   category: temporal
   query: 8 月那次缓存雪崩事故和 9 月迁移到 Valkey 之间有什么因果教训
+  scope: pages
   negative: false
   targets:
   - page: cache-stampede-incident
@@ -266,6 +307,7 @@ queries:
 - id: temp-05
   category: temporal
   query: 桌面端令牌存储现在改成了什么，旧的明文配置是怎么过渡的
+  scope: pages
   negative: false
   targets:
   - page: os-keychain-storage
@@ -273,6 +315,7 @@ queries:
 - id: mhop-01
   category: multi-hop
   query: 往外推送回调通知既怕业务库改成功了消息没发出去，又怕对端黑洞超时拖死工作线程，这两层怎么配合兜底
+  scope: pages
   negative: false
   targets:
   - page: webhook-idempotency-outbox
@@ -280,6 +323,7 @@ queries:
 - id: mhop-02
   category: multi-hop
   query: 服务打日志的统一字段格式、链路追踪透传以及防止调试日志把宿主机根分区写满是怎么配套规范的
+  scope: pages
   negative: false
   targets:
   - page: structured-logging-convention
@@ -287,6 +331,7 @@ queries:
 - id: mhop-03
   category: multi-hop
   query: 批处理既要兜住晚来几天的历史订单订正，又要能按指定日期切片安全回填不污染别的分区，整套机制怎么衔接
+  scope: pages
   negative: false
   targets:
   - page: cdc-late-arriving-events
@@ -294,6 +339,7 @@ queries:
 - id: mhop-04
   category: multi-hop
   query: 数据库层面既要靠连接复用扛住多副本短连接并发，又要防大表缺索引和外部排序把连接占满，两边各怎么配的
+  scope: pages
   negative: false
   targets:
   - page: pgbouncer-pool-tuning
@@ -301,6 +347,7 @@ queries:
 - id: mhop-05
   category: multi-hop
   query: 桌面程序既要在本地做即时全文检索，又不能让磁盘写入或异步锁竞争把主窗口冻住，索引和线程隔离怎么配合的
+  scope: pages
   negative: false
   targets:
   - page: sqlite-fts-local-index
@@ -308,6 +355,7 @@ queries:
 - id: mhop-06
   category: multi-hop
   query: 容器部署既要保证哪天重拉镜像也不会偷偷换版本漂移，又要规范数据卷挂载和内网隔离，是怎么定规矩的
+  scope: pages
   negative: false
   targets:
   - page: container-image-pinning
@@ -315,142 +363,169 @@ queries:
 - id: exact-07
   category: exact-code
   query: PooledConnectionLifetime SocketsHttpHandler ConnectTimeout
+  scope: pages
   negative: false
   targets:
   - page: http-client-resilience
 - id: exact-08
   category: exact-code
   query: pgbackrest archive-get recovery_target_time recovery.signal
+  scope: pages
   negative: false
   targets:
   - page: postgres-pitr-wal-archive
 - id: para-08
   category: paraphrase-zh
   query: 极简 Linux 桌面没装钥匙串守护进程的时候，客户端存同步凭证会不会直接崩溃
+  scope: pages
   negative: false
   targets:
   - page: os-keychain-storage
 - id: para-09
   category: paraphrase-zh
   query: 为了防止容器重新拉镜像时悄悄换了底层版本，Compose 文件写镜像地址有什么硬性规矩
+  scope: pages
   negative: false
   targets:
   - page: container-image-pinning
 - id: bi-07
   category: bilingual
   query: NDJSON structured logging mandatory fields trace_id and REDACTED sensitive field masking
+  scope: pages
   negative: false
   targets:
   - page: structured-logging-convention
 - id: bi-08
   category: bilingual
   query: PgBouncer transaction pooling max_prepared_statements and Npgsql No Reset On Close
+  scope: pages
   negative: false
   targets:
   - page: pgbouncer-pool-tuning
 - id: neg-08
   category: negative
   query: ops-infra PostgreSQL 逻辑复制槽 WAL 膨胀与 pg_drop_replication_slot 清理
+  scope: pages
   negative: true
 - id: neg-09
   category: negative
   query: my-app Redis Cluster 分片迁移与 Hash Slot 重平衡
+  scope: pages
   negative: true
 - id: neg-10
   category: negative
   query: desktop-tool Electron BrowserWindow 预加载脚本 contextBridge 隔离
+  scope: pages
   negative: true
 - id: neg-11
   category: negative
   query: data-pipeline Apache Iceberg 分区演化与 Time Travel 快照回滚
+  scope: pages
   negative: true
 - id: neg-12
   category: negative
   query: my-app gRPC HTTP/2 Keepalive 超时与 Protobuf 向前兼容规范
+  scope: pages
   negative: true
 - id: neg-13
   category: negative
   query: ops-infra WireGuard 内核模块 MTU 调优与端口转发
+  scope: pages
   negative: true
 - id: neg-14
   category: negative
   query: desktop-tool macOS Universal Binary 胖二进制 lipo 打包流程
+  scope: pages
   negative: true
 - id: neg-15
   category: negative
   query: data-pipeline ClickHouse ReplacingMergeTree 去重延迟排查
+  scope: pages
   negative: true
 - id: neg-16
   category: negative
   query: ops-infra Prometheus Alertmanager 静默规则与 PagerDuty 升级策略
+  scope: pages
   negative: true
 - id: neg-17
   category: negative
   query: my-app OAuth2 PKCE 第三方社交登录回调状态校验
+  scope: pages
   negative: true
 - id: curr-01
   category: current-state
   query: my-app 缓存是怎么做的
+  scope: pages
   negative: false
   targets:
   - page: valkey-shared-cache-decision
 - id: curr-02
   category: current-state
   query: my-app 热点权限矩阵和配置读取怎么缓存的
+  scope: pages
   negative: false
   targets:
   - page: valkey-shared-cache-decision
 - id: curr-03
   category: current-state
   query: data-pipeline 夜间跑批和 ETL 定时任务怎么调度的
+  scope: pages
   negative: false
   targets:
   - page: dag-orchestrator-migration
 - id: curr-04
   category: current-state
   query: desktop-tool 同步认证令牌存在哪里
+  scope: pages
   negative: false
   targets:
   - page: os-keychain-storage
 - id: curr-05
   category: current-state
   query: my-app 周期性 Cron 定时任务怎么防止漏跑
+  scope: pages
   negative: false
   targets:
   - page: cron-persistence-work
 - id: curr-06
   category: current-state
   query: build-node 夜间 ETL 怎么防止重跑出问题
+  scope: pages
   negative: false
   targets:
   - page: dag-orchestrator-migration
 - id: avp-01
   category: activity-vs-page
   query: pg_stat_statements 排查 event_logs 全表扫描和联合索引
+  scope: pages
   negative: false
   targets:
   - page: postgres-slow-query
 - id: avp-02
   category: activity-vs-page
   query: pat_live_ 个人访问令牌前缀校验和只读范围限制
+  scope: pages
   negative: false
   targets:
   - page: rbac-audit-architecture
 - id: avp-03
   category: activity-vs-page
   query: GNOME 46 和 KDE Plasma 6 上 Wayland 全局快捷键 Portal 唤起主窗口
+  scope: pages
   negative: false
   targets:
   - page: global-hotkey-wayland
 - id: avp-04
   category: activity-vs-page
   query: 上游 latency_ms 字段类型漂移 Pandera 契约校验和死信分流
+  scope: pages
   negative: false
   targets:
   - page: schema-drift-incident
 - id: ghop-01
   category: graph-hop
   query: my-app 扩容双实例后权限矩阵内存缓存出过什么事故，现在换成什么了
+  scope: pages
   negative: false
   targets:
   - page: cache-stampede-incident
@@ -458,6 +533,7 @@ queries:
 - id: ghop-02
   category: graph-hop
   query: 桌面端在 Linux 下调系统钥匙串阻塞主线程怎么和异步 IPC 锁隔离配合的
+  scope: pages
   negative: false
   targets:
   - page: os-keychain-storage
@@ -465,6 +541,7 @@ queries:
 - id: ghop-03
   category: graph-hop
   query: crontab 串行脚本补跑覆盖生产目录之后，新编排器和 Parquet 小文件治理怎么一起防住的
+  scope: pages
   negative: false
   targets:
   - page: dag-orchestrator-migration
@@ -472,6 +549,7 @@ queries:
 - id: ghop-04
   category: graph-hop
   query: Caddy 内网 mTLS 双向认证和公网反向代理 TLS 完整链分别是怎么配的
+  scope: pages
   negative: false
   targets:
   - page: caddy-mtls-internal-ca
@@ -479,56 +557,66 @@ queries:
 - id: raw-01
   category: raw-only
   query: Vite 通过 Caddy 反向代理局域网访问时 HMR WebSocket 报 1006 怎么修的
+  scope: raw
   negative: false
   targets:
   - raw: workstation/claude/2026-10/session-01-vite-hmr
 - id: raw-02
   category: raw-only
   query: dev-box 内存还剩很多但跑 bun test 报 exit code 137 被强杀是什么原因，怎么改的
+  scope: raw
   negative: false
   targets:
   - raw: dev-box/omp/2026-10/session-02-systemd-oom
 - id: raw-03
   category: raw-only
   query: desktop-tool Web UI 最后为什么决定删掉内嵌中文字体而不是做 pyftsubset 子集化
+  scope: raw
   negative: false
   targets:
   - raw: workstation/agy/2026-10/session-03-font-subset
 - id: raw-04
   category: raw-only
   query: DuckDB 导出 CSV 给 Windows Excel 双击打开中文乱码和逗号分列错乱怎么解决的
+  scope: raw
   negative: false
   targets:
   - raw: build-node/claude/2026-10/session-04-duckdb-csv-export
 - id: raw-05
   category: raw-only
   query: SSH 重连 attach 回旧 tmux 会话后 SSH_AUTH_SOCK 失效没法 git push 怎么一劳永逸修的
+  scope: raw
   negative: false
   targets:
   - raw: dev-box/omp/2026-10/session-05-ssh-agent-tmux
 - id: raw-06
   category: raw-only
   query: How did we stabilize flaky Playwright visual regression screenshots between macOS and Linux CI?
+  scope: raw
   negative: false
   targets:
   - raw: workstation/agy/2026-10/session-06-playwright-flake
 - id: raw-07
   category: c-vs-raw
   query: my-app 前端打包构建 OOM 内存溢出是怎么解决的
+  scope: pages
   negative: false
   targets:
   - page: frontend-build-oom
 - id: raw-08
   category: c-vs-raw
   query: PgBouncer 连接池模式和预处理语句兼容怎么调优的
+  scope: pages
   negative: false
   targets:
   - page: pgbouncer-pool-tuning
 - id: raw-09
   category: raw-negative
   query: Docker Buildx 跨架构 QEMU 编译 ARM64 镜像卡在 apt-get 怎么解决的
+  scope: raw
   negative: true
 - id: raw-10
   category: raw-negative
   query: macOS Keychain 弹窗重复要求输入登录密码解锁 codesign 的命令是什么
+  scope: raw
   negative: true

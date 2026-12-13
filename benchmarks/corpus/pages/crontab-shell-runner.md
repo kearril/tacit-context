@@ -1,9 +1,7 @@
 ---
 title: 早期 ETL 调度采用宿主机 crontab 搭配 shell 串联
-type: decision
-tags: [data-pipeline]
-verified: 2026-07-22
-deprecated: true
+summary: "流水线刚起步时只有抽取、清洗、日汇总三个线性步骤，为了尽快跑通产出报表，直接在 build-node 宿主机配置系统 crontab 每日 UTC 01:00 触发 run_nightly.sh…"
+updated: 2026-07-22
 ---
 
 ## 早期方案设计

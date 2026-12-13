@@ -45,8 +45,7 @@ internal static class PerfRunner
 {
     private const string StubEmbeddingModel = "perf-stub";
 
-    private static readonly string[] PageTypes = ["decision", "lesson", "reference"];
-    private static readonly string[] Tags = ["my-app", "ops-infra", "data-pipeline", "desktop-tool"];
+    private static readonly string[] Projects = ["my-app", "ops-infra", "data-pipeline", "desktop-tool"];
 
     private static readonly string[] Topics =
     [
@@ -133,15 +132,14 @@ internal static class PerfRunner
             await index.FillVectorsAsync((texts, ct) => embed(texts, ct), cancellationToken, batch: 512);
             var chunks = embedded;
 
-            var all = new SearchFilter();
             var fts = MeasureSync(options.Warmup, options.Iterations,
-                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], null, all));
+                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], null));
             var hybrid = MeasureSync(options.Warmup, options.Iterations,
-                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length], all));
+                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length]));
 
             var search = new MemorySearch(index, embed, decide);
             var endToEnd = await MeasureAsync(options.Warmup, options.Iterations,
-                i => search.SearchAsync(new MemoryQuery(SampleQueries[i % SampleQueries.Length]), cancellationToken));
+                i => search.SearchPagesAsync(SampleQueries[i % SampleQueries.Length], 5, cancellationToken));
 
             return new ScaleBenchmarkResult(
                 TargetChunks: targetChunks,
@@ -234,13 +232,12 @@ internal static class PerfRunner
             var content = $$"""
                 ---
                 title: {{topic}}处理记录 #{{i}}
-                type: {{PageTypes[i % PageTypes.Length]}}
-                tags: [{{Tags[i % Tags.Length]}}]
-                verified: {{day:yyyy-MM-dd}}
+                summary: {{Projects[i % Projects.Length]}} 中 {{topic}} 与 {{code}} 参数调优总结
+                updated: {{day:yyyy-MM-dd}}
                 ---
 
                 ## 背景
-                在 {{Tags[i % Tags.Length]}} 运行期间观测到 {{topic}}，涉及组件 {{code}} 与批处理任务 #{{i}}。参见 [[item-{{(i + 1) % pageCount:D5}}]]。
+                在 {{Projects[i % Projects.Length]}} 运行期间观测到 {{topic}}，涉及组件 {{code}} 与批处理任务 #{{i}}。参见 [[item-{{(i + 1) % pageCount:D5}}]]。
 
                 ## 排查过程
                 通过核对慢查询与服务指标定位到 {{code}} 参数配置偏保守，调整并发上限并复测通过。

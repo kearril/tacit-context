@@ -1,7 +1,7 @@
 ---
 title: 特性分支同步与合并历史规范
-type: decision
-verified: 2026-09-14
+summary: 本地特性分支在发起评审前统一先变基到最新 origin/main（git pull --rebase origin main），消除冗余同步提交并保持变更集清晰；正式合入 main 时一律使用…
+updated: 2026-09-14
 ---
 
 ## 分支整理规则

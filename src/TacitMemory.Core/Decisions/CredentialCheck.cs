@@ -9,7 +9,8 @@ internal static partial class CredentialCheck
 {
     private const int ShownLength = 6;
 
-    private static readonly (string Kind, Regex Pattern)[] Patterns =
+    // Distinct token/key formats safe to flag in `tacit check` without noisy false positives on ordinary technical notes.
+    private static readonly (string Kind, Regex Pattern)[] HighConfidencePatterns =
     [
         ("API key", ApiKey()),
         ("GitHub token", GitHubToken()),
@@ -19,6 +20,11 @@ internal static partial class CredentialCheck
         ("private key", PrivateKey()),
         ("credentials in a URL", UrlCredentials()),
         ("bearer token", Bearer()),
+    ];
+
+    private static readonly (string Kind, Regex Pattern)[] Patterns =
+    [
+        .. HighConfidencePatterns,
         ("password", Password()),
         ("assigned secret", AssignedSecret()),
         ("long base64 value", Base64()),
@@ -29,32 +35,60 @@ internal static partial class CredentialCheck
         var found = new List<string>();
         foreach (var text in texts)
         {
-            var covered = new List<(int Start, int End)>();
-            foreach (var (kind, pattern) in Patterns)
+            foreach (var finding in Scan(text.Text, Patterns,
+                (kind, value) => $"Possible {kind} in {text.Where}: {Mask(value)}",
+                kind => $"Credential check timed out on {text.Where} ({kind}); review the text or pass --confirm-no-secret."))
             {
-                try
-                {
-                    foreach (Match match in pattern.Matches(text.Text))
-                    {
-                        var end = match.Index + match.Length;
-                        if (covered.Any(span => match.Index < span.End && span.Start < end))
-                            continue;
-                        covered.Add((match.Index, end));
-                        var line = $"Possible {kind} in {text.Where}: {Mask(match.Value)}";
-                        if (!found.Contains(line))
-                            found.Add(line);
-                    }
-                }
-                catch (RegexMatchTimeoutException)
-                {
-                    var line = $"Credential check timed out on {text.Where} ({kind}); review the text or pass --confirm-no-secret.";
-                    if (!found.Contains(line))
-                        found.Add(line);
-                }
+                if (!found.Contains(finding))
+                    found.Add(finding);
             }
         }
 
         return found;
+    }
+
+    internal static List<string> FindHighConfidence(string text)
+    {
+        var found = new List<string>();
+        foreach (var finding in Scan(text, HighConfidencePatterns,
+            (kind, value) => $"possible {kind}: {Mask(value)}",
+            kind => $"credential check timed out ({kind}); review the file."))
+        {
+            if (!found.Contains(finding))
+                found.Add(finding);
+        }
+
+        return found;
+    }
+
+    private static List<string> Scan(
+        string text,
+        (string Kind, Regex Pattern)[] patterns,
+        Func<string, string, string> onMatch,
+        Func<string, string> onTimeout)
+    {
+        var results = new List<string>();
+        var covered = new List<(int Start, int End)>();
+        foreach (var (kind, pattern) in patterns)
+        {
+            try
+            {
+                foreach (Match match in pattern.Matches(text))
+                {
+                    var end = match.Index + match.Length;
+                    if (covered.Any(span => match.Index < span.End && span.Start < end))
+                        continue;
+                    covered.Add((match.Index, end));
+                    results.Add(onMatch(kind, match.Value));
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                results.Add(onTimeout(kind));
+            }
+        }
+
+        return results;
     }
 
     private static string Mask(string fragment) =>

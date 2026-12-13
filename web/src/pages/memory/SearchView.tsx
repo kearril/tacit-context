@@ -1,22 +1,21 @@
 import { Fragment, type ReactNode, useEffect } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Segmented } from "../../components/controls";
-import { BubblesDoodle, InfoDoodle, RummageDoodle, TeacupDoodle } from "../../components/doodles";
+import { BubblesDoodle, InfoDoodle, ReferenceDoodle, RummageDoodle, TeacupDoodle } from "../../components/doodles";
 import { EmptyState, InkBar, SketchButton } from "../../components/pen";
 import { copy } from "../../copy";
 import { clientName } from "../../lib/client-name";
 import { markedWords, plainExcerpt } from "../../lib/memory";
 import { setPaperRummaging } from "../../lib/paper-world";
 import { pagePath, rawPath } from "../../lib/routes";
-import { TypeIcon } from "./PagesView";
-import { type SearchHit, type SearchScope, useSearch } from "./queries";
+import { type PageSearchHit, type RawSearchHit, type SearchScope, useSearch } from "./queries";
 
 const text = copy.memory.search;
 
-const SCOPES = ["all", "pages", "raw"] as const satisfies readonly SearchScope[];
+const SCOPES = ["pages", "raw"] as const satisfies readonly SearchScope[];
 
 function scopeOf(value: string | null): SearchScope {
-  return SCOPES.find((scope) => scope === value) ?? "all";
+  return value === "raw" ? "raw" : "pages";
 }
 
 /** The words of the query, marked where they appear in a passage. */
@@ -37,17 +36,7 @@ function Marked({ passage, query }: { readonly passage: string; readonly query: 
   );
 }
 
-function where(hit: SearchHit): string {
-  if (hit.layer === "page") {
-    return pagePath(hit.source);
-  }
-  return rawPath(hit.source, hit.lineFrom, hit.lineTo);
-}
-
-function titleOf(hit: SearchHit): string {
-  if (hit.layer === "page") {
-    return hit.title ?? hit.source;
-  }
+function rawTitleOf(hit: RawSearchHit): string {
   if (hit.title) {
     return hit.title;
   }
@@ -55,25 +44,96 @@ function titleOf(hit: SearchHit): string {
   return text.rawTitle(clientName(client), month);
 }
 
-function Result({ hit, query, index }: { readonly hit: SearchHit; readonly query: string; readonly index: number }) {
-  const page = hit.layer === "page";
+function Confidence({ probability }: { readonly probability: number }) {
+  return (
+    <div className="hidden w-28 flex-none flex-col items-end gap-1.5 pt-1.5 desk:flex">
+      <InkBar
+        value={probability}
+        label={`${text.confidence}：${text.confidenceLevel(probability)}`}
+        className="w-full"
+      />
+      <span aria-hidden="true" className="font-hand text-[17px] leading-none text-ink-soft">
+        {text.confidenceLevel(probability)}
+      </span>
+    </div>
+  );
+}
+
+function PageResult({
+  hit,
+  query,
+  index,
+}: {
+  readonly hit: PageSearchHit;
+  readonly query: string;
+  readonly index: number;
+}) {
   return (
     <li
       className="pen-enter -mx-3.5 flex gap-4 rounded-lg border-b border-dashed border-pencil-soft/80 px-3.5 py-5 transition-colors duration-200 last:border-b-0 hover:bg-sheet/75 motion-reduce:transition-none desk:gap-5"
       style={{ animationDelay: `${Math.min(index, 6) * 45}ms` }}
     >
-      <span className="mt-1 flex-none">{page ? <TypeIcon type={hit.type} /> : <BubblesDoodle />}</span>
+      <span className="mt-1 flex-none">
+        <ReferenceDoodle />
+      </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <Link
-            to={where(hit)}
-            className={`font-serif text-lg leading-snug font-semibold text-ink no-underline decoration-pencil underline-offset-4 hover:underline ${hit.deprecated ? "text-ink-muted line-through decoration-rust-line" : ""}`}
+            to={pagePath(hit.slug)}
+            className="font-serif text-lg leading-snug font-semibold text-ink no-underline decoration-pencil underline-offset-4 hover:underline"
           >
-            {titleOf(hit)}
+            {hit.title}
           </Link>
           <span className="text-[13px] text-ink-muted">
-            {text.layers[hit.layer] ?? hit.layer}
-            {!page && hit.lineFrom !== null && `，${text.lines(hit.lineFrom, hit.lineTo ?? hit.lineFrom)}`}
+            {text.layers.page}
+            {hit.lineFrom !== null && `，${text.lines(hit.lineFrom, hit.lineTo ?? hit.lineFrom)}`}
+          </span>
+          {hit.probability !== null && (
+            <span className="font-hand text-base leading-none text-ink-muted desk:hidden">
+              {text.confidenceLevel(hit.probability)}
+            </span>
+          )}
+        </div>
+        {hit.summary && (
+          <p className="mt-1 mb-0 text-[14px] leading-snug [overflow-wrap:anywhere] text-ink-muted">{hit.summary}</p>
+        )}
+        <p className="mt-1.5 mb-0 line-clamp-3 text-[15px] leading-relaxed [overflow-wrap:anywhere] text-ink-soft">
+          <Marked passage={hit.match} query={query} />
+        </p>
+      </div>
+      {hit.probability !== null && <Confidence probability={hit.probability} />}
+    </li>
+  );
+}
+
+function RawResult({
+  hit,
+  query,
+  index,
+}: {
+  readonly hit: RawSearchHit;
+  readonly query: string;
+  readonly index: number;
+}) {
+  return (
+    <li
+      className="pen-enter -mx-3.5 flex gap-4 rounded-lg border-b border-dashed border-pencil-soft/80 px-3.5 py-5 transition-colors duration-200 last:border-b-0 hover:bg-sheet/75 motion-reduce:transition-none desk:gap-5"
+      style={{ animationDelay: `${Math.min(index, 6) * 45}ms` }}
+    >
+      <span className="mt-1 flex-none">
+        <BubblesDoodle />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <Link
+            to={rawPath(hit.source, hit.lineFrom, hit.lineTo)}
+            className="font-serif text-lg leading-snug font-semibold text-ink no-underline decoration-pencil underline-offset-4 hover:underline"
+          >
+            {rawTitleOf(hit)}
+          </Link>
+          <span className="text-[13px] text-ink-muted">
+            {text.layers.raw}
+            {hit.lineFrom !== null && `，${text.lines(hit.lineFrom, hit.lineTo ?? hit.lineFrom)}`}
           </span>
           {hit.probability !== null && (
             <span className="font-hand text-base leading-none text-ink-muted desk:hidden">
@@ -84,29 +144,8 @@ function Result({ hit, query, index }: { readonly hit: SearchHit; readonly query
         <p className="mt-1.5 mb-0 line-clamp-3 text-[15px] leading-relaxed [overflow-wrap:anywhere] text-ink-soft">
           <Marked passage={plainExcerpt(hit.text)} query={query} />
         </p>
-        {hit.deprecated && hit.replacedBy.length > 0 && (
-          <p className="mt-1.5 mb-0 flex flex-wrap gap-x-2 text-sm text-ink-muted">
-            {text.replacedBy}
-            {hit.replacedBy.map((slug) => (
-              <Link key={slug} to={pagePath(slug)} className="text-forest">
-                {slug}
-              </Link>
-            ))}
-          </p>
-        )}
       </div>
-      {hit.probability !== null && (
-        <div className="hidden w-28 flex-none flex-col items-end gap-1.5 pt-1.5 desk:flex">
-          <InkBar
-            value={hit.probability}
-            label={`${text.confidence}：${text.confidenceLevel(hit.probability)}`}
-            className="w-full"
-          />
-          <span aria-hidden="true" className="font-hand text-[17px] leading-none text-ink-soft">
-            {text.confidenceLevel(hit.probability)}
-          </span>
-        </div>
-      )}
+      {hit.probability !== null && <Confidence probability={hit.probability} />}
     </li>
   );
 }
@@ -140,9 +179,9 @@ export function SearchView() {
           options={SCOPES.map((value) => ({ value, label: text.scopes[value] }))}
           onChange={(next) =>
             setParams((now) => {
-              const params = new URLSearchParams(now);
-              params.set("scope", next);
-              return params;
+              const nextParams = new URLSearchParams(now);
+              nextParams.set("scope", next);
+              return nextParams;
             })
           }
         />
@@ -164,13 +203,13 @@ export function SearchView() {
       ) : (
         search.data && (
           <>
-            {search.data.notes.map((note) => (
+            {search.data.reply.notes.map((note) => (
               <p key={note} className="mt-6 mb-0 flex items-start gap-2 text-sm text-amber-ink">
                 <InfoDoodle className="mt-0.5 flex-none" />
                 {text.notes[note] ?? note}
               </p>
             ))}
-            {search.data.items.length === 0 ? (
+            {search.data.reply.items.length === 0 ? (
               <div className="mt-12 flex flex-col items-start gap-2">
                 <TeacupDoodle />
                 <p className="m-0 font-hand text-3xl text-ink-soft">{text.none}</p>
@@ -179,14 +218,20 @@ export function SearchView() {
             ) : (
               <>
                 <p className="sr-only" role="status">
-                  {text.results(search.data.items.length)}
+                  {text.results(search.data.reply.items.length)}
                 </p>
                 <ol className="mt-2 mb-0 flex list-none flex-col p-0">
-                  {[...search.data.items]
-                    .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))
-                    .map((hit, i) => (
-                      <Result key={`${hit.source}:${hit.lineFrom ?? ""}`} hit={hit} query={query} index={i} />
-                    ))}
+                  {search.data.scope === "pages"
+                    ? [...search.data.reply.items]
+                        .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))
+                        .map((hit, i) => (
+                          <PageResult key={`${hit.slug}:${hit.lineFrom ?? ""}`} hit={hit} query={query} index={i} />
+                        ))
+                    : [...search.data.reply.items]
+                        .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))
+                        .map((hit, i) => (
+                          <RawResult key={`${hit.source}:${hit.lineFrom ?? ""}`} hit={hit} query={query} index={i} />
+                        ))}
                 </ol>
               </>
             )}

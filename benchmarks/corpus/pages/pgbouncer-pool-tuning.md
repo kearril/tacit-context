@@ -1,8 +1,7 @@
 ---
 title: PgBouncer 事务级连接池参数与预处理语句配置
-type: decision
-tags: [ops-infra]
-verified: 2026-10-04
+summary: 在应用容器与 PostgreSQL 之间引入 PgBouncer 作为连接复用层，将 pool_mode 设为 transaction 而非默认的 session。多个应用副本在空闲事务间隙共享…
+updated: 2026-10-04
 ---
 
 ## 池模式选择

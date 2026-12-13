@@ -7,7 +7,7 @@ public sealed class ActivityApiTests : TacitApiTestBase
     [Fact]
     public async Task A_day_lists_its_sessions_and_writes_without_candidate_fields()
     {
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/pages", new { slug = "db-upgrade", title = "Database upgrade", type = "decision", body = "Kept.", force = true })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "db-upgrade", summary = "Database upgrade" })).Status);
 
         // Commits carry the real time; the test clock's today is long past, so the day asked is the commit's own.
         var today = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -15,7 +15,7 @@ public sealed class ActivityApiTests : TacitApiTestBase
         var past = await GetAsync("/api/activity/2026-10-30?zone=Asia/Shanghai");
 
         var write = Assert.Single(day["writes"]!.AsArray())!;
-        Assert.Equal(("page-new", "db-upgrade", "Database upgrade"), (write["kind"]!.GetValue<string>(), write["target"]!.GetValue<string>(), write["title"]!.GetValue<string>()));
+        Assert.Equal(("ws-new", "db-upgrade", "Database upgrade"), (write["kind"]!.GetValue<string>(), write["target"]!.GetValue<string>(), write["excerpt"]!.GetValue<string>()));
         Assert.Null(day["candidates"]);
         Assert.Null(day["earlierCandidates"]);
         var session = Assert.Single(past["sessions"]!.AsArray())!;

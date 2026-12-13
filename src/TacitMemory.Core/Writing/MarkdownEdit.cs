@@ -51,12 +51,10 @@ internal static partial class MarkdownEdit
     }
 
     /// <summary>A YAML scalar, double-quoted (JSON is valid YAML) unless it reads back unchanged as a plain one.</summary>
-    public static string Scalar(string value, bool inFlow = false) =>
-        PlainScalar().IsMatch(value) && (!inFlow || value.IndexOfAny([',', '[', ']', '{', '}']) < 0)
+    public static string Scalar(string value) =>
+        PlainScalar().IsMatch(value)
             ? value
             : JsonSerializer.Serialize(value, JsonOptions.For<string>());
-
-    public static string FlowList(IEnumerable<string> items) => "[" + string.Join(", ", items.Select(item => Scalar(item, inFlow: true))) + "]";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

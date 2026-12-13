@@ -1,8 +1,7 @@
 ---
 title: 桌面端自动更新采用 Minisign 签名与延迟安装
-type: decision
-tags: [desktop-tool]
-verified: 2026-10-05
+summary: 发布流水线使用 TAURI_SIGNING_PRIVATE_KEY（Minisign Ed25519 私钥）对各平台安装包生成 .sig 签名文件，并生成 latest.json 清单随 Git…
+updated: 2026-10-05
 ---
 
 ## 签名与发布链路

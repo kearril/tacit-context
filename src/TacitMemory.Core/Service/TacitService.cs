@@ -64,7 +64,7 @@ internal sealed class TacitService : IAsyncDisposable
         _journal = new WriteJournal(Path.Combine(settings.StatePath, "journal-memory.json"), logger);
         Memory = new RepoSync("memory", settings.MemoryPath, settings.StatePath, logger, _journal, ReplayAsync, OnMemoryPulled);
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
-        Writes = new MemoryWrites(settings.MemoryPath, settings.Machine.Name, time, Index, new Gatekeeper(Index, embed, decide),
+        Writes = new MemoryWrites(settings.MemoryPath, settings.Machine.Name, time,
             new WriteHooks((write, ct) => Memory.WriteAsync(write, ct), OnCommitted));
         Search = new MemorySearch(Index, embed, decide, settings.AbstainThreshold);
         Reads = new MemoryReads(settings.MemoryPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList());
@@ -103,8 +103,8 @@ internal sealed class TacitService : IAsyncDisposable
     public string? RestartProblem { get; set; }
 
     /// <summary>
-    /// Refuses a search or a write while a model is not configured: without both, memory would be searched and written
-    /// below the standard it is built for. A configured model that does not answer is another matter, handled per call.
+    /// Refuses a search while a model is not configured: without both, search would silently degrade below the standard
+    /// it is built for. A configured model that does not answer is another matter, handled per call.
     /// </summary>
     public void RequireModels()
     {

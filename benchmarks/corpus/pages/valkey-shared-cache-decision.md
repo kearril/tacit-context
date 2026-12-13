@@ -1,9 +1,7 @@
 ---
 title: 线上共享缓存迁至 Valkey 并引入 singleflight 防击穿
-type: decision
-tags: [my-app]
-verified: 2026-09-12
-supersedes: [in-memory-cache-decision]
+summary: "针对八月双实例缓存击穿与脏读事故，正式废弃一期单机 IMemoryCache 方案，在 internal: true 内网中部署单节点持久化 Valkey 8 实例作为 my-app 现行共享缓…"
+updated: 2026-09-12
 ---
 
 ## 现行方案与选型依据

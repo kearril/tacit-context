@@ -1,8 +1,7 @@
 ---
 title: 数据质量校验规则与空值阈值基线
-type: reference
-tags: [data-pipeline]
-verified: 2026-10-11
+summary: 每个日分区发布前执行三项硬性检查：event_uuid 主键无重复、事件时间戳不得超前当前系统时间 5 分钟以上、region_code 必须落在预定义地区白名单枚举内，任一项不通过即阻断发布。
+updated: 2026-10-11
 ---
 
 ## 必检规则

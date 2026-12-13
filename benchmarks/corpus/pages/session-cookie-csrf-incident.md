@@ -1,8 +1,7 @@
 ---
 title: SameSite Cookie 与 CSRF 双重提交校验误拦控制台写请求
-type: lesson
-tags: [my-app]
-verified: 2026-09-27
+summary: 测试环境切换二级子域后，操作员在 Web 控制台提交作业触发与配置保存请求全部返回 403 Invalid CSRF token，而只读 GET 接口与个人访问令牌调用均正常。
+updated: 2026-09-27
 ---
 
 ## 故障现象

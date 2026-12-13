@@ -3,13 +3,13 @@ using TacitMemory.Core.Documents;
 
 namespace TacitMemory.Core.Search;
 
-/// <summary>A piece of a page or transcript as it is searched and returned. Lines are 1-based JSONL lines of a transcript.</summary>
+/// <summary>A piece of a page or transcript as it is searched and returned. Lines are 1-based source file lines.</summary>
 internal sealed record Chunk(string Text, int? LineFrom = null, int? LineTo = null);
 
 /// <summary>
 /// Cuts pages and transcripts into the pieces search returns whole. A short page is one piece; a long one is cut at its
-/// sections, and a long section at paragraph or line boundaries. A transcript is cut into windows of whole turns with
-/// one short turn of overlap; a long turn is cut at natural boundaries, so nothing is dropped.
+/// sections, and a long section at paragraph or line boundaries while preserving 1-based original file line numbers. A
+/// transcript is cut into windows of whole turns with one short turn of overlap; a long turn is cut at natural boundaries.
 /// </summary>
 internal static class Chunker
 {
@@ -21,20 +21,111 @@ internal static class Chunker
     public static List<Chunk> Page(string text)
     {
         var lines = Markdown.Lines(text);
+        var lineCount = Markdown.LineCount(lines);
         var start = Markdown.ReadFrontMatter(lines).BodyStart;
-        var body = Markdown.Join(lines, start, lines.Length).Trim();
-        if (body.Length == 0)
+        if (TrimRange(lines, start, lineCount) is not { } whole)
             return [];
-        if (body.Length <= WholePage)
-            return [new Chunk(body)];
 
-        var sections = Markdown.Sections(lines, start, lines.Length, level: 2);
-        var segments = new List<string>();
-        var preamble = Markdown.Join(lines, start, sections.Count > 0 ? sections[0].Line : lines.Length).Trim();
-        if (preamble.Length > 0)
-            segments.Add(preamble);
-        segments.AddRange(sections.Select(section => Markdown.Join(lines, section.Line, section.To).Trim()));
-        return segments.SelectMany(segment => Split(segment, MaxPiece)).Select(piece => new Chunk(piece)).ToList();
+        var body = JoinSlice(lines, whole.From, whole.To);
+        if (body.Length <= WholePage)
+            return [new Chunk(body, whole.From + 1, whole.To)];
+
+        var sections = Markdown.Sections(lines, start, lineCount, level: 2);
+        var chunks = new List<Chunk>();
+        var preambleEnd = sections.Count > 0 ? sections[0].Line : lineCount;
+        AppendSegment(chunks, lines, start, preambleEnd);
+        foreach (var section in sections)
+            AppendSegment(chunks, lines, section.Line, section.To);
+        return chunks;
+    }
+
+    private static void AppendSegment(List<Chunk> chunks, string[] lines, int from, int to)
+    {
+        if (TrimRange(lines, from, to) is not { } range)
+            return;
+        var text = JoinSlice(lines, range.From, range.To);
+        if (text.Length <= MaxPiece)
+        {
+            chunks.Add(new Chunk(text, range.From + 1, range.To));
+            return;
+        }
+
+        chunks.AddRange(SplitWithLines(lines, range.From, range.To, MaxPiece));
+    }
+
+    private static (int From, int To)? TrimRange(IReadOnlyList<string> lines, int from, int to)
+    {
+        while (from < to && lines[from].Trim().Length == 0)
+            from++;
+        while (to > from && lines[to - 1].Trim().Length == 0)
+            to--;
+        return from < to ? (from, to) : null;
+    }
+
+    private static string JoinSlice(IReadOnlyList<string> lines, int from, int to) =>
+        string.Join('\n', lines.Skip(from).Take(to - from).Select(line => line.TrimEnd())).Trim();
+
+    private static IEnumerable<Chunk> SplitWithLines(IReadOnlyList<string> lines, int from, int to, int max)
+    {
+        var current = new List<string>();
+        var length = 0;
+        var lineFrom = 0;
+        var lineTo = 0;
+
+        foreach (var unit in LineUnits(lines, from, to, max))
+        {
+            var separator = current.Count == 0 ? 0 : unit.Separator.Length;
+            if (current.Count > 0 && length + separator + unit.Text.Length > max)
+            {
+                yield return new Chunk(string.Concat(current).Trim(), lineFrom, lineTo);
+                current.Clear();
+                length = 0;
+                separator = 0;
+            }
+
+            if (current.Count == 0)
+                lineFrom = unit.LineFrom;
+            lineTo = unit.LineTo;
+            current.Add(current.Count == 0 ? unit.Text : unit.Separator + unit.Text);
+            length += separator + unit.Text.Length;
+        }
+
+        if (current.Count > 0)
+            yield return new Chunk(string.Concat(current).Trim(), lineFrom, lineTo);
+    }
+
+    private static IEnumerable<(string Text, string Separator, int LineFrom, int LineTo)> LineUnits(
+        IReadOnlyList<string> lines, int from, int to, int max)
+    {
+        var i = from;
+        while (i < to)
+        {
+            while (i < to && lines[i].Trim().Length == 0)
+                i++;
+            if (i >= to)
+                break;
+            var pFrom = i;
+            while (i < to && lines[i].Trim().Length > 0)
+                i++;
+            var pTo = i;
+
+            var paragraph = string.Join('\n', lines.Skip(pFrom).Take(pTo - pFrom).Select(line => line.TrimEnd()));
+            if (paragraph.Length <= max)
+            {
+                yield return (paragraph, "\n\n", pFrom + 1, pTo);
+                continue;
+            }
+
+            var first = true;
+            for (var lineIndex = pFrom; lineIndex < pTo; lineIndex++)
+            {
+                foreach (var piece in Cut(lines[lineIndex].TrimEnd(), max))
+                {
+                    yield return (piece, first ? "\n\n" : "\n", lineIndex + 1, lineIndex + 1);
+                    first = false;
+                }
+            }
+        }
     }
 
     public static List<Chunk> Transcript(IReadOnlyList<string> jsonl)

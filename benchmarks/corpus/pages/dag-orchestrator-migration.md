@@ -1,9 +1,7 @@
 ---
 title: 数据流水线迁至轻量 DAG 编排器并支持分区级回填
-type: decision
-tags: [data-pipeline]
-verified: 2026-09-28
-supersedes: [crontab-shell-runner]
+summary: 正式下线早期宿主机 crontab 与 shell 串行脚本，在 build-node 部署基于 Python 的轻量 DAG 编排器（资产声明式依赖图 + SQLite 元数据状态库），将抽取…
+updated: 2026-09-28
 ---
 
 ## 现行编排架构

@@ -1,7 +1,7 @@
 ---
 title: 跨服务 HTTP 客户端超时、连接复用与熔断降级约定
-type: reference
-verified: 2026-10-07
+summary: 禁止在每次请求中临时创建并销毁 HttpClient 导致端口耗尽（TIME_WAIT 堆积）。.NET 服务统一经 IHttpClientFactory 复用底层 SocketsHttpHan…
+updated: 2026-10-07
 ---
 
 ## 连接池与超时分层

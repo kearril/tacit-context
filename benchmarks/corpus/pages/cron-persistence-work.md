@@ -1,9 +1,7 @@
 ---
 title: 定时触发器持久化与休眠补偿
-type: reference
-tags: [my-app]
-verified: 2026-10-14
-supersedes: [job-scheduler-migration]
+summary: 在本地数据库中新增 scheduled_jobs 表保存 next_fire_utc 与上次完成时间，启动和唤醒时对比当前 UTC 时间计算逾期计划。同时引入 MisfirePolicy 枚举支…
+updated: 2026-10-14
 ---
 
 ## 已完成改造

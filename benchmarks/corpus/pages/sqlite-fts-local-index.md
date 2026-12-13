@@ -1,8 +1,7 @@
 ---
 title: 桌面端本地 SQLite FTS5 全文索引与防抖写入设计
-type: reference
-tags: [desktop-tool]
-verified: 2026-10-17
+summary: "桌面端快速搜索基于内置 SQLite FTS5 虚表 notes_fts，采用外部内容表（content='notes'）减少正文重复存储。为兼顾中文子串模糊匹配与英文代码标识符精确检索，主索引…"
+updated: 2026-10-17
 ---
 
 ## 索引表结构与分词选择

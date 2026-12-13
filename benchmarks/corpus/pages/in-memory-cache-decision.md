@@ -1,9 +1,7 @@
 ---
 title: 一期业务缓存采用进程内 IMemoryCache
-type: decision
-tags: [my-app]
-verified: 2026-07-18
-deprecated: true
+summary: 项目一期仅在单台节点上部署一个 my-app 进程，为降低角色权限矩阵与作业模板的高频数据库查询延迟，直接使用 .NET 内置的 IMemoryCache 在进程内存中缓存热点数据，默认设置 5…
+updated: 2026-07-18
 ---
 
 ## 选型背景与实现

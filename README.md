@@ -28,9 +28,9 @@ TacitMemory separates personal memory from any single tool and turns it into a l
 - **Built around the person, not a single repo or coding task**: Most rules and memory tools are tied to one repository or coding session. TacitMemory organizes memory around you and all of your ongoing workstreams—research, planning, ops, writing, or software engineering—working equally well with general personal agents (such as Hermes) and developer clients.
 - **Pure CLI + managed blocks, zero protocol glue**: No local MCP server inflating every turn with bulky tool schemas, and no brittle per-client Skill symlinks. Any agent that can run shell commands and read a context file integrates cleanly; a single persona supports `{machine,client|client}` scope expressions so each client sees only the rules that apply to it.
 - **White-box dual Git repos + automatic transcript fallback**: Curated long-term memory (`memory/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; even when a session ends without explicit note-taking, raw transcripts are archived in the background (with built-in support for Claude Code, Oh My Pi, and Antigravity, and an upcoming external plugin protocol to support any client) so past details remain searchable down to exact line ranges across clients.
-- **Zero background generative LLMs, single-shot decision gating instead of a reranker**: No hidden background LLM ever summarizes or silently rewrites your memory, incurring zero background chat token overhead. Retrieval fuses Pages (with `supersedes` and `[[slug]]` graph expansion) and Transcripts into up to 16 full chunks and scores them alongside `none` in a single call to a lightweight probability-based decision model—eliminating a separate reranker. Writes run a single duplicate-check gate and return control to the active session to update, corroborate, or supersede.
-- **Single-process with no external database, ready for private networks**: Bundles an embedded SQLite FTS5 + zero-copy SIMD vector index (strictly a disposable cache) and syncs both repos over your own private Git remotes with automatic write replay on rebase conflicts. Accessible password-free on localhost and trusted private networks (LAN / Tailscale), backed by hard pre-write secret blocking and automatic transcript redaction.
-- **White-box paper-desk Web UI**: Turns your memory folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, inspect knowledge evolution links and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
+- **Zero background generative LLMs, independent Pages/Raw decision-gated search**: No hidden background LLM ever summarizes or silently rewrites your memory, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate hybrid FTS5 + SIMD vector pipelines, each scoring up to 16 full chunks alongside `none` in a single call to a lightweight probability-based decision model—eliminating a separate reranker and returning compact line-referenced cards.
+- **Single-process with no external database, ready for private networks**: Bundles an embedded SQLite FTS5 + zero-copy SIMD vector index (strictly a disposable cache) and syncs both repos over your own private Git remotes with automatic write replay on rebase conflicts. Accessible password-free on localhost and trusted private networks (LAN / Tailscale), backed by `tacit check` secret validation, pre-write secret blocking on workstreams, and automatic transcript redaction.
+- **White-box paper-desk Web UI**: Turns your memory folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, browse evergreen pages and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
 
 ## Benchmarks
 
@@ -54,20 +54,21 @@ See [`docs/benchmarks.md`](docs/benchmarks.md) for per-category breakdowns, thre
 | Layer | Storage | What it holds | How it enters context |
 | :--- | :--- | :--- | :--- |
 | **Persona** | `memory/persona.md` | Hard rules (`Must`), preferences (`Defaults`), background (`About me`), tooling (`Capabilities`), and triggered `Domain` blocks | Filtered by current machine and client into the managed block; `Domain` blocks inject triggers only and load on demand via `tacit persona <domain>` |
-| **Workstreams** | `memory/workstreams/<slug>.md` | Ongoing efforts (`Background`, `Conventions`, `State`, rolling 4-line `Log`) with `active \| paused \| done` status | One-line summaries of `active` workstreams stay resident; full handoff loads via `tacit ws show` |
-| **Pages** | `memory/pages/<slug>.md` | Flat Markdown knowledge pages (`decision`, `lesson`, `reference`) with `[[slug]]` links, `supersedes` evolution chains, and `## Sources` | Retrieved on demand via `tacit search`, prioritized ahead of raw transcripts |
-| **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | Redacted primary conversation archives with native titles and single-line tool intents | Never injected; searched as the fallback layer returning exact line-range citations (`raw:<id>#L<from>-<to>`) |
+| **Workstreams** | `memory/workstreams/<slug>.md` | Ongoing efforts (`Background`, `Conventions`, `State`, rolling 4-line `Log`) with `active \| paused \| done` status | One-line summaries of `active` workstreams stay resident; full handoff and referenced page summaries load via `tacit ws show` |
+| **Pages** | `memory/pages/<slug>.md` | Flat evergreen Markdown handbook notes (`title`, `summary`, `updated`) with `[[slug]]` links; edited directly as files | Retrieved on demand via `tacit page search` / `tacit page list`, returning compact cards with relative paths and chunk line ranges |
+| **Transcripts** | `raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl` | Redacted primary conversation archives with native titles and single-line tool intents | Never injected; searched independently via `tacit raw search`, returning exact line-range citations (`raw:<id>#L<from>-<to>`) |
 
 ### Architecture Flow
 
 ```mermaid
 flowchart LR
     Session["Agent Session"] <-->|Managed block| Context["Client Context File"]
-    Session -->|tacit search / write CLI| Service["TacitMemory Local Service"]
-    Service -->|"Secret check + 1-step duplicate gate"| Memory[("memory/<br>Markdown + Git")]
+    Session -->|tacit page / raw / ws CLI| Service["TacitMemory Local Service"]
+    Session -->|"Native file edits (persona / pages)"| Memory[("memory/<br>Markdown + Git")]
+    Service -->|"Workstream writes + watcher sync"| Memory
     Clients["Client Session Logs"] -->|"Background capture + redaction"| Raw[("raw/<br>JSONL + Git")]
     Memory & Raw -->|Incremental sync| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
-    Index -->|"Two-layer fusion + 17-way decision"| Service
+    Index -->|"Independent Pages / Raw 17-way decision"| Service
     Service <-->|Private-network HTTP| Web["Paper-Desk Web UI"]
 ```
 
@@ -167,12 +168,12 @@ See [`docs/operations.md`](docs/operations.md) for self-contained trimmed packag
 
 ### Auxiliary Models
 
-TacitMemory requires **two lightweight HTTP models** (no reranker needed). The service can start with models blank so you can fill them in via Web Settings; once both are configured, retrieval and writes are enabled, and temporary runtime outages degrade searches gracefully to full-text or unranked results.
+TacitMemory requires **two lightweight HTTP models** for search (no reranker needed). The service can start with models blank so you can fill them in via Web Settings (workstream writes and reads work immediately); once both are configured, retrieval is enabled, and temporary runtime outages degrade searches gracefully to full-text or unranked results.
 
 | Model | Role | Protocols & Common References |
 | :--- | :--- | :--- |
-| **Embedding** | Generates vectors for Pages and Transcripts for semantic recall and duplicate-check neighbor filtering | **OpenAI Embeddings** (compatible with OpenAI, Ollama, `llama.cpp`, vLLM, Cloudflare Workers AI, etc.); common choices include `BGE-M3` (e.g. `@cf/baai/bge-m3`) and `Qwen3-Embedding` (e.g. `0.6B` / `4B`) |
-| **Decision** | Single-shot probability multiple-choice scoring for search ranking/abstention (`17-way`, default `abstainThreshold = 0.85`) and pre-write duplicate gating (`6-way`, `0.50`), with no free-text generation | **System One** protocol and built-in `provider: cloudflare` adapter; common choices include TypeSafe `jev-latest` and Cloudflare `clef` / `clef-flash` (`@cf/cloudflare/clef`, `@cf/cloudflare/clef-flash`) |
+| **Embedding** | Generates vectors for Pages (with `title` + `summary` context) and Transcripts for semantic recall | **OpenAI Embeddings** (compatible with OpenAI, Ollama, `llama.cpp`, vLLM, Cloudflare Workers AI, etc.); common choices include `BGE-M3` (e.g. `@cf/baai/bge-m3`) and `Qwen3-Embedding` (e.g. `0.6B` / `4B`) |
+| **Decision** | Single-shot probability multiple-choice scoring for search ranking, adaptive top-K filtering, and abstention (`17-way`, default `abstainThreshold = 0.85`), with no free-text generation | **System One** protocol and built-in `provider: cloudflare` adapter; common choices include TypeSafe `jev-latest` and Cloudflare `clef` / `clef-flash` (`@cf/cloudflare/clef`, `@cf/cloudflare/clef-flash`) |
 
 > Any compatible local inference server or cloud API works. Keys can be stored in `config.yaml` (never echoed back by the settings API) or supplied via `TACIT_EMBEDDING_API_KEY` and `TACIT_DECISION_API_KEY`. The default abstention threshold is calibrated against `jev-latest`; when using another decision model, you can review `retrieval.abstainThreshold` in [`docs/configuration.md`](docs/configuration.md) or keep the default.
 
@@ -182,12 +183,14 @@ TacitMemory requires **two lightweight HTTP models** (no reranker needed). The s
 Agents can run `tacit guide` anytime for the full writing manual, or `tacit <command> --help` for flags:
 
 ```bash
-tacit search "cache ttl jitter"              # Two-layer hybrid search (Pages + Transcripts)
-tacit page new <slug> --type decision ...    # Create a curated page (1-step duplicate gate)
-tacit ws show <name>                         # Read an active workstream handoff
+tacit page search "cache ttl jitter"         # Search curated pages (compact cards with line ranges)
+tacit page list --limit 20                   # List pages by updated date with line counts and summaries
+tacit raw search "systemd oom"               # Search captured transcripts independently
+tacit ws show <name>                         # Read a workstream handoff and referenced page summaries
 tacit persona <domain> --client claude       # Load on-demand domain rules
 tacit raw list --limit 10                    # Inspect recently active captured transcripts
 tacit raw scan --force && tacit sync         # Capture active sessions & sync before switching devices
+tacit check                                  # Validate persona, workstreams, pages, links, and secrets
 tacit status                                 # Check version, sync state, models, and clients
 ```
 
@@ -205,7 +208,7 @@ v2 is a major architectural release (pure CLI + managed blocks, dual Git reposit
 
 > Note: Detailed reference docs under `docs/` are written in Simplified Chinese; `tacit --help`, `tacit guide`, and `/api/openapi.json` are in English.
 
-- [`docs/design.md`](docs/design.md) — Four-layer memory, 1-step gatekeeper, two-layer retrieval, Web UI, and security boundaries
+- [`docs/design.md`](docs/design.md) — Four-layer memory, independent Pages/Raw retrieval, native file editing, Web UI, and security boundaries
 - [`docs/decisions.md`](docs/decisions.md) — Current architectural decisions, rationale, and rejected alternatives
 - [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`, environment variables, `config.yaml` validation, and Web Settings scope
 - [`docs/memory-files.md`](docs/memory-files.md) — `memory/` Markdown and `raw/` JSONL file formats

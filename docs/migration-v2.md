@@ -56,14 +56,14 @@ summary: 一句话概述（可选）
 | v1 字段 / 路径 | v2 改法 |
 | :--- | :--- |
 | `pages/<ws>/<slug>.md`、`_topics/<slug>.md` | 全部平铺至 `pages/<slug>.md`（重名加主线前缀并同步改引用） |
-| `type` | `incident` → `lesson`，`decision` 不变，`entity` → `reference`（`work` 并入主线或改写为 `reference`/`lesson`） |
-| `tags` | 填原所在主线名（`_topics` 按需填领域或省略） |
+| `title` | 保留为必填单行标题 |
+| `summary` | 新增必填单行摘要（概括核心结论或适用范围） |
+| `updated` | 取原 `dates.last`（缺失取 `git log -1 --format=%cs -- <文件>`），格式 `YYYY-MM-DD` |
 | `related: [a/b, c/d]` | 删除，正文内嵌 `[[b]]`、`[[d]]`（无合适段落时文末加 `Related: [[b]], [[d]]`） |
-| `supersedes` | 改为平铺后的 slug |
-| `## Overturned` | 保留为普通正文，页头加 `deprecated: true` |
-| `aliases` / `dates` | 删除；`verified` 取原 `dates.last`（缺失取 `git log -1 --format=%cs -- <文件>`） |
+| `type` / `tags` / `aliases` / `dates` / `verified` / `supersedes` / `deprecated` | 全部删除；已过时或被推翻的旧页直接删除文件（或将仍有价值的结论并入现行页，历史留存在 Git） |
+| `## Sources` | 可选普通正文，不再作为特殊结构节 |
 
-改写完成后删除 `recent/`、`workstreams.md` 及已空的子目录（`.cache/` 未入 Git，可留可删）。
+改写完成后删除 `recent/`、`workstreams.md` 及已空的子目录（`.cache/` 未入 Git，可留可删），确保每篇 Page 正文非空且不含指向已删页的 `[[slug]]` 死链。
 
 ## 2. 验收与交付
 

@@ -1,8 +1,7 @@
 ---
 title: 增量水位线与回补任务改造
-type: reference
-tags: [data-pipeline]
-verified: 2026-10-24
+summary: 在元数据库新增 pipeline_cursors 表，记录 job_name、last_committed_ts 与 batch_checksum；每批次写完目标分区文件后先通过临时目录做原子重…
+updated: 2026-10-24
 ---
 
 ## 进度状态表设计

@@ -85,33 +85,22 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         }
 
         // Case-insensitive lookup and short flag.
-        var mixed = await _cli.RunAsync("PAGE", "NEW", "-h");
-        var canonical = await _cli.RunAsync("page", "new", "--help");
+        var mixed = await _cli.RunAsync("PAGE", "SEARCH", "-h");
+        var canonical = await _cli.RunAsync("page", "search", "--help");
         Assert.Equal(0, mixed.ExitCode);
         Assert.Equal(canonical.Stdout, mixed.Stdout);
     }
 
     [Fact]
-    public async Task Page_update_help_describes_tags_as_union_addition()
-    {
-        var result = await _cli.RunAsync("page", "update", "--help");
-
-        Assert.Equal(0, result.ExitCode);
-        var tagsLine = result.Stdout.Split('\n').Single(line => line.TrimStart().StartsWith("--tags ", StringComparison.Ordinal));
-        Assert.Contains("add", tagsLine, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("replacing", tagsLine, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task Help_flag_text_inside_body_value_is_written_not_intercepted()
+    public async Task Help_flag_text_inside_option_value_is_written_not_intercepted()
     {
         await _cli.StartServiceAsync();
 
-        var result = await _cli.RunAsync("page", "new", "dash-h", "--type", "reference", "--title", "Flag test", "--body", "Run tacit -h or --help.");
+        var result = await _cli.RunAsync("ws", "new", "dash-h", "--summary", "Flag test", "--state", "Run tacit -h or --help.");
 
         Assert.Equal(0, result.ExitCode);
-        var page = await _cli.RunAsync("page", "get", "dash-h");
-        Assert.Contains("Run tacit -h or --help.", page.Stdout, StringComparison.Ordinal);
+        var ws = await _cli.RunAsync("ws", "show", "dash-h");
+        Assert.Contains("Run tacit -h or --help.", ws.Stdout, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -135,7 +124,6 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("page", "new", "foo")]
     [InlineData("ws", "new", "my-app")]
     [InlineData("ws", "update", "my-app")]
     [InlineData("sync", "--repo", "bogus")]
@@ -174,15 +162,20 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.DoesNotContain("\x1b[", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("\x1b[", colored.Stdout, StringComparison.Ordinal);
 
-        foreach (var section in new[] { "Search:", "Persona:", "Pages:", "Workstreams:", "Transcripts:" })
+        foreach (var section in new[] { "Pages:", "Workstreams:", "Persona:", "Transcripts:" })
             Assert.Contains(section, plain.Stdout, StringComparison.Ordinal);
         foreach (var offline in new[] { "`guide`", "`init`", "`check`", "`probe`" })
             Assert.Contains(offline, plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page search", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit persona <domain>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws new <name>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws update <name>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page supersede <new-slug> <old-slug>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--file", plain.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit search", plain.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page supersede", plain.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--file", plain.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--body", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit rules", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit review", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("candidates.md", plain.Stdout, StringComparison.Ordinal);
@@ -199,7 +192,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         var commands = new string[][]
         {
             ["--help"],
-            ["page", "new", "--help"],
+            ["page", "search", "--help"],
             ["guide"],
             ["status"],
             ["probe"],

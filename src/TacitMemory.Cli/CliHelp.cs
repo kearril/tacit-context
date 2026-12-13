@@ -38,23 +38,16 @@ internal sealed record HelpGroup(
 /// </summary>
 internal static class CliHelp
 {
-    private const string BodyTextNote =
-        "Body text is read from --body, --file, or standard input in that order. On Windows, prefer --file for non-English text.";
-
     private static readonly HelpOption JsonOption = new("--json", null, "Print raw JSON from the service");
-    private static readonly HelpOption BodyOption = new("--body", "<text>", "Text content");
-    private static readonly HelpOption FileOption = new("--file", "<path>", "Read UTF-8 text from a file");
-    private static readonly HelpOption ForceOption = new("--force", null, "Write even if the duplicate check finds similar entries");
     private static readonly HelpOption ConfirmNoSecretOption = new("--confirm-no-secret", null, "Confirm the text only looks like a secret");
 
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Name, string Summary)> Entries)> RootSections { get; } =
     [
         ("Memory", [
-            ("search", "Search pages and transcripts"),
-            ("page", "Manage knowledge pages (get, list, new, update, supersede, ...)"),
+            ("page", "List and search knowledge pages (list, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Browse and capture transcripts (list, show, scan)"),
+            ("raw", "Search, browse and capture transcripts (search, list, show, scan)"),
         ]),
         ("Service & Setup", [
             ("serve", "Run the background HTTP API, watcher, sync and capture"),
@@ -75,16 +68,16 @@ internal static class CliHelp
     {
         new(
             "page",
-            "Read, create, update, corroborate and supersede knowledge pages in memory/pages/.",
-            ["get", "list", "history", "new", "update", "corroborate", "supersede"]),
+            "List and search knowledge pages in memory/pages/.",
+            ["list", "search"]),
         new(
             "ws",
             "List, inspect, create and update workstream handoffs in memory/workstreams/.",
             ["list", "show", "new", "update"]),
         new(
             "raw",
-            "List captured sessions, read transcript lines and trigger an immediate scan.",
-            ["list", "show", "scan"]),
+            "Search captured transcripts, list sessions, read transcript lines and trigger an immediate scan.",
+            ["search", "list", "show", "scan"]),
         new(
             "probe",
             "Send one fixed request to each configured model and report latency without running `tacit serve`. Running `tacit probe` alone probes both models.",
@@ -95,152 +88,34 @@ internal static class CliHelp
     public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
     {
         new(
-            "search",
-            "Search pages and transcripts",
-            "Search knowledge pages and captured transcripts through the running service.",
-            "tacit search <query> [options]",
-            [new("<query>", "Search query text")],
-            [
-                new("--scope", "<scope>", "Search scope: all | pages | raw", Default: "all"),
-                new("--tag", "<tag>", "Filter pages by tag (implies pages scope)"),
-                new("--type", "<type>", "Filter pages by type: decision | lesson | reference"),
-                new("--limit", "<n>", "Maximum number of results to return"),
-                JsonOption,
-            ],
-            [
-                "tacit search \"connection pool timeout\"",
-                "tacit search \"postgres\" --scope pages --type decision --limit 3",
-            ],
-            RequiresArguments: true),
-
-        new(
-            "page get",
-            "Print a page",
-            "Print the full Markdown content of a knowledge page.",
-            "tacit page get <slug> [options]",
-            [new("<slug>", "Page slug")],
-            [JsonOption],
-            ["tacit page get db-pool"],
-            RequiresArguments: true),
-
-        new(
             "page list",
             "List knowledge pages",
-            "List pages with slug, type, verified date and title. Deprecated pages are omitted unless --deprecated is set.",
+            "List pages ordered by updated date descending (undated pages last, ties by slug), showing relative path, updated date, line count, title and summary.",
             "tacit page list [options]",
             [],
             [
-                new("--tag", "<tag>", "Only pages with this tag"),
-                new("--type", "<type>", "Only pages of type: decision | lesson | reference"),
-                new("--deprecated", null, "Include deprecated pages"),
+                new("--limit", "<n>", "Maximum number of pages to list"),
                 JsonOption,
             ],
             [
                 "tacit page list",
-                "tacit page list --type lesson --tag deploy",
+                "tacit page list --limit 20",
             ]),
 
         new(
-            "page history",
-            "Show a page's git history",
-            "Print a page's git commit history, newest first, with each change.",
-            "tacit page history <slug> [options]",
-            [new("<slug>", "Page slug")],
+            "page search",
+            "Search knowledge pages",
+            "Search knowledge pages through the running service and print compact cards with relative path, line range, summary, matched excerpt and outgoing links.",
+            "tacit page search <query> [options]",
+            [new("<query>", "Search query text")],
             [
-                new("--limit", "<n>", "Maximum number of commits to show"),
-                JsonOption,
-            ],
-            ["tacit page history db-pool --limit 5"],
-            RequiresArguments: true),
-
-        new(
-            "page new",
-            "Create a new knowledge page",
-            "Write a new knowledge page. Runs credential and duplicate checks before committing.",
-            "tacit page new <slug> --type <type> --title <title> [options]",
-            [new("<slug>", "New page slug: lowercase letters, digits and hyphens")],
-            [
-                new("--type", "<type>", "Page type: decision | lesson | reference", Required: true),
-                new("--title", "<title>", "Page title", Required: true),
-                new("--tags", "<a,b>", "Comma-separated tags"),
-                new("--sources", "<raw:...>", "Comma-separated transcript refs (e.g. raw:workstation/claude/2026-12/s1#L4-9)"),
-                BodyOption,
-                FileOption,
-                ForceOption,
-                ConfirmNoSecretOption,
+                new("--limit", "<n>", "Maximum number of results to return"),
                 JsonOption,
             ],
             [
-                "tacit page new db-pool --type decision --title \"Use PgBouncer\" --tags db --body \"Pool size 20.\"",
-                "tacit page new cert-gotcha --type lesson --title \"Cert renewal\" --file note.md",
+                "tacit page search \"connection pool timeout\"",
+                "tacit page search \"postgres\" --limit 10",
             ],
-            [BodyTextNote],
-            RequiresArguments: true),
-
-        new(
-            "page update",
-            "Update an existing page",
-            "Update a page's body, one section, or header fields, and refresh its verified date to today.",
-            "tacit page update <slug> [options]",
-            [new("<slug>", "Page slug")],
-            [
-                new("--section", "<name>", "Update only this Markdown section"),
-                new("--append", null, "Append text to the body or section instead of replacing it"),
-                new("--title", "<title>", "Replace the page title"),
-                new("--type", "<type>", "Replace the page type: decision | lesson | reference"),
-                new("--tags", "<a,b>", "Comma-separated tags to add to the page (union)"),
-                new("--sources", "<raw:...>", "Comma-separated sources to add"),
-                BodyOption,
-                FileOption,
-                ConfirmNoSecretOption,
-                JsonOption,
-            ],
-            [
-                "tacit page update db-pool --append --body \"Verified on PostgreSQL 17.\"",
-                "tacit page update db-pool --section \"Trade-offs\" --file tradeoffs.md",
-            ],
-            [
-                BodyTextNote,
-                "When only header flags (--title, --type, --tags, --sources) are given, no body input is read.",
-            ],
-            RequiresArguments: true),
-
-        new(
-            "page corroborate",
-            "Confirm a page still holds",
-            "Refresh a page's verified date to today and optionally add sources without editing its body.",
-            "tacit page corroborate <slug> [options]",
-            [new("<slug>", "Page slug")],
-            [
-                new("--sources", "<raw:...>", "Comma-separated sources to add"),
-                JsonOption,
-            ],
-            ["tacit page corroborate db-pool --sources raw:workstation/claude/2026-12/s2#L12-20"],
-            RequiresArguments: true),
-
-        new(
-            "page supersede",
-            "Replace a page in one commit",
-            "Create or update <new-slug> listing <old-slug> in supersedes, and mark <old-slug> deprecated in a single commit.",
-            "tacit page supersede <new-slug> <old-slug> --type <type> --title <title> [options]",
-            [
-                new("<new-slug>", "Replacement page slug (written or updated)"),
-                new("<old-slug>", "Existing page slug to mark deprecated"),
-            ],
-            [
-                new("--type", "<type>", "Page type: decision | lesson | reference", Required: true),
-                new("--title", "<title>", "New page title", Required: true),
-                new("--tags", "<a,b>", "Comma-separated tags"),
-                new("--sources", "<raw:...>", "Comma-separated sources"),
-                BodyOption,
-                FileOption,
-                ConfirmNoSecretOption,
-                JsonOption,
-            ],
-            [
-                "tacit page supersede db-pool-v2 db-pool --type decision --title \"Switch to Odyssee\" --body \"Replaced PgBouncer.\"",
-            ],
-            [BodyTextNote],
             RequiresArguments: true),
 
         new(
@@ -255,7 +130,7 @@ internal static class CliHelp
         new(
             "ws show",
             "Print a workstream handoff",
-            "Print the full Markdown handoff of a workstream.",
+            "Print the full Markdown handoff of a workstream along with summaries of any referenced pages.",
             "tacit ws show <name> [options]",
             [new("<name>", "Workstream slug")],
             [JsonOption],
@@ -316,6 +191,22 @@ internal static class CliHelp
             [
                 "tacit persona release-notes",
                 "tacit persona release-notes --client claude",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw search",
+            "Search captured transcripts",
+            "Search captured transcripts in raw/ through the running service.",
+            "tacit raw search <query> [options]",
+            [new("<query>", "Search query text")],
+            [
+                new("--limit", "<n>", "Maximum number of results to return"),
+                JsonOption,
+            ],
+            [
+                "tacit raw search \"systemd oom\"",
+                "tacit raw search \"playwright flake\" --limit 5",
             ],
             RequiresArguments: true),
 
@@ -477,7 +368,7 @@ internal static class CliHelp
         new(
             "guide",
             "Print the full agent manual",
-            "Print the concise agent manual covering memory layers, write rules, commands and exit codes. Runs offline.",
+            "Print the concise agent manual covering memory layers, file formats, commands and exit codes. Runs offline.",
             "tacit guide",
             [],
             [],
@@ -488,12 +379,12 @@ internal static class CliHelp
             "Show help for a command or group",
             "Show root help, group subcommands, or detailed help for any command. Runs offline.",
             "tacit help [command...]",
-            [new("[command...]", "Optional group or command name (e.g. page, page new)")],
+            [new("[command...]", "Optional group or command name (e.g. page, page search)")],
             [],
             [
                 "tacit help",
                 "tacit help page",
-                "tacit help page new",
+                "tacit help page search",
             ]),
     }.ToDictionary(command => command.Name, StringComparer.OrdinalIgnoreCase);
 

@@ -1,8 +1,7 @@
 ---
 title: 离线聚合引擎选用 DuckDB 搭配 Parquet 分区
-type: decision
-tags: [data-pipeline]
-verified: 2026-09-10
+summary: 原有 Python 脚本使用 Pandas 加载 30 天全量明细做分组聚合时，内存峰值超过 14GB，经常在 build-node 上触发内核 OOM Killer。改用 DuckDB 对 H…
+updated: 2026-09-10
 ---
 
 ## 选型依据

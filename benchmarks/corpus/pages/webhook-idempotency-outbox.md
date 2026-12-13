@@ -1,8 +1,7 @@
 ---
 title: Webhook 派发采用事务发件箱与幂等键防重放
-type: decision
-tags: [my-app]
-verified: 2026-10-09
+summary: 业务状态更新与外部 Webhook 通知不再在同一次 HTTP 请求中直接串行调用。状态变更在同一数据库事务内额外向 outbox_messages 表写入待投递事件（包含 event_id、p…
+updated: 2026-10-09
 ---
 
 ## 事务发件箱落盘

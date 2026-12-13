@@ -1,8 +1,7 @@
 ---
 title: 容器编排目录结构与网络隔离规范
-type: reference
-tags: [ops-infra]
-verified: 2026-10-02
+summary: "所有常驻服务统一按 /srv/stacks/<service>/compose.yaml 组织，配套 .env 文件强制 chmod 600。持久数据全部显式绑定到 /srv/data/<ser…"
+updated: 2026-10-02
 ---
 
 ## 目录划分

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using TacitMemory.Core.Decisions;
 using TacitMemory.Core.Formats;
 using TacitMemory.Core.Injection;
 
@@ -6,9 +7,8 @@ namespace TacitMemory.Core.Documents;
 
 /// <summary>
 /// Reads a memory repository as v2 does and lists everything v2 would warn about or not read: format problems of
-/// persona.md, workstreams and pages; links and supersedes to pages that do not exist; and what a v1
-/// repository leaves behind (recent/, workstreams.md, nested pages, source comments, v1 section names, Overturned
-/// sections, pages without verified). It only reads.
+/// persona.md, workstreams and pages; wikilinks to pages that do not exist; high-confidence secrets; and what a v1
+/// repository leaves behind (recent/, workstreams.md, nested pages, source comments, v1 section names). It only reads.
 /// </summary>
 internal static partial class MemoryCheck
 {
@@ -33,10 +33,22 @@ internal static partial class MemoryCheck
                 problems.Add($"{leftover}: v1 only; v2 keeps work in workstreams/<name>.md and does not read this.");
 
         if (Read(memoryPath, "persona.md", problems, PersonaText.Parse, persona => persona.Problems) is { } personaText)
+        {
             problems.AddRange(PersonaLeftovers(personaText.Text));
+            CheckSecrets("persona.md", personaText.Text, problems);
+        }
 
+        var workstreams = new List<(string Relative, IReadOnlyList<string> Links)>();
         foreach (var relative in Documents(memoryPath, "workstreams", "a workstream is workstreams/<name>.md", problems))
-            Read(memoryPath, relative, problems, WorkstreamText.Parse, workstream => workstream.Problems);
+        {
+            if (Read(memoryPath, relative, problems, WorkstreamText.Parse, workstream => workstream.Problems) is not { } read)
+                continue;
+            CheckSecrets(relative, read.Text, problems);
+            var lines = Markdown.Lines(read.Text);
+            var lineCount = Markdown.LineCount(lines);
+            var bodyStart = Markdown.ReadFrontMatter(lines).BodyStart;
+            workstreams.Add((relative, Markdown.WikilinkTargets(lines, bodyStart, lineCount)));
+        }
 
         var pages = new Dictionary<string, PageText>(StringComparer.Ordinal);
         foreach (var relative in Documents(memoryPath, "pages", "a page is pages/<slug>.md", problems))
@@ -45,21 +57,28 @@ internal static partial class MemoryCheck
                 continue;
             var page = read.Parsed;
             pages[Path.GetFileNameWithoutExtension(relative)] = page;
-            if (page.Verified is null)
-                problems.Add($"{relative}: no verified date.");
-            if (!page.Deprecated && page.Sections.Any(section => string.Equals(section.Name, "Overturned", StringComparison.OrdinalIgnoreCase)))
-                problems.Add($"{relative}: has an Overturned section but no deprecated: true; v2 reads only the header.");
+            if (page.Updated is null && !page.Problems.Any(issue => issue.Kind == "updated"))
+                problems.Add($"{relative}: no updated date.");
+            if (!page.HasBody)
+                problems.Add($"{relative}: the page has no body.");
+            CheckSecrets(relative, read.Text, problems);
         }
 
         foreach (var (slug, page) in pages)
-        {
-            foreach (var link in page.Links.Where(link => !pages.ContainsKey(link)).Distinct())
+            foreach (var link in page.Links.Where(link => !pages.ContainsKey(link)).Distinct(StringComparer.Ordinal))
                 problems.Add($"pages/{slug}.md: links to [[{link}]], which is not a page.");
-            foreach (var old in page.Supersedes.Where(old => !pages.ContainsKey(old)))
-                problems.Add($"pages/{slug}.md: supersedes {old}, which is not a page.");
-        }
+
+        foreach (var (relative, links) in workstreams)
+            foreach (var link in links.Where(link => !pages.ContainsKey(link)).Distinct(StringComparer.Ordinal))
+                problems.Add($"{relative}: links to [[{link}]], which is not a page.");
 
         return problems.Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static void CheckSecrets(string relative, string text, List<string> problems)
+    {
+        foreach (var finding in CredentialCheck.FindHighConfidence(text))
+            problems.Add($"{relative}: {finding}");
     }
 
     /// <summary>The .md files v2 reads in a folder, as relative paths; nested ones and names that are not slugs are reported instead.</summary>

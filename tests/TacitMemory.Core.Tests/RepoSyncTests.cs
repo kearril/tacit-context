@@ -60,8 +60,7 @@ public sealed class RepoSyncTests : IDisposable
                 await beforeReplay(op);
             return await writes!.ReplayAsync(op, ct);
         });
-        var gatekeeper = new Gatekeeper(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
-        writes = new MemoryWrites(memory, name, _home.Clock, index, gatekeeper,
+        writes = new MemoryWrites(memory, name, _home.Clock,
             new WriteHooks((write, ct) => sync.WriteAsync(write, ct), op => journal.Add(op)));
         return new Machine(name, memory, writes, sync, journal);
     }
@@ -200,15 +199,15 @@ public sealed class RepoSyncTests : IDisposable
     {
         var a = Clone("box-a");
         var b = Clone("box-b");
-        await a.Writes.NewPageAsync(new PageInput("same", "From a", "lesson", "a\n", Force: true), CancellationToken.None);
-        await b.Writes.NewPageAsync(new PageInput("same", "From b", "lesson", "b\n", Force: true), CancellationToken.None);
+        await a.Writes.NewWorkstreamAsync(new WorkstreamInput("same", Summary: "From a"), CancellationToken.None);
+        await b.Writes.NewWorkstreamAsync(new WorkstreamInput("same", Summary: "From b"), CancellationToken.None);
         await a.SyncAsync();
 
         var status = await b.SyncAsync();
 
         Assert.Equal((RepoState.Synced, 0), (status.State, status.Ahead));
         Assert.Contains(RepoSync.ReplayedRef, status.Message, StringComparison.Ordinal);
-        Assert.Contains("From b", TestHome.Git(b.Memory, "show", RepoSync.ReplayedRef + ":pages/same.md"), StringComparison.Ordinal);
+        Assert.Contains("From b", TestHome.Git(b.Memory, "show", RepoSync.ReplayedRef + ":workstreams/same.md"), StringComparison.Ordinal);
         Assert.Empty(b.Journal.Entries);
     }
 
@@ -415,6 +414,14 @@ public sealed class RepoSyncTests : IDisposable
                   "candidates": ["- [defaults] Legacy rule"],
                   "expected": ["Legacy rule"],
                   "id": "legacy-approve-1"
+                }
+              },
+              {
+                "opId": "legacy-page-new-1",
+                "op": {
+                  "kind": "page-new",
+                  "page": { "slug": "old-page", "title": "Old", "type": "decision", "body": "Legacy." },
+                  "id": "legacy-page-new-1"
                 }
               },
               {

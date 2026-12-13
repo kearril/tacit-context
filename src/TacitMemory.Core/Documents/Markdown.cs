@@ -30,6 +30,10 @@ internal static partial class Markdown
 {
     public static string[] Lines(string text) => text.TrimStart('\uFEFF').ReplaceLineEndings("\n").Split('\n');
 
+    /// <summary>True text line count of <see cref="Lines"/> without counting the empty element after a trailing LF.</summary>
+    public static int LineCount(IReadOnlyList<string> lines) =>
+        lines.Count > 0 && lines[^1].Length == 0 ? lines.Count - 1 : lines.Count;
+
     public static FrontMatter ReadFrontMatter(IReadOnlyList<string> lines)
     {
         if (lines.Count == 0 || lines[0].TrimEnd() != "---")
