@@ -30,7 +30,7 @@ TacitContext separates personal context from any single tool and turns it into a
 - **White-box dual Git repos + pluginized transcript capture**: Curated long-term context (`context/`: Persona, Workstreams, Pages) and automatically captured, redacted primary transcripts (`raw/`) live in two separate private Git repositories. Curated notes stay clean and directly editable in any text editor; transcript capture runs through a thin `stdin`/`stdout` plugin protocol (`clients[].capture`, with zero-dependency Python 3 reference plugins under `plugins/capture/` for Claude Code, Oh My Pi, and Antigravity) while the host enforces redaction, validation, and Git sync—so any client can be archived and searched down to exact line ranges.
 - **Zero background generative LLMs, independent Pages/Raw search with `--fast` lexical mode**: No hidden background LLM ever summarizes or silently rewrites your context, incurring zero background chat token overhead. Pages (`tacit page search`) and Transcripts (`tacit raw search`) run on separate pipelines: Raw adds SQL metadata pre-filtering (`--machine`, `--client`, `--cwd`, `--since`, `--until`), a zero-model `--fast` FTS5 mode, and dated excerpts with temporal-preference decision scoring; `tacit raw show` renders clean Markdown dialogue with consecutive tool calls folded by default.
 - **Single-process with no external database, ready for private networks**: Bundles an embedded SQLite FTS5 + zero-copy SIMD vector index (strictly a disposable cache) and syncs both repos over your own private Git remotes with automatic write replay on rebase conflicts. Accessible password-free on localhost and trusted private networks (LAN / Tailscale), backed by `tacit check` secret validation, pre-write secret blocking on workstreams, and automatic transcript redaction.
-- **White-box paper-desk Web UI**: Turns your context folder into a readable desk—review sessions and recorded updates on a daily daylight ruler, browse evergreen pages and raw transcripts, probe model configs live in the browser, and toggle an optional native WebGL2 tactile paper-surface engine.
+- **White-box Web console**: A clean light/dark desktop browser UI for reviewing daily activity, browsing all four context layers with instant local filtering, switching workstream status, probing and editing settings, inspecting logs, and triggering sync, reindex, capture, or in-process restarts.
 
 ## Benchmarks
 
@@ -69,29 +69,8 @@ flowchart LR
     Clients["Client Session Logs"] -->|"Background capture + redaction"| Raw[("raw/<br>JSONL + Git")]
     ContextRepo & Raw -->|Incremental sync| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
     Index -->|"Independent Pages / Raw 17-way decision"| Service
-    Service <-->|Private-network HTTP| Web["Paper-Desk Web UI"]
+    Service <-->|Private-network HTTP| Web["Web Console (/ui)"]
 ```
-
-## Screenshots
-
-<details>
-<summary>Expand screenshots of the Paper-Desk Web UI (Today, Persona, Workstreams, Pages, Transcripts, Search, Appearance)</summary>
-
-![Today — 18-week activity heatmap, daylight ruler, and daily chapters](docs/images/today.png)
-
-| Persona & Domain Rules | Workstreams & Handoff Log |
-| :---: | :---: |
-| ![Persona](docs/images/memory-persona.png) | ![Workstreams](docs/images/memory-workstreams.png) |
-
-| Curated Pages & Evolution | Captured Transcript Reader |
-| :---: | :---: |
-| ![Pages](docs/images/memory-pages.png) | ![Transcripts](docs/images/memory-raw.png) |
-
-| Dual-Layer Hybrid Search | Tactile Paper Appearance (WebGL2) |
-| :---: | :---: |
-| ![Search](docs/images/memory-search.png) | ![Appearance](docs/images/settings-appearance.png) |
-
-</details>
 
 ## Installation & Quick Start
 
@@ -175,7 +154,7 @@ TacitContext requires **two lightweight HTTP models** for search (no reranker ne
 | **Embedding** | Generates vectors for Pages (with `title` + `summary` context) and Transcripts for semantic recall | **OpenAI Embeddings** (compatible with OpenAI, Ollama, `llama.cpp`, vLLM, Cloudflare Workers AI, etc.); common choices include `BGE-M3` (e.g. `@cf/baai/bge-m3`) and `Qwen3-Embedding` (e.g. `0.6B` / `4B`) |
 | **Decision** | Single-shot probability multiple-choice scoring for search ranking, adaptive top-K filtering, and abstention (`17-way`, default `abstainThreshold = 0.85`), with no free-text generation | **System One** protocol and built-in `provider: cloudflare` adapter; common choices include TypeSafe `jev-latest` and Cloudflare `clef` / `clef-flash` (`@cf/cloudflare/clef`, `@cf/cloudflare/clef-flash`) |
 
-> Any compatible local inference server or cloud API works. Keys can be stored in `config.yaml` (never echoed back by the settings API) or supplied via `TACIT_EMBEDDING_API_KEY` and `TACIT_DECISION_API_KEY`. The default abstention threshold is calibrated against `jev-latest`; when using another decision model, you can review `retrieval.abstainThreshold` in [`docs/configuration.md`](docs/configuration.md) or keep the default.
+> Any compatible local inference server or cloud API works. Keys can be stored in `config.yaml` (never echoed back by the settings API) or supplied via `TACIT_EMBEDDING_API_KEY` and `TACIT_DECISION_API_KEY`. The default abstention threshold is calibrated against `jev-latest`; when using another decision model, you can review `retrieval.abstainThreshold` in [`docs/operations.md`](docs/operations.md) or keep the default.
 
 <details>
 <summary>Common CLI commands, multi-machine sync & security boundary</summary>
@@ -207,13 +186,10 @@ tacit restart                                # Reload config.yaml in place and w
 
 > Note: Detailed reference docs under `docs/` are written in Simplified Chinese; `tacit --help`, `tacit guide`, and `/api/openapi.json` are in English.
 
-- [`docs/design.md`](docs/design.md) — Four-layer context, independent Pages/Raw retrieval, native file editing, Web UI, and security boundaries
-- [`docs/decisions.md`](docs/decisions.md) — Current architectural decisions, rationale, and rejected alternatives
-- [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`, environment variables, `config.yaml` validation, and Web Settings scope
-- [`docs/context-files.md`](docs/context-files.md) — `context/` Markdown and `raw/` JSONL file formats
-- [`docs/operations.md`](docs/operations.md) — Data layout, dual-repo Git sync, transcript capture, background services, troubleshooting, and packaging
+- [`docs/design.md`](docs/design.md) — Core system design: four-layer model, independent Pages/Raw retrieval, managed blocks, dual-repo sync, and security boundaries
+- [`docs/operations.md`](docs/operations.md) — Data layout, file formats, environment variables, `config.yaml` reference, multi-machine sync, capture maintenance, troubleshooting, and packaging
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 specification, official reference plugins (`plugins/capture/`), and debugging
-- [`docs/development.md`](docs/development.md) — Codebase map, testing seams, capture plugin conventions, Web conventions, and glossary
+- [`docs/development.md`](docs/development.md) — Module boundaries, plugin and Web conventions, and testing seams
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval regression and local index performance benchmark guide and baselines
 - [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history
 

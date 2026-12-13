@@ -11,7 +11,7 @@
 | **`regress` · `longmemeval`** | LongMemEval-S 全量长对话单层（Transcripts）检索与弃答，共 487 题（458 正 / 29 负） | 同上（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
 | **`regress` · `locomo`** | LoCoMo 10 段超长对话检索与排序，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
 
-> **口径说明**：`regress` 评测的是**检索召回与弃答质量**，而非论文或榜单中常见的「LLM 端到端问答得分」，两者不可直接横向对比。关于取消 Reranker 改用决策模型单次 17 选 1 的架构依据见 [`decisions.md`](decisions.md)。
+> **口径说明**：`regress` 评测的是**检索召回与弃答质量**，而非论文或榜单中常见的「LLM 端到端问答得分」，两者不可直接横向对比。关于采用单次 17 选 1 概率决策门控的检索设计见 [`design.md`](design.md)。
 
 ## 2. 参考基线
 

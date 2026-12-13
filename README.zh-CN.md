@@ -30,7 +30,7 @@ TacitContext 将个人上下文从工具里抽离出来，变成归你所有、�
 - **双 Git 仓白盒分层 + 全员插件化原始对话采集**：长期提炼上下文（`context/`：画像、主线、细节页）与自动采集并脱敏的原始对话（`raw/`）拆分为两个独立私有 Git 仓库。提炼层保持清爽、随时可用任意编辑器手改；原始对话通过极薄 `stdin`/`stdout` 插件协议（`clients[].capture`，仓库 `plugins/capture/` 附带零依赖 Python 3 参考插件覆盖 Claude Code、Oh My Pi 与 Antigravity）采集，由宿主强制兜底脱敏、校验与 Git 同步，任意客户端皆可零改核心接入。
 - **零后台生成式 LLM，独立双管道检索与 `--fast` 纯词法快搜**：不运行后台大模型偷偷总结或篡改已有上下文，也不产生隐性对话 Token 成本。细节页（`tacit page search`）与原始对话（`tacit raw search`）独立检索：Raw 管道支持 SQL 元数据前置过滤（`--machine`、`--client`、`--cwd`、`--since`、`--until`）、零模型调用的 `--fast` 纯 FTS5 快搜，以及带真实本地日期与时序偏好指令的 17 选 1 决策精排；`tacit raw show` 渲染干净 Markdown 对话并默认折叠连续工具调用。
 - **单进程零外置库，私网开箱即用**：内置 SQLite FTS5 全文与零拷贝 SIMD 向量派生索引（可随时删库重建），双仓直接通过你的私有 Git 远端多机同步（含写入冲突自动重放）；面向个人局域网与私网（如 Tailscale）免登录直连，辅以 `tacit check` 高置信度秘钥校验、主线写前凭据拦截与采集自动脱敏。
-- **白盒纸面书桌 Web 界面**：把上下文仓从冷冰冰的目录树变成一本可随时翻看的纸面书桌——按天回看对话与记下的事、浏览常青细节页与原始对话、在浏览器直测模型并即时重启生效，底层附带可按需开关的原生 WebGL2 纸面质感引擎。
+- **清爽白盒 Web 控制台**：提供支持浅色/深色/跟随系统的桌面优先界面，用于查看每日活动、浏览与本地过滤四层上下文、切换主线状态、在浏览器直测模型并保存配置、查看日志及触发同步、重建索引、采集与进程内重启。
 
 ## 基准表现
 
@@ -69,29 +69,8 @@ flowchart LR
     Clients["客户端原始会话"] -->|"后台采集 + 自动脱敏"| Raw[("raw/<br>JSONL + Git")]
     ContextRepo & Raw -->|增量同步| Index[("cache/index.db<br>SQLite FTS5 + SIMD")]
     Index -->|"独立 Pages / Raw 17 选 1 决策"| Service
-    Service <-->|私网 HTTP| Web["纸面书桌 Web 界面"]
+    Service <-->|私网 HTTP| Web["Web 控制台 (/ui)"]
 ```
-
-## 界面一览
-
-<details>
-<summary>展开查看纸面书桌界面截图（今天、画像、主线、细节页、原始对话、双层检索、纸面外观）</summary>
-
-![今天 — 18 周对话热力图、日光尺与每日活动流](docs/images/today.png)
-
-| 画像与领域规则 | 主线与交接记录 |
-| :---: | :---: |
-| ![画像](docs/images/memory-persona.png) | ![主线](docs/images/memory-workstreams.png) |
-
-| 细节页与演进关系 | 原始对话阅读器 |
-| :---: | :---: |
-| ![细节页](docs/images/memory-pages.png) | ![原始对话](docs/images/memory-raw.png) |
-
-| 双层混合检索 | 纸面质感外观（WebGL2） |
-| :---: | :---: |
-| ![双层混合检索](docs/images/memory-search.png) | ![纸面质感外观](docs/images/settings-appearance.png) |
-
-</details>
 
 ## 安装与快速开始
 
@@ -175,7 +154,7 @@ TacitContext 检索需要 **两个轻量级 HTTP 模型**（无需 Reranker）�
 | **嵌入模型（Embedding）** | 为细节页（含 `title` + `summary` 上下文前缀）与原始对话生成向量，用于语义召回 | **OpenAI Embeddings**（兼容 OpenAI、Ollama、`llama.cpp`、vLLM、Cloudflare Workers AI 等）；常见参考如 `BGE-M3`（如 `@cf/baai/bge-m3`）、`Qwen3-Embedding`（如 `0.6B` / `4B`） |
 | **决策模型（Decision）** | 单次概率多选打分：负责检索精排、自适应条数筛选与弃答（`17 选 1`，默认 `abstainThreshold = 0.85`），不生成自由文本 | **System One** 协议与内置 `provider: cloudflare` 适配；常见参考如 TypeSafe `jev-latest`、Cloudflare `clef` / `clef-flash`（`@cf/cloudflare/clef`、`@cf/cloudflare/clef-flash`） |
 
-> 任意兼容的本地推理服务或云端 API 均可接入。密钥可存入 `config.yaml`（设置接口永不回显明文），也可通过环境变量 `TACIT_EMBEDDING_API_KEY`、`TACIT_DECISION_API_KEY` 提供。默认阈值基于 `jev-latest` 标定，换用其他决策模型时可参阅 [`docs/configuration.md`](docs/configuration.md) 核对 `retrieval.abstainThreshold` 或直接使用默认阈值。
+> 任意兼容的本地推理服务或云端 API 均可接入。密钥可存入 `config.yaml`（设置接口永不回显明文），也可通过环境变量 `TACIT_EMBEDDING_API_KEY`、`TACIT_DECISION_API_KEY` 提供。默认阈值基于 `jev-latest` 标定，换用其他决策模型时可参阅 [`docs/operations.md`](docs/operations.md) 核对 `retrieval.abstainThreshold` 或直接使用默认阈值。
 
 <details>
 <summary>常用 CLI 命令、多机同步与安全边界</summary>
@@ -205,13 +184,10 @@ tacit restart                                # 原地重载 config.yaml 并等�
 
 ## 文档导航
 
-- [`docs/design.md`](docs/design.md) — 四层上下文、独立双管道检索、原生文件编辑、Web 界面与安全边界
-- [`docs/decisions.md`](docs/decisions.md) — 当前有效的设计决策、权衡依据与未选方案
-- [`docs/configuration.md`](docs/configuration.md) — `TACIT_HOME`、环境变量、`config.yaml` 校验与网页设置范围
-- [`docs/context-files.md`](docs/context-files.md) — `context/` Markdown 与 `raw/` JSONL 文件格式
-- [`docs/operations.md`](docs/operations.md) — 数据布局、双仓 Git 同步、原始会话采集、后台常驻、排障与打包
+- [`docs/design.md`](docs/design.md) — 系统核心设计：四层上下文模型、独立双管道检索、托管区块投影、双仓同步与安全边界
+- [`docs/operations.md`](docs/operations.md) — 数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机同步、采集维护、排障与打包
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture Plugin Protocol v1 协议规范、官方参考插件（`plugins/capture/`）与调试方法
-- [`docs/development.md`](docs/development.md) — 代码地图、测试接缝、采集插件约定、前端约定与术语速查
+- [`docs/development.md`](docs/development.md) — 程序集边界、采集插件与前端工程约定、测试接缝
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与索引性能基准指南与基线
 - [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志
 
