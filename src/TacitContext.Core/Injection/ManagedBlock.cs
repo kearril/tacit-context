@@ -48,10 +48,10 @@ internal static class ManagedBlock
 
         Section(block, "Context", null, [
             "- Verify what files, commands or tools can show before acting on it.",
-            "- Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, run `tacit page search <query>` (and `tacit raw search <query>` for unextracted session details).",
-            "- Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when told to remember something.",
+            "- Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, search with `tacit page search <query>` (or `tacit raw search <query>` for unextracted session details): use a specific question or phrase with key identifiers rather than a single broad word; narrow `raw search` with `--since`/`--cwd`/`--client`, or add `--fast` for exact-term lookup.",
+            "- Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when the user asks to save something.",
             "- Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.",
-            $"- Read: `tacit page search <query>`, `tacit page list`, `tacit raw search <query>`, `tacit raw list`, `tacit raw show <id>`, `tacit ws show <name>`, `tacit persona <domain> --client {client}`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.",
+            "- Browse: `tacit page list`, `tacit raw list`, `tacit raw show <id>`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.",
         ]);
         block.Append(ResidentBlock.EndMarker);
         return block.ToString();

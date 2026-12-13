@@ -14,8 +14,6 @@ namespace TacitContext.Cli.Tests;
 /// </summary>
 internal sealed class CliHarness : IAsyncDisposable
 {
-    private readonly CapturedText _stdout = new();
-    private readonly CapturedText _stderr = new();
     private TacitService? _service;
     private TacitHost? _host;
     private HttpClient? _http;
@@ -87,11 +85,11 @@ internal sealed class CliHarness : IAsyncDisposable
         int width = TerminalStyle.DefaultWidth,
         CancellationToken cancellationToken = default)
     {
-        _stdout.Clear();
-        _stderr.Clear();
-        var console = new CliConsole(_stdout, _stderr, outColor, errorColor, width);
+        var stdout = new CapturedText();
+        var stderr = new CapturedText();
+        var console = new CliConsole(stdout, stderr, outColor, errorColor, width);
         var exitCode = await CommandLine.RunAsync(args, Home.Options(), console, cancellationToken);
-        return new CliResult(exitCode, _stdout.Text, _stderr.Text);
+        return new CliResult(exitCode, stdout.Text, stderr.Text);
     }
 
     public static int FreePort()
@@ -126,8 +124,6 @@ internal sealed class CapturedText : TextWriter
     public override void Write(char value) { lock (_text) _text.Append(value); }
 
     public override void Write(string? value) { lock (_text) _text.Append(value); }
-
-    public void Clear() { lock (_text) _text.Clear(); }
 }
 
 // ConsoleAppFramework keeps its output writers and the exit code in static state, so CLI tests run one at a time.

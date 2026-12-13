@@ -398,4 +398,28 @@ public sealed class SearchIndexTests : IDisposable
         Assert.Equal(3, index.Dimensions);
         Assert.Single(index.Search(Layers.Page, "zzz", [1, 0, 0]));
     }
+
+    [Fact]
+    public async Task ChunkStats_excludes_orphan_vectors_left_after_deletes_and_edits()
+    {
+        Page("alpha", Header("Alpha") + "First page content.\n");
+        Page("beta", Header("Beta") + "Second page content.\n");
+        var index = Open();
+        index.SyncAll();
+        await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
+        Assert.Equal((2, 2), index.ChunkStats());
+
+        // Delete alpha and edit beta without re-embedding: both old hashes stay in vectors as orphans.
+        File.Delete(_home.PathFor("context/pages/alpha.md"));
+        Page("beta", Header("Beta") + "Updated content not embedded yet.\n");
+        index.SyncAll();
+
+        var (embedded, total) = index.ChunkStats();
+        Assert.Equal(1, total);
+        Assert.Equal(0, embedded);
+        Assert.True(embedded <= total);
+
+        await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
+        Assert.Equal((1, 1), index.ChunkStats());
+    }
 }

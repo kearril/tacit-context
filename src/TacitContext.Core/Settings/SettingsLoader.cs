@@ -65,10 +65,41 @@ internal static class SettingsLoader
             : throw new TacitException(TacitError.ConfigInvalid, $"{path} has problems:\n" + string.Join('\n', reader.Problems.Select(problem => "- " + problem)));
     }
 
+    /// <summary>
+    /// Validates config.yaml and returns the resolved context path along with individual problems.
+    /// Throws <see cref="TacitError.NotInitialized"/> if config.yaml is missing; falls back to the default
+    /// context path when YAML parsing itself fails.
+    /// </summary>
+    public static (string ContextPath, IReadOnlyList<string> Problems) CheckConfig(TacitOptions options)
+    {
+        var path = PathOf(options.TacitHome);
+        var text = Text(path);
+        YamlMappingNode root;
+        try
+        {
+            root = Parse(text, path);
+        }
+        catch (TacitException e) when (e.Error == TacitError.ConfigInvalid)
+        {
+            return (Path.Combine(options.TacitHome, "context"), [e.Message]);
+        }
+
+        var (settings, problems) = ParseSettings(options, text, root);
+        return (settings.ContextPath, problems);
+    }
+
     public static TacitSettings Read(TacitOptions options, string path, string text)
     {
-        var reader = new Reader();
         var root = Parse(text, path);
+        var (settings, problems) = ParseSettings(options, text, root);
+        if (problems.Count > 0)
+            throw new TacitException(TacitError.ConfigInvalid, $"{path} has problems:\n" + string.Join('\n', problems.Select(problem => "- " + problem)));
+        return settings;
+    }
+
+    private static (TacitSettings Settings, IReadOnlyList<string> Problems) ParseSettings(TacitOptions options, string text, YamlMappingNode root)
+    {
+        var reader = new Reader();
         reader.OnlyKnown(root, "", "server", "machine", "context", "raw", "sync", "clients", "models", "retrieval");
 
         var server = reader.Mapping(root, "", "server");
@@ -112,10 +143,7 @@ internal static class SettingsLoader
         var topK = reader.Integer(retrieval, "retrieval", "topK", DefaultTopK, 1, 16);
         var abstain = reader.Probability(retrieval, "retrieval", "abstainThreshold", ContextSearch.DefaultAbstain);
 
-        if (reader.Problems.Count > 0)
-            throw new TacitException(TacitError.ConfigInvalid, $"{path} has problems:\n" + string.Join('\n', reader.Problems.Select(problem => "- " + problem)));
-
-        return new TacitSettings
+        var settings = new TacitSettings
         {
             TacitHome = options.TacitHome,
             ConfigHash = ContentHash.Of(text),
@@ -133,6 +161,7 @@ internal static class SettingsLoader
             TopK = topK,
             AbstainThreshold = abstain,
         };
+        return (settings, reader.Problems);
     }
 
     /// <summary>A repository folder: the configured path, or the default under TACIT_HOME.</summary>

@@ -22,6 +22,7 @@ internal sealed class SystemOneDecisionModel(ModelClient client, ModelConfig con
     public static Task<ProbeResult> ProbeAsync(ModelProbe probe, ModelConfig settings, CancellationToken cancellationToken) =>
         probe.SendAsync(
             ModelRole.Decision,
+            settings.Model,
             () => ModelRequest.Post(settings, Body(settings, ProbeInputs.DecisionState, ProbeInputs.DecisionInstructions, ProbeInputs.DecisionOptions)),
             (response, token) => ReadAnswerAsync(settings.Provider, response, answer => ReadChoice(answer, ProbeInputs.DecisionOptions.Keys), token),
             cancellationToken);

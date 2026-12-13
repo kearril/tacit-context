@@ -6,5 +6,5 @@ internal static class ResidentBlock
     public const string BeginMarkerPrefix = "<!-- tacit:begin";
     public const string EndMarker = "<!-- tacit:end -->";
 
-    public const string BeginMarker = "<!-- tacit:begin managed by TacitContext; edit context via tacit, not here -->";
+    public const string BeginMarker = "<!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->";
 }

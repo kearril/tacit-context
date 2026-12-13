@@ -30,6 +30,7 @@ internal enum ProbeFailure
 
 internal sealed record ProbeResult(
     ModelRole Role,
+    string? Model,
     ProbeOutcome Outcome,
     ProbeFailure? Failure,
     int? StatusCode,

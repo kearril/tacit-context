@@ -31,6 +31,12 @@ internal static class CommandLine
             return 0;
         }
 
+        if (args is ["-v"] or ["--version"])
+        {
+            console.Out.WriteLine(ProductVersion.Current);
+            return 0;
+        }
+
         args = WithCanonicalWords(args);
         if (TryHandleHelp(args, console, out var helpExit))
             return helpExit;
@@ -42,7 +48,6 @@ internal static class CommandLine
         Environment.ExitCode = 0;
         try
         {
-            // --version is the only remaining output the framework writes itself.
             ConsoleApp.Log = line => console.Out.WriteLine(line);
             ConsoleApp.LogError = line => console.Error.WriteLine(line);
 
@@ -140,9 +145,12 @@ internal static class CommandLine
         exitCode = 0;
         var errStyle = console.ErrorStyle;
 
-        // Let --version through to the framework untouched.
-        if (args[0] == "--version")
-            return false;
+        if (args[0] is "-v" or "--version")
+        {
+            WriteError(console.Error, errStyle, $"'{args[0]}' takes no additional arguments.", "Run 'tacit --help' for details.");
+            exitCode = 2;
+            return true;
+        }
 
         if (!args[0].StartsWith('-') && !CliHelp.Words.ContainsKey(args[0]))
         {
@@ -153,13 +161,13 @@ internal static class CommandLine
 
         if (CliHelp.Groups.TryGetValue(args[0], out var group))
         {
-            if (group.DirectCommand is null && (args.Length == 1 || args[1].StartsWith('-')))
+            if (args.Length == 1 || args[1].StartsWith('-'))
             {
                 WriteGroupError(console.Error, errStyle, $"'tacit {group.Name}' requires a subcommand.", group);
                 exitCode = 2;
                 return true;
             }
-            if (args.Length >= 2 && !args[1].StartsWith('-') && !group.Subcommands.Contains(args[1], StringComparer.OrdinalIgnoreCase))
+            if (!group.Subcommands.Contains(args[1], StringComparer.OrdinalIgnoreCase))
             {
                 WriteGroupError(console.Error, errStyle, $"Unknown subcommand '{args[1]}' for 'tacit {group.Name}'.", group);
                 exitCode = 2;

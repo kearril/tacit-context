@@ -640,7 +640,8 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
             Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
             Assert.Equal("ModelsNotConfigured", body["error"]!.GetValue<string>());
             Assert.Contains("embedding and decision models are not configured", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
-            Assert.Contains("settings page", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Contains("config.yaml", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Contains("tacit restart", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
         }
 
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
@@ -649,6 +650,8 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         var service = await GetAsync("/api/status");
         Assert.Null(service["embedding"]);
         Assert.Null(service["decision"]);
+        Assert.NotNull(service["context"]);
+        Assert.Equal(0, service["generation"]!.GetValue<int>());
         await GetAsync("/api/activity/days?from=2026-11-01&to=2026-11-02");
         await GetAsync("/api/persona");
         await GetAsync("/api/settings");

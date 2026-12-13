@@ -30,7 +30,7 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         }
         catch (Exception e) when (e is TacitException or ServiceException or IOException or UnauthorizedAccessException)
         {
-            return Fail(1, e.Message);
+            return Error(e.Message);
         }
     }
 
@@ -47,7 +47,7 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         return 0;
     }
 
-    /// <summary>A write's result: the message on stdout when written, else on stderr.</summary>
+    /// <summary>A write's result: the message on stdout when written, else Error: on stderr.</summary>
     public int Written(ServiceReply reply, bool json)
     {
         var result = reply.Read<WriteResult>();
@@ -56,14 +56,15 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         else if (result.Status == WriteStatus.Written)
             console.Out.WriteLine(result.Message);
         else
-            console.Error.WriteLine(result.Message);
+            return Error(result.Message);
         return result.Status == WriteStatus.Written ? 0 : 1;
     }
 
-    private int Fail(int exitCode, string message)
+    /// <summary>Writes a failure or refusal message to stderr with a consistent Error: prefix and returns exit code 1.</summary>
+    public int Error(string message)
     {
-        console.Error.WriteLine(message);
-        return exitCode;
+        console.Error.WriteLine($"{console.ErrorStyle.Red("Error:")} {message}");
+        return 1;
     }
 }
 

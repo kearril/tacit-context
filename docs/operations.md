@@ -8,7 +8,7 @@
 
 ```text
 ~/.tacit/
-├── config.yaml                 # 配置文件（修改后需重启生效）
+├── config.yaml                 # 配置文件（修改后运行 `tacit restart` 原地重载；改 `server.port` 需重启 `tacit serve`）
 ├── logs/                       # 按天滚动的服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
 │   ├── capture.db              # 本机采集水位线 SQLite（client, key, cursor, output；与 cache/ 隔离）
@@ -44,19 +44,19 @@
   - `state/capture.db` 与 `cache/index.db` 严格分家，`tacit reindex` 绝不丢失采集水位线；若手动删除 `state/capture.db`，下次扫描会重读源端并依托 SHA-256 与表内碰撞规则平稳接管已有归档。
 - **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录上下文正文、对话原文或模型密钥；插件 `stderr` 会记入日志便于排障。
 - **索引自愈与重建**：`cache/index.db` 打开时执行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或向量维度变化时执行 `tacit reindex` 彻底清库并后台补算向量（不动 `state/capture.db`）。
-- **离线校验**：`tacit check [--context <路径>]` 不依赖运行中的服务检查 `context/` 格式、死链与遗留结构；省略 `--context` 时同步校验 `config.yaml`。
+- **离线校验**：`tacit check [--context <路径>] [--json]` 不依赖运行中的服务检查 `context/` 格式、死链与遗留结构；省略 `--context` 时同步校验 `config.yaml`。
 
 ## 4. 排障速查
 
-CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。首要诊断入口：`tacit status`（汇总版本、双仓同步、模型、客户端托管状态与上次重启错误）。
+CLI 退出码：`0` 成功，`1` 运行/服务端失败或检出问题，`2` 用法错误（除 `init`、`serve`、`guide`、`help` 外其余命令均支持 `--json`）。首要诊断入口：`tacit status`（汇总版本、配置/日志路径、双仓同步、模型、上下文与索引嵌入进度、客户端托管状态与上次重启错误）。
 
 | 现象 | 根因与处置 |
 | :--- | :--- |
 | 启动失败 / 配置报错 | `config.yaml` 含未知/已退役键（如旧版 `server.host`、`clients[].format`）、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
-| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启（纯词法查原始对话可先用 `tacit raw search --fast`） |
+| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；在 `config.yaml` 或网页设置页补齐后运行 `tacit restart`（纯词法查原始对话可先用 `tacit raw search --fast`） |
 | 采集插件失败或无输出 | 跑 `tacit raw scan --client <name> --dry-run --rescan` 查看该端退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 直接喂 JSON 独立调试脚本 |
-| 设置页重启后未生效 | 新配置启动失败（如端口被占用）已自动回退旧配置；查看 `tacit status` 与服务日志 |
-| 模型连通性异常 | 运行 `tacit probe [embedding\|decision]` 核对 `url`/`model`/`provider`/密钥；改环境变量后须重启终端与服务 |
+| `tacit restart` / 设置页重启未生效 | 新配置校验或启动失败（如端口被占用）已自动回退旧配置；查看 `tacit restart` 报错、`tacit status` 与服务日志（修改 `server.port` 请直接重启 `tacit serve` 进程） |
+| 模型连通性异常 | 运行 `tacit probe [embedding\|decision] [--json]` 核对实际模型名、`url`/`provider`/密钥与耗时；改环境变量后须重启终端与服务 |
 | 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）及 `server.allowedHosts` 中 |
 | 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 执行 `New-NetFirewallRule -DisplayName "TacitContext" -Direction Inbound -Protocol TCP -LocalPort 18888 -Action Allow -Profile Private`（按实际端口/网络配置文件调整）；macOS 首次弹窗允许传入连接 |
 | 托管区块未更新 | 目标上下文文件非合法 UTF-8，或 `<!-- tacit:begin ... -->` / `<!-- tacit:end -->` 成对标记被破坏（见服务日志） |

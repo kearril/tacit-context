@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using ConsoleAppFramework;
 using Microsoft.Extensions.Logging;
 using TacitContext.Core;
@@ -17,6 +19,9 @@ namespace TacitContext.Cli;
 /// <summary>Setting up, running and looking after the service.</summary>
 internal sealed class Commands(CommandRunner run)
 {
+    private static readonly TimeSpan RestartTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RestartPollInterval = TimeSpan.FromMilliseconds(100);
+
     private CliConsole Console => run.Console;
 
     /// <summary>TacitContext's command line. Exit codes: 0 success, 1 failed, 2 usage error.</summary>
@@ -68,33 +73,48 @@ internal sealed class Commands(CommandRunner run)
         remote is not null && string.IsNullOrWhiteSpace(remote) ? throw new UsageException("A remote needs a git address, but the value is empty.") : remote?.Trim();
 
     /// <summary>
-    /// Check a context repository against the v2 formats without the service: format problems, links to missing pages
-    /// and v1 leftovers, one per line. Exits 0 when there are none, 1 otherwise. Only reads.
+    /// Check a context repository (and config.yaml when --context is omitted) without the service: format problems,
+    /// links to missing pages and v1 leftovers. Exits 0 when there are none, 1 otherwise. Only reads.
     /// </summary>
     /// <param name="context">Context repository folder (default: context.path in config.yaml).</param>
+    /// <param name="json">Print machine-readable JSON.</param>
     [Command("check")]
-    public Task<int> Check(string? context = null) => run.Execute(() =>
+    public Task<int> Check(string? context = null, bool json = false) => run.Execute(() =>
     {
-        var path = context is null ? SettingsLoader.ContextPath(run.Options) : Path.GetFullPath(context);
-        // The context repository is checked even when the rest of config.yaml is refused, such as a v1 config beside it.
-        var configValid = true;
-        if (context is null)
+        string path;
+        IReadOnlyList<string> configProblems;
+        if (context is not null)
         {
-            try
-            {
-                SettingsLoader.Load(run.Options);
-            }
-            catch (TacitException e) when (e.Error == TacitError.ConfigInvalid)
-            {
-                Console.Out.WriteLine(e.Message);
-                configValid = false;
-            }
+            path = Path.GetFullPath(context);
+            configProblems = [];
         }
+        else
+        {
+            (var resolved, configProblems) = SettingsLoader.CheckConfig(run.Options);
+            path = Path.GetFullPath(resolved);
+        }
+
         var problems = ContextCheck.Run(path);
-        foreach (var problem in problems)
-            Console.Out.WriteLine(problem);
-        Console.Out.WriteLine(problems.Count == 0 ? $"{path}: no problems." : $"{path}: {problems.Count} problem(s).");
-        return Task.FromResult(problems.Count == 0 && configValid ? 0 : 1);
+        var total = configProblems.Count + problems.Count;
+        var ok = total == 0;
+        if (json)
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new CheckReply(path, ok, configProblems, problems), CliJson.Default.CheckReply));
+        }
+        else
+        {
+            if (configProblems.Count > 0)
+            {
+                Console.Out.WriteLine($"{SettingsLoader.PathOf(run.Options.TacitHome)}:");
+                foreach (var problem in configProblems)
+                    Console.Out.WriteLine($"  - {problem}");
+            }
+            foreach (var problem in problems)
+                Console.Out.WriteLine(problem);
+            Console.Out.WriteLine(ok ? $"{path}: no problems." : $"{path}: {total} problem(s).");
+        }
+
+        return Task.FromResult(ok ? 0 : 1);
     });
 
     /// <summary>
@@ -121,8 +141,10 @@ internal sealed class Commands(CommandRunner run)
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         using var restarts = new SemaphoreSlim(0);
         var logger = log.Factory.CreateLogger("TacitContext.Service");
-        Task<Running?> Start(TacitSettings from) => StartAsync(from, http, logger, log, () => restarts.Release(), cancellationToken);
-        var running = await Start(settings);
+        var generation = 0;
+        Task<Running?> Start(TacitSettings from, int gen, string? restartProblem = null) =>
+            StartAsync(from, gen, restartProblem, http, logger, log, () => restarts.Release(), cancellationToken);
+        var running = await Start(settings, generation);
         if (running is null)
             return Busy(log, PortBusy(settings.Port));
         Announce(running, settings, log);
@@ -136,6 +158,7 @@ internal sealed class Commands(CommandRunner run)
                 while (restarts.Wait(0))
                 {
                 }
+                generation++;
                 TacitSettings next;
                 try
                 {
@@ -143,7 +166,7 @@ internal sealed class Commands(CommandRunner run)
                 }
                 catch (TacitException e)
                 {
-                    Kept(running, log, e.Message);
+                    Kept(running, log, e.Message, generation);
                     continue;
                 }
 
@@ -153,7 +176,7 @@ internal sealed class Commands(CommandRunner run)
                 string? failure = null;
                 try
                 {
-                    running = await Start(next);
+                    running = await Start(next, generation);
                     failure = running is null ? PortBusy(next.Port) : null;
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
@@ -163,9 +186,10 @@ internal sealed class Commands(CommandRunner run)
 
                 if (running is null)
                 {
-                    running = await Start(settings)
+                    var problem = $"The restart kept the running settings: {failure!}";
+                    running = await Start(settings, generation, problem)
                         ?? throw new TacitException(TacitError.InternalFailure, $"The restart failed ({failure}), and port {settings.Port} was taken before the running settings could start again.");
-                    Kept(running, log, failure!);
+                    log.Output.LogWarning("{Text}", problem);
                     continue;
                 }
 
@@ -200,21 +224,28 @@ internal sealed class Commands(CommandRunner run)
     private static string PortBusy(int port) =>
         $"Port {port} is in use: tacit serve may already be running. Otherwise change server.port in config.yaml.";
 
-    private static void Kept(Running running, ServeLog log, string why)
+    private static void Kept(Running running, ServeLog log, string why, int generation)
     {
-        running.Service.RestartProblem = $"The restart kept the running settings: {why}";
-        log.Output.LogWarning("{Text}", running.Service.RestartProblem);
+        var problem = $"The restart kept the running settings: {why}";
+        // Write RestartProblem before bumping Generation (release store) so pollers observing the new generation always see the problem.
+        running.Service.RestartProblem = problem;
+        running.Service.Generation = generation;
+        log.Output.LogWarning("{Text}", problem);
     }
 
     // Null when the port is taken. The port is checked first: opening the service opens the index, and a second serve
     // must not touch the first one's.
     private async Task<Running?> StartAsync(
-        TacitSettings settings, HttpClient http, ILogger logger, ServeLog log, Action restart, CancellationToken cancellationToken)
+        TacitSettings settings, int generation, string? restartProblem, HttpClient http, ILogger logger, ServeLog log, Action restart, CancellationToken cancellationToken)
     {
         if (TacitHost.PortTaken(settings.Port))
             return null;
         var (embed, decide) = TacitService.Models(settings, http, run.Options.Time, logger);
-        var service = new TacitService(settings, run.Options.Time, logger, embed, decide);
+        var service = new TacitService(settings, run.Options.Time, logger, embed, decide)
+        {
+            RestartProblem = restartProblem,
+            Generation = generation,
+        };
         try
         {
             service.Start();
@@ -243,11 +274,73 @@ internal sealed class Commands(CommandRunner run)
     private int Busy(ServeLog log, string message)
     {
         log.Output.LogWarning("{Text}", message);
-        Console.Error.WriteLine(message);
-        return 1;
+        return run.Error(message);
     }
 
-    /// <summary>Show the service: repositories, models, transcripts and clients.</summary>
+    /// <summary>Reload config.yaml in the running service and wait until the reload applies or rolls back.</summary>
+    /// <param name="json">Print machine-readable JSON.</param>
+    [Command("restart")]
+    public Task<int> Restart(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
+    {
+        var before = (await api.GetAsync("status", cancellationToken)).Read<TacitStatus>().Generation;
+        await api.PostAsync("restart", cancellationToken);
+
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed < RestartTimeout)
+        {
+            var remaining = RestartTimeout - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                break;
+            await Task.Delay(remaining < RestartPollInterval ? remaining : RestartPollInterval, cancellationToken);
+            remaining = RestartTimeout - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                break;
+
+            TacitStatus? status = null;
+            try
+            {
+                using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                pollCts.CancelAfter(remaining);
+                status = (await api.GetAsync("status", pollCts.Token)).Read<TacitStatus>();
+            }
+            catch (ServiceException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The listener is briefly down while swapping instances; keep polling until timeout.
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            if (status is not null && status.Generation > before)
+            {
+                if (status.RestartProblem is { } problem)
+                {
+                    if (json)
+                        Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(false, problem, problem), CliJson.Default.CliRestartReply));
+                    else
+                        return run.Error(problem);
+                    return 1;
+                }
+
+                const string restartedMessage = "Restarted with the saved settings.";
+                if (json)
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(true, restartedMessage, null), CliJson.Default.CliRestartReply));
+                else
+                    Console.Out.WriteLine(restartedMessage);
+                return 0;
+            }
+        }
+
+        const string timeoutMessage = "Timed out waiting for the service to finish restarting; check `tacit status` or the service logs.";
+        if (json)
+            Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(false, timeoutMessage, timeoutMessage), CliJson.Default.CliRestartReply));
+        else
+            return run.Error(timeoutMessage);
+        return 1;
+    });
+
+    /// <summary>Show the service: paths, repositories, models, context counts, index coverage and clients.</summary>
     /// <param name="json">Print the service's JSON.</param>
     [Command("status")]
     public Task<int> Status(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
@@ -260,38 +353,29 @@ internal sealed class Commands(CommandRunner run)
         if (status.Description is not null)
             text.Append(style.Dim($" ({status.Description})"));
         text.Append('\n');
+        text.Append("  ").Append(style.Dim("config")).Append("  ").Append(status.Files.Config).Append('\n');
+        text.Append("  ").Append(style.Dim("logs")).Append("    ").Append(status.Files.Logs).Append('\n');
 
         if (status.Repos.Count > 0)
         {
             text.Append('\n').Append(style.Heading("Repositories:")).Append('\n');
             foreach (var repo in status.Repos)
-            {
-                var stateText = repo.State.ToString().ToLowerInvariant();
-                var styledState = repo.State switch
-                {
-                    RepoState.Synced or RepoState.Local => style.Green(stateText),
-                    RepoState.Paused => style.Red(stateText),
-                    _ => style.Yellow(stateText),
-                };
-                text.Append("  ")
-                    .Append(style.Accent(repo.Repo))
-                    .Append(style.Dim($" ({repo.Path})"))
-                    .Append(": ")
-                    .Append(styledState);
-                if (repo.Ahead > 0)
-                    text.Append($", {repo.Ahead} commit{(repo.Ahead == 1 ? "" : "s")} to push");
-                if (repo.Message is not null)
-                    text.Append(". ").Append(repo.Message);
-                text.Append('\n');
-            }
+                text.Append("  ").Append(FormatRepoLine(repo, style, showPulled: false)).Append('\n');
         }
 
         text.Append('\n').Append(style.Heading("Models:")).Append('\n');
         text.Append("  ").Append(style.Accent("embedding")).Append("  ").Append(ModelLine(status.Embedding, style)).Append('\n');
         text.Append("  ").Append(style.Accent("decision")).Append("   ").Append(ModelLine(status.Decision, style)).Append('\n');
 
-        text.Append('\n').Append(style.Heading("State:")).Append('\n');
-        text.Append("  ").Append(style.Accent("transcripts")).Append("  ").Append($"{status.Transcripts} on this machine").Append('\n');
+        var ctx = status.Context;
+        var indexLine = $"{ctx.EmbeddedChunks}/{ctx.TotalChunks} chunks embedded";
+        if (status.Embedding is not null && ctx.TotalChunks > ctx.EmbeddedChunks)
+            indexLine += $" ({ctx.TotalChunks - ctx.EmbeddedChunks} pending)";
+        text.Append('\n').Append(style.Heading("Context:")).Append('\n');
+        text.Append("  ").Append(style.Accent("pages")).Append("        ").Append(ctx.Pages).Append('\n');
+        text.Append("  ").Append(style.Accent("workstreams")).Append("  ").Append($"{ctx.ActiveWorkstreams} active ({ctx.TotalWorkstreams} total)").Append('\n');
+        text.Append("  ").Append(style.Accent("transcripts")).Append("  ").Append($"{status.Transcripts} on this machine ({ctx.TotalTranscripts} total)").Append('\n');
+        text.Append("  ").Append(style.Accent("index")).Append("        ").Append(indexLine).Append('\n');
 
         if (status.Clients.Count > 0)
         {
@@ -317,7 +401,7 @@ internal sealed class Commands(CommandRunner run)
         if (status.Listener is not null)
             notices.Add(status.Listener);
         if (status.RestartNeeded)
-            notices.Add("config.yaml changed since the service started: restart it to apply the change.");
+            notices.Add("config.yaml changed since the service started: run `tacit restart` to apply.");
         if (status.RestartProblem is not null)
             notices.Add(status.RestartProblem);
         if (notices.Count > 0)
@@ -331,7 +415,7 @@ internal sealed class Commands(CommandRunner run)
     }
 
     private static string ModelLine(Core.Service.ModelStatus? model, TerminalStyle style) => model is null
-        ? style.Yellow("not configured; searches are refused until set on the settings page")
+        ? style.Yellow("not configured; set in config.yaml (raw search --fast still works)")
         : $"{model.Model} at {model.Url} " + style.Dim("(" + model.Key switch
         {
             null => "no API key",
@@ -339,12 +423,27 @@ internal sealed class Commands(CommandRunner run)
             _ => "API key from config.yaml",
         } + ")");
 
-    private static string RepoLine(RepoStatus repo)
+    private static string FormatRepoLine(RepoStatus repo, TerminalStyle style, bool showPulled)
     {
-        var line = $"{repo.Repo} ({repo.Path}): {repo.State.ToString().ToLowerInvariant()}";
+        var stateText = repo.State.ToString().ToLowerInvariant();
+        var styledState = repo.State switch
+        {
+            RepoState.Synced or RepoState.Local => style.Green(stateText),
+            RepoState.Paused => style.Red(stateText),
+            _ => style.Yellow(stateText),
+        };
+        var line = new StringBuilder();
+        line.Append(style.Accent(repo.Repo))
+            .Append(style.Dim($" ({repo.Path})"))
+            .Append(": ")
+            .Append(styledState);
+        if (showPulled && repo.Pulled)
+            line.Append(", pulled");
         if (repo.Ahead > 0)
-            line += $", {repo.Ahead} commit{(repo.Ahead == 1 ? "" : "s")} to push";
-        return repo.Message is null ? line : $"{line}. {repo.Message}";
+            line.Append($", {repo.Ahead} commit{(repo.Ahead == 1 ? "" : "s")} to push");
+        if (repo.Message is not null)
+            line.Append(". ").Append(repo.Message);
+        return line.ToString();
     }
 
     /// <summary>
@@ -356,12 +455,18 @@ internal sealed class Commands(CommandRunner run)
     [Command("sync")]
     public Task<int> Sync(string repo = "all", bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
     {
-        var target = Enum.TryParse<SyncTarget>(repo, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
-            ? parsed
-            : throw new UsageException($"Invalid --repo '{repo}'. Valid values: context, raw, all.");
+        var target = repo.ToLowerInvariant() switch
+        {
+            "all" => SyncTarget.All,
+            "context" => SyncTarget.Context,
+            "raw" => SyncTarget.Raw,
+            _ => throw new UsageException($"Invalid --repo '{repo}'. Valid values: context, raw, all."),
+        };
         var reply = await api.SendAsync(HttpMethod.Post, "sync", new SyncBody(target), cancellationToken);
         var synced = reply.Read<SyncReply>();
-        Console.Out.WriteLine(json ? reply.Json : string.Join('\n', synced.Repos.Select(RepoLine)));
+        Console.Out.WriteLine(json
+            ? reply.Json
+            : string.Join('\n', synced.Repos.Select(status => FormatRepoLine(status, Console.OutStyle, showPulled: true))));
         return synced.Repos.Any(status => status.State is RepoState.Offline or RepoState.Paused) ? 1 : 0;
     });
 
@@ -428,39 +533,48 @@ internal sealed class Commands(CommandRunner run)
     });
 
     /// <summary>Rebuild this machine's index, cache/index.db, from context/ and raw/.</summary>
+    /// <param name="json">Print the service's JSON.</param>
     [Command("reindex")]
-    public Task<int> Reindex(CancellationToken cancellationToken = default) => run.WithService(async api =>
-        run.Print<ReindexReply>(await api.PostAsync("reindex", cancellationToken), json: false,
+    public Task<int> Reindex(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
+        run.Print<ReindexReply>(await api.PostAsync("reindex", cancellationToken), json,
             counts => $"Indexed {counts.Pages} pages and {counts.Transcripts} transcripts; vectors follow in the background."));
 
     /// <summary>
-    /// Send one fixed request to each model in config.yaml and report its latency. Needs no running service. Exit code
-    /// 1 when a model fails or config.yaml does not load.
+    /// Send one fixed request to each configured model in config.yaml and report its latency. Needs no running service.
+    /// Exit code 1 when a model is not configured, fails, or config.yaml does not load.
     /// </summary>
+    /// <param name="role">Optional model role to probe: embedding or decision.</param>
+    /// <param name="json">Print machine-readable JSON.</param>
     [Command("probe")]
-    public Task<int> Probe(CancellationToken cancellationToken = default) => ProbeAsync(null, cancellationToken);
-
-    /// <summary>Probe the embedding model in config.yaml.</summary>
-    [Command("probe embedding")]
-    public Task<int> ProbeEmbedding(CancellationToken cancellationToken = default) => ProbeAsync(ModelRole.Embedding, cancellationToken);
-
-    /// <summary>Probe the decision model in config.yaml.</summary>
-    [Command("probe decision")]
-    public Task<int> ProbeDecision(CancellationToken cancellationToken = default) => ProbeAsync(ModelRole.Decision, cancellationToken);
-
-    private Task<int> ProbeAsync(ModelRole? only, CancellationToken cancellationToken) => run.Execute(async () =>
+    public Task<int> Probe([Argument] string? role = null, bool json = false, CancellationToken cancellationToken = default) => run.Execute(async () =>
     {
+        ModelRole? only = role switch
+        {
+            null => null,
+            _ when role.Equals("embedding", StringComparison.OrdinalIgnoreCase) => ModelRole.Embedding,
+            _ when role.Equals("decision", StringComparison.OrdinalIgnoreCase) => ModelRole.Decision,
+            _ => throw new UsageException($"Invalid model role '{role}'. Valid values: embedding, decision."),
+        };
         var results = await ModelProbe.RunAsync(SettingsLoader.Load(run.Options), only, run.Options.Time, cancellationToken);
-        var style = Console.OutStyle;
-        foreach (var result in results)
-            Console.Out.WriteLine(ProbeLine(result, style));
+        if (json)
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new ProbeReply(results), TacitApi.Json.For<ProbeReply>()));
+        }
+        else
+        {
+            var style = Console.OutStyle;
+            foreach (var result in results)
+                Console.Out.WriteLine(ProbeLine(result, style));
+        }
         return results.All(result => result.Outcome == ProbeOutcome.Succeeded) ? 0 : 1;
     });
 
     private static string ProbeLine(ProbeResult result, TerminalStyle style)
     {
         var name = ModelRoles.Name(result.Role);
-        var prefix = $"{style.Accent(name)}:";
+        var prefix = result.Model is { Length: > 0 } model
+            ? $"{style.Accent(name)} {style.Dim($"({model})")}:"
+            : $"{style.Accent(name)}:";
         var elapsed = result.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture);
         if (result.Outcome == ProbeOutcome.Succeeded)
             return $"{prefix} {style.Green($"ok in {elapsed} ms")}";
