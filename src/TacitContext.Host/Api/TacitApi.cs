@@ -325,7 +325,7 @@ internal static class TacitApi
             .Produces<RawLines>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
 
         api.MapGet("/graph", () => Reply(reads.Graph()))
-            .Produces<ContextGraph>();
+            .Produces<ContextGraph>().Errors();
 
         app.MapOpenApi(Prefix + "/openapi.json");
     }

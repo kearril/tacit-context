@@ -473,7 +473,7 @@ describe("TacitContext Web UI", () => {
     const user = userEvent.setup();
     renderAt("/");
 
-    expect(await screen.findByRole("img", { name: "个人知识星图" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "个人知识星图" })).toBeTruthy();
     expect(await screen.findByText("workstation")).toBeTruthy();
     expect(screen.getByText("Claude Code")).toBeTruthy();
 
@@ -481,8 +481,9 @@ describe("TacitContext Web UI", () => {
     expect(within(metrics).getByText("共 3 条")).toBeTruthy();
     expect(within(metrics).getByText("45/50")).toBeTruthy();
 
-    // Clicking an active workstream switches right side panel into node inspector
-    await user.click(screen.getByRole("button", { name: /my-app/ }));
+    // Clicking an active workstream in the side panel switches right panel into node inspector
+    const sidePanel = screen.getByRole("complementary", { name: "概览" });
+    await user.click(within(sidePanel).getByRole("button", { name: /my-app/ }));
     expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
     expect(screen.getByText("Ship clean web UI")).toBeTruthy();
 
@@ -494,12 +495,68 @@ describe("TacitContext Web UI", () => {
     await user.click(screen.getByRole("button", { name: "返回总览" }));
     expect(await screen.findByLabelText("上下文统计")).toBeTruthy();
 
-    // Expanding top-right liquid status pill shows pulse & quick actions
+    // Keyboard activation on a graph node opens the inspector
+    const pageNode = screen.getByRole("button", { name: "Page: Deploy Notes" });
+    pageNode.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: "Deploy Notes" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "返回总览" }));
+
+    // Expanding top-right liquid status pill shows pulse & quick actions, Escape closes it
     const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
-    await user.click(within(statusRegion).getByRole("button", { expanded: false }));
+    await user.hover(statusRegion);
     expect(await within(statusRegion).findByRole("button", { name: /同步双仓/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+
+    // Clicking pins status pill, running Sync displays toast, outside click dismisses
+    await user.click(within(statusRegion).getByRole("button", { expanded: false }));
+    expect(await within(statusRegion).findByRole("button", { name: "已钉住" })).toBeTruthy();
     await user.click(within(statusRegion).getByRole("button", { name: /同步双仓/ }));
     expect(await screen.findByText("同步完成")).toBeTruthy();
+    await user.click(document.body);
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+  });
+
+  it("surfaces restart-needed, paused repo, and today warnings in liquid status pill", async () => {
+    const user = userEvent.setup();
+
+    // 1. Restart needed highlights Restart button and restarts cleanly
+    backend.status = { ...backend.status, restartNeeded: true };
+    const view1 = renderAt("/");
+    const region1 = await screen.findByRole("region", { name: "服务状态与快捷操作" });
+    expect(await within(region1).findByText("需重启")).toBeTruthy();
+    await user.click(within(region1).getByRole("button", { expanded: false }));
+    expect(await within(region1).findByText("配置已保存，需要重启服务生效")).toBeTruthy();
+    await user.click(within(region1).getByRole("button", { name: /重启服务/ }));
+    expect(await screen.findByText("服务已完成热重启。")).toBeTruthy();
+    expect(backend.status.generation).toBe(2);
+    view1.unmount();
+
+    // 2. Paused repo warns in status pill
+    backend.status = {
+      ...backend.status,
+      repos: [
+        { repo: "context", path: "/home/dev/.tacit/context", state: "paused", ahead: 1, message: "conflict" },
+        { repo: "raw", path: "/home/dev/.tacit/raw", state: "local", ahead: 0, message: null },
+      ],
+    };
+    const view2 = renderAt("/");
+    const region2 = await screen.findByRole("region", { name: "服务状态与快捷操作" });
+    expect(await within(region2).findByText("同步异常")).toBeTruthy();
+    view2.unmount();
+
+    // 3. Today warnings appear when repos and models are healthy
+    backend.status = {
+      ...backend.status,
+      repos: [
+        { repo: "context", path: "/home/dev/.tacit/context", state: "synced", ahead: 0, message: null },
+        { repo: "raw", path: "/home/dev/.tacit/raw", state: "local", ahead: 0, message: null },
+      ],
+    };
+    renderAt("/");
+    const region3 = await screen.findByRole("region", { name: "服务状态与快捷操作" });
+    expect(await within(region3).findByText("2 告警")).toBeTruthy();
   });
 
   it("shows empty graph state and model missing warning when unconfigured", async () => {

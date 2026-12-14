@@ -56,12 +56,27 @@ function parseJsonlLine(line: string): ParsedTurn {
 
 export function RawPage() {
   const params = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = params["*"] || null;
 
   const [filterText, setFilterText] = useState("");
   const [machineFilter, setMachineFilter] = useState("all");
-  const [clientFilter, setClientFilter] = useState(() => searchParams.get("client") ?? "all");
+  const clientFilter = searchParams.get("client") ?? "all";
+
+  function setClientFilter(next: string) {
+    setSearchParams(
+      (prev) => {
+        const updated = new URLSearchParams(prev);
+        if (next === "all") {
+          updated.delete("client");
+        } else {
+          updated.set("client", next);
+        }
+        return updated;
+      },
+      { replace: true },
+    );
+  }
 
   const sessionsQuery = useQuery({
     queryKey: queryKeys.rawSessions,

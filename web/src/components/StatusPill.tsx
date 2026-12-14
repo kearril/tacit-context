@@ -1,15 +1,13 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Database, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import {
-  queryKeys,
-  restartAndWait,
   useRawScanMutation,
   useReindexMutation,
+  useServiceRestart,
   useStatus,
   useSyncMutation,
   useTodayWarnings,
@@ -25,51 +23,58 @@ const sp = t.statusPill;
 
 export function StatusPill() {
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const status = useStatus();
   const warnings = useTodayWarnings();
   const syncMutation = useSyncMutation();
   const scanMutation = useRawScanMutation();
   const reindexMutation = useReindexMutation();
+  const { restarting, restart } = useServiceRestart();
 
   const [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [restarting, setRestarting] = useState(false);
 
   const anchorRef = useRef<HTMLDivElement>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const restartAbortRef = useRef<AbortController | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHoverTimers, [clearHoverTimers]);
 
   useEffect(() => {
-    return () => {
-      if (openTimerRef.current) clearTimeout(openTimerRef.current);
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      restartAbortRef.current?.abort();
-    };
-  }, []);
+    if (!expanded) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        clearHoverTimers();
+        setPinned(false);
+        setExpanded(false);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [expanded, clearHoverTimers]);
 
   useEffect(() => {
     if (!pinned) return;
     function onPointerDown(event: PointerEvent) {
       if (anchorRef.current && !anchorRef.current.contains(event.target as Node)) {
-        setPinned(false);
-        setExpanded(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+        clearHoverTimers();
         setPinned(false);
         setExpanded(false);
       }
     }
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [pinned]);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [pinned, clearHoverTimers]);
 
   const warningCount = warnings.data?.count ?? 0;
   const health = status.data ? resolveHealth(status.data, warningCount) : null;
@@ -91,18 +96,25 @@ export function StatusPill() {
   const needsRestart = Boolean(status.data?.restartNeeded);
 
   function handleMouseEnter() {
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    clearHoverTimers();
     if (expanded) return;
-    openTimerRef.current = setTimeout(() => setExpanded(true), 110);
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = null;
+      setExpanded(true);
+    }, 110);
   }
 
   function handleMouseLeave() {
-    if (openTimerRef.current) clearTimeout(openTimerRef.current);
+    clearHoverTimers();
     if (pinned) return;
-    closeTimerRef.current = setTimeout(() => setExpanded(false), 200);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setExpanded(false);
+    }, 200);
   }
 
   function handleHeaderClick() {
+    clearHoverTimers();
     if (!expanded) {
       setExpanded(true);
       setPinned(true);
@@ -116,6 +128,7 @@ export function StatusPill() {
   }
 
   function closeAndGo(to: string) {
+    clearHoverTimers();
     setPinned(false);
     setExpanded(false);
     void navigate(to);
@@ -147,31 +160,12 @@ export function StatusPill() {
 
   async function handleRestart() {
     if (!status.data || restarting) return;
-    restartAbortRef.current?.abort();
-    const controller = new AbortController();
-    restartAbortRef.current = controller;
-    setRestarting(true);
-    try {
-      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
-      if (outcome.aborted) return;
-      if (outcome.ok) {
-        await qc.invalidateQueries({ queryKey: queryKeys.status });
-        toast.success(copy.settings.restart.done);
-      } else {
-        toast.error(
-          outcome.problem === "timeout"
-            ? copy.settings.restart.timeout
-            : copy.settings.restart.failed(outcome.problem ?? ""),
-        );
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        toast.error(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setRestarting(false);
-      }
+    const result = await restart(status.data.generation);
+    if (result.aborted) return;
+    if (result.ok) {
+      toast.success(result.message);
+    } else {
+      toast.error(result.message);
     }
   }
 

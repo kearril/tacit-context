@@ -93,7 +93,7 @@ export function OverviewPage() {
     ctx && hasEmbedding && ctx.totalChunks > 0 ? Math.round((ctx.embeddedChunks / ctx.totalChunks) * 100) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-5 pt-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-2 pb-4 lg:overflow-hidden">
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_364px]">
         {/* Left-Center ~70%: Interactive Jade Nebula Knowledge Graph */}
         <div className="flex min-h-[420px] min-w-0 flex-col">
@@ -287,13 +287,21 @@ export function OverviewPage() {
                       <div className="flex flex-wrap gap-1.5">
                         {clients.map((client) => {
                           const state =
-                            client.injected && client.captured ? "full" : client.injected ? "injected" : "idle";
+                            client.injected && client.captured
+                              ? "full"
+                              : client.injected
+                                ? "injected"
+                                : client.captured
+                                  ? "captured"
+                                  : "idle";
                           const tip =
                             state === "full"
                               ? g.clientTipFull
                               : state === "injected"
                                 ? g.clientTipInjected
-                                : g.clientTipIdle;
+                                : state === "captured"
+                                  ? g.clientTipCaptured
+                                  : g.clientTipIdle;
                           const target = client.captured
                             ? `${paths.raw}?client=${encodeURIComponent(client.name)}`
                             : paths.settings;
@@ -324,6 +332,7 @@ export function OverviewPage() {
                                         "size-1.5 rounded-full",
                                         state === "full" && "bg-status-ok",
                                         state === "injected" && "bg-primary/70",
+                                        state === "captured" && "bg-status-warn",
                                         state === "idle" && "bg-muted-foreground/45",
                                       )}
                                     />

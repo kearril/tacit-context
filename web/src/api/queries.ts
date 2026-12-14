@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { copy } from "@/copy";
 import { api, call } from "./client";
 import type { components } from "./schema";
 
@@ -169,4 +171,66 @@ export async function restartAndWait(
     }
   }
   return { ok: false, problem: "timeout" };
+}
+
+export interface ServiceRestartResult {
+  readonly ok: boolean;
+  readonly aborted: boolean;
+  readonly message: string;
+}
+
+/** Shared hook coordinating in-process restart, unmount abort and cache invalidation. */
+export function useServiceRestart() {
+  const qc = useQueryClient();
+  const [restarting, setRestarting] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const restart = useCallback(
+    async (generation: number): Promise<ServiceRestartResult> => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setRestarting(true);
+      try {
+        const outcome = await restartAndWait(generation, { signal: controller.signal });
+        if (outcome.aborted) {
+          return { ok: false, aborted: true, message: "" };
+        }
+        if (outcome.ok) {
+          await Promise.all([
+            qc.invalidateQueries({ queryKey: queryKeys.status }),
+            qc.invalidateQueries({ queryKey: queryKeys.settings }),
+            qc.invalidateQueries({ queryKey: queryKeys.graph }),
+          ]);
+          return { ok: true, aborted: false, message: copy.settings.restart.done };
+        }
+        return {
+          ok: false,
+          aborted: false,
+          message:
+            outcome.problem === "timeout"
+              ? copy.settings.restart.timeout
+              : copy.settings.restart.failed(outcome.problem ?? ""),
+        };
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return { ok: false, aborted: true, message: "" };
+        }
+        return {
+          ok: false,
+          aborted: false,
+          message: copy.settings.restart.failed(err instanceof Error ? err.message : String(err)),
+        };
+      } finally {
+        if (!controller.signal.aborted) {
+          setRestarting(false);
+        }
+      }
+    },
+    [qc],
+  );
+
+  return { restarting, restart };
 }

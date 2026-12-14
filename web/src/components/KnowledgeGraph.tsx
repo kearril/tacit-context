@@ -19,11 +19,11 @@ import { Button } from "@/components/ui/button";
 import { copy } from "@/copy";
 import { JELLY_SPRING } from "@/lib/motion";
 import { paths } from "@/lib/routes";
-import { prefersReducedMotion, useTheme } from "@/lib/theme";
+import { usePrefersReducedMotion, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export type GraphNodeData = components["schemas"]["GraphNode"];
-export type GraphEdgeData = components["schemas"]["GraphEdge"];
+type GraphEdgeData = components["schemas"]["GraphEdge"];
 
 interface SimNode extends SimulationNodeDatum {
   readonly data: GraphNodeData;
@@ -43,6 +43,33 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   target: SimNode;
 }
 
+interface GraphLayout {
+  readonly nodes: SimNode[];
+  readonly links: SimLink[];
+}
+
+interface LivePositionsState {
+  readonly layout: GraphLayout | null;
+  readonly positions: ReadonlyMap<string, { readonly x: number; readonly y: number }>;
+}
+
+interface DragState {
+  readonly node: SimNode;
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  moved: boolean;
+}
+
+interface PanState {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly baseX: number;
+  readonly baseY: number;
+  moved: boolean;
+}
+
 interface KnowledgeGraphProps {
   readonly nodes: readonly GraphNodeData[];
   readonly edges: readonly GraphEdgeData[];
@@ -54,6 +81,8 @@ interface KnowledgeGraphProps {
 }
 
 const gCopy = copy.overview.graph;
+const DRAG_DEADZONE_PX = 4;
+
 const LazyMeshGradient = lazy(() =>
   import("@paper-design/shaders-react").then((mod) => ({ default: mod.MeshGradient })),
 );
@@ -73,12 +102,7 @@ function estimatePillWidth(label: string): number {
   for (const ch of label) {
     units += ch.charCodeAt(0) > 127 ? 1.7 : 1;
   }
-  return Math.max(108, Math.min(204, Math.round(units * 7.6 + 54)));
-}
-
-interface GraphLayout {
-  readonly nodes: SimNode[];
-  readonly links: SimLink[];
+  return Math.max(120, Math.min(216, Math.round(units * 7.6 + 68)));
 }
 
 function createSimulation(simNodes: SimNode[], simLinks: SimLink[]): Simulation<SimNode, SimLink> {
@@ -88,13 +112,13 @@ function createSimulation(simNodes: SimNode[], simLinks: SimLink[]): Simulation<
       forceLink<SimNode, SimLink>(simLinks)
         .id((d) => d.data.id)
         .distance((link) =>
-          link.source.data.kind === "workstream" || link.target.data.kind === "workstream" ? 148 : 118,
+          link.source.data.kind === "workstream" || link.target.data.kind === "workstream" ? 152 : 118,
         )
         .strength(0.55),
     )
     .force(
       "charge",
-      forceManyBody<SimNode>().strength((d) => (d.data.kind === "workstream" ? -460 : -290)),
+      forceManyBody<SimNode>().strength((d) => (d.data.kind === "workstream" ? -480 : -290)),
     )
     .force(
       "collide",
@@ -136,7 +160,7 @@ function buildGraphLayout(
       degree,
       isOrphan,
       pillWidth,
-      radius: isWs ? Math.max(46, pillWidth / 2 + 6) : Math.min(18, 12.5 + degree * 1.15),
+      radius: isWs ? Math.max(48, pillWidth / 2 + 6) : Math.min(18, 12.5 + degree * 1.15),
       x: Math.cos(angle) * ring,
       y: Math.sin(angle) * ring,
       vx: 0,
@@ -154,7 +178,7 @@ function buildGraphLayout(
     }
   }
 
-  // Warm up synchronously so first render is calm and evenly spaced
+  // Warm up synchronously so first render is calm and evenly spaced without initial jitter.
   const warmup = createSimulation(simNodes, simLinks);
   warmup.stop();
   for (let i = 0; i < 110; i++) {
@@ -174,7 +198,7 @@ export function KnowledgeGraph({
   onHover,
 }: KnowledgeGraphProps) {
   const { resolved } = useTheme();
-  const reducedMotion = prefersReducedMotion();
+  const reducedMotion = usePrefersReducedMotion();
   const hasWebGL = useMemo(() => supportsWebGL2(), []);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -184,22 +208,15 @@ export function KnowledgeGraph({
   const [camera, setCamera] = useState({ x: 0, y: 0, k: 0.96 });
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const simRef = useRef<Simulation<SimNode, SimLink> | null>(null);
   const camTargetRef = useRef({ x: 0, y: 0, k: 0.96 });
   const camCurrentRef = useRef({ x: 0, y: 0, k: 0.96 });
   const camRafRef = useRef<number | null>(null);
 
-  const dragNodeRef = useRef<SimNode | null>(null);
-  const dragMovedRef = useRef(false);
-  const panStateRef = useRef<{ active: boolean; startX: number; startY: number; baseX: number; baseY: number }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-    baseX: 0,
-    baseY: 0,
-  });
+  const dragRef = useRef<DragState | null>(null);
+  const panRef = useRef<PanState | null>(null);
 
-  // Measure container size
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -216,7 +233,6 @@ export function KnowledgeGraph({
     return () => ro.disconnect();
   }, []);
 
-  // Adjacency map across all edges
   const adjacency = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const n of nodes) {
@@ -230,11 +246,10 @@ export function KnowledgeGraph({
   }, [nodes, edges]);
 
   const initialLayout = useMemo(() => buildGraphLayout(nodes, edges, adjacency), [nodes, edges, adjacency]);
-  const [livePositions, setLivePositions] = useState<ReadonlyMap<string, { readonly x: number; readonly y: number }>>(
-    () => new Map(),
-  );
+  const [liveState, setLiveState] = useState<LivePositionsState>({ layout: null, positions: new Map() });
+  const liveStateRef = useRef<LivePositionsState>(liveState);
+  const activePositions = liveState.layout === initialLayout ? liveState.positions : null;
 
-  // Smooth camera animation loop
   const kickCamera = useCallback(() => {
     if (reducedMotion) {
       camCurrentRef.current = { ...camTargetRef.current };
@@ -268,9 +283,9 @@ export function KnowledgeGraph({
     };
   }, []);
 
-  // Attach interactive d3-force simulation to the current layout for drag elasticity
   useEffect(() => {
     simRef.current?.stop();
+    dragRef.current = null;
     if (initialLayout.nodes.length === 0) {
       simRef.current = null;
       return;
@@ -289,7 +304,9 @@ export function KnowledgeGraph({
         for (const n of initialLayout.nodes) {
           next.set(n.data.id, { x: n.x, y: n.y });
         }
-        setLivePositions(next);
+        const nextState: LivePositionsState = { layout: initialLayout, positions: next };
+        liveStateRef.current = nextState;
+        setLiveState(nextState);
       });
     });
 
@@ -300,13 +317,16 @@ export function KnowledgeGraph({
     };
   }, [initialLayout]);
 
-  // Smooth fly-to when an external focusNonce triggers on selectedId
   useEffect(() => {
     if (!selectedId || focusNonce === 0) return;
     const node = initialLayout.nodes.find((n) => n.data.id === selectedId);
     if (!node) return;
+    const currentLive = liveStateRef.current;
+    const live = currentLive.layout === initialLayout ? currentLive.positions.get(node.data.id) : undefined;
+    const x = live?.x ?? node.x;
+    const y = live?.y ?? node.y;
     const nextK = Math.max(camTargetRef.current.k, 1.12);
-    camTargetRef.current = { x: -node.x * nextK, y: -node.y * nextK, k: nextK };
+    camTargetRef.current = { x: -x * nextK, y: -y * nextK, k: nextK };
     kickCamera();
   }, [selectedId, focusNonce, initialLayout, kickCamera]);
 
@@ -340,7 +360,42 @@ export function KnowledgeGraph({
     kickCamera();
   }
 
-  // Subscribe wheel zoom directly with passive: false
+  function releasePointerCaptureSafely(pointerId: number) {
+    try {
+      if (svgRef.current?.hasPointerCapture?.(pointerId)) {
+        svgRef.current.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore environments without pointer capture (e.g. jsdom).
+    }
+  }
+
+  function finishDrag(allowClickSelect: boolean) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    releasePointerCaptureSafely(drag.pointerId);
+    drag.node.fx = null;
+    drag.node.fy = null;
+    if (drag.moved) {
+      simRef.current?.alphaTarget(0);
+    }
+    dragRef.current = null;
+    if (allowClickSelect && !drag.moved) {
+      onSelect(drag.node.data.id);
+    }
+  }
+
+  function finishPan(allowClearSelect: boolean) {
+    const pan = panRef.current;
+    if (!pan) return;
+    releasePointerCaptureSafely(pan.pointerId);
+    panRef.current = null;
+    if (allowClearSelect && !pan.moved && selectedId) {
+      onSelect(null);
+    }
+  }
+
+  // Wheel zoom requires non-passive listener so preventDefault stops page scroll.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -354,7 +409,7 @@ export function KnowledgeGraph({
     return () => el.removeEventListener("wheel", onWheel);
   }, [kickCamera]);
 
-  const posOf = (node: SimNode) => livePositions.get(node.data.id) ?? { x: node.x, y: node.y };
+  const posOf = (node: SimNode) => activePositions?.get(node.data.id) ?? { x: node.x, y: node.y };
 
   const visibleNodes = initialLayout.nodes.filter(isNodeVisible);
   const visibleIds = new Set(visibleNodes.map((n) => n.data.id));
@@ -362,7 +417,6 @@ export function KnowledgeGraph({
     (l) => visibleIds.has(l.source.data.id) && visibleIds.has(l.target.data.id),
   );
 
-  // Compute soft cluster aura centers around active workstreams with connected pages
   const clusterAuras = visibleNodes
     .filter((n) => n.data.kind === "workstream" && n.data.status === "active" && n.degree > 0)
     .map((ws) => {
@@ -377,7 +431,6 @@ export function KnowledgeGraph({
   const focusId = hoveredId ?? selectedId;
   const queryNeedle = searchQuery.trim().toLowerCase();
 
-  // Empty state with Paper Shaders soft jade mesh glow
   if (nodes.length === 0) {
     const shaderColors =
       resolved === "dark" ? ["#0e1726", "#17314f", "#123c3b", "#20244a"] : ["#eef6fb", "#cfe6fb", "#cef0e6", "#e4e3fb"];
@@ -429,7 +482,6 @@ export function KnowledgeGraph({
       ref={containerRef}
       className="jade-glass-canvas relative min-h-0 flex-1 overflow-hidden rounded-[26px] select-none"
     >
-      {/* Top-left floating search & filter pills */}
       <div className="absolute top-4 left-4 z-10 flex flex-wrap items-center gap-2">
         <label className="jade-glass flex h-9 w-56 items-center gap-2 rounded-full px-3.5 transition-[width,border-color] duration-200 focus-within:w-64 focus-within:border-primary">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -457,61 +509,67 @@ export function KnowledgeGraph({
         </div>
       </div>
 
-      {/* Interactive Force-Directed SVG Nebula */}
       <svg
-        role="img"
+        ref={svgRef}
+        role="group"
         aria-label={gCopy.canvasLabel}
         className="block size-full cursor-grab active:cursor-grabbing"
         onPointerDown={(ev) => {
-          if (dragNodeRef.current) return;
-          panStateRef.current = {
-            active: true,
+          if (dragRef.current) return;
+          panRef.current = {
+            pointerId: ev.pointerId,
             startX: ev.clientX,
             startY: ev.clientY,
             baseX: camTargetRef.current.x,
             baseY: camTargetRef.current.y,
+            moved: false,
           };
-          dragMovedRef.current = false;
+          try {
+            svgRef.current?.setPointerCapture?.(ev.pointerId);
+          } catch {
+            // Ignore environments without pointer capture.
+          }
         }}
         onPointerMove={(ev) => {
-          if (dragNodeRef.current) {
-            dragMovedRef.current = true;
+          const drag = dragRef.current;
+          if (drag) {
+            const dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);
+            if (!drag.moved) {
+              if (dist < DRAG_DEADZONE_PX) return;
+              drag.moved = true;
+              const startPos = posOf(drag.node);
+              drag.node.fx = startPos.x;
+              drag.node.fy = startPos.y;
+              simRef.current?.alphaTarget(0.22).restart();
+            }
             const pt = screenToWorld(ev.clientX, ev.clientY);
-            dragNodeRef.current.fx = pt.x;
-            dragNodeRef.current.fy = pt.y;
+            drag.node.fx = pt.x;
+            drag.node.fy = pt.y;
             return;
           }
-          if (!panStateRef.current.active) return;
-          const dx = ev.clientX - panStateRef.current.startX;
-          const dy = ev.clientY - panStateRef.current.startY;
-          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMovedRef.current = true;
-          camTargetRef.current.x = panStateRef.current.baseX + dx;
-          camTargetRef.current.y = panStateRef.current.baseY + dy;
+          const pan = panRef.current;
+          if (!pan) return;
+          const dx = ev.clientX - pan.startX;
+          const dy = ev.clientY - pan.startY;
+          if (Math.abs(dx) > DRAG_DEADZONE_PX || Math.abs(dy) > DRAG_DEADZONE_PX) {
+            pan.moved = true;
+          }
+          camTargetRef.current.x = pan.baseX + dx;
+          camTargetRef.current.y = pan.baseY + dy;
           kickCamera();
         }}
         onPointerUp={() => {
-          if (dragNodeRef.current) {
-            dragNodeRef.current.fx = null;
-            dragNodeRef.current.fy = null;
-            simRef.current?.alphaTarget(0);
-            const clickedNode = dragNodeRef.current;
-            dragNodeRef.current = null;
-            if (!dragMovedRef.current) {
-              onSelect(clickedNode.data.id);
-            }
+          if (dragRef.current) {
+            finishDrag(true);
             return;
           }
-          if (panStateRef.current.active) {
-            panStateRef.current.active = false;
-            if (!dragMovedRef.current && selectedId) {
-              onSelect(null);
-            }
+          if (panRef.current) {
+            finishPan(true);
           }
         }}
-        onPointerLeave={() => {
-          if (panStateRef.current.active) {
-            panStateRef.current.active = false;
-          }
+        onPointerCancel={() => {
+          finishDrag(false);
+          finishPan(false);
         }}
       >
         <defs>
@@ -549,14 +607,12 @@ export function KnowledgeGraph({
         <g
           transform={`translate(${viewportSize.width / 2 + camera.x}, ${viewportSize.height / 2 + camera.y}) scale(${camera.k})`}
         >
-          {/* Soft Nebula Cluster Auras behind active workstreams */}
           <g pointerEvents="none">
             {clusterAuras.map((aura) => (
               <circle key={aura.id} cx={aura.cx} cy={aura.cy} r={aura.r} fill="url(#jade-cluster-grad)" />
             ))}
           </g>
 
-          {/* Curved Gradient Edges + Active Energy Flow Pulse */}
           <g>
             {visibleLinks.map((link) => {
               const s = posOf(link.source);
@@ -602,7 +658,6 @@ export function KnowledgeGraph({
             })}
           </g>
 
-          {/* Nodes: Workstream Jade Badges + Layered Page Gems */}
           <g>
             {visibleNodes.map((node) => {
               const isWs = node.data.kind === "workstream";
@@ -625,22 +680,41 @@ export function KnowledgeGraph({
 
               const boosted = isSelected || isHovered || isMatch;
               const pos = posOf(node);
+              const nodeAria = `${isWs ? gCopy.kindWorkstream : gCopy.kindPage}: ${node.data.title}`;
 
               return (
                 <g
                   key={node.data.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={nodeAria}
                   transform={`translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})`}
                   opacity={opacity}
                   style={{ cursor: "pointer", transition: "opacity 200ms ease" }}
                   onMouseEnter={() => onHover(node.data.id)}
                   onMouseLeave={() => onHover(null)}
+                  onFocus={() => onHover(node.data.id)}
+                  onBlur={() => onHover(null)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      onSelect(node.data.id);
+                    }
+                  }}
                   onPointerDown={(ev) => {
                     ev.stopPropagation();
-                    dragNodeRef.current = node;
-                    dragMovedRef.current = false;
-                    node.fx = pos.x;
-                    node.fy = pos.y;
-                    simRef.current?.alphaTarget(0.22).restart();
+                    dragRef.current = {
+                      node,
+                      pointerId: ev.pointerId,
+                      startX: ev.clientX,
+                      startY: ev.clientY,
+                      moved: false,
+                    };
+                    try {
+                      svgRef.current?.setPointerCapture?.(ev.pointerId);
+                    } catch {
+                      // Ignore environments without pointer capture.
+                    }
                   }}
                 >
                   {isWs ? (
@@ -660,7 +734,6 @@ export function KnowledgeGraph({
         </g>
       </svg>
 
-      {/* Bottom-left zoom & reset controls */}
       <div className="jade-glass absolute bottom-4 left-4 z-10 inline-flex h-9 items-center gap-0.5 rounded-full p-1">
         <m.button
           type="button"
@@ -697,7 +770,6 @@ export function KnowledgeGraph({
         </m.button>
       </div>
 
-      {/* Bottom-right compact legend */}
       <div className="jade-glass pointer-events-none absolute right-4 bottom-4 z-10 inline-flex items-center gap-3 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="size-2 rounded-full" style={{ background: "var(--node-ws)" }} />
@@ -747,7 +819,6 @@ function WorkstreamStarNode({
       transform={boosted ? "scale(1.07)" : "scale(1)"}
       style={{ transition: "transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)" }}
     >
-      {/* Outer halo */}
       <rect
         x={x - 5}
         y={y - 5}
@@ -758,7 +829,6 @@ function WorkstreamStarNode({
         opacity={selected ? 0.95 : paused ? 0.2 : 0.45}
         filter={selected ? "url(#jade-node-glow)" : undefined}
       />
-      {/* Jade glass badge body */}
       <rect
         x={x}
         y={y}
@@ -770,7 +840,6 @@ function WorkstreamStarNode({
         strokeWidth={selected ? 2.2 : 1.3}
         strokeDasharray={paused ? "4 3" : undefined}
       />
-      {/* Subtle top specular reflection */}
       <line
         x1={x + 14}
         y1={y + 1.5}
@@ -780,12 +849,22 @@ function WorkstreamStarNode({
         strokeWidth={1}
         strokeLinecap="round"
       />
-      {/* Active hub dot */}
-      <circle cx={x + 15} cy={0} r={4.2} fill={accent} />
-      <circle cx={x + 15} cy={0} r={7.5} fill={accent} opacity={paused ? 0.12 : 0.22} />
-      {/* Workstream title */}
+      <circle cx={x + 14} cy={0} r={3.5} fill={accent} />
+      <g
+        transform={`translate(${x + 27}, 0)`}
+        fill="none"
+        stroke={accent}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity={0.85}
+        pointerEvents="none"
+      >
+        <path d="M 0 -4.8 5.2 -2 0 0.8 -5.2 -2 Z" />
+        <path d="M -5.2 1.2 0 4 5.2 1.2" />
+      </g>
       <text
-        x={x + 28}
+        x={x + 38}
         y={4}
         fill="var(--foreground)"
         fontSize={12.5}
@@ -793,9 +872,8 @@ function WorkstreamStarNode({
         letterSpacing="-0.015em"
         pointerEvents="none"
       >
-        {node.data.title.length > 18 ? `${node.data.title.slice(0, 17)}…` : node.data.title}
+        {node.data.title.length > 16 ? `${node.data.title.slice(0, 15)}…` : node.data.title}
       </text>
-      {/* Connected degree counter pill */}
       {node.degree > 0 && (
         <g transform={`translate(${x + w - 17}, 0)`}>
           <circle r={9} fill={accent} opacity={0.16} />
@@ -822,7 +900,6 @@ function PageGemNode({
 
   return (
     <g>
-      {/* Orbital ring for highly connected hub pages */}
       {isHub && (
         <circle
           r={r + 7.5}
@@ -833,7 +910,6 @@ function PageGemNode({
           opacity={boosted ? 0.72 : 0.34}
         />
       )}
-      {/* Soft jade aura */}
       <circle
         r={r + 5.5}
         fill="var(--node-page-ring)"
@@ -842,7 +918,6 @@ function PageGemNode({
         transform={boosted ? "scale(1.2)" : "scale(1)"}
         style={{ transition: "transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)" }}
       />
-      {/* Layered jade gem body */}
       <circle
         r={r}
         fill={node.isOrphan ? "url(#jade-orphan-gem)" : "url(#jade-page-gem)"}
@@ -851,7 +926,6 @@ function PageGemNode({
         transform={boosted ? "scale(1.14)" : "scale(1)"}
         style={{ transition: "transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)" }}
       />
-      {/* Tiny geometric document core glyph */}
       <rect
         x={-3.5}
         y={-4.2}
@@ -865,7 +939,6 @@ function PageGemNode({
       />
       <line x1={-1.6} y1={-1} x2={1.6} y2={-1} stroke="rgba(255,255,255,0.85)" strokeWidth={1} pointerEvents="none" />
       <line x1={-1.6} y1={1.6} x2={1.2} y2={1.6} stroke="rgba(255,255,255,0.85)" strokeWidth={1} pointerEvents="none" />
-      {/* Page title label */}
       <text
         y={r + 16}
         textAnchor="middle"

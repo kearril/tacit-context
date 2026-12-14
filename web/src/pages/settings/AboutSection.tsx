@@ -9,15 +9,14 @@ import {
   ScanSearch,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import {
   queryKeys,
-  restartAndWait,
   useClearRawMutation,
   useRawScanMutation,
   useReindexMutation,
+  useServiceRestart,
   useStatus,
   useSyncMutation,
 } from "@/api/queries";
@@ -50,11 +49,7 @@ export function AboutSection() {
   const reindexMutation = useReindexMutation();
   const scanMutation = useRawScanMutation();
   const clearRawMutation = useClearRawMutation();
-
-  const [restarting, setRestarting] = useState(false);
-  const restartAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => () => restartAbortRef.current?.abort(), []);
+  const { restarting, restart } = useServiceRestart();
 
   const updateCheck = useMutation({
     mutationFn: () => call(api.GET("/api/update-check", { params: { query: { refresh: true } } })),
@@ -63,31 +58,12 @@ export function AboutSection() {
 
   async function handleRestart() {
     if (!status.data || restarting) return;
-    restartAbortRef.current?.abort();
-    const controller = new AbortController();
-    restartAbortRef.current = controller;
-    setRestarting(true);
-    try {
-      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
-      if (outcome.aborted) return;
-      if (outcome.ok) {
-        await qc.invalidateQueries({ queryKey: queryKeys.status });
-        toast.success(copy.settings.restart.done);
-      } else {
-        toast.error(
-          outcome.problem === "timeout"
-            ? copy.settings.restart.timeout
-            : copy.settings.restart.failed(outcome.problem ?? ""),
-        );
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        toast.error(copy.settings.restart.failed(err instanceof Error ? err.message : String(err)));
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setRestarting(false);
-      }
+    const result = await restart(status.data.generation);
+    if (result.aborted) return;
+    if (result.ok) {
+      toast.success(result.message);
+    } else {
+      toast.error(result.message);
     }
   }
 

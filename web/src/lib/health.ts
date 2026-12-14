@@ -7,7 +7,6 @@ export interface HealthSummary {
   readonly tone: "ok" | "warn" | "error";
   readonly shortLabel: string;
   readonly title: string;
-  readonly detail?: string;
   readonly action?: "settings" | "logs" | "restart";
 }
 
@@ -49,7 +48,6 @@ export function resolveHealth(status: TacitStatus, warningCount = 0): HealthSumm
       tone: "warn",
       shortLabel: t.statusPill.repoShort,
       title: t.repoIssue(t.side.repoNames[brokenRepo.repo] ?? brokenRepo.repo, brokenRepo.state),
-      detail: brokenRepo.message ?? undefined,
       action: "logs",
     };
   }

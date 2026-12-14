@@ -99,6 +99,21 @@ export function prefersReducedMotion(): boolean {
     : false;
 }
 
+export function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return () => {};
+      }
+      const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+      media.addEventListener?.("change", onStoreChange);
+      return () => media.removeEventListener?.("change", onStoreChange);
+    },
+    prefersReducedMotion,
+    () => false,
+  );
+}
+
 export function toggleThemeWithTransition(origin?: { readonly x: number; readonly y: number }): "light" | "dark" {
   const next: "light" | "dark" = resolveTheme(currentMode) === "dark" ? "light" : "dark";
   if (typeof document === "undefined" || typeof document.startViewTransition !== "function" || prefersReducedMotion()) {
@@ -116,18 +131,22 @@ export function toggleThemeWithTransition(origin?: { readonly x: number; readonl
     });
   });
 
-  void transition.ready.then(() => {
-    document.documentElement.animate(
-      {
-        clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${maxRadius}px at ${x}px ${y}px)`],
-      },
-      {
-        duration: 480,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        pseudoElement: "::view-transition-new(root)",
-      },
-    );
-  });
+  void transition.ready
+    .then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${maxRadius}px at ${x}px ${y}px)`],
+        },
+        {
+          duration: 480,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          pseudoElement: "::view-transition-new(root)",
+        },
+      );
+    })
+    .catch(() => {
+      // Interrupted transitions (e.g. rapid consecutive clicks) are expected and safe to ignore.
+    });
 
   return next;
 }
