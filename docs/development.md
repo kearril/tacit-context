@@ -49,3 +49,15 @@ flowchart LR
 > **平台注意事项**：macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（`sudo ifconfig lo0 alias 127.0.0.2 up`）；修改 `build/*.sh` 须兼容 macOS 自带 bash 3.2。
 
 **内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`ContextSearch` 中的决策指令（`PageInstructions` / `RawInstructions`）与默认 `abstainThreshold = 0.85` 基于真实决策模型回归标定，改动措辞后须重跑 [`benchmarks.md`](benchmarks.md) 验证召回与弃答。
+
+## 4. 内部版本与协议契约
+
+除由 `v*` Git tag 推导的产品版本外，代码库维护以下内部版本常量，改动关联结构时须同步递增：
+
+| 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
+| :--- | :--- | :--- | :--- |
+| **派生索引 Schema** | `src/TacitContext.Core/Search/SearchIndex.cs` (`SchemaVersion`) | `"1"` | 变更 `cache/index.db` 表结构、切块/三路索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
+| **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `1` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
+| **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
+
+`state/capture.db`（`capture_marks` 表）、`state/journal-context.json`、`config.yaml` 与仓库正文文件均不设独立版本号。
