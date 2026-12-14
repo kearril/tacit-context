@@ -1,24 +1,42 @@
 import { createBrowserRouter, type RouteObject } from "react-router";
-import { paths, UI_BASE } from "../lib/routes";
-import { NotFound } from "../pages/NotFound";
-import { SettingsPage } from "../pages/settings/SettingsPage";
-import { TodayPage } from "../pages/today/TodayPage";
+import { paths, UI_BASE } from "@/lib/routes";
+import { NotFoundPage } from "@/pages/NotFoundPage";
+import { OverviewPage } from "@/pages/OverviewPage";
 import { AppShell } from "./AppShell";
 
-const pages: RouteObject[] = [
-  { index: true, element: <TodayPage /> },
-  { path: "day/:date", element: <TodayPage /> },
-  // Loaded on first visit: the markdown renderer it brings is most of its weight, and the home page has no use for it.
+export const routes: RouteObject[] = [
   {
-    path: `${paths.memory}/*`,
-    lazy: async () => ({ Component: (await import("../pages/memory/MemoryPage")).MemoryPage }),
+    element: <AppShell />,
+    HydrateFallback: () => null,
+    children: [
+      { index: true, element: <OverviewPage /> },
+      {
+        path: paths.persona.slice(1),
+        lazy: async () => ({ Component: (await import("@/pages/PersonaPage")).PersonaPage }),
+      },
+      {
+        path: `${paths.workstreams.slice(1)}/:name?`,
+        lazy: async () => ({ Component: (await import("@/pages/WorkstreamsPage")).WorkstreamsPage }),
+      },
+      {
+        path: `${paths.pages.slice(1)}/:slug?`,
+        lazy: async () => ({ Component: (await import("@/pages/PagesPage")).PagesPage }),
+      },
+      {
+        path: `${paths.raw.slice(1)}/*`,
+        lazy: async () => ({ Component: (await import("@/pages/RawPage")).RawPage }),
+      },
+      {
+        path: `${paths.settings.slice(1)}/*`,
+        lazy: async () => ({ Component: (await import("@/pages/settings/SettingsPage")).SettingsPage }),
+      },
+      {
+        path: paths.about.slice(1),
+        lazy: async () => ({ Component: (await import("@/pages/AboutPage")).AboutPage }),
+      },
+      { path: "*", element: <NotFoundPage /> },
+    ],
   },
-  { path: `${paths.settings}/*`, element: <SettingsPage /> },
-  // The sheet of hand-drawn pieces is for development; a built interface answers it as a missing page.
-  ...(import.meta.env.DEV
-    ? [{ path: paths.kit, lazy: async () => ({ Component: (await import("../pages/Kit")).Kit }) }]
-    : []),
-  { path: "*", element: <NotFound /> },
 ];
 
-export const router = createBrowserRouter([{ element: <AppShell />, children: pages }], { basename: UI_BASE });
+export const router = createBrowserRouter(routes, { basename: UI_BASE });

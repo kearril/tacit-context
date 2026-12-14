@@ -136,25 +136,25 @@ jobs:
           mkdir -p "$work/homebrew-tap/Formula"
           cat <<EOF > "$work/homebrew-tap/Formula/tacit.rb"
           class Tacit < Formula
-            desc "Local-first, plain-Markdown personal memory shared by AI agents across clients and machines"
-            homepage "https://github.com/kearril/tacit-memory"
+            desc "Local-first, plain-Markdown personal context layer shared by AI agents across clients and machines"
+            homepage "https://github.com/kearril/tacit-context"
             version "${version}"
             license "Apache-2.0"
 
             on_macos do
               on_arm do
-                url "https://github.com/kearril/tacit-memory/releases/download/${tag}/tacit-${version}-osx-arm64.tar.gz"
+                url "https://github.com/kearril/tacit-context/releases/download/${tag}/tacit-${version}-osx-arm64.tar.gz"
                 sha256 "${osx_sha}"
               end
             end
 
             on_linux do
               on_intel do
-                url "https://github.com/kearril/tacit-memory/releases/download/${tag}/tacit-${version}-linux-x64.tar.gz"
+                url "https://github.com/kearril/tacit-context/releases/download/${tag}/tacit-${version}-linux-x64.tar.gz"
                 sha256 "${linux_sha}"
               end
               on_arm do
-                url "https://github.com/kearril/tacit-memory/releases/download/${tag}/tacit-${version}-linux-arm64.tar.gz"
+                url "https://github.com/kearril/tacit-context/releases/download/${tag}/tacit-${version}-linux-arm64.tar.gz"
                 sha256 "${linux_arm_sha}"
               end
             end
@@ -185,23 +185,23 @@ jobs:
           cat <<EOF > "$work/scoop-bucket/bucket/tacit.json"
           {
               "version": "${version}",
-              "description": "Local-first, plain-Markdown personal memory shared by AI agents across clients and machines.",
-              "homepage": "https://github.com/kearril/tacit-memory",
+              "description": "Local-first, plain-Markdown personal context layer shared by AI agents across clients and machines.",
+              "homepage": "https://github.com/kearril/tacit-context",
               "license": "Apache-2.0",
               "architecture": {
                   "64bit": {
-                      "url": "https://github.com/kearril/tacit-memory/releases/download/${tag}/tacit-${version}-win-x64.zip",
+                      "url": "https://github.com/kearril/tacit-context/releases/download/${tag}/tacit-${version}-win-x64.zip",
                       "hash": "${win_sha}"
                   }
               },
               "bin": "tacit.exe",
               "checkver": {
-                  "github": "https://github.com/kearril/tacit-memory"
+                  "github": "https://github.com/kearril/tacit-context"
               },
               "autoupdate": {
                   "architecture": {
                       "64bit": {
-                          "url": "https://github.com/kearril/tacit-memory/releases/download/v\$version/tacit-\$version-win-x64.zip",
+                          "url": "https://github.com/kearril/tacit-context/releases/download/v\$version/tacit-\$version-win-x64.zip",
                           "hash": {
                               "url": "\$url.sha256"
                           }

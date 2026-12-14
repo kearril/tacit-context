@@ -3,7 +3,7 @@
 # Names a developer keeps out of the repository, such as TACIT_DEV_HOSTS, come from an untracked .env beside this file.
 set dotenv-load
 
-# The throwaway instance the web dev server talks to: its own data and port, never the service that holds real memory.
+# The throwaway instance the web dev server talks to: its own data and port, never the service that holds real context.
 dev_home := justfile_directory() / ".dev" / "home"
 dev_port := "18990"
 web_port := "5199"
@@ -12,13 +12,13 @@ web_port := "5199"
 default:
     @just --list
 
-# Start a throwaway TacitMemory and the web dev server against it, reachable from the LAN; Ctrl-C stops both.
+# Start a throwaway TacitContext and the web dev server against it, reachable from the LAN; Ctrl-C stops both.
 web-dev:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
-    dotnet build src/TacitMemory.Cli -nologo -v q
-    tacit=src/TacitMemory.Cli/bin/Debug/net11.0/tacit
+    dotnet build src/TacitContext.Cli -nologo -v q
+    tacit=src/TacitContext.Cli/bin/Debug/net11.0/tacit
     export TACIT_HOME="{{dev_home}}"
     if [ ! -f "$TACIT_HOME/config.yaml" ]; then
         mkdir -p "$TACIT_HOME"

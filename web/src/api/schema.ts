@@ -1865,6 +1865,20 @@ export interface components {
             injected: boolean;
             captured: boolean;
         };
+        ContextStatus: {
+            /** Format: int32 */
+            pages: number;
+            /** Format: int32 */
+            activeWorkstreams: number;
+            /** Format: int32 */
+            totalWorkstreams: number;
+            /** Format: int32 */
+            totalTranscripts: number;
+            /** Format: int32 */
+            embeddedChunks: number;
+            /** Format: int32 */
+            totalChunks: number;
+        };
         DayCount: {
             /** Format: date */
             date: string;
@@ -1886,7 +1900,6 @@ export interface components {
             at: string;
             kind: string;
             target: null | string;
-            title: null | string;
             excerpt: null | string;
         };
         DomainRules: {
@@ -1994,6 +2007,7 @@ export interface components {
         };
         ProbeResult: {
             role: components["schemas"]["ModelRole"];
+            model: null | string;
             outcome: components["schemas"]["ProbeOutcome"];
             failure: null | components["schemas"]["ProbeFailure"];
             /** Format: int32 */
@@ -2192,7 +2206,7 @@ export interface components {
             allowedHosts: components["schemas"]["SettingOfIReadOnlyListOfstring"];
             machineName: components["schemas"]["SettingOfstring"];
             description: components["schemas"]["SettingOfstring"];
-            memoryPath: components["schemas"]["SettingOfstring"];
+            contextPath: components["schemas"]["SettingOfstring"];
             rawPath: components["schemas"]["SettingOfstring"];
             scanMinutes: components["schemas"]["SettingOfint"];
             idleMinutes: components["schemas"]["SettingOfint"];
@@ -2220,9 +2234,9 @@ export interface components {
          * @default all
          * @enum {unknown}
          */
-        SyncTarget: "all" | "memory" | "raw";
+        SyncTarget: "all" | "context" | "raw";
         /** @enum {unknown} */
-        TacitError: "MemoryDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "MemoryNotFound" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "ModelsNotConfigured" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
+        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "ModelsNotConfigured" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
         TacitFiles: {
             home: string;
             config: string;
@@ -2238,10 +2252,13 @@ export interface components {
             decision: null | components["schemas"]["ModelStatus"];
             /** Format: int32 */
             transcripts: number;
+            context: components["schemas"]["ContextStatus"];
             clients: components["schemas"]["ClientStatus"][];
             listener: null | string;
             restartNeeded: boolean;
             restartProblem: null | string;
+            /** Format: int32 */
+            generation: number;
         };
         TranscriptScan: {
             /** Format: int32 */

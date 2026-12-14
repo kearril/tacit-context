@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.2",
   "info": {
-    "title": "TacitMemory API",
+    "title": "TacitContext API",
     "version": "1.0.0"
   },
   "servers": [
@@ -2006,6 +2006,43 @@
           }
         }
       },
+      "ContextStatus": {
+        "required": [
+          "pages",
+          "activeWorkstreams",
+          "totalWorkstreams",
+          "totalTranscripts",
+          "embeddedChunks",
+          "totalChunks"
+        ],
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "activeWorkstreams": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalWorkstreams": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalTranscripts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "embeddedChunks": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalChunks": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "DayCount": {
         "required": [
           "date",
@@ -2061,7 +2098,6 @@
           "at",
           "kind",
           "target",
-          "title",
           "excerpt"
         ],
         "type": "object",
@@ -2074,12 +2110,6 @@
             "type": "string"
           },
           "target": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "title": {
             "type": [
               "null",
               "string"
@@ -2503,6 +2533,7 @@
       "ProbeResult": {
         "required": [
           "role",
+          "model",
           "outcome",
           "failure",
           "statusCode",
@@ -2512,6 +2543,12 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/ModelRole"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/ProbeOutcome"
@@ -3296,7 +3333,7 @@
           "allowedHosts",
           "machineName",
           "description",
-          "memoryPath",
+          "contextPath",
           "rawPath",
           "scanMinutes",
           "idleMinutes",
@@ -3328,7 +3365,7 @@
           "description": {
             "$ref": "#/components/schemas/SettingOfstring"
           },
-          "memoryPath": {
+          "contextPath": {
             "$ref": "#/components/schemas/SettingOfstring"
           },
           "rawPath": {
@@ -3412,14 +3449,14 @@
       "SyncTarget": {
         "enum": [
           "all",
-          "memory",
+          "context",
           "raw"
         ],
         "default": "all"
       },
       "TacitError": {
         "enum": [
-          "MemoryDirectoryNotEmpty",
+          "ContextDirectoryNotEmpty",
           "ConflictsWithConfig",
           "NotInitialized",
           "ConfigInvalid",
@@ -3431,7 +3468,7 @@
           "InternalFailure",
           "ConfigChanged",
           "LogDateNotFound",
-          "MemoryNotFound",
+          "ContextNotFound",
           "ApiOriginRefused",
           "ApiHostRefused",
           "ApiContentTypeRefused",
@@ -3472,10 +3509,12 @@
           "embedding",
           "decision",
           "transcripts",
+          "context",
           "clients",
           "listener",
           "restartNeeded",
-          "restartProblem"
+          "restartProblem",
+          "generation"
         ],
         "type": "object",
         "properties": {
@@ -3524,6 +3563,9 @@
             "type": "integer",
             "format": "int32"
           },
+          "context": {
+            "$ref": "#/components/schemas/ContextStatus"
+          },
           "clients": {
             "type": "array",
             "items": {
@@ -3544,6 +3586,10 @@
               "null",
               "string"
             ]
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

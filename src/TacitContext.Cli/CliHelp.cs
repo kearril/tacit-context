@@ -1,0 +1,564 @@
+using System.Text;
+using TacitContext.Core;
+
+namespace TacitContext.Cli;
+
+internal sealed record HelpArg(string Name, string Description);
+
+internal sealed record HelpOption(
+    string Name,
+    string? Placeholder,
+    string Description,
+    bool Required = false,
+    string? Default = null)
+{
+    public bool IsFlag => Placeholder is null;
+}
+
+internal sealed record HelpCommand(
+    string Name,
+    string Summary,
+    string Description,
+    string Usage,
+    IReadOnlyList<HelpArg> Arguments,
+    IReadOnlyList<HelpOption> Options,
+    IReadOnlyList<string> Examples,
+    IReadOnlyList<string>? Notes = null,
+    bool RequiresArguments = false);
+
+internal sealed record HelpGroup(
+    string Name,
+    string Description,
+    IReadOnlyList<string> Subcommands);
+
+/// <summary>
+/// Single source of truth for CLI command discovery, canonical command names, and three-level help rendering
+/// (root overview, command group, and individual subcommand).
+/// </summary>
+internal static class CliHelp
+{
+    private static readonly HelpOption JsonOption = new("--json", null, "Print raw JSON from the service");
+    private static readonly HelpOption OfflineJsonOption = new("--json", null, "Print machine-readable JSON");
+    private static readonly HelpOption ConfirmNoSecretOption = new("--confirm-no-secret", null, "Confirm the text only looks like a secret");
+
+    public static IReadOnlyList<(string Heading, IReadOnlyList<(string Name, string Summary)> Entries)> RootSections { get; } =
+    [
+        ("Context", [
+            ("page", "List and search knowledge pages (list, search)"),
+            ("ws", "Manage workstream handoffs (list, show, new, update)"),
+            ("persona", "Read filtered persona rules for a domain"),
+            ("raw", "Search and manage transcripts (search, list, show, scan, clear)"),
+        ]),
+        ("Service & Setup", [
+            ("serve", "Run the background HTTP API, watcher, sync and capture"),
+            ("status", "Show service health, repos, models, context counts and clients"),
+            ("restart", "Reload config.yaml in the running service"),
+            ("sync", "Pull and push context/ and raw/ repositories now"),
+            ("init", "Initialize ~/.tacit config and git repositories (offline)"),
+            ("check", "Validate context repository and config (offline)"),
+            ("probe", "Test embedding and decision models (offline)"),
+            ("reindex", "Rebuild the local SQLite search index"),
+        ]),
+        ("Help", [
+            ("guide", "Print the full agent manual (offline)"),
+            ("help", "Show help for a command or group (offline)"),
+        ]),
+    ];
+
+    public static IReadOnlyDictionary<string, HelpGroup> Groups { get; } = new HelpGroup[]
+    {
+        new(
+            "page",
+            "List and search knowledge pages in context/pages/.",
+            ["list", "search"]),
+        new(
+            "ws",
+            "List, inspect, create and update workstream handoffs in context/workstreams/.",
+            ["list", "show", "new", "update"]),
+        new(
+            "raw",
+            "Search captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
+            ["search", "list", "show", "scan", "clear"]),
+    }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
+
+    public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
+    {
+        new(
+            "page list",
+            "List knowledge pages",
+            "List pages ordered by updated date descending (undated pages last, ties by slug), showing relative path, updated date, line count, title and summary.",
+            "tacit page list [options]",
+            [],
+            [
+                new("--limit", "<n>", "Maximum number of pages to list"),
+                JsonOption,
+            ],
+            [
+                "tacit page list",
+                "tacit page list --limit 20",
+            ]),
+
+        new(
+            "page search",
+            "Search knowledge pages",
+            "Search knowledge pages through the running service and print compact cards with relative path, line range, summary, matched excerpt and outgoing links.",
+            "tacit page search <query> [options]",
+            [new("<query>", "Search query text")],
+            [
+                new("--limit", "<n>", "Maximum number of results to return"),
+                JsonOption,
+            ],
+            [
+                "tacit page search \"connection pool timeout\"",
+                "tacit page search \"postgres\" --limit 10",
+            ],
+            Notes:
+            [
+                "Write a specific question or phrase with key identifiers rather than a single broad word.",
+                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; query terms are tokenized and matched automatically.",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "ws list",
+            "List workstreams",
+            "List all workstreams grouped by status (active, paused, done) with their one-line summary.",
+            "tacit ws list [options]",
+            [],
+            [JsonOption],
+            ["tacit ws list"]),
+
+        new(
+            "ws show",
+            "Print a workstream handoff",
+            "Print the full Markdown handoff of a workstream along with summaries of any referenced pages.",
+            "tacit ws show <name> [options]",
+            [new("<name>", "Workstream slug")],
+            [JsonOption],
+            ["tacit ws show my-app"],
+            RequiresArguments: true),
+
+        new(
+            "ws new",
+            "Create a new workstream",
+            "Create a new active workstream from the default four-section template (Background, Conventions, State, Log).",
+            "tacit ws new <name> --summary <text> [options]",
+            [new("<name>", "New workstream slug: lowercase letters, digits and hyphens")],
+            [
+                new("--summary", "<text>", "One-line summary shown in the managed block and list", Required: true),
+                new("--background", "<text>", "Initial text for the Background section"),
+                new("--conventions", "<text>", "Initial text for the Conventions section"),
+                new("--state", "<text>", "Initial text for the State section"),
+                ConfirmNoSecretOption,
+                JsonOption,
+            ],
+            [
+                "tacit ws new my-app --summary \"Migrate the batch runner.\" --background \"Replacing host crontab.\" --state \"Core scheduler ready.\"",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "ws update",
+            "Update an existing workstream",
+            "Update one or more fields of an existing workstream in a single commit. --background, --conventions and --state replace their sections; --log appends a dated, machine-signed line (latest 4 kept).",
+            "tacit ws update <name> [options]",
+            [new("<name>", "Workstream slug")],
+            [
+                new("--status", "<status>", "New status: active | paused | done"),
+                new("--summary", "<text>", "Replace the one-line summary"),
+                new("--background", "<text>", "Replace the Background section"),
+                new("--conventions", "<text>", "Replace the Conventions section"),
+                new("--state", "<text>", "Replace the State section"),
+                new("--log", "<text>", "Append a dated line to the Log section (latest 4 kept)"),
+                ConfirmNoSecretOption,
+                JsonOption,
+            ],
+            [
+                "tacit ws update my-app --state \"API ready; UI tests pending.\" --log \"Finished migration dry-run.\"",
+                "tacit ws update my-app --status paused --summary \"Waiting for upstream release.\"",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "persona",
+            "Read rules for a persona domain",
+            "Print a domain's rules for this machine. Without --client, client-scoped rules keep their prefix; with --client, only rules matching this machine and client are printed with all prefixes stripped.",
+            "tacit persona <domain> [options]",
+            [new("<domain>", "Domain slug")],
+            [
+                new("--client", "<name>", "Filter rules for this client as well"),
+                JsonOption,
+            ],
+            [
+                "tacit persona release-notes",
+                "tacit persona release-notes --client claude",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw search",
+            "Search captured transcripts",
+            "Search captured transcripts in raw/ with optional SQL pre-filters, or use --fast for pure full-text FTS5 search without calling models.",
+            "tacit raw search <query> [options]",
+            [new("<query>", "Search query text")],
+            [
+                new("--machine", "<name>", "Filter by machine name"),
+                new("--client", "<name>", "Filter by client name"),
+                new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
+                new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--limit", "<n>", "Maximum number of results to return"),
+                new("--fast", null, "Pure full-text FTS5 search (skips embedding and decision models)"),
+                JsonOption,
+            ],
+            [
+                "tacit raw search \"sqlite lock\" --cwd my-app --since 7d",
+                "tacit raw search \"systemd oom\" --fast --limit 10",
+            ],
+            Notes:
+            [
+                "Write a specific question or phrase with key identifiers rather than a single broad word; boolean operators (AND, OR, NOT) are not supported.",
+                "Prefer --since, --until, --cwd, --machine and --client to narrow sessions before ranking.",
+                "With --fast (pure FTS5 without models), use short precise identifiers or error codes.",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw list",
+            "List captured transcripts",
+            "List captured sessions newest active first, showing id, local active time, line count, project and title.",
+            "tacit raw list [options]",
+            [],
+            [
+                new("--machine", "<name>", "Filter by machine name"),
+                new("--client", "<name>", "Filter by client name"),
+                new("--month", "<YYYY-MM>", "Filter by active month"),
+                new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
+                new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--limit", "<n>", "Maximum number of sessions to list"),
+                JsonOption,
+            ],
+            [
+                "tacit raw list --cwd my-app --since 14d --limit 20",
+                "tacit raw list --machine workstation --client claude --month 2026-12",
+            ]),
+
+        new(
+            "raw show",
+            "Print transcript dialogue",
+            "Print a captured session as readable dialogue with consecutive tool calls folded by default. Append #L<from>-<to> to the id to read an exact line range.",
+            "tacit raw show <id> [options]",
+            [new("<id>", "Transcript id (raw:machine/client/YYYY-MM/session, optional #Lfrom-to)")],
+            [
+                new("--from", "<line>", "First line to read (1-based)"),
+                new("--to", "<line>", "Last line to read, inclusive (1-based)"),
+                new("--limit", "<n>", "Maximum number of lines to read"),
+                new("--tail", "<n>", "Read the last N lines of the session"),
+                new("--tools", null, "Expand tool summary lines instead of folding consecutive tools"),
+                JsonOption,
+            ],
+            [
+                "tacit raw show raw:workstation/claude/2026-12/s1#L40-52",
+                "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw scan",
+            "Scan and capture sessions now",
+            "Invoke configured client capture plugins and write normalized sessions into raw/. Exits 1 if any client plugin fails.",
+            "tacit raw scan [options]",
+            [],
+            [
+                new("--client", "<name>", "Scan only this configured client"),
+                new("--force", null, "Capture active sessions immediately without waiting for the idle window"),
+                new("--rescan", null, "Ignore saved cursors and re-parse all source sessions without deleting old archives"),
+                new("--dry-run", null, "Report what would be captured without writing"),
+                JsonOption,
+            ],
+            [
+                "tacit raw scan --client claude --dry-run --rescan",
+                "tacit raw scan --force",
+            ]),
+
+        new(
+            "raw clear",
+            "Clear captured transcripts on this machine",
+            "Delete captured transcripts belonging strictly to this machine (one session by id, one client, or all of this machine's archives), commit deletions to git, and update state/capture.db and the search index.",
+            "tacit raw clear [<id>] [options]",
+            [new("[<id>]", "Optional single transcript id to clear (mutually exclusive with --client)")],
+            [
+                new("--client", "<name>", "Clear all transcripts and watermarks for this client on this machine"),
+                new("--yes", null, "Confirm destructive deletion on this machine", Required: true),
+                JsonOption,
+            ],
+            [
+                "tacit raw clear raw:workstation/claude/2026-12/s1 --yes",
+                "tacit raw clear --client claude --yes",
+                "tacit raw clear --yes",
+            ]),
+
+        new(
+            "serve",
+            "Run the background service",
+            "Run the HTTP API, web UI, file watcher, managed block injector, git sync and transcript capture until Ctrl+C.",
+            "tacit serve",
+            [],
+            [],
+            ["tacit serve"]),
+
+        new(
+            "status",
+            "Show service health and state",
+            "Show version, config/log paths, repositories, configured models, context counts, index coverage and clients.",
+            "tacit status [options]",
+            [],
+            [JsonOption],
+            [
+                "tacit status",
+                "tacit status --json",
+            ]),
+
+        new(
+            "restart",
+            "Reload config.yaml in the running service",
+            "Ask the running service to reload config.yaml in place and wait until the reload applies or rolls back. Changing server.port requires restarting `tacit serve`.",
+            "tacit restart [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit restart",
+                "tacit restart --json",
+            ]),
+
+        new(
+            "sync",
+            "Sync git repositories now",
+            "Pull then push context/ and/or raw/. Exits 1 when a repository stays offline or paused on a conflict.",
+            "tacit sync [options]",
+            [],
+            [
+                new("--repo", "<repo>", "Repository to sync: context | raw | all", Default: "all"),
+                JsonOption,
+            ],
+            [
+                "tacit sync",
+                "tacit sync --repo context",
+            ]),
+
+        new(
+            "init",
+            "Initialize ~/.tacit repositories",
+            "Create config.yaml (only non-default entries) and initialize or clone the context/ and raw/ git repositories. Runs offline.",
+            "tacit init [options]",
+            [],
+            [
+                new("--context", "<path>", "Context repository folder", Default: "~/.tacit/context"),
+                new("--raw", "<path>", "Transcript repository folder", Default: "~/.tacit/raw"),
+                new("--context-remote", "<url>", "Git remote URL to clone or set as origin for context/"),
+                new("--raw-remote", "<url>", "Git remote URL to clone or set as origin for raw/"),
+            ],
+            [
+                "tacit init",
+                "tacit init --context-remote git@example.com:user/context.git",
+            ]),
+
+        new(
+            "check",
+            "Validate context repository and config offline",
+            "Check a context repository (and config.yaml when no --context path is passed) without running `tacit serve`.",
+            "tacit check [options]",
+            [],
+            [
+                new("--context", "<path>", "Context repository folder to validate (default: context.path in config.yaml)"),
+                OfflineJsonOption,
+            ],
+            [
+                "tacit check",
+                "tacit check --context /path/to/context",
+                "tacit check --json",
+            ]),
+
+        new(
+            "probe",
+            "Test configured models offline",
+            "Send one fixed request to each configured model in config.yaml and report latency. Runs offline; exits 1 when a model is not configured or fails.",
+            "tacit probe [embedding|decision] [options]",
+            [new("[role]", "Optional model role to probe: embedding | decision")],
+            [OfflineJsonOption],
+            [
+                "tacit probe",
+                "tacit probe embedding",
+                "tacit probe --json",
+            ]),
+
+        new(
+            "reindex",
+            "Rebuild the local search index",
+            "Drop and rebuild cache/index.db from context/ and raw/; vectors follow in the background.",
+            "tacit reindex [options]",
+            [],
+            [JsonOption],
+            [
+                "tacit reindex",
+                "tacit reindex --json",
+            ]),
+
+        new(
+            "guide",
+            "Print the full agent manual",
+            "Print the concise agent manual covering context layers, file formats, commands and exit codes. Runs offline.",
+            "tacit guide",
+            [],
+            [],
+            ["tacit guide"]),
+
+        new(
+            "help",
+            "Show help for a command or group",
+            "Show root help, group subcommands, or detailed help for any command. Runs offline.",
+            "tacit help [command...]",
+            [new("[command...]", "Optional group or command name (e.g. page, page search)")],
+            [],
+            [
+                "tacit help",
+                "tacit help page",
+                "tacit help page search",
+            ]),
+    }.ToDictionary(command => command.Name, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every valid first command word paired with its valid second words.</summary>
+    public static IReadOnlyDictionary<string, string[]> Words { get; } = BuildWords();
+
+    public static string RenderRoot(TerminalStyle style)
+    {
+        var text = new StringBuilder();
+        text.Append(style.Bold($"TacitContext {ProductVersion.Current}"));
+        text.Append(style.Dim(" — Cross-client local personal context")).Append('\n');
+        text.Append('\n');
+        text.Append(style.Heading("Usage:")).Append(" tacit <command> [options]\n");
+
+        foreach (var (heading, entries) in RootSections)
+        {
+            text.Append('\n').Append(style.Heading(heading + ":")).Append('\n');
+            var rows = entries
+                .Select(entry => (entry.Name, style.Accent(entry.Name), entry.Summary, (string?)null, (string?)null))
+                .ToList();
+            style.AppendRows(text, rows, minLeftWidth: 10, maxLeftWidth: 12);
+        }
+
+        text.Append('\n').Append(style.Heading("Global Options:")).Append('\n');
+        style.AppendRows(text,
+        [
+            ("-h, --help", style.Accent("-h, --help"), "Show help", (string?)null, (string?)null),
+            ("-v, --version", style.Accent("-v, --version"), "Show version", (string?)null, (string?)null),
+        ], minLeftWidth: 14, maxLeftWidth: 16);
+
+        text.Append('\n');
+        text.Append(style.Dim("Run 'tacit <command> --help' for details; 'tacit guide' for agents.")).Append('\n');
+        text.Append(style.Dim("Exit codes: 0 success, 1 failed or refused, 2 usage error.")).Append('\n');
+        return text.ToString();
+    }
+
+    public static string RenderGroup(HelpGroup group, TerminalStyle style)
+    {
+        var text = new StringBuilder();
+        style.AppendWrapped(text, group.Description);
+        text.Append('\n');
+        text.Append(style.Heading("Usage:")).Append('\n');
+        text.Append("  ").Append(style.Accent($"tacit {group.Name} <subcommand> [options]")).Append('\n');
+
+        text.Append('\n').Append(style.Heading("Subcommands:")).Append('\n');
+        var rows = group.Subcommands.Select(sub =>
+        {
+            var full = $"{group.Name} {sub}";
+            var summary = Commands[full].Summary;
+            return (sub, style.Accent(sub), summary, (string?)null, (string?)null);
+        }).ToList();
+        style.AppendRows(text, rows, minLeftWidth: 12, maxLeftWidth: 16);
+
+        text.Append('\n');
+        text.Append(style.Dim($"Run 'tacit {group.Name} <subcommand> --help' for details.")).Append('\n');
+        return text.ToString();
+    }
+
+    public static string RenderCommand(HelpCommand command, TerminalStyle style)
+    {
+        var text = new StringBuilder();
+        style.AppendWrapped(text, command.Description);
+        text.Append('\n');
+        text.Append(style.Heading("Usage:")).Append('\n');
+        text.Append("  ").Append(style.Accent(command.Usage)).Append('\n');
+
+        if (command.Arguments.Count > 0)
+        {
+            text.Append('\n').Append(style.Heading("Arguments:")).Append('\n');
+            var rows = command.Arguments
+                .Select(arg => (arg.Name, style.Accent(arg.Name), arg.Description, (string?)null, (string?)null))
+                .ToList();
+            style.AppendRows(text, rows, minLeftWidth: 16, maxLeftWidth: 24);
+        }
+
+        if (command.Options.Count > 0)
+        {
+            text.Append('\n').Append(style.Heading("Options:")).Append('\n');
+            AppendOptions(text, command.Options, style);
+        }
+
+        if (command.Notes is { Count: > 0 })
+        {
+            text.Append('\n').Append(style.Heading("Notes:")).Append('\n');
+            foreach (var note in command.Notes)
+                style.AppendWrapped(text, note, indent: 2);
+        }
+
+        if (command.Examples.Count > 0)
+        {
+            text.Append('\n').Append(style.Heading("Examples:")).Append('\n');
+            foreach (var example in command.Examples)
+                text.Append("  ").Append(style.Dim(example)).Append('\n');
+        }
+
+        return text.ToString();
+    }
+
+    private static void AppendOptions(StringBuilder text, IReadOnlyList<HelpOption> options, TerminalStyle style)
+    {
+        var rows = options.Select(option =>
+        {
+            var plainLeft = option.Placeholder is null ? option.Name : $"{option.Name} {option.Placeholder}";
+            var styledLeft = option.Placeholder is null
+                ? style.Accent(option.Name)
+                : $"{style.Accent(option.Name)} {style.Dim(option.Placeholder)}";
+            var plainSuffix = option.Required
+                ? "(required)"
+                : option.Default is not null
+                    ? $"[default: {option.Default}]"
+                    : null;
+            var styledSuffix = option.Required
+                ? style.Yellow("(required)")
+                : option.Default is not null
+                    ? style.Dim($"[default: {option.Default}]")
+                    : null;
+            return (plainLeft, styledLeft, option.Description, plainSuffix, styledSuffix);
+        }).ToList();
+        style.AppendRows(text, rows, minLeftWidth: 18, maxLeftWidth: 26);
+    }
+
+    private static Dictionary<string, string[]> BuildWords()
+    {
+        var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in Commands.Keys)
+        {
+            var parts = key.Split(' ', 2);
+            if (!map.TryGetValue(parts[0], out var subs))
+            {
+                subs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                map[parts[0]] = subs;
+            }
+            if (parts.Length == 2)
+                subs.Add(parts[1]);
+        }
+        return map.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+    }
+}

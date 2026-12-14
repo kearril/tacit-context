@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TacitMemory reference capture plugin for Oh My Pi / omp (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Oh My Pi / omp (Capture Plugin Protocol v1).
 
 Reads omp JSONL sessions under sessionsDir, skips subagent directories (folders with
 a sibling <folder>.jsonl), keeps meta(title, cwd) + user + assistant + action-only

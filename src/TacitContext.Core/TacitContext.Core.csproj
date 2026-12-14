@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="SimpleExec" Version="13.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TacitContext.Core.Tests" />
+    <InternalsVisibleTo Include="TacitContext.Benchmarks" />
+    <InternalsVisibleTo Include="TacitContext.Host" />
+    <InternalsVisibleTo Include="tacit" />
+    <!-- The host tests point the release check at a local double, as the Core tests do. -->
+    <InternalsVisibleTo Include="TacitContext.Host.Tests" />
+    <InternalsVisibleTo Include="TacitContext.Cli.Tests" />
+  </ItemGroup>
+
+</Project>

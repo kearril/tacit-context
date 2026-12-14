@@ -4,7 +4,7 @@
 #
 #   build/package.sh <runtime> <output>
 #
-# Publishes src/TacitMemory.Cli self-contained for <runtime> (win-x64, osx-arm64, linux-x64 or linux-arm64) into <output>/tacit,
+# Publishes src/TacitContext.Cli self-contained for <runtime> (win-x64, osx-arm64, linux-x64 or linux-arm64) into <output>/tacit,
 # writes THIRD-PARTY-NOTICES.txt beside the executable and copies LICENSE and NOTICE there, then archives the folder's
 # contents as tacit-<version>-<runtime>.zip on Windows or .tar.gz elsewhere, which keeps the executable bit, with a
 # .sha256 file beside it. <output> is emptied first. The version is the one the built executable reports, which MinVer
@@ -38,7 +38,7 @@ rm -rf "${output:?}"/*
 publish=$output/tacit
 mkdir -p "$publish"
 
-dotnet publish "$root/src/TacitMemory.Cli" -c Release -r "$runtime" --self-contained true -o "$publish" -nologo >&2
+dotnet publish "$root/src/TacitContext.Cli" -c Release -r "$runtime" --self-contained true -o "$publish" -nologo >&2
 
 # The notices list what the package carries: the NuGet packages of the CLI project with their whole dependency graph,
 # the web packages the frontend build recorded, and the parts that come from neither. Only licenses whose full text the
@@ -49,7 +49,7 @@ nuget_json=$output/nuget-licenses.json
     cd "$root"
     dotnet tool restore > /dev/null
     dotnet tool run nuget-license \
-        -i "$root/src/TacitMemory.Cli/TacitMemory.Cli.csproj" \
+        -i "$root/src/TacitContext.Cli/TacitContext.Cli.csproj" \
         -t \
         -a 'MIT;Apache-2.0;blessing' \
         -ignore 'MinVer' \
@@ -64,8 +64,8 @@ heading() { printf '\n%s\n' "$1"; printf '%*s\n' "${#1}" '' | tr ' ' '='; printf
 trim_end() { sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$1"; }
 
 {
-    printf 'TacitMemory third-party notices\n\n'
-    printf 'TacitMemory is licensed under the Apache License 2.0 (see LICENSE). It ships with the components listed below,\n'
+    printf 'TacitContext third-party notices\n\n'
+    printf 'TacitContext is licensed under the Apache License 2.0 (see LICENSE). It ships with the components listed below,\n'
     printf 'each under its own license. The full text of each license follows the lists.\n'
 
     heading '.NET runtime and ASP.NET Core'

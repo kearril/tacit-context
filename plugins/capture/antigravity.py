@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TacitMemory reference capture plugin for Antigravity (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Antigravity (Capture Plugin Protocol v1).
 
 Reads Antigravity conversation transcripts under sessionsDir (typically
 ~/.gemini/antigravity-cli/brain), enriches title/cwd and subagent status from the

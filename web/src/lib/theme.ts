@@ -1,0 +1,124 @@
+import { useSyncExternalStore } from "react";
+
+export type ThemeMode = "system" | "light" | "dark";
+
+const STORAGE_KEY = "tacit-theme";
+const listeners = new Set<() => void>();
+
+function readStored(): ThemeMode {
+  try {
+    const value = window.localStorage.getItem(STORAGE_KEY);
+    if (value === "light" || value === "dark") {
+      return value;
+    }
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return "system";
+}
+
+function systemPrefersDark(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)").matches
+    : false;
+}
+
+export function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "light" || mode === "dark") {
+    return mode;
+  }
+  return systemPrefersDark() ? "dark" : "light";
+}
+
+export function applyTheme(mode: ThemeMode): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = mode === "system" ? "light dark" : mode;
+  }
+  const resolved = resolveTheme(mode);
+  document.documentElement.classList.toggle("dark", resolved === "dark");
+}
+
+let currentMode: ThemeMode = typeof window !== "undefined" ? readStored() : "system";
+let subscribed = false;
+
+function notify(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function ensureGlobalListeners(): void {
+  if (subscribed || typeof window === "undefined") {
+    return;
+  }
+  subscribed = true;
+
+  if (typeof window.matchMedia === "function") {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onMediaChange = () => {
+      if (currentMode === "system") {
+        applyTheme("system");
+        notify();
+      }
+    };
+    media.addEventListener?.("change", onMediaChange);
+  }
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORAGE_KEY) {
+      currentMode = readStored();
+      applyTheme(currentMode);
+      notify();
+    }
+  });
+}
+
+export function setThemeMode(mode: ThemeMode): void {
+  currentMode = mode;
+  try {
+    if (mode === "system") {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_KEY, mode);
+    }
+  } catch {
+    // Theme still applies in-memory when storage is blocked.
+  }
+  applyTheme(mode);
+  notify();
+}
+
+export function getThemeMode(): ThemeMode {
+  return currentMode;
+}
+
+export function resetThemeForTest(): void {
+  currentMode = readStored();
+  applyTheme(currentMode);
+  notify();
+}
+
+export function useTheme(): {
+  readonly mode: ThemeMode;
+  readonly resolved: "light" | "dark";
+  readonly setMode: (mode: ThemeMode) => void;
+} {
+  ensureGlobalListeners();
+  const mode = useSyncExternalStore(
+    (onStoreChange) => {
+      listeners.add(onStoreChange);
+      return () => listeners.delete(onStoreChange);
+    },
+    () => currentMode,
+    () => "system" as ThemeMode,
+  );
+  return {
+    mode,
+    resolved: resolveTheme(mode),
+    setMode: setThemeMode,
+  };
+}

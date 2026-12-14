@@ -1,11 +1,11 @@
 {
-    "name": "TacitMemory",
-    "short_name": "TacitMemory",
+    "name": "TacitContext",
+    "short_name": "TacitContext",
     "start_url": "/ui/",
     "scope": "/ui/",
     "display": "standalone",
-    "background_color": "#f2f4f0",
-    "theme_color": "#2f5d46",
+    "background_color": "#fafafa",
+    "theme_color": "#1d4ed8",
     "icons": [
         {
             "src": "/ui/icon-192.png",

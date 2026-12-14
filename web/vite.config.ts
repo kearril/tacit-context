@@ -1,14 +1,14 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import license from "rollup-plugin-license";
-import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
-import { UI_BASE } from "./src/lib/routes.ts";
+
+const UI_BASE = "/ui";
 
 // The port of the service the dev server forwards /api to, on 127.0.0.1. There is no default: a development page must
-// never reach the service that holds real memory by accident, so the port of a throwaway instance is named each time.
+// never reach the service that holds real context by accident, so the port of a throwaway instance is named each time.
 const servicePort = process.env.TACIT_SERVICE_PORT;
 
 // Host names, beside localhost and IP addresses, that other devices may reach the dev server by, such as a machine's
@@ -18,17 +18,8 @@ const devHosts = (process.env.TACIT_DEV_HOSTS ?? "")
   .map((host) => host.trim())
   .filter(Boolean);
 
-// Packages that reach the build through a CSS @import, which the license plugin does not see: the font files, and the
-// base styles Tailwind writes into the stylesheet.
-const CSS_PACKAGES = [
-  "@fontsource/ibm-plex-sans",
-  "@fontsource/ibm-plex-mono",
-  "@fontsource/newsreader",
-  "lxgw-wenkai-screen-webfont",
-  "@fontsource/noto-serif-sc",
-  "@fontsource/long-cang",
-  "tailwindcss",
-];
+// Packages that reach the build through a CSS @import, which the license plugin does not see.
+const CSS_PACKAGES = ["tailwindcss"];
 
 function cssPackage(name: string) {
   const folder = fileURLToPath(new URL(`./node_modules/${name}/`, import.meta.url));
@@ -37,17 +28,12 @@ function cssPackage(name: string) {
     license: string;
     homepage?: string;
   };
-  const oflPath = `${folder}OFL.txt`;
-  const hasOfl = existsSync(oflPath);
-  const licenseText = hasOfl
-    ? `${readFileSync(`${folder}LICENSE`, "utf-8")}\n\n---\n\n${readFileSync(oflPath, "utf-8")}`
-    : readFileSync(`${folder}LICENSE`, "utf-8");
   return {
     name,
     version: manifest.version,
-    license: hasOfl && manifest.license !== "OFL-1.1" ? `${manifest.license} AND OFL-1.1` : manifest.license,
+    license: manifest.license,
     homepage: manifest.homepage ?? null,
-    licenseText,
+    licenseText: readFileSync(`${folder}LICENSE`, "utf-8"),
     noticeText: null,
   };
 }
@@ -93,29 +79,21 @@ const thirdParty = license({
   },
 });
 
-// The font packages offer every slice as WOFF2 and, for browsers older than any this interface supports, as WOFF too.
-// Dropping the WOFF sources keeps those copies out of the build, where they would double the size of the release.
-const woff2Only: Plugin = {
-  name: "tacit-woff2-only",
-  enforce: "pre",
-  transform(code, id) {
-    if (!/[\\/]@fontsource[\\/].+\.css$/.test(id)) {
-      return null;
-    }
-    return code.replace(/,\s*url\([^)]+\.woff\)\s*format\('woff'\)/g, "");
-  },
-};
-
 export default defineConfig(({ command }) => {
   if (command === "serve" && !process.env.VITEST && !servicePort) {
     throw new Error(
-      "Set TACIT_SERVICE_PORT to the port of a development TacitMemory instance, for example " +
+      "Set TACIT_SERVICE_PORT to the port of a development TacitContext instance, for example " +
         "`TACIT_SERVICE_PORT=18990 bun run dev`. See docs/development.md for starting one with its own TACIT_HOME.",
     );
   }
   return {
     base: `${UI_BASE}/`,
-    plugins: [woff2Only, react(), tailwindcss(), thirdParty],
+    resolve: {
+      alias: {
+        "@": fileURLToPath(new URL("./src", import.meta.url)),
+      },
+    },
+    plugins: [react(), tailwindcss(), thirdParty],
     server: {
       allowedHosts: devHosts,
       proxy: {

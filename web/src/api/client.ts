@@ -1,74 +1,38 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 
-type Failure = components["schemas"]["ApiFailure"];
+type ApiFailure = components["schemas"]["ApiFailure"];
 
-export type TacitError = components["schemas"]["TacitError"];
-
-/**
- * A request the service answered with a failure: an ApiFailure carries an error name and a message, a refused write
- * (a WriteResult) only its message.
- */
 export class ApiError extends Error {
   readonly status: number;
-  readonly error: TacitError | null;
+  readonly code: string | null;
 
-  constructor(status: number, body: unknown) {
-    const failure = failureOf(body);
-    super(failure?.message ?? "");
+  constructor(status: number, message: string, code: string | null = null) {
+    super(message);
     this.name = "ApiError";
     this.status = status;
-    this.error = failure?.error ?? null;
+    this.code = code;
   }
 }
 
-/** The one client of the service's API. */
+const origin =
+  typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+    ? window.location.origin
+    : "http://localhost";
+
 export const api = createClient<paths>({
-  baseUrl: location.origin,
-  // Looked up on each call rather than captured at import time, so a stubbed global fetch is used.
-  fetch: (request) => fetch(request),
+  baseUrl: origin,
+  fetch: (request) => globalThis.fetch(request),
 });
 
-api.use({
-  // The service refuses POST/PUT without application/json, even with no body.
-  onRequest({ request }) {
-    if ((request.method === "POST" || request.method === "PUT") && !request.headers.has("Content-Type")) {
-      request.headers.set("Content-Type", "application/json");
-    }
-    return request;
-  },
-});
-
-/** Awaits a request and returns its body, or throws an ApiError when the service answered with a failure. */
-export async function call<D>(pending: Promise<{ data?: D; error?: unknown; response: Response }>): Promise<D> {
-  const { data, error, response } = await pending;
-  if (!response.ok) {
-    throw new ApiError(response.status, error);
+export async function call<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+  const { data, error, response } = await request;
+  if (data !== undefined && response.ok) {
+    return data;
   }
-  return data as D;
-}
-
-function failureOf(body: unknown): { readonly message: string; readonly error: TacitError | null } | null {
-  let value = body;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  if (typeof value !== "object" || value === null || !("message" in value) || typeof value.message !== "string") {
-    return null;
-  }
-  return "error" in value && typeof value.error === "string"
-    ? { message: value.message, error: (value as Failure).error }
-    : { message: value.message, error: null };
-}
-
-/**
- * Whether a failed read is worth asking again. A request the service turned down (a missing page, a bad query, a
- * config.yaml that does not load) gets the same answer again; a failure on the way, or of the service itself, may not.
- */
-export function worthRetrying(failures: number, error: unknown): boolean {
-  return !(error instanceof ApiError && error.status < 500) && failures < 3;
+  const failure = error as Partial<ApiFailure> | undefined;
+  const message =
+    typeof failure?.message === "string" && failure.message.trim() !== "" ? failure.message : `HTTP ${response.status}`;
+  const code = typeof failure?.error === "string" ? failure.error : null;
+  throw new ApiError(response.status, message, code);
 }

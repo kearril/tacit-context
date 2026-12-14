@@ -18,7 +18,7 @@
   </PropertyGroup>
 
   <!-- The release is trimmed. The analyzer reports, at every build of the product, code that trimming could break. -->
-  <PropertyGroup Condition="$(MSBuildProjectDirectory.Contains('\src\'))">
+  <PropertyGroup Condition="$(MSBuildProjectDirectory.Contains('$([System.IO.Path]::DirectorySeparatorChar)src$([System.IO.Path]::DirectorySeparatorChar)'))">
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
   </PropertyGroup>
 

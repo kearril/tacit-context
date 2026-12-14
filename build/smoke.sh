@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks that a published tacit folder runs: the version, init, the service, the v2 API and the CLI's own calls to it.
+# Checks that a published tacit folder runs: the version, init, the service, the HTTP API and the CLI's own calls to it.
 #
 #   build/smoke.sh <publish-dir> [<expected-version>]
 #
-# Uses a throwaway TACIT_HOME and free ports, so it never touches the user's memory or a running service. Both models
+# Uses a throwaway TACIT_HOME and free ports, so it never touches the user's context or a running service. Both models
 # are a small local stub (Python): embeddings are a fixed vector and the decision model picks the first candidate when
 # present (else "none"), exercising both search and probe end-to-end. It runs init, starts serve in the background, waits
 # for it, then exercises the API's reads, a settings save and restart, and the CLI's page, workstream, raw and persona
@@ -76,7 +76,7 @@ echo "version: $version"
 
 "$tacit" guide | grep -q "tacit page search" || fail "tacit guide did not print the manual"
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
-for folder in memory/.git raw/.git cache state logs; do
+for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
 done
 
@@ -179,6 +179,7 @@ for _ in $(seq 40); do
     sleep 0.25
 done
 [ -n "$probed" ] || fail "tacit probe did not reach the model stub: $(cat "$work/probe.out")"
+"$tacit" probe --json | jq -e '.results | length == 2 and all(.[]; .outcome == "succeeded")' > /dev/null || fail "tacit probe --json did not report two succeeded models"
 echo "probe: ok"
 
 "$tacit" serve > "$work/serve.out" 2> "$work/serve.err" &
@@ -247,8 +248,8 @@ if [ "${TACIT_SMOKE_SKIP_WEB:-}" != 1 ]; then
 fi
 
 cli() { "$tacit" "$@" || fail "tacit $* exited with $?"; }
-mkdir -p "$tacit_home/memory/pages"
-cat > "$tacit_home/memory/pages/smoke-check.md" << 'MD'
+mkdir -p "$tacit_home/context/pages"
+cat > "$tacit_home/context/pages/smoke-check.md" << 'MD'
 ---
 title: Smoke check
 summary: Verifies every trimmed CLI and API path on a release build.
@@ -258,7 +259,9 @@ updated: 2026-12-01
 The release package answers every kind of request.
 MD
 cli check > /dev/null
+cli check --json | jq -e '.ok == true' > /dev/null || fail "tacit check --json did not report ok"
 cli reindex > /dev/null
+cli reindex --json | jq -e '.pages >= 1 and (.transcripts | type == "number")' > /dev/null || fail "tacit reindex --json did not return page and transcript counts"
 api GET pages/smoke-check > /dev/null
 case $(cli page list) in
     *"pages/smoke-check.md"*) ;;
@@ -296,8 +299,10 @@ case $(cli ws show smoke) in
     *"--- Referenced pages ---"*"pages/smoke-check.md"*) ;;
     *) fail "tacit ws show did not append referenced page summaries" ;;
 esac
+cli ws show smoke --json | jq -e '.referencedPages | length == 1' > /dev/null || fail "tacit ws show --json did not include referencedPages"
 cli ws list > /dev/null
-cat >> "$tacit_home/memory/persona.md" << 'MD'
+cli ws list --json | jq -e '.workstreams | length == 1' > /dev/null || fail "tacit ws list --json did not return the workstream"
+cat >> "$tacit_home/context/persona.md" << 'MD'
 
 ## Domain: release
 Trigger: When cutting a release
@@ -310,7 +315,11 @@ case $(cli persona release) in
     *) fail "tacit persona release did not return the domain rule" ;;
 esac
 cli sync > /dev/null
+cli sync --json | jq -e '.repos | length == 2' > /dev/null || fail "tacit sync --json did not return repo results"
 cli status > /dev/null
+cli status --json | jq -e '.version != ""' > /dev/null || fail "tacit status --json did not return version"
+cli restart > /dev/null
+cli restart --json | jq -e '.restarted == true' > /dev/null || fail "tacit restart --json did not report restarted"
 echo "CLI: ok"
 
 passed=true

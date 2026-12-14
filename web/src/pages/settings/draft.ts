@@ -1,7 +1,4 @@
-import type { components } from "../../api/schema";
-
-// The settings page's form: the settings as the page edits them, what differs from what config.yaml holds, and the
-// problems the page can find before the service checks the rest.
+import type { components } from "@/api/schema";
 
 export type SettingsDocument = components["schemas"]["SettingsDocument"];
 export type SettingsChanges = components["schemas"]["SettingsChanges"];
@@ -12,7 +9,6 @@ export type ModelRole = components["schemas"]["ModelRole"];
 type ModelChange = components["schemas"]["ModelChange"];
 type ModelSetting = components["schemas"]["ModelSetting"];
 
-/** What becomes of a model's API key on save: kept as it is, replaced by one typed in, or dropped from config.yaml. */
 export type KeyEdit =
   { readonly kind: "keep" } | { readonly kind: "replace"; readonly value: string } | { readonly kind: "clear" };
 
@@ -23,35 +19,28 @@ export interface ModelForm {
   readonly key: KeyEdit;
 }
 
-/**
- * A client as the form holds it: every path as typed, an empty one meaning none. `id` tells rows apart while edited;
- * `nameFixed` is set for a client saved or taken from a preset, whose name raw/ folders and rules already use.
- */
 export interface ClientForm {
   readonly id: string;
   readonly nameFixed: boolean;
   readonly name: string;
   readonly contextFile: string;
   readonly sessionsDir: string;
-  /** Multiline capture plugin command (one argument per line; empty means not captured). */
   readonly capture: string;
 }
 
 export interface SettingsForm {
   readonly description: string;
   readonly allowedHosts: readonly string[];
-  // Minutes as typed, so a field can be empty or half-typed while it is edited.
   readonly scanMinutes: string;
   readonly idleMinutes: string;
   readonly pullMinutes: string;
   readonly clients: readonly ClientForm[];
   readonly embedding: ModelForm;
   readonly decision: ModelForm;
-  readonly topK: number;
-  readonly abstainThreshold: number;
+  readonly topK: string;
+  readonly abstainThreshold: string;
 }
 
-/** Parses a multiline capture textarea (one argument per line, ignoring blank lines) into null or string[]. */
 export function parseCapture(text: string): readonly string[] | null {
   const args = text
     .split(/\r?\n/)
@@ -67,14 +56,13 @@ const MINUTES = {
 } as const;
 
 export type MinutesKey = keyof typeof MINUTES;
-
-export const TOP_K = { min: 1, max: 16 } as const;
+const TOP_K = { min: 1, max: 16 } as const;
 
 function modelForm(model: ModelSetting): ModelForm {
   return { url: model.url ?? "", model: model.model ?? "", provider: model.provider, key: { kind: "keep" } };
 }
 
-let added = 0;
+let addedCounter = 0;
 
 function clientForm(client: ClientEntry, id: string): ClientForm {
   return {
@@ -87,23 +75,23 @@ function clientForm(client: ClientEntry, id: string): ClientForm {
   };
 }
 
-export function formOf(document: SettingsDocument): SettingsForm {
+export function formOf(doc: SettingsDocument): SettingsForm {
   return {
-    description: document.description.value ?? "",
-    allowedHosts: document.allowedHosts.value ?? [],
-    scanMinutes: String(document.scanMinutes.value),
-    idleMinutes: String(document.idleMinutes.value),
-    pullMinutes: String(document.pullMinutes.value),
-    clients: (document.clients.value ?? []).map((client) => clientForm(client, `saved-${client.name}`)),
-    embedding: modelForm(document.embedding),
-    decision: modelForm(document.decision),
-    topK: document.topK.value,
-    abstainThreshold: document.abstainThreshold.value,
+    description: doc.description.value ?? "",
+    allowedHosts: doc.allowedHosts.value ?? [],
+    scanMinutes: String(doc.scanMinutes.value),
+    idleMinutes: String(doc.idleMinutes.value),
+    pullMinutes: String(doc.pullMinutes.value),
+    clients: (doc.clients.value ?? []).map((client) => clientForm(client, `saved-${client.name}`)),
+    embedding: modelForm(doc.embedding),
+    decision: modelForm(doc.decision),
+    topK: String(doc.topK.value),
+    abstainThreshold: String(doc.abstainThreshold.value),
   };
 }
 
-function sameList<T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean = Object.is): boolean {
-  return a.length === b.length && a.every((item, i) => same(item, b[i] as T));
+function sameList<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean = Object.is): boolean {
+  return a.length === b.length && a.every((item, i) => eq(item, b[i] as T));
 }
 
 function sameClient(a: ClientForm, b: ClientForm): boolean {
@@ -128,7 +116,6 @@ function entryOf(client: ClientForm): ClientEntry {
   };
 }
 
-/** The change to one model, field by field, or null when it is as config.yaml holds it. */
 function modelChange(saved: ModelSetting, form: ModelForm): ModelChange | null {
   const url = form.url.trim();
   const model = form.model.trim();
@@ -153,9 +140,8 @@ function modelChange(saved: ModelSetting, form: ModelForm): ModelChange | null {
   return Object.keys(change).length === 0 ? null : change;
 }
 
-/** What the form changes, each setting left out when it is as config.yaml holds it. */
-export function changesOf(document: SettingsDocument, form: SettingsForm): SettingsChanges {
-  const saved = formOf(document);
+export function changesOf(doc: SettingsDocument, form: SettingsForm): SettingsChanges {
+  const saved = formOf(doc);
   const changes: SettingsChanges = {};
   if (form.description.trim() !== saved.description) {
     changes.description = form.description.trim();
@@ -172,55 +158,50 @@ export function changesOf(document: SettingsDocument, form: SettingsForm): Setti
     changes.clients = form.clients.map(entryOf);
   }
   for (const role of ["embedding", "decision"] as const) {
-    const change = modelChange(document[role], form[role]);
+    const change = modelChange(doc[role], form[role]);
     if (change) {
       changes[role] = change;
     }
   }
-  if (form.topK !== saved.topK) {
-    changes.topK = form.topK;
+  if (Number(form.topK) !== Number(saved.topK)) {
+    changes.topK = Number(form.topK);
   }
-  if (form.abstainThreshold !== saved.abstainThreshold) {
-    changes.abstainThreshold = form.abstainThreshold;
+  if (Number(form.abstainThreshold) !== Number(saved.abstainThreshold)) {
+    changes.abstainThreshold = Number(form.abstainThreshold);
   }
   return changes;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * Edits made on an earlier read of config.yaml, carried onto a newer one: what the edits changed keeps its edited
- * value, everything else takes what config.yaml holds now, so reading it again does not undo changes made elsewhere.
- */
-export function rebase(base: SettingsDocument, edited: SettingsForm, latest: SettingsDocument): SettingsForm {
+export function rebaseForm(base: SettingsDocument, edited: SettingsForm, latest: SettingsDocument): SettingsForm {
   const before = formOf(base);
   const now = formOf(latest);
-  const pick = <T>(was: T, edit: T, current: T): T => (same(was, edit) ? current : edit);
+  const pick = <T>(was: T, edit: T, current: T): T => (sameJson(was, edit) ? current : edit);
   const model = (role: ModelRole): ModelForm => ({
     url: pick(before[role].url, edited[role].url, now[role].url),
     model: pick(before[role].model, edited[role].model, now[role].model),
     provider: pick(before[role].provider, edited[role].provider, now[role].provider),
     key: edited[role].key,
   });
-  // Lists merge item by item: what the edits added or removed, applied to the list as it is now.
   const hosts = [
-    ...now.allowedHosts.filter((host) => edited.allowedHosts.includes(host) || !before.allowedHosts.includes(host)),
-    ...edited.allowedHosts.filter((host) => !before.allowedHosts.includes(host) && !now.allowedHosts.includes(host)),
+    ...now.allowedHosts.filter((h) => edited.allowedHosts.includes(h) || !before.allowedHosts.includes(h)),
+    ...edited.allowedHosts.filter((h) => !before.allowedHosts.includes(h) && !now.allowedHosts.includes(h)),
   ];
-  const beforeClients = new Map(before.clients.map((client) => [client.id, client]));
-  const editedClients = new Map(edited.clients.map((client) => [client.id, client]));
+  const beforeClients = new Map(before.clients.map((c) => [c.id, c]));
+  const editedClients = new Map(edited.clients.map((c) => [c.id, c]));
   const touched = (client: ClientForm) => {
     const was = beforeClients.get(client.id);
-    return was === undefined || !same(was, client);
+    return was === undefined || !sameJson(was, client);
   };
   const clients = [
     ...now.clients
-      .filter((client) => !beforeClients.has(client.id) || editedClients.has(client.id))
-      .map((client) => {
-        const edit = editedClients.get(client.id);
-        return edit && touched(edit) ? edit : client;
+      .filter((c) => !beforeClients.has(c.id) || editedClients.has(c.id))
+      .map((c) => {
+        const edit = editedClients.get(c.id);
+        return edit && touched(edit) ? edit : c;
       }),
-    ...edited.clients.filter((client) => touched(client) && !now.clients.some((item) => item.id === client.id)),
+    ...edited.clients.filter((c) => touched(c) && !now.clients.some((item) => item.id === c.id)),
   ];
   return {
     description: pick(before.description, edited.description, now.description),
@@ -236,7 +217,6 @@ export function rebase(base: SettingsDocument, edited: SettingsForm, latest: Set
   };
 }
 
-/** How many things a save would change: each setting once, and each field of a model on its own. */
 export function changeCount(changes: SettingsChanges): number {
   let count = 0;
   for (const [key, value] of Object.entries(changes)) {
@@ -250,22 +230,21 @@ export function changeCount(changes: SettingsChanges): number {
   return count;
 }
 
-/** A problem with a field, by its path in the form, such as `clients[2].capture` or `embedding.url`. */
-export type Problems = Readonly<Record<string, Problem>>;
-
 export type Problem =
   | { readonly kind: "required" }
   | { readonly kind: "range"; readonly min: number; readonly max: number }
+  | { readonly kind: "decimalRange"; readonly min: number; readonly max: number }
   | { readonly kind: "url" }
   | { readonly kind: "clientName" }
   | { readonly kind: "duplicateName" }
   | { readonly kind: "sharedFile" }
   | { readonly kind: "server"; readonly message: string };
 
+export type Problems = Readonly<Record<string, Problem>>;
+
 const CLIENT_NAME = /^[a-z0-9-]{1,32}$/;
 const WEB_URL = /^https?:\/\/\S+$/i;
 
-/** The problems the page finds itself: what is missing, out of range or clashing. The service checks the rest on save. */
 export function problemsOf(form: SettingsForm): Problems {
   const problems: Record<string, Problem> = {};
   for (const key of Object.keys(MINUTES) as MinutesKey[]) {
@@ -275,6 +254,18 @@ export function problemsOf(form: SettingsForm): Problems {
     if (text === "" || !Number.isInteger(value) || value < min || value > max) {
       problems[key] = { kind: "range", min, max };
     }
+  }
+
+  const topKText = form.topK.trim();
+  const topKValue = Number(topKText);
+  if (topKText === "" || !Number.isInteger(topKValue) || topKValue < TOP_K.min || topKValue > TOP_K.max) {
+    problems.topK = { kind: "range", min: TOP_K.min, max: TOP_K.max };
+  }
+
+  const abstainText = form.abstainThreshold.trim();
+  const abstainValue = Number(abstainText);
+  if (abstainText === "" || !Number.isFinite(abstainValue) || abstainValue < 0 || abstainValue > 1) {
+    problems.abstainThreshold = { kind: "decimalRange", min: 0, max: 1 };
   }
 
   for (const role of ["embedding", "decision"] as const) {
@@ -308,7 +299,6 @@ export function problemsOf(form: SettingsForm): Problems {
     } else {
       names.set(name, i);
     }
-    // Context files are told apart regardless of case, as on macOS and Windows.
     const fileKey = file.toLowerCase();
     if (file === "") {
       problems[`${path}.contextFile`] = { kind: "required" };
@@ -321,12 +311,10 @@ export function problemsOf(form: SettingsForm): Problems {
   return problems;
 }
 
-/** Whether a host name may go into allowedHosts: a bare DNS name, without a scheme, a port or a path. */
 export function isHostName(text: string): boolean {
   return /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(text) && !text.endsWith("-");
 }
 
-// Where config.yaml keeps each setting the page edits; the service names problems by these paths.
 const FILE_PATHS: readonly (readonly [RegExp, string])[] = [
   [/^machine\.description$/, "description"],
   [/^server\.allowedHosts(\[\d+\])?$/, "allowedHosts"],
@@ -338,10 +326,6 @@ const FILE_PATHS: readonly (readonly [RegExp, string])[] = [
   [/^(clients(\[\d+\](\.\w+)?)?)$/, "$1"],
 ];
 
-/**
- * The problems in a save the service refused because config.yaml would not load: each one placed on its field when its
- * path names one, the rest returned as they are.
- */
 export function serverProblems(message: string): { readonly fields: Problems; readonly other: readonly string[] } {
   const fields: Record<string, Problem> = {};
   const other: string[] = [];
@@ -359,10 +343,9 @@ export function serverProblems(message: string): { readonly fields: Problems; re
   return { fields, other };
 }
 
-/** A new client from a preset, or an empty one to fill in. */
 export function newClient(preset?: ClientPreset): ClientForm {
-  added += 1;
-  const id = `added-${added}`;
+  addedCounter += 1;
+  const id = `added-${addedCounter}`;
   return preset
     ? clientForm(
         { name: preset.name, contextFile: preset.contextFile, sessionsDir: preset.sessionsDir, capture: null },

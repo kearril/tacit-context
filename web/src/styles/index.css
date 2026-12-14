@@ -1,604 +1,365 @@
 @import "tailwindcss";
 
-/* The design tokens of the hand-drawn notebook. Components take every colour, font and radius from these names. */
-@theme {
-  --color-paper: #f2f4f0;
-  --color-sheet: #fbfcfa;
-  --color-ink-on-forest: #ffffff;
-  --color-dot: #d3dad2;
-  --color-ink: #1f2a24;
-  --color-ink-soft: #3c4842;
-  --color-ink-muted: #56625b;
-  --color-pencil: #8fa394;
-  --color-pencil-soft: #c9d2c9;
-  --color-forest: #2f5d46;
-  --color-forest-deep: #1f4433;
-  --color-forest-wash: #e6ece5;
-  --color-forest-mist: #9fb8a7;
-  --color-amber: #b57a14;
-  --color-amber-ink: #7a4f0a;
-  --color-amber-fill: #f4d9a6;
-  --color-amber-wash: #fbf2e1;
-  --color-amber-line: #c99a45;
-  /* Errors: a rust red, kept for what failed outright. */
-  --color-rust: #9a4413;
-  --color-rust-wash: #f6ded0;
-  --color-rust-paper: #fcf0e8;
-  --color-rust-line: #d39a7c;
-  /* A sticky note: the paper of notes that float over the page. */
-  --color-note: #fffbef;
-  /* The colours of the one client mark drawn here rather than taken from the icon set. */
-  --color-brand-omp-start: #ec4c9c;
-  --color-brand-omp-middle: #8d5cf0;
-  --color-brand-omp-end: #2fcfe0;
+@custom-variant dark (&:is(.dark *));
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
 
+@theme inline {
   --font-sans:
-    "IBM Plex Sans", "LXGW WenKai Screen", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --font-serif: "Newsreader", "Noto Serif SC", "Songti SC", "SimSun", serif;
-  --font-hand: "Long Cang", "Kaiti SC", "KaiTi", cursive;
-  --font-mono: "IBM Plex Mono", "LXGW WenKai Screen", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
-  /* The uneven corners of a hand-drawn box. */
-  --radius-sketch: 255px 15px 225px 15px / 15px 225px 15px 255px;
-  /* A gentler wobble, for boxes too small or too tall for the full one: bubbles, menus, fields. */
-  --radius-sketch-soft: 7px 11px 6px 10px / 10px 6px 11px 7px;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-status-ok: var(--status-ok);
+  --color-status-warn: var(--status-warn);
+  --color-status-error: var(--status-error);
 
-  /* The one pen: every hand-drawn stroke is this wide. */
-  --pen: 1.5px;
-  --dot-gap: 24px;
-  --page-width: 1360px;
-  /* Wider than this, the pages sit in the top bar; narrower, they move to a bar at the bottom. */
-  --breakpoint-desk: 721px;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-ui-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
-@utility bg-dotted {
-  background-color: var(--color-paper);
-  background-image: radial-gradient(var(--color-dot) 1.1px, transparent 1.3px);
-  background-size: var(--dot-gap) var(--dot-gap);
+:root {
+  color-scheme: light dark;
+  --radius: 0.5rem;
+
+  /* Crisp neutral light workbench with restrained ink-blue accent */
+  --background: oklch(0.996 0.001 260);
+  --foreground: oklch(0.18 0.01 260);
+  --surface: oklch(0.975 0.002 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0.01 260);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.01 260);
+
+  --primary: oklch(0.45 0.13 255);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.955 0.004 260);
+  --secondary-foreground: oklch(0.24 0.01 260);
+  --muted: oklch(0.96 0.003 260);
+  --muted-foreground: oklch(0.5 0.01 260);
+  --accent: oklch(0.95 0.012 255);
+  --accent-foreground: oklch(0.32 0.08 255);
+  --destructive: oklch(0.55 0.2 25);
+  --destructive-foreground: oklch(0.99 0 0);
+
+  --border: oklch(0.91 0.004 260);
+  --input: oklch(0.89 0.005 260);
+  --ring: oklch(0.52 0.14 255);
+
+  --sidebar: oklch(0.972 0.003 260);
+  --sidebar-foreground: oklch(0.25 0.01 260);
+  --sidebar-accent: oklch(0.935 0.012 255);
+  --sidebar-accent-foreground: oklch(0.22 0.04 255);
+  --sidebar-border: oklch(0.915 0.004 260);
+
+  --status-ok: oklch(0.52 0.13 155);
+  --status-warn: oklch(0.66 0.15 70);
+  --status-error: oklch(0.56 0.2 25);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
 
-@utility border-pen {
-  border-width: var(--pen);
+.dark {
+  /* Deep slate charcoal, soft contrast, never harsh pure black/white */
+  --background: oklch(0.165 0.007 260);
+  --foreground: oklch(0.925 0.004 260);
+  --surface: oklch(0.195 0.008 260);
+  --card: oklch(0.195 0.008 260);
+  --card-foreground: oklch(0.925 0.004 260);
+  --popover: oklch(0.21 0.009 260);
+  --popover-foreground: oklch(0.925 0.004 260);
+
+  --primary: oklch(0.66 0.14 255);
+  --primary-foreground: oklch(0.14 0.01 260);
+  --secondary: oklch(0.24 0.009 260);
+  --secondary-foreground: oklch(0.9 0.005 260);
+  --muted: oklch(0.23 0.008 260);
+  --muted-foreground: oklch(0.67 0.01 260);
+  --accent: oklch(0.25 0.025 255);
+  --accent-foreground: oklch(0.86 0.06 255);
+  --destructive: oklch(0.62 0.19 25);
+  --destructive-foreground: oklch(0.98 0 0);
+
+  --border: oklch(0.27 0.009 260);
+  --input: oklch(0.3 0.01 260);
+  --ring: oklch(0.66 0.14 255);
+
+  --sidebar: oklch(0.142 0.007 260);
+  --sidebar-foreground: oklch(0.86 0.006 260);
+  --sidebar-accent: oklch(0.23 0.022 255);
+  --sidebar-accent-foreground: oklch(0.94 0.02 255);
+  --sidebar-border: oklch(0.24 0.008 260);
+
+  --status-ok: oklch(0.68 0.14 155);
+  --status-warn: oklch(0.76 0.14 75);
+  --status-error: oklch(0.68 0.18 25);
 }
 
 @layer base {
-  html {
-    color-scheme: light;
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
   }
 
   body {
-    @apply bg-dotted font-sans text-ink antialiased;
-    margin: 0;
+    @apply bg-background font-sans text-[14px] leading-relaxed text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
   }
 
-  h1,
-  h2,
-  h3 {
-    text-wrap: balance;
-  }
-
-  :focus-visible {
-    outline: 2px solid var(--color-forest);
-    outline-offset: 3px;
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
   }
 }
 
-/* One mark for a list's current item, drawn on the list and anchored to that item, so it slides to whichever item
-   becomes current. --mark names the anchor; --mark-x and --mark-y grow the mark past the item (negative: shrink it).
-   The look comes from before: utilities on the list. Without anchor positioning the mark is hidden and the current
-   item keeps a static look of its own, given with not-supports-[anchor-name:--a]: utilities. */
-@layer components {
-  .slide-mark {
-    position: relative;
-    isolation: isolate;
+/* Tactile micro-feedback (Emil design-eng: crisp 150ms ease-out, compositor-only) */
+.pressable {
+  transition:
+    transform 140ms var(--ease-ui),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
 
-    &::before {
-      position: absolute;
-      z-index: -1;
-      pointer-events: none;
-      position-anchor: var(--mark);
-      top: calc(anchor(top) - var(--mark-y, 0px));
-      bottom: calc(anchor(bottom) - var(--mark-y, 0px));
-      left: calc(anchor(left) - var(--mark-x, 0px));
-      right: calc(anchor(right) - var(--mark-x, 0px));
-
-      @media (prefers-reduced-motion: no-preference) {
-        transition-property: top, bottom, left, right;
-        transition-duration: 0.36s;
-        transition-timing-function: ease-out;
-        /* A slight overshoot, like a pen that lands a little past and settles. */
-        transition-timing-function: linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1);
-      }
-    }
-
-    & :is([aria-current="page"], [data-current]) {
-      anchor-name: var(--mark);
-    }
-
-    /* No current item, such as an older day picked from the heatmap: no mark either. */
-    &:not(:has(:is([aria-current="page"], [data-current])))::before {
-      display: none;
-    }
-
-    @supports not (anchor-name: --a) {
-      &::before {
-        display: none;
-      }
-    }
+@media (prefers-reduced-motion: no-preference) {
+  .pressable:active:not(:disabled) {
+    transform: scale(0.98);
   }
 }
 
-/* Something new on the page, such as another day or a list just opened, rising softly into place. */
-.pen-enter {
+/* Floating bar entrance */
+.float-bar-enter {
   @media (prefers-reduced-motion: no-preference) {
-    animation: pen-enter 0.28s ease-out both;
+    animation: float-bar-in 180ms var(--ease-ui) both;
   }
 }
 
-@keyframes pen-enter {
+@keyframes float-bar-in {
   from {
     opacity: 0;
-    translate: 0 6px;
-  }
-}
-
-/* Strokes that draw themselves once, in answer to an action (a tick or encircle mark). Their paths set pathLength="1",
-   so one dash covers any stroke. Without motion they simply appear finished. */
-.pen-draw path {
-  @media (prefers-reduced-motion: no-preference) {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: pen-draw 0.5s ease-out forwards;
-  }
-}
-
-@keyframes pen-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-/* A card arriving: the sheet is laid down from left to right, then what is written on it rises into place, and what
-   holds it down (clip or pin) is pressed on last. Cards side by side arrive one after another where the browser
-   can count them. Without motion they are simply there. */
-@property --pen-card-after {
-  /* Registered, so sibling-index() is counted on the card itself and its children inherit the result. */
-  syntax: "<time>";
-  inherits: true;
-  initial-value: 0ms;
-}
-
-.pen-card {
-  @supports (order: sibling-index()) {
-    --pen-card-after: calc((min(sibling-index(), 6) - 1) * 70ms);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    & > .pen-card-sheet {
-      animation: pen-card-sheet 0.45s cubic-bezier(0.4, 0, 0.2, 1) var(--pen-card-after) backwards;
-    }
-
-    & > .pen-card-body {
-      animation: pen-enter 0.3s ease-out calc(var(--pen-card-after) + 0.2s) both;
-    }
-
-    & > .pen-card-fasten {
-      animation: pen-card-fasten 0.32s cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--pen-card-after) + 0.36s) both;
-    }
-
-    /* Something failed: the card shakes once, on arriving or on turning red. */
-    &[data-tone="danger"] {
-      animation: pen-shake 0.35s ease-in-out 0.15s;
-    }
-  }
-}
-
-/* Uncovered from the left, with room for the edge's stroke outside the box; once laid down nothing is clipped. */
-@keyframes pen-card-sheet {
-  from {
-    clip-path: inset(-4px 100% -4px -4px);
-    opacity: 0.4;
+    transform: translateY(8px) scale(0.98);
   }
   to {
-    clip-path: inset(-4px 0 -4px -4px);
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
-@keyframes pen-card-fasten {
-  from {
-    opacity: 0;
-    scale: 1.35;
-  }
-}
-
-/* A text button's wavy underline: faint at rest, drawn again in full under the pointer or the keyboard. */
-.pen-link path {
-  stroke-opacity: 0.45;
-  transition: stroke-opacity 0.2s;
-}
-
-.pen-link:enabled:is(:hover, :focus-visible) path {
-  stroke-opacity: 1;
-
-  @media (prefers-reduced-motion: no-preference) {
-    stroke-dasharray: 1;
-    animation: pen-redraw 0.4s ease-out both;
-  }
-}
-
-@keyframes pen-redraw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-/* A modal note on paper: it drops onto the page with a small overshoot and lifts away when closed, while the page
-   behind dims like pencil shading. Scrolling over it or its backdrop stays with it, not the page behind. */
-.pen-dialog {
-  overscroll-behavior: contain;
-
-  &::backdrop {
-    overflow: hidden;
-    overscroll-behavior: contain;
-    background-color: color-mix(in srgb, var(--color-ink) 28%, transparent);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    opacity: 0;
-    translate: 0 -28px;
-    rotate: -1.5deg;
+/* Smooth Base UI overlay transitions using Emil's strong ease-out curve */
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="select-content"],
+  [data-slot="tooltip-content"],
+  [data-slot="alert-dialog-content"] {
     transition:
-      opacity 0.2s ease-out,
-      translate 0.32s linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1),
-      rotate 0.32s ease-out,
-      overlay 0.32s allow-discrete,
-      display 0.32s allow-discrete;
-
-    &::backdrop {
-      opacity: 0;
-      transition:
-        opacity 0.25s ease-out,
-        overlay 0.32s allow-discrete,
-        display 0.32s allow-discrete;
-    }
-
-    &[open] {
-      opacity: 1;
-      translate: 0 0;
-      rotate: 0deg;
-
-      &::backdrop {
-        opacity: 1;
-      }
-    }
-
-    @starting-style {
-      &[open] {
-        opacity: 0;
-        translate: 0 -28px;
-        rotate: -1.5deg;
-
-        &::backdrop {
-          opacity: 0;
-        }
-      }
-    }
+      opacity 150ms var(--ease-ui),
+      transform 150ms var(--ease-ui);
   }
-}
 
-/* Motion that runs by itself is kept for what waits on you, swaying slightly. */
-.pen-sway {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-sway 3.2s ease-in-out infinite;
+  [data-slot="alert-dialog-overlay"] {
+    transition: opacity 150ms ease-out;
   }
-}
 
-/* A hint on paper: a small note that appears beside the pointer. It animates scale, not translate, which positions it. */
-.pen-hint {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-hint 0.12s ease-out both;
-  }
-}
-
-@keyframes pen-hint {
-  from {
+  [data-slot="select-content"][data-starting-style],
+  [data-slot="select-content"][data-ending-style],
+  [data-slot="tooltip-content"][data-starting-style],
+  [data-slot="tooltip-content"][data-ending-style] {
     opacity: 0;
-    scale: 0.94;
+    transform: scale(0.96);
   }
-}
 
-@keyframes pen-sway {
-  50% {
-    transform: rotate(-8deg) scale(1.06);
-  }
-}
-
-/* A popover opening: it lands with a little bounce from where it was opened. */
-.pen-popover:popover-open {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-pop 0.22s cubic-bezier(0.3, 1.4, 0.5, 1) both;
-  }
-}
-
-@keyframes pen-pop {
-  from {
+  [data-slot="alert-dialog-content"][data-starting-style],
+  [data-slot="alert-dialog-content"][data-ending-style] {
     opacity: 0;
-    scale: 0.94;
+    transform: translateY(6px) scale(0.96);
   }
-}
 
-/* Something on its way, such as a connection being tried. */
-.pen-spin {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-spin 0.9s linear infinite;
-  }
-}
-
-@keyframes pen-spin {
-  to {
-    rotate: 360deg;
-  }
-}
-
-/* A field the page refused, shaken once as the reason appears under it. */
-.pen-shake {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-shake 0.35s ease-in-out;
-  }
-}
-
-@keyframes pen-shake {
-  25% {
-    translate: -3px 0;
-  }
-  75% {
-    translate: 3px 0;
-  }
-}
-
-/* A count asking to be seen, breathing slowly. */
-.pen-breathe {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-breathe 2.4s ease-in-out infinite;
-  }
-}
-
-@keyframes pen-breathe {
-  50% {
-    scale: 1.15;
-  }
-}
-
-/* A stamp pressed onto the page: it comes down from above, lands with a thump and settles askew. */
-.pen-stamp {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-stamp 0.34s cubic-bezier(0.3, 1.4, 0.5, 1) both;
-  }
-}
-
-@keyframes pen-stamp {
-  from {
+  [data-slot="alert-dialog-overlay"][data-starting-style],
+  [data-slot="alert-dialog-overlay"][data-ending-style] {
     opacity: 0;
-    scale: 1.6;
-  }
-  60% {
-    opacity: 0.95;
   }
 }
 
-/* The magnifier going over the notes while a search runs. */
-.pen-rummage {
-  transform-box: fill-box;
-  transform-origin: 30% 30%;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-rummage 2.2s ease-in-out infinite;
-  }
+/* Clean Markdown reading typography */
+.prose-tacit {
+  max-width: 72ch;
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  line-height: 1.72;
+  overflow-wrap: anywhere;
 }
 
-@keyframes pen-rummage {
-  25% {
-    translate: -14px -4px;
-    rotate: -8deg;
-  }
-  50% {
-    translate: -24px 6px;
-  }
-  75% {
-    translate: -8px 8px;
-    rotate: 6deg;
-  }
+.prose-tacit > :first-child {
+  margin-top: 0;
 }
 
-/* What a search or a source points at in a conversation: swept over with a highlighter once it is in view. */
-.pen-found {
-  background-image: linear-gradient(
-    transparent 0,
-    color-mix(in srgb, var(--color-amber-fill) 65%, var(--color-sheet)) 0
-  );
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-found 0.7s ease-out 0.25s both;
-  }
+.prose-tacit > :last-child {
+  margin-bottom: 0;
 }
 
-@keyframes pen-found {
-  from {
-    background-size: 0 100%;
-  }
+.prose-tacit h1 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
 }
 
-/* Markdown from memory, set like a page of the notebook: serif headings with room above, lists hung on small pen
-   marks, code on a strip of paper. Long words and paths break rather than push the page wider. */
-@layer components {
-  .pen-prose {
-    font-size: 16px;
-    line-height: 1.75;
-    color: var(--color-ink-soft);
-    overflow-wrap: anywhere;
-
-    & > :first-child {
-      margin-top: 0;
-    }
-
-    & > :last-child {
-      margin-bottom: 0;
-    }
-
-    & :is(p, ul, ol, pre, blockquote, table) {
-      margin: 0 0 0.9em;
-    }
-
-    & :is(h1, h2, h3, h4) {
-      margin: 1.6em 0 0.5em;
-      font-family: var(--font-serif);
-      font-weight: 600;
-      line-height: 1.35;
-      color: var(--color-ink);
-    }
-
-    & h1 {
-      font-size: 1.35em;
-    }
-
-    & h2 {
-      font-size: 1.2em;
-    }
-
-    & :is(h3, h4) {
-      font-size: 1.05em;
-    }
-
-    & strong {
-      font-weight: 600;
-      color: var(--color-ink);
-    }
-
-    & :is(ul, ol) {
-      padding-left: 1.4em;
-    }
-
-    & ul {
-      list-style: none;
-
-      & > li {
-        position: relative;
-
-        /* A short pen dash in place of a bullet. */
-        &::before {
-          content: "";
-          position: absolute;
-          top: 0.86em;
-          left: -1em;
-          width: 0.5em;
-          height: 1.5px;
-          border-radius: 1px;
-          background: var(--color-pencil);
-          rotate: -8deg;
-        }
-      }
-    }
-
-    & li + li {
-      margin-top: 0.3em;
-    }
-
-    & li > :is(ul, ol) {
-      margin: 0.3em 0 0;
-    }
-
-    & ol {
-      list-style: decimal;
-    }
-
-    & ol > li::marker {
-      font-family: var(--font-serif);
-      color: var(--color-ink-muted);
-    }
-
-    & code {
-      padding: 0.05em 0.35em;
-      border-radius: var(--radius-sketch-soft);
-      background: var(--color-forest-wash);
-      font-size: 0.88em;
-      color: var(--color-ink);
-    }
-
-    & pre {
-      overflow-x: auto;
-      padding: 0.8em 1em;
-      border: var(--pen) solid var(--color-pencil-soft);
-      border-radius: var(--radius-sketch-soft);
-      background: var(--color-sheet);
-      line-height: 1.55;
-
-      & code {
-        padding: 0;
-        background: none;
-        font-size: 13px;
-      }
-    }
-
-    & blockquote {
-      padding-left: 1em;
-      border-left: 3px solid var(--color-amber-line);
-      color: var(--color-ink-muted);
-    }
-
-    & table {
-      display: block;
-      overflow-x: auto;
-      border-collapse: collapse;
-      font-size: 0.94em;
-    }
-
-    & :is(th, td) {
-      padding: 0.35em 0.8em;
-      border-bottom: 1px solid var(--color-pencil-soft);
-      text-align: left;
-    }
-
-    & th {
-      font-weight: 600;
-      color: var(--color-ink);
-    }
-
-    & hr {
-      margin: 1.6em 0;
-      border: 0;
-      border-top: var(--pen) dashed var(--color-pencil-soft);
-    }
-
-    & img {
-      max-width: 100%;
-    }
-  }
+.prose-tacit h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  margin-top: 1.6rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border);
 }
 
-/* Ruled lines under handwriting, one per line of text: the rule sits where the letters rest. */
-.pen-ruled {
-  background-image: linear-gradient(transparent calc(100% - 1.5px), var(--color-forest-mist) 0);
-  background-size: 100% 1lh;
-  background-position: 0 -0.12lh;
+.prose-tacit h3 {
+  font-size: 0.96875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 1.25rem;
+  margin-bottom: 0.45rem;
 }
 
-/* A bar of a small chart drawn upwards, each a moment after the one before it (--grow-delay). */
-.pen-grow {
-  transform-box: fill-box;
-  transform-origin: bottom;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: pen-grow 0.45s cubic-bezier(0.3, 1.3, 0.5, 1) var(--grow-delay, 0ms) both;
-  }
+.prose-tacit p {
+  margin-top: 0.65rem;
+  margin-bottom: 0.65rem;
 }
 
-@keyframes pen-grow {
-  from {
-    scale: 1 0;
-  }
+.prose-tacit ul,
+.prose-tacit ol {
+  margin-top: 0.55rem;
+  margin-bottom: 0.75rem;
+  padding-left: 1.35rem;
+}
+
+.prose-tacit ul {
+  list-style-type: disc;
+}
+
+.prose-tacit ol {
+  list-style-type: decimal;
+}
+
+.prose-tacit li {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.prose-tacit li > p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.prose-tacit blockquote {
+  margin: 0.9rem 0;
+  padding: 0.15rem 0 0.15rem 0.95rem;
+  color: var(--muted-foreground);
+  border-left: 2px solid var(--border);
+}
+
+.prose-tacit code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 0.12rem 0.36rem;
+  border-radius: 0.3rem;
+  background-color: var(--muted);
+}
+
+.prose-tacit pre {
+  margin: 0.9rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+.prose-tacit pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.8125rem;
+}
+
+.prose-tacit table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+  font-size: 0.875rem;
+}
+
+.prose-tacit th,
+.prose-tacit td {
+  text-align: left;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.prose-tacit th {
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.prose-tacit hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.25rem 0;
+}
+
+.prose-tacit a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, var(--primary) 40%, transparent);
+  transition: text-decoration-color 140ms ease;
+}
+
+.prose-tacit a:hover {
+  text-decoration-color: var(--primary);
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TacitMemory reference capture plugin for Claude Code (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Claude Code (Capture Plugin Protocol v1).
 
 Reads Claude Code JSONL sessions under sessionsDir, strips system injections and
 subagents, keeps meta(title, cwd) + user + assistant + action-only tool summaries

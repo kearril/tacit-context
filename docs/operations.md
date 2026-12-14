@@ -1,80 +1,155 @@
-# TacitMemory 运维指南
+# TacitContext 配置与运维指南
 
-涵盖数据布局、双仓同步与后台常驻、采集与索引维护、排障速查及发布打包。底层机制见 [`design.md`](design.md)，配置键见 [`configuration.md`](configuration.md)，CLI 参数以 `tacit --help` 为准。
+涵盖数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机 Git 同步、后台常驻、采集与索引维护、排障速查及升级打包。系统设计原理见 [`design.md`](design.md)，采集插件协议见 [`capture-plugins.md`](capture-plugins.md)，CLI 参数以 `tacit --help` 为准，Agent 写作指南以 `tacit guide` 为准。
 
-## 1. 数据布局
+## 1. 数据布局与文件格式速查
 
 `TACIT_HOME` 默认 `~/.tacit`：
 
 ```text
 ~/.tacit/
-├── config.yaml                 # 配置文件（修改后需重启生效）
-├── logs/                       # 按天滚动的服务日志（tacit-YYYYMMDD.log，保留 14 天）
+├── config.yaml                 # 配置文件（修改后运行 `tacit restart` 原地重载；改 `server.port` 需重启进程）
+├── logs/                       # 按天滚动服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
-│   ├── capture.db              # 本机采集水位线 SQLite（client, key, cursor, output；与 cache/ 隔离）
-│   ├── journal-memory.json     # 待推送的服务写入日志（冲突自动重放用）
-│   └── sync-*-paused.txt       # 冲突暂停标记（存在时该仓暂停自动同步）
-├── cache/index.db              # 可随时删库重建的派生检索索引（v2-4，含 raw_sessions 表）
-├── memory/                     # 独立私有 Git 仓：长期提炼记忆
-└── raw/                        # 独立私有 Git 仓：原始对话归档
+│   ├── capture.db              # 本机采集水位线 SQLite（与 cache/ 隔离）
+│   ├── journal-context.json    # 待推送服务写入日志（冲突自动重放用）
+│   └── sync-*-paused.txt       # 同步冲突暂停标记
+├── cache/index.db              # 可随时删库重建的派生检索索引
+├── context/                    # 独立私有 Git 仓：长期提炼上下文（Markdown）
+│   ├── persona.md
+│   ├── workstreams/<slug>.md
+│   └── pages/<slug>.md
+└── raw/                        # 独立私有 Git 仓：原始对话归档（JSONL）
+    └── <machine>/<client>/<YYYY-MM>/<session>.jsonl
 ```
 
-双仓直接依托私有 Git 远端承担版本历史与异地容灾，不提供内置 zip / WebDAV 备份。
+所有仓库文件统一 **UTF-8 无 BOM + LF 换行**（`tacit init` 自动写入 `.gitattributes`），`<slug>` 限定 `[a-z0-9-]` 且首尾非连字符。随时可跑离线校验 `tacit check [--context <路径>] [--json]` 检查格式、双目录 `[[slug]]` 死链与高置信度秘钥。
 
-## 2. 多机同步与后台常驻
+| 文件 | 格式要点 |
+| :--- | :--- |
+| `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
+| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要。 |
+| `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，推荐），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
+| `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间。宿主落盘前强制脱敏 PEM 私钥、Authorization、URL 账密、JWT、API Key 等为 `[REDACTED]`。片段引用格式为 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
+
+## 2. 环境变量与 `config.yaml`
+
+环境变量在进程启动时读取，非空时覆盖 `config.yaml`：
+
+| 环境变量 | 作用 |
+| :--- | :--- |
+| `TACIT_HOME` | 覆盖配置与数据根目录（默认 `~/.tacit`） |
+| `TACIT_EMBEDDING_API_KEY`、`TACIT_DECISION_API_KEY` | 覆盖对应模型的 `apiKey`（网页设置页不可修改环境变量密钥） |
+
+`config.yaml` 仅落盘非默认项、不保留注释，加载时严格拒绝未知键与多文档 YAML；修改后运行 `tacit restart` 或在网页设置页点击「重启」进程内重载（失败自动回退原配置）。仓库远端唯一来源为各自 Git 仓 `origin`，配置文件不设 `remote` 键。
+
+```yaml
+server:
+  port: 18888
+  allowedHosts: [dev-box.example.internal]
+machine:
+  name: dev-box
+  description: Primary workstation
+context:
+  path: ~/.tacit/context
+raw:
+  path: ~/.tacit/raw
+  scanMinutes: 15
+  idleMinutes: 5
+sync:
+  pullMinutes: 5
+clients:
+  - name: claude
+    contextFile: ~/.claude/CLAUDE.md
+    sessionsDir: ~/.claude/projects
+    capture: [python3, ~/.tacit/plugins/claude.py]
+models:
+  embedding:
+    url: https://...
+    model: ...
+  decision:
+    provider: cloudflare   # 可选，省略时走 System One 协议
+    url: https://...
+    model: ...
+retrieval:
+  topK: 5
+  abstainThreshold: 0.85
+```
+
+| 配置键 | 默认值 | 网页可改 | 校验与约束 |
+| :--- | :--- | :---: | :--- |
+| `server.port` | `18888` | 否 | `1–65535`；监听 `0.0.0.0` 但按直连 IP 仅放行私网，监听失败时退回 `127.0.0.1` |
+| `server.allowedHosts` | `[]` | 是 | 额外允许的纯 DNS 主机名（无协议/端口/通配符）；本机名、`.local`、`.ts.net` 与直连 IP 已自动放行 |
+| `machine.name` | 系统主机名规整 | 否 | `1–32` 位 `[a-z0-9-]`；用于 `{expr}` 过滤、主线日志前缀与 `raw/<machine>/` |
+| `machine.description` | 空 | 是 | 单行说明，显示在托管区块 `Machine:` 行 |
+| `context.path` / `raw.path` | `TACIT_HOME/{context,raw}` | 否 | 支持 `~` 展开 |
+| `raw.scanMinutes` | `15` | 是 | `0–1440`；`0` 关闭后台定时采集 |
+| `raw.idleMinutes` | `5` | 是 | `1–1440`；源会话距最后修改不足此分钟数时留待下次扫描 |
+| `sync.pullMinutes` | `5` | 是 | `0–1440`；双仓共用定时拉取周期，`0` 关闭定时拉取 |
+| `clients[].name` | —（必填） | 是 | `1–32` 位 `[a-z0-9-]`，配置内唯一 |
+| `clients[].contextFile` | —（必填） | 是 | 全局上下文文件路径，**多个客户端不得共用同一文件** |
+| `clients[].sessionsDir` | 空 | 是 | 传给采集插件的源目录（支持 `~` 展开）；可选，省略时传 `null` |
+| `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集） |
+| `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 可选 |
+| `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |
+| `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
+| `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-latest` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
+
+- **模型留空与探测**：模型未配齐时服务可正常启动，主线读写、只读命令与 `tacit raw search --fast` 均可用，完整检索返回 `503 ModelsNotConfigured`；`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
+
+## 3. 多机 Git 同步与后台常驻
 
 ### 接入双私有远端
-1. 准备两个**空**私有 Git 远端（自建 `git init --bare` 或托管平台空私有仓，勿初始化 README）。
-2. 首台机器运行 `tacit init --memory-remote <地址> --raw-remote <地址>`（或在现有仓库自行 `git remote add origin`），启动 `tacit serve` 并在网页设置页配好模型后重启（或运行 `tacit sync`）。
-3. 其余机器执行相同 `tacit init --memory-remote ... --raw-remote ...` 克隆双仓，设置各自不同的 `machine.name` 与本机客户端。
+1. 准备两个**空**私有 Git 远端（自建 `git init --bare` 或托管平台空仓，勿初始化 README）。
+2. 首台机器运行 `tacit init --context-remote <地址> --raw-remote <地址>`（或手动 `git remote add origin`），启动 `tacit serve` 并配好模型后重启（或执行 `tacit sync`）。
+3. 其余机器执行相同 `tacit init --context-remote ... --raw-remote ...` 克隆双仓，设置各自的 `machine.name` 与本机客户端。
 
 ### 非交互认证与冲突恢复
-- **认证**：后台同步禁用交互（SSH 强制 `BatchMode=yes`）。SSH 须提前确认主机指纹并在 `~/.ssh/config` 显式写 `IdentityFile`；HTTPS 须先在终端 `git fetch` 缓存凭据；配完跑 `tacit sync` 验证。
-- **冲突恢复**（自动重放原理见 [`design.md`](design.md) 第 4 节）：若 `tacit status` 显示某仓暂停并生成 `state/sync-<repo>-paused.txt`，进入对应仓库用原生 `git`（如 `git pull --rebase`）解完冲突或清理遗留锁文件（`.git/index.lock` / 未完成 rebase），再运行 `tacit sync` 即可恢复。
+- **认证**：后台同步强制非交互（SSH 启用 `BatchMode=yes`）。SSH 须提前信任主机指纹并在 `~/.ssh/config` 显式写 `IdentityFile`；HTTPS 须先在终端 `git fetch` 缓存凭据；配完执行 `tacit sync` 验证。
+- **冲突恢复**：服务写入冲突会自动按 `WriteJournal` 重放（旧提交留存于 `refs/tacit/replayed`）。仅当手改冲突或存在 `.git/index.lock` / 未完成 rebase 时生成 `state/sync-<repo>-paused.txt` 并暂停该仓同步；进入对应仓库用原生 `git` 解完冲突或清锁后，运行 `tacit sync` 即可恢复。
 
 ### 后台常驻与环境变量
-- `tacit serve` 默认前台运行，由系统服务管理器长期托管：macOS 用 `~/Library/LaunchAgents/*.plist`（`KeepAlive: true`），Linux 用 `systemd --user`（`Restart=on-failure`），Windows 用计划任务或轻量托盘启动器。
-- 系统服务管理器通常**不读取**交互式 shell profile（`~/.zshrc` / `~/.bashrc`）；若用 `TACIT_EMBEDDING_API_KEY`、`TACIT_DECISION_API_KEY` 或 `TACIT_HOME` 传入密钥与路径，须在服务单元环境中显式声明，并确保 `PATH` 包含 `git`。
+- `tacit serve` 默认前台运行，交由系统服务管理器长期托管：macOS 用 `~/Library/LaunchAgents/*.plist`（`KeepAlive: true`），Linux 用 `systemd --user`（`Restart=on-failure`），Windows 用计划任务或轻量托盘启动器。
+- 系统服务管理器通常不加载交互式 shell profile，若通过环境变量传入 `TACIT_HOME` 或模型密钥，须在服务单元中显式声明，并确保 `PATH` 包含 `git`。
 
-## 3. 采集、日志与索引维护
+## 4. 采集、日志与索引维护
 
-- **原始对话采集与清理**：启动后与每隔 `raw.scanMinutes` 自动调用已配置 `clients[].capture` 的外部插件（协议与参考脚本见 [`capture-plugins.md`](capture-plugins.md)）。手动维护见 `tacit raw --help`：
-  - `tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]`：按端或全量触发采集；`--rescan` 忽略已存记号全量重解析现存源会话并原位更新（不删已消失源的历史归档）；任意插件失败时输出该端退出码与 `stderr` 摘要并以退出码 `1` 退出，不影响其他端；
-  - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（单场、单端或本机全部），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；删单场时保留 `cursor` 防普通扫描复活旧会话；
-  - `state/capture.db` 与 `cache/index.db` 严格分家，`tacit reindex` 绝不丢失采集水位线；若手动删除 `state/capture.db`，下次扫描会重读源端并依托 SHA-256 与表内碰撞规则平稳接管已有归档。
-- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `GET /api/logs` 查看），绝不记录记忆正文、对话原文或模型密钥；插件 `stderr` 会记入日志便于排障。
-- **索引自愈与重建**：`cache/index.db` 打开时执行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或向量维度变化时执行 `tacit reindex` 彻底清库并后台补算向量（不动 `state/capture.db`）。
-- **离线校验**：`tacit check [--memory <路径>]` 不依赖运行中的服务检查 `memory/` 格式、死链与遗留结构；省略 `--memory` 时同步校验 `config.yaml`。
+- **原始对话采集与清理**：按 `raw.scanMinutes` 自动执行 `clients[].capture`（协议与参考脚本见 [`capture-plugins.md`](capture-plugins.md)）。常用维护：
+  - `tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]`：手动触发采集；`--rescan` 忽略水位线全量重解析现存源会话并原位更新（不删已消失源的历史归档）；任意端失败以退出码 `1` 报告明细，不阻塞其他端。
+  - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`，提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
+  - 删除 `state/capture.db` 后，下次扫描会重读源端并依托 SHA-256 与碰撞规则平稳接管已有归档。
+- **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `/api/logs` 或 Web 设置页查看），绝不记录上下文正文、对话原文或密钥；插件 `stderr` 会记入日志便于排障。
+- **索引自愈与重建**：`cache/index.db` 打开时运行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或维度变化时执行 `tacit reindex` 重建索引并后台补算向量（绝不动 `state/capture.db`）。
 
-## 4. 排障速查
+## 5. 排障速查
 
-CLI 退出码：`0` 成功，`1` 运行或服务端失败，`2` 用法错误。首要诊断入口：`tacit status`（汇总版本、双仓同步、模型、客户端托管状态与上次重启错误）。
+CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（除 `init`、`serve`、`guide`、`help` 外均支持 `--json`）。首要诊断入口为 `tacit status`。
 
 | 现象 | 根因与处置 |
 | :--- | :--- |
-| 启动失败 / 配置报错 | `config.yaml` 含未知/已退役键（如旧版 `server.host`、`clients[].format`）、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
-| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；前往网页设置页填写并重启（纯词法查原始对话可先用 `tacit raw search --fast`） |
-| 采集插件失败或无输出 | 跑 `tacit raw scan --client <name> --dry-run --rescan` 查看该端退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 直接喂 JSON 独立调试脚本 |
-| 设置页重启后未生效 | 新配置启动失败（如端口被占用）已自动回退旧配置；查看 `tacit status` 与服务日志 |
-| 模型连通性异常 | 运行 `tacit probe [embedding\|decision]` 核对 `url`/`model`/`provider`/密钥；改环境变量后须重启终端与服务 |
-| 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）及 `server.allowedHosts` 中 |
-| 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 执行 `New-NetFirewallRule -DisplayName "TacitMemory" -Direction Inbound -Protocol TCP -LocalPort 18888 -Action Allow -Profile Private`（按实际端口/网络配置文件调整）；macOS 首次弹窗允许传入连接 |
+| 启动失败 / 配置报错 | `config.yaml` 含未知键、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
+| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；补齐配置后运行 `tacit restart`（查原始对话可先用 `tacit raw search --fast`） |
+| 采集插件失败或无输出 | 运行 `tacit raw scan --client <name> --dry-run --rescan` 看退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 喂 JSON 独立调试 |
+| `tacit restart` / 设置页重启未生效 | 新配置校验或启动失败已自动回退旧配置；查看 `tacit restart` 报错、`tacit status` 与服务日志（改 `server.port` 请重启 `tacit serve` 进程） |
+| 模型连通性异常 | 运行 `tacit probe [embedding\|decision] [--json]` 核对端点、模型名与密钥；改环境变量后须重启终端与服务 |
+| 他机访问返回 `403` | 来源非私网 IP（`ApiSourceRefused`），或 `Host` 不在直连 IP、本机名（含 `.local`/`.ts.net`）与 `server.allowedHosts` 中 |
+| 他机连接超时 | 检查本机防火墙；Windows 管理员 PowerShell 可放行 `18888` 入站（Private Profile），macOS 首次弹窗允许传入连接 |
 | 托管区块未更新 | 目标上下文文件非合法 UTF-8，或 `<!-- tacit:begin ... -->` / `<!-- tacit:end -->` 成对标记被破坏（见服务日志） |
 
-## 5. 升级与发布打包
+## 6. 升级与发布打包
 
 ### 升级与校验
-升级不触碰 `~/.tacit`。升级前先停 `tacit serve`，替换完成后重启并运行 `tacit status` 核对版本：
+升级不触碰 `~/.tacit`。升级前先停 `tacit serve`，替换完成后重启并跑 `tacit status` 核对版本：
 - **Homebrew（macOS / Linux）**：`brew upgrade kearril/tap/tacit`
 - **Scoop（Windows）**：`scoop update tacit`
-- **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-memory`），**清空安装目录**后解压新版。
+- **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-context`），**清空安装目录**后解压新版。
 
 ### 本地打包与自动发布
-版本号由 `v*` Git tag 推导（需完整 Git 历史）。本地打包自包含裁剪包需 .NET 11 SDK、Bun、`jq` 与 bash（Windows 用 Git Bash），在目标平台本机执行：
+版本号由 `v*` Git tag 推导（需完整 Git 历史）。本地打包自包含裁剪包需 .NET 11 SDK、Bun、`jq` 与 bash（Windows 用 Git Bash），在目标平台执行：
 
 ```bash
 build/package.sh <win-x64|osx-arm64|linux-x64|linux-arm64> <输出目录>
 build/smoke.sh <输出目录>/tacit
 ```
 
-仅发布框架依赖版（需 ASP.NET Core 11 运行时）：`dotnet publish src/TacitMemory.Cli -c Release -o <输出目录>`（跳过 Web 构建加 `/p:TacitSkipWebBuild=true`）。推送 `v*` tag 触发 CI 在三操作系统（四目标架构）测试、打包、冒烟、来源证明并截取 `CHANGELOG.md` 对应节发布 Release；正式版 tag 自动更新 Homebrew tap 与 Scoop bucket。
+仅发布框架依赖版（需 ASP.NET Core 11 运行时）：`dotnet publish src/TacitContext.Cli -c Release -o <输出目录>`（跳过 Web 构建加 `/p:TacitSkipWebBuild=true`）。推送 `v*` tag 自动触发 CI 完成四目标架构测试、打包、冒烟、来源证明与 Release 发布；正式版 tag 自动更新 Homebrew tap 与 Scoop bucket。
