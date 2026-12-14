@@ -60,6 +60,7 @@ internal static partial class RegressionRunner
     public const string DefaultLongMemEvalFile = "longmemeval_s_cleaned.json";
     private const string LocomoFile = "locomo10.json";
     private const int TopK = 5;
+    private static readonly TimeProvider UtcTime = new UtcTimeProvider();
 
     public static async Task<int> RunAsync(RegressionOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
@@ -198,7 +199,7 @@ internal static partial class RegressionRunner
 
                 foreach (var threshold in options.AbstainThresholds)
                 {
-                    var search = new ContextSearch(index, embed, decide, threshold);
+                    var search = new ContextSearch(index, embed, decide, threshold, UtcTime);
                     List<string> returned;
                     IReadOnlyList<string> notes;
                     if (query.Layer == Layers.Page)
@@ -380,7 +381,7 @@ internal static partial class RegressionRunner
     }
 
     /// <summary>Transcripts to search: raw/&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;.jsonl, one per session.</summary>
-    internal sealed record Haystack(string Machine, string Client, IReadOnlyList<(string Id, string Month, IReadOnlyList<(string Role, string Text)> Turns)> Sessions);
+    internal sealed record Haystack(string Machine, string Client, IReadOnlyList<(string Id, DateTimeOffset Timestamp, IReadOnlyList<(string Role, string Text)> Turns)> Sessions);
 
     internal sealed record LongMemEvalQuestion(RegressionQuery Query, Haystack Haystack);
 
@@ -407,9 +408,9 @@ internal static partial class RegressionRunner
                 ? flag.GetBoolean()
                 : questionId.EndsWith("_abs", StringComparison.Ordinal);
             var ids = item.GetProperty("haystack_session_ids").EnumerateArray().Select(e => Safe(e.GetString()!)).ToList();
-            var months = item.GetProperty("haystack_dates").EnumerateArray().Select(e => Month(e.GetString()!)).ToList();
+            var timestamps = item.GetProperty("haystack_dates").EnumerateArray().Select(e => ParseLongMemEvalDate(e.GetString()!)).ToList();
             var sessions = item.GetProperty("haystack_sessions").EnumerateArray()
-                .Select((session, i) => (ids[i], months[i] ?? "", (IReadOnlyList<(string, string)>)session.EnumerateArray()
+                .Select((session, i) => (ids[i], timestamps[i] ?? default, (IReadOnlyList<(string, string)>)session.EnumerateArray()
                     .Select(turn => (turn.GetProperty("role").GetString() ?? "user", turn.GetProperty("content").GetString() ?? ""))
                     .Where(turn => turn.Item2.Trim().Length > 0)
                     .ToList()))
@@ -419,7 +420,7 @@ internal static partial class RegressionRunner
             string? reason =
                 !seen.Add(questionId) ? "the question id is used more than once"
                 : ids.Count != ids.Distinct().Count() ? "two haystack sessions have the same id (after replacing characters a file name cannot hold)"
-                : months.Contains(null) ? "a haystack date is not yyyy/MM/dd"
+                : timestamps.Contains(null) ? "a haystack date is not yyyy/MM/dd"
                 : !abstention && answers.Count == 0 ? "a positive question names no answer session"
                 : answers.FirstOrDefault(answer => sessions.All(session => session.Item1 != answer || session.Item3.Count == 0)) is { } lost
                     ? $"the answer session {lost} is not in the haystack or has no text"
@@ -430,7 +431,7 @@ internal static partial class RegressionRunner
                 continue;
             }
 
-            var monthOf = sessions.ToDictionary(session => session.Item1, session => session.Item2, StringComparer.Ordinal);
+            var monthOf = sessions.ToDictionary(session => session.Item1, session => session.Item2.ToString("yyyy-MM", CultureInfo.InvariantCulture), StringComparer.Ordinal);
             var query = new RegressionQuery(
                 questionId,
                 abstention ? "abstention" : item.GetProperty("question_type").GetString() ?? "unknown",
@@ -443,11 +444,17 @@ internal static partial class RegressionRunner
 
     }
 
-    /// <summary>The month of a LongMemEval date such as "2023/05/20 (Sat) 02:21", or null when it is not one.</summary>
-    internal static string? Month(string date) =>
-        date.Length >= 10 && DateOnly.TryParseExact(date[..10], "yyyy/MM/dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-            ? day.ToString("yyyy-MM", CultureInfo.InvariantCulture)
-            : null;
+    /// <summary>The UTC timestamp of a LongMemEval date such as "2023/05/20 (Sat) 02:21", or null when it is not one.</summary>
+    internal static DateTimeOffset? ParseLongMemEvalDate(string date)
+    {
+        if (date.Length < 10 || !DateOnly.TryParseExact(date[..10], "yyyy/MM/dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            return null;
+        var time = TimeOnly.MinValue;
+        var lastSpace = date.LastIndexOf(' ');
+        if (lastSpace > 10 && TimeOnly.TryParseExact(date[(lastSpace + 1)..], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
+            time = parsedTime;
+        return new DateTimeOffset(day, time, TimeSpan.Zero);
+    }
 
     /// <summary>
     /// The LoCoMo conversations with their questions. Each conversation is one haystack, its sessions
@@ -467,7 +474,7 @@ internal static partial class RegressionRunner
         {
             var id = Safe(sample.GetProperty("sample_id").GetString()!);
             var conversation = sample.GetProperty("conversation");
-            var sessions = new List<(string Id, string Month, IReadOnlyList<(string Role, string Text)> Turns)>();
+            var sessions = new List<(string Id, DateTimeOffset Timestamp, IReadOnlyList<(string Role, string Text)> Turns)>();
             var monthOf = new Dictionary<int, string>();
             foreach (var property in conversation.EnumerateObject())
             {
@@ -475,7 +482,7 @@ internal static partial class RegressionRunner
                     continue;
                 var number = int.Parse(key.Groups[1].Value, CultureInfo.InvariantCulture);
                 var date = conversation.TryGetProperty($"{property.Name}_date_time", out var when) ? when.GetString() : null;
-                if (LocomoMonth(date) is not { } month)
+                if (ParseLocomoDate(date) is not { } timestamp)
                 {
                     skipped.Add($"{id} session {number}: its date '{date}' is not a LoCoMo date; questions on it are skipped.");
                     continue;
@@ -486,8 +493,8 @@ internal static partial class RegressionRunner
                     .ToList();
                 if (turns.Count == 0)
                     continue;
-                monthOf[number] = month;
-                sessions.Add(($"s{number}", month, turns));
+                monthOf[number] = timestamp.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                sessions.Add(($"s{number}", timestamp, turns));
             }
 
             var queries = new List<RegressionQuery>();
@@ -537,12 +544,17 @@ internal static partial class RegressionRunner
         _ => "unknown",
     };
 
-    /// <summary>The month of a LoCoMo date such as "1:56 pm on 8 May, 2023", or null when it is not one.</summary>
-    internal static string? LocomoMonth(string? date) =>
-        date is not null && date.Split(" on ", 2) is [_, var day]
-        && DateOnly.TryParseExact(day.Trim(), ["d MMMM, yyyy", "d MMM, yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-            ? parsed.ToString("yyyy-MM", CultureInfo.InvariantCulture)
-            : null;
+    /// <summary>The UTC timestamp of a LoCoMo date such as "1:56 pm on 8 May, 2023", or null when it is not one.</summary>
+    internal static DateTimeOffset? ParseLocomoDate(string? date)
+    {
+        if (date is null || date.Split(" on ", 2) is not [var timePart, var dayPart]
+            || !DateOnly.TryParseExact(dayPart.Trim(), ["d MMMM, yyyy", "d MMM, yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            return null;
+        var time = TimeOnly.TryParseExact(timePart.Trim(), ["h:mm tt", "hh:mm tt"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime)
+            ? parsedTime
+            : TimeOnly.MinValue;
+        return new DateTimeOffset(day, time, TimeSpan.Zero);
+    }
 
     [GeneratedRegex(@"^session_(\d+)$")]
     private static partial Regex SessionKey();
@@ -555,15 +567,22 @@ internal static partial class RegressionRunner
     private static void WriteHaystack(Haystack haystack, string root)
     {
         Directory.CreateDirectory(Path.Combine(root, "context", "pages"));
-        foreach (var (id, month, turns) in haystack.Sessions.Where(session => session.Turns.Count > 0))
+        foreach (var (id, timestamp, turns) in haystack.Sessions.Where(session => session.Turns.Count > 0))
         {
+            var month = timestamp.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            var ts = timestamp.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             var folder = Path.Combine(root, "raw", haystack.Machine, haystack.Client, month);
             Directory.CreateDirectory(folder);
             var lines = new StringBuilder();
             foreach (var (role, text) in turns)
-                lines.Append(JsonSerializer.Serialize(new Dictionary<string, string> { ["ts"] = $"{month}-01T00:00:00Z", ["role"] = role, ["text"] = text.Trim() })).Append('\n');
+                lines.Append(JsonSerializer.Serialize(new Dictionary<string, string> { ["ts"] = ts, ["role"] = role, ["text"] = text.Trim() })).Append('\n');
             File.WriteAllText(Path.Combine(folder, id + ".jsonl"), lines.ToString(), new UTF8Encoding(false));
         }
+    }
+
+    private sealed class UtcTimeProvider : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
     private static void Print(TextWriter output, DatasetReport dataset, Dictionary<double, RegressionMetrics>? baseline)

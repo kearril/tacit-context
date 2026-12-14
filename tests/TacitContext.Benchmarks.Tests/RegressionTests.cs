@@ -84,7 +84,7 @@ public sealed class RegressionTests : IDisposable
             [
               {"question_id": "q1", "question_type": "single-session-user", "question": "Which city did I move to last spring?",
                "is_abstention": false, "answer_session_ids": ["s/2"],
-               "haystack_session_ids": ["s1", "s/2"], "haystack_dates": ["2023/04/02 (Sun) 10:00", "2023/05/20 (Sat) 02:21"],
+               "haystack_session_ids": ["s1", "s/2"], "haystack_dates": ["2023/04/02 (Sun) 10:00", "2023/05/20 (Sat) 22:21"],
                "haystack_sessions": [
                  [{"role": "user", "content": "I baked sourdough bread today."}, {"role": "assistant", "content": "Nice crust!"}],
                  [{"role": "user", "content": "I moved to Lisbon last spring and love the city."}, {"role": "assistant", "content": "Lisbon is lovely."}]
@@ -96,10 +96,11 @@ public sealed class RegressionTests : IDisposable
             ]
             """);
         // Not certain enough of "none" to abstain at 0.9, certain enough at 0.5.
+        // Also assert the decision option carries the exact UTC session date (2023-05-20, not 2023-05-01 or a local-tz rollover).
         Oracle(
             new Dictionary<string, IReadOnlyList<string>> { ["Which city did I move to last spring?"] = ["lme/user/2023-05/s_2"] },
             none: 0.6,
-            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "moved to Lisbon" });
+            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "[raw 2023-05-20 | lme/user]" });
         var stderr = new StringWriter();
 
         var exit = await BenchmarkApp.RunAsync(Args("--datasets", "longmemeval", "--datasets-dir", datasets, "--abstain", "0.5,0.9"), new StringWriter(), stderr);
@@ -150,6 +151,9 @@ public sealed class RegressionTests : IDisposable
         var conversation = Assert.Single(conversations);
         Assert.Equal("conv-1", conversation.Id);
         Assert.Equal(["s1", "s2"], conversation.Haystack.Sessions.Select(session => session.Id));
+        Assert.Equal(
+            [new DateTimeOffset(2023, 5, 8, 13, 56, 0, TimeSpan.Zero), new DateTimeOffset(2023, 6, 3, 19, 0, 0, TimeSpan.Zero)],
+            conversation.Haystack.Sessions.Select(session => session.Timestamp));
         Assert.Equal(("Ben", "That's great! [shares a photo: a photo of a medal]"), conversation.Haystack.Sessions[0].Turns[1]);
         Assert.Equal(
             [
@@ -182,8 +186,8 @@ public sealed class RegressionTests : IDisposable
             },
             rawMarkers: new Dictionary<string, string>
             {
-                ["locomo/conv-1/2023-05/s1"] = "charity race",
-                ["locomo/conv-1/2023-06/s2"] = "puppy named Rex",
+                ["locomo/conv-1/2023-05/s1"] = "[raw 2023-05-08 | locomo/conv-1]",
+                ["locomo/conv-1/2023-06/s2"] = "[raw 2023-06-03 | locomo/conv-1]",
             });
         var stdout = new StringWriter();
 
