@@ -1,10 +1,10 @@
-import antigravity from "@lobehub/icons-static-svg/icons/antigravity.svg";
-import claudeCode from "@lobehub/icons-static-svg/icons/claudecode.svg";
-import codex from "@lobehub/icons-static-svg/icons/codex.svg";
-import deepseek from "@lobehub/icons-static-svg/icons/deepseek.svg";
-import hermes from "@lobehub/icons-static-svg/icons/hermesagent.svg";
-import openCode from "@lobehub/icons-static-svg/icons/opencode.svg";
-import pi from "@lobehub/icons-static-svg/icons/pi.svg";
+import antigravity from "@/assets/clients/antigravity.svg";
+import claudeCode from "@/assets/clients/claudecode.svg";
+import codex from "@/assets/clients/codex.svg";
+import deepseek from "@/assets/clients/deepseek.svg";
+import hermes from "@/assets/clients/hermesagent.svg";
+import openCode from "@/assets/clients/opencode.svg";
+import pi from "@/assets/clients/pi.svg";
 import { Terminal } from "lucide-react";
 import { cn } from "@/lib/utils";
 

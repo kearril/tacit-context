@@ -1,8 +1,8 @@
 # 原始对话采集插件协议（Capture Plugin Protocol v1）
 
-TacitContext 不在核心二进制中内置任何客户端日志解析器，而是通过极薄的「源级单次调用 `stdin`/`stdout` 协议」把发现、过滤、噪音清洗与采集粒度完全交给外部脚本插件；宿主专注安全底线（合法性校验、强制脱敏、归档路径、Git 提交、水位线持久化与索引更新）。
+TacitContext 不在核心二进制中内置客户端日志解析器，而是通过极薄的「源级单次调用 `stdin`/`stdout` 协议」把发现、过滤、噪音清洗与采集粒度交给外部插件；宿主专注安全底线（合法性校验、强制脱敏、归档路径、Git 提交、水位线持久化与索引更新）。
 
-仓库 `plugins/capture/` 随附三份零第三方依赖的纯标准库 Python 3 参考插件：`claude.py`、`omp.py`、`antigravity.py`。本机使用时建议复制到自定义目录（例如 `~/.tacit/plugins/`）并在 `config.yaml` 中指向该路径，便于按需定制且不被包管理器升级覆盖。
+**协议完全语言无关**：只要遵循本文档的 `stdin` JSON 输入、`stdout` NDJSON 输出与退出码契约，插件可用任意语言实现（独立编译的二进制、Python、Node/Bun、Go、Rust、Shell 等均可）。仓库 `plugins/capture/` 随附三份零第三方依赖的纯标准库 Python 3 **参考实现**（`claude.py`、`omp.py`、`antigravity.py`）；本机使用时建议复制到自定义目录（例如 `~/.tacit/plugins/`）并在 `config.yaml` 中指向该路径，便于按需定制且不被包管理器升级覆盖。
 
 ## 1. 在 `config.yaml` 中配置插件
 
@@ -14,14 +14,17 @@ clients:
     contextFile: ~/.claude/CLAUDE.md
     sessionsDir: ~/.claude/projects
     capture: [python3, ~/.tacit/plugins/claude.py]
-  - name: custom-sqlite
+  - name: custom-binary
     contextFile: ~/.custom/AGENTS.md
-    # sessionsDir 可省略，插件可自行读取数据库或自定义数据源
-    capture: [uv, run, --script, ~/.tacit/plugins/custom.py]
+    # sessionsDir 可省略，插件可自行读取数据库或自定义数据源；也支持直接调用任意语言编译的二进制或解释器
+    capture: [~/.tacit/plugins/custom-capture]
+  - name: custom-ts
+    contextFile: ~/.other/AGENTS.md
+    capture: [bun, run, ~/.tacit/plugins/custom.ts]
 ```
 
-- **路径展开规则**：宿主仅对 `capture` 数组中等于 `~` 或以 `~/`、`~\` 开头的参数展开家目录；命令名与选项（如 `python3`、`uv`、`--script`）原样保留。
-- **跨平台编码**：宿主启动子进程时默认注入 `PYTHONUTF8=1`（若环境未设置）；单次调用超时 `60s`，超时或取消时终止整棵子进程树。
+- **路径展开规则**：宿主仅对 `capture` 数组中等于 `~` 或以 `~/`、`~\` 开头的参数展开家目录；命令名与选项（如 `python3`、`bun`、`run`）原样保留。
+- **跨平台编码与超时**：宿主启动子进程时默认注入 `PYTHONUTF8=1`（若环境未设置，仅用于确保 Python 插件在各平台默认按 UTF-8 读写，不影响其他语言插件）；单次调用超时 `60s`，超时或取消时终止整棵子进程树。
 - **离线校验**：`tacit check` 仅校验 `capture` 语法（非空数组、无空白项），不检查外部命令在磁盘或 `PATH` 上是否存在。
 
 ## 2. 宿主 → 插件（`stdin`）
