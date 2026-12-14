@@ -6,6 +6,7 @@ export type ServiceLogDay = components["schemas"]["ServiceLogDay"];
 
 export const queryKeys = {
   status: ["status"] as const,
+  graph: ["graph"] as const,
   updateCheck: ["update-check"] as const,
   persona: ["persona"] as const,
   workstreams: ["workstreams"] as const,
@@ -17,10 +18,6 @@ export const queryKeys = {
   rawSessions: ["raw-sessions"] as const,
   rawTranscriptPrefix: ["raw-transcript"] as const,
   rawTranscript: (id: string | null) => ["raw-transcript", id] as const,
-  activityDaysPrefix: ["activity-days"] as const,
-  activityDays: (from: string, to: string) => ["activity-days", from, to] as const,
-  activityDayPrefix: ["activity-day"] as const,
-  activityDay: (date: string) => ["activity-day", date] as const,
   settings: ["settings"] as const,
   logs: ["logs"] as const,
   serviceLogs: (dates: readonly string[]) => ["service-logs", dates] as const,
@@ -32,6 +29,14 @@ export function useStatus() {
     queryKey: queryKeys.status,
     queryFn: () => call(api.GET("/api/status")),
     staleTime: 10_000,
+  });
+}
+
+export function useGraph() {
+  return useQuery({
+    queryKey: queryKeys.graph,
+    queryFn: () => call(api.GET("/api/graph")),
+    staleTime: 15_000,
   });
 }
 
@@ -62,6 +67,7 @@ export function useSyncMutation() {
     mutationFn: (repo: components["schemas"]["SyncTarget"] = "all") => call(api.POST("/api/sync", { body: { repo } })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
+      void qc.invalidateQueries({ queryKey: queryKeys.graph });
       void qc.invalidateQueries({ queryKey: queryKeys.persona });
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
       void qc.invalidateQueries({ queryKey: queryKeys.workstreamPrefix });
@@ -69,8 +75,6 @@ export function useSyncMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.pagePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }
@@ -81,6 +85,7 @@ export function useReindexMutation() {
     mutationFn: () => call(api.POST("/api/reindex")),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
+      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 }
@@ -93,8 +98,6 @@ export function useRawScanMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }
@@ -107,8 +110,6 @@ export function useClearRawMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDaysPrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.activityDayPrefix });
     },
   });
 }

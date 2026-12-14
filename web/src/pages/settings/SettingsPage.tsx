@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { toast } from "sonner";
 import { ApiError, api, call } from "@/api/client";
 import { queryKeys, restartAndWait, useStatus, useTodayWarnings } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
@@ -12,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copy } from "@/copy";
 import { paths } from "@/lib/routes";
-import { useTransientMessage } from "@/lib/use-transient-message";
+import { AboutSection } from "./AboutSection";
 import { ConfigSection } from "./ConfigSection";
 import {
   changeCount,
@@ -33,7 +34,11 @@ export function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const tab = location.pathname.startsWith(paths.logs) ? "logs" : "config";
+  const tab = location.pathname.startsWith(paths.logs)
+    ? "logs"
+    : location.pathname.startsWith(paths.about)
+      ? "about"
+      : "config";
   useDocumentTitle(`${t.tabs[tab]} · ${t.title}`);
 
   const status = useStatus();
@@ -48,7 +53,6 @@ export function SettingsPage() {
   const [serverFieldProblems, setServerFieldProblems] = useState<Problems>({});
   const [serverOtherErrors, setServerOtherErrors] = useState<readonly string[]>([]);
   const [conflict, setConflict] = useState(false);
-  const savedNotice = useTransientMessage();
   const restartAbortRef = useRef<AbortController | null>(null);
   const [restartState, setRestartState] = useState<{
     readonly running: boolean;
@@ -110,7 +114,7 @@ export function SettingsPage() {
       await qc.refetchQueries({ queryKey: queryKeys.settings });
       setEdited(null);
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      savedNotice.show(t.saveBar.saved);
+      toast.success(t.saveBar.saved);
     },
     onError: (err) => {
       if (err instanceof ApiError && err.code === "ConfigChanged") {
@@ -181,16 +185,6 @@ export function SettingsPage() {
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
-            {savedNotice.message && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 text-xs text-status-ok"
-              >
-                <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                {savedNotice.message}
-              </span>
-            )}
           </header>
 
           {needsRestart && (
@@ -226,7 +220,7 @@ export function SettingsPage() {
           <Tabs
             value={tab}
             onValueChange={(next) => {
-              navigate(next === "logs" ? paths.logs : paths.settings);
+              navigate(next === "logs" ? paths.logs : next === "about" ? paths.about : paths.settings);
             }}
           >
             <TabsList variant="line" className="border-b border-border pb-1">
@@ -239,6 +233,7 @@ export function SettingsPage() {
                   </span>
                 )}
               </TabsTrigger>
+              <TabsTrigger value="about">{t.tabs.about}</TabsTrigger>
             </TabsList>
 
             <TabsContent value="config" className="pt-5">
@@ -295,6 +290,10 @@ export function SettingsPage() {
 
             <TabsContent value="logs" className="pt-5">
               <LogsSection />
+            </TabsContent>
+
+            <TabsContent value="about" className="pt-5">
+              <AboutSection />
             </TabsContent>
           </Tabs>
         </div>

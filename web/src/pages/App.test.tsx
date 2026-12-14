@@ -21,7 +21,7 @@ interface MockBackend {
   pageDocs: Record<string, components["schemas"]["PageDocument"]>;
   rawSessions: components["schemas"]["RawItem"][];
   rawLines: Record<string, string[]>;
-  activityByDate: Record<string, components["schemas"]["ActivityDay"]>;
+  graph: components["schemas"]["ContextGraph"];
   logDays: Record<string, components["schemas"]["ServiceLogDay"]>;
   conflictOnce: boolean;
   markersBrokenOnce: boolean;
@@ -209,42 +209,49 @@ function createMockBackend(): MockBackend {
         JSON.stringify({ ts: `${yesterday}T14:01:00Z`, role: "tool", summary: "bash: tail -n 20 proxy.log" }),
       ],
     },
-    activityByDate: {
-      [today]: {
-        date: today,
-        sessions: [
-          {
-            id: "workstation/claude/2026-11/s1",
-            machine: "workstation",
-            client: "claude",
-            started: `${today}T09:00:00Z`,
-            ended: `${today}T09:30:00Z`,
-            title: "Build new web interface",
-          },
-        ],
-        writes: [
-          {
-            at: `${today}T09:40:00Z`,
-            kind: "ws-update",
-            target: "my-app",
-            excerpt: "Completed AppShell and theme tokens",
-          },
-        ],
-      },
-      [yesterday]: {
-        date: yesterday,
-        sessions: [
-          {
-            id: "dev-box/codex/2026-11/s2",
-            machine: "dev-box",
-            client: "codex",
-            started: `${yesterday}T14:00:00Z`,
-            ended: `${yesterday}T14:20:00Z`,
-            title: "Debug proxy timeouts",
-          },
-        ],
-        writes: [],
-      },
+    graph: {
+      nodes: [
+        {
+          id: "ws:my-app",
+          kind: "workstream",
+          slug: "my-app",
+          title: "my-app",
+          summary: "Ship clean web UI",
+          status: "active",
+          updated: "2026-11-05",
+        },
+        {
+          id: "ws:db-migration",
+          kind: "workstream",
+          slug: "db-migration",
+          title: "db-migration",
+          summary: "Hold until weekend window",
+          status: "paused",
+          updated: null,
+        },
+        {
+          id: "page:cache-choice",
+          kind: "page",
+          slug: "cache-choice",
+          title: "Cache Choice",
+          summary: "Use SQLite for local derived index",
+          status: null,
+          updated: "2026-11-05",
+        },
+        {
+          id: "page:deploy-notes",
+          kind: "page",
+          slug: "deploy-notes",
+          title: "Deploy Notes",
+          summary: "Release archive packaging checklist",
+          status: null,
+          updated: "2026-11-02",
+        },
+      ],
+      edges: [
+        { source: "ws:my-app", target: "page:cache-choice" },
+        { source: "page:cache-choice", target: "page:deploy-notes" },
+      ],
     },
     logDays: {
       [today]: {
@@ -359,18 +366,8 @@ function installFetchMock(backend: MockBackend) {
     if (method === "POST" && pathname === "/api/sync") {
       return jsonResponse({ repos: backend.status.repos });
     }
-    if (method === "GET" && pathname === "/api/activity/days") {
-      const dates = Object.keys(backend.activityByDate).sort();
-      return jsonResponse({
-        from: dates[0] ?? "",
-        to: dates[dates.length - 1] ?? "",
-        days: dates.map((d) => ({ date: d, sessions: backend.activityByDate[d]!.sessions.length })),
-        clients: [],
-      });
-    }
-    if (method === "GET" && pathname.startsWith("/api/activity/")) {
-      const date = pathname.slice("/api/activity/".length);
-      return jsonResponse(backend.activityByDate[date] ?? { date, sessions: [], writes: [] });
+    if (method === "GET" && pathname === "/api/graph") {
+      return jsonResponse(backend.graph);
     }
     if (method === "GET" && pathname === "/api/logs") {
       const dates = Object.keys(backend.logDays).sort().reverse();
@@ -472,30 +469,51 @@ describe("TacitContext Web UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders overview metrics, health state, activity timeline and date switching", async () => {
+  it("renders overview graph, clients, metrics, dual-state node inspector and liquid status pill", async () => {
     const user = userEvent.setup();
     renderAt("/");
 
-    expect(await screen.findByText("服务运行正常")).toBeTruthy();
-    const metrics = screen.getByLabelText("上下文统计");
-    expect(within(metrics).getByText("7")).toBeTruthy();
-    expect(within(metrics).getByText("2")).toBeTruthy();
-    expect(within(metrics).getByText("共 3 条")).toBeTruthy();
-    expect(within(metrics).getByText("12")).toBeTruthy();
-    expect(within(metrics).getByText("90%")).toBeTruthy();
-    expect(within(metrics).getByText("45/50")).toBeTruthy();
-    expect(await screen.findByText("Build new web interface")).toBeTruthy();
-    expect(screen.getByText("Completed AppShell and theme tokens")).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "个人知识星图" })).toBeTruthy();
+    expect(await screen.findByText("workstation")).toBeTruthy();
+    expect(screen.getByText("Claude Code")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "前一天" }));
-    expect(await screen.findByText("Debug proxy timeouts")).toBeTruthy();
+    const metrics = screen.getByLabelText("上下文统计");
+    expect(within(metrics).getByText("共 3 条")).toBeTruthy();
+    expect(within(metrics).getByText("45/50")).toBeTruthy();
+
+    // Clicking an active workstream switches right side panel into node inspector
+    await user.click(screen.getByRole("button", { name: /my-app/ }));
+    expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
+    expect(screen.getByText("Ship clean web UI")).toBeTruthy();
+
+    // Navigating across linked neighbor pills in inspector
+    await user.click(screen.getByRole("button", { name: "Cache Choice" }));
+    expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
+
+    // Closing inspector returns to overview summary
+    await user.click(screen.getByRole("button", { name: "返回总览" }));
+    expect(await screen.findByLabelText("上下文统计")).toBeTruthy();
+
+    // Expanding top-right liquid status pill shows pulse & quick actions
+    const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
+    await user.click(within(statusRegion).getByRole("button", { expanded: false }));
+    expect(await within(statusRegion).findByRole("button", { name: /同步双仓/ })).toBeTruthy();
+    await user.click(within(statusRegion).getByRole("button", { name: /同步双仓/ }));
+    expect(await screen.findByText("同步完成")).toBeTruthy();
   });
 
-  it("shows model missing warning on overview when models are unconfigured", async () => {
+  it("shows empty graph state and model missing warning when unconfigured", async () => {
     backend.status = { ...backend.status, embedding: null };
+    backend.graph = { nodes: [], edges: [] };
+    const user = userEvent.setup();
     renderAt("/");
-    expect(await screen.findByText("未配置 Embedding 模型")).toBeTruthy();
+
+    expect(await screen.findByText("你的记忆星图正在等待第一颗星")).toBeTruthy();
     expect(screen.getByText("未启用嵌入")).toBeTruthy();
+
+    const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
+    await user.click(within(statusRegion).getByRole("button", { expanded: false }));
+    expect(await within(statusRegion).findByText("未配置 Embedding 模型")).toBeTruthy();
   });
 
   it("navigates persona global and domain views", async () => {
@@ -648,7 +666,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
   });
 
-  it("checks updates, runs reindex, copies paths, and confirms/cancels Clear Raw on About page", async () => {
+  it("checks updates, runs reindex, copies paths, and confirms/cancels Clear Raw in Settings About tab", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -656,10 +674,9 @@ describe("TacitContext Web UI", () => {
       value: { writeText },
     });
 
-    renderAt("/about");
+    renderAt("/settings/about");
 
-    expect(await screen.findByRole("heading", { name: "关于" })).toBeTruthy();
-    expect((await screen.findAllByText("v2.1.0")).length).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText("v2.1.0")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
 
@@ -683,23 +700,24 @@ describe("TacitContext Web UI", () => {
     expect(backend.clearRawCalled).toBe(1);
   });
 
-  it("persists theme toggle across light, dark and system modes", async () => {
+  it("removes standalone /about route and persists light/dark theme toggle", async () => {
     const user = userEvent.setup();
-    renderAt("/");
-    await screen.findByText("服务运行正常");
+    const notFound = renderAt("/about");
+    expect(await screen.findByText("页面不存在")).toBeTruthy();
+    notFound.unmount();
 
-    await user.click(screen.getByRole("button", { name: "深色" }));
+    renderAt("/");
+    await screen.findByText("workstation");
+
+    const toggle = screen.getByRole("switch", { name: "切换明暗主题" });
+    await user.click(toggle);
     expect(window.localStorage.getItem("tacit-theme")).toBe("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("dark");
 
-    await user.click(screen.getByRole("button", { name: "浅色" }));
+    await user.click(toggle);
     expect(window.localStorage.getItem("tacit-theme")).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("light");
-
-    await user.click(screen.getByRole("button", { name: "跟随系统" }));
-    expect(window.localStorage.getItem("tacit-theme")).toBeNull();
-    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("light dark");
   });
 });

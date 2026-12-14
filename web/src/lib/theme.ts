@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -90,6 +91,45 @@ export function setThemeMode(mode: ThemeMode): void {
   }
   applyTheme(mode);
   notify();
+}
+
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
+
+export function toggleThemeWithTransition(origin?: { readonly x: number; readonly y: number }): "light" | "dark" {
+  const next: "light" | "dark" = resolveTheme(currentMode) === "dark" ? "light" : "dark";
+  if (typeof document === "undefined" || typeof document.startViewTransition !== "function" || prefersReducedMotion()) {
+    setThemeMode(next);
+    return next;
+  }
+
+  const x = origin?.x ?? window.innerWidth / 2;
+  const y = origin?.y ?? window.innerHeight / 2;
+  const maxRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+
+  const transition = document.startViewTransition(() => {
+    flushSync(() => {
+      setThemeMode(next);
+    });
+  });
+
+  void transition.ready.then(() => {
+    document.documentElement.animate(
+      {
+        clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${maxRadius}px at ${x}px ${y}px)`],
+      },
+      {
+        duration: 480,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        pseudoElement: "::view-transition-new(root)",
+      },
+    );
+  });
+
+  return next;
 }
 
 export function getThemeMode(): ThemeMode {

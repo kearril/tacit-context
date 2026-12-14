@@ -30,10 +30,6 @@ export const routes: RouteObject[] = [
         path: `${paths.settings.slice(1)}/*`,
         lazy: async () => ({ Component: (await import("@/pages/settings/SettingsPage")).SettingsPage }),
       },
-      {
-        path: paths.about.slice(1),
-        lazy: async () => ({ Component: (await import("@/pages/AboutPage")).AboutPage }),
-      },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
