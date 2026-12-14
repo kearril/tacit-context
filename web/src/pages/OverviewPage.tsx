@@ -189,9 +189,31 @@ export function OverviewPage() {
               showOrphans={showOrphans}
               showPaused={showPaused}
               showRaw={showRaw}
-              onToggleOrphans={() => setShowOrphans((v) => !v)}
-              onTogglePaused={() => setShowPaused((v) => !v)}
-              onToggleRaw={() => setShowRaw((v) => !v)}
+              onToggleOrphans={() => {
+                if (
+                  showOrphans &&
+                  selectedNode?.kind === "page" &&
+                  (fullAdjacency.get(selectedNode.id)?.size ?? 0) === 0
+                ) {
+                  setSelectedId(null);
+                  setHoveredId(null);
+                }
+                setShowOrphans((v) => !v);
+              }}
+              onTogglePaused={() => {
+                if (showPaused && selectedNode?.kind === "workstream" && selectedNode.status !== "active") {
+                  setSelectedId(null);
+                  setHoveredId(null);
+                }
+                setShowPaused((v) => !v);
+              }}
+              onToggleRaw={() => {
+                if (showRaw && selectedNode?.kind === "raw") {
+                  setSelectedId(null);
+                  setHoveredId(null);
+                }
+                setShowRaw((v) => !v);
+              }}
               selectedId={effectiveSelectedId}
               hoveredId={effectiveHoveredId}
               hoveredClient={hoveredClient}

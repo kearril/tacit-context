@@ -676,12 +676,12 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
         const graph = graphRef.current;
         if (!graph) return;
 
-        // Abort any in-flight fly-to tween from ForceGraph3D before zooming smoothly along the live offset vector.
-        const currentPos = graph.cameraPosition();
-        graph.cameraPosition(currentPos, undefined, 0);
-
+        // Abort any in-flight fly-to tween from ForceGraph3D while preserving controls.target.
         const camera = graph.camera();
         const controls = graph.controls() as unknown as OrbitControlsLike;
+        const currentPos = graph.cameraPosition();
+        graph.cameraPosition(currentPos, { x: controls.target.x, y: controls.target.y, z: controls.target.z }, 0);
+
         const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
         const currentDist = offset.length();
         if (currentDist < 0.001) return;

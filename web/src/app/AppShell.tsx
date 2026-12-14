@@ -104,7 +104,6 @@ export function AppShell() {
                           <NavLink
                             to={to}
                             end={end}
-                            aria-label={label}
                             onMouseEnter={() => setHoveredNav(to)}
                             onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
                             className={cn(
