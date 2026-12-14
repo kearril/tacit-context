@@ -27,7 +27,7 @@ flowchart LR
 ## 2. 采集插件与前端约定
 
 ### 外部采集插件（`plugins/capture/`）
-- 核心不再内置任何客户端解析器；参考实现 `plugins/capture/{claude,omp,antigravity}.py` 必须保持纯标准库 Python 3、零第三方依赖。
+- 参考实现 `plugins/capture/{claude,omp,antigravity}.py` 必须保持纯标准库 Python 3、零第三方依赖。
 - 参考插件默认粒度为 `meta(title, cwd)` + `user` + `assistant` + 仅行动类 `tool`（命令与写/改文件），在插件侧过滤子代理、`thinking`、工具输出与只读探测。
 - 新增常见客户端预设时更新 `Settings/ClientPresets.cs`，并在 `plugins/capture/test_plugins.py` 补齐脱敏夹具测试。
 

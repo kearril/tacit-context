@@ -89,7 +89,7 @@ retrieval:
 | `clients[].name` | —（必填） | 是 | `1–32` 位 `[a-z0-9-]`，配置内唯一 |
 | `clients[].contextFile` | —（必填） | 是 | 全局上下文文件路径，**多个客户端不得共用同一文件** |
 | `clients[].sessionsDir` | 空 | 是 | 传给采集插件的源目录（支持 `~` 展开）；可选，省略时传 `null` |
-| `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集；旧键 `clients[].format` 已退役拒绝加载） |
+| `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集） |
 | `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 可选 |
 | `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |
 | `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
@@ -127,7 +127,7 @@ CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法
 
 | 现象 | 根因与处置 |
 | :--- | :--- |
-| 启动失败 / 配置报错 | `config.yaml` 含未知/已退役键（如 `clients[].format`）、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
+| 启动失败 / 配置报错 | `config.yaml` 含未知键、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
 | 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；补齐配置后运行 `tacit restart`（查原始对话可先用 `tacit raw search --fast`） |
 | 采集插件失败或无输出 | 运行 `tacit raw scan --client <name> --dry-run --rescan` 看退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 喂 JSON 独立调试 |
 | `tacit restart` / 设置页重启未生效 | 新配置校验或启动失败已自动回退旧配置；查看 `tacit restart` 报错、`tacit status` 与服务日志（改 `server.port` 请重启 `tacit serve` 进程） |
