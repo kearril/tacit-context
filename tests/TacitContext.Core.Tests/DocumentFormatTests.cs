@@ -144,7 +144,7 @@ public sealed class DocumentFormatTests
 
     [Theory]
     [InlineData("## Background\nWhy.\n\n## State\n- Schema migrated. Next: switch reads.\n", "Schema migrated.")]
-    [InlineData("## Now\n迁移完成。下一步切换读流量。\n", "迁移完成。")]
+    [InlineData("## State\n迁移完成。下一步切换读流量。\n", "迁移完成。")]
     [InlineData("## Background\n\n## Where\nRepository at ~/src/my-app\n", "Repository at ~/src/my-app")]
     [InlineData("## State\n```bash\nmake test\n```\nTests pass. Next: release.\n", "Tests pass.")]
     public void Workstream_summary_falls_back_to_the_first_sentence(string body, string summary)

@@ -23,7 +23,7 @@ internal sealed class ModelProbe
         _secrets = secrets;
     }
 
-    /// <summary>Probes the v2 models: the embedding model, then the decision model, or only the one named.</summary>
+    /// <summary>Probes the auxiliary models: the embedding model, then the decision model, or only the one named.</summary>
     public static async Task<IReadOnlyList<ProbeResult>> RunAsync(
         Settings.TacitSettings settings, ModelRole? only, TimeProvider time, CancellationToken cancellationToken)
     {

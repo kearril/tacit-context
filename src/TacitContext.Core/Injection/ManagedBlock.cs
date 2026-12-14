@@ -7,7 +7,7 @@ namespace TacitContext.Core.Injection;
 internal sealed record ContextClient(string Name, string ContextFile);
 
 /// <summary>
-/// The v2 managed block of a client's context file: the machine, the persona rules that apply on this machine and
+/// The managed block of a client's context file: the machine, the persona rules that apply on this machine and
 /// client (with their {...} prefix dropped), the trigger of each domain that keeps a rule here, the active workstreams,
 /// and the fixed context principles. Transcripts never go in.
 /// </summary>

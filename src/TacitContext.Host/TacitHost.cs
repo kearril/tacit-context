@@ -14,7 +14,7 @@ using TacitContext.Host.Api;
 namespace TacitContext.Host;
 
 /// <summary>
-/// Serves the v2 API and the web interface of a started <see cref="TacitService"/> on every IPv4 address of this
+/// Serves the HTTP API and the web interface of a started <see cref="TacitService"/> on every IPv4 address of this
 /// machine, without a login: requests from outside the private networks (<see cref="PrivateNetworks"/>) are refused.
 /// </summary>
 internal sealed class TacitHost : IAsyncDisposable

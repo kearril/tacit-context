@@ -56,7 +56,7 @@ internal sealed record RawSessionRow(
 /// </summary>
 internal sealed class SearchIndex : IDisposable
 {
-    internal const string SchemaVersion = "v2-4";
+    internal const string SchemaVersion = "1";
     private const int RrfK = 60;
 
     private readonly string _contextPath;

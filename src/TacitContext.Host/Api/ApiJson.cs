@@ -7,7 +7,7 @@ using TacitContext.Core.Writing;
 
 namespace TacitContext.Host.Api;
 
-// Source-generated contracts of the v2 API (no reflection under trimming); the CLI reads its replies with them too.
+// Source-generated contracts of the HTTP API (no reflection under trimming); the CLI reads its replies with them too.
 [JsonSerializable(typeof(ApiFailure))]
 [JsonSerializable(typeof(TacitStatus))]
 [JsonSerializable(typeof(ProbeReply))]

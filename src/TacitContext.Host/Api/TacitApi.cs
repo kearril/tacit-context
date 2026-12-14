@@ -90,7 +90,7 @@ internal sealed record ProbeReply(IReadOnlyList<ProbeResult> Results);
 internal sealed record ApiFailure([property: JsonConverter(typeof(JsonStringEnumConverter<TacitError>))] TacitError Error, string Message);
 
 /// <summary>
-/// The v2 HTTP API under /api, for the CLI and the web interface. No login: a request from another device on a private
+/// The HTTP API under /api, for the CLI and the web interface. No login: a request from another device on a private
 /// network is served, but every request must come from the service's own origin, name a host that belongs to this
 /// machine (DNS rebinding), and send JSON when it writes.
 /// </summary>

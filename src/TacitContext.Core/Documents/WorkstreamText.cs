@@ -5,7 +5,7 @@ namespace TacitContext.Core.Documents;
 
 /// <summary>
 /// workstreams/&lt;slug&gt;.md. Sections are free-form; <see cref="Summary"/> falls back to the first sentence of State,
-/// then Now, then the first non-empty section when the header has none.
+/// or the first non-empty section when the header has none.
 /// </summary>
 internal sealed partial record WorkstreamText(string? Status, string Summary, IReadOnlyList<MarkdownSection> Sections, IReadOnlyList<FormatIssue> Problems)
 {
@@ -39,7 +39,6 @@ internal sealed partial record WorkstreamText(string? Status, string Summary, IR
     private string FallbackSummary(string[] lines)
     {
         var source = Section("State") is { Body.Length: > 0 } state ? state
-            : Section("Now") is { Body.Length: > 0 } now ? now
             : Sections.FirstOrDefault(section => section.Body.Length > 0);
         if (source is null)
             return "";
