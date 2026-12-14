@@ -1,102 +1,193 @@
-import { Activity, BookOpen, FileText, Info, Layers, MessageSquareText, Settings, UserRound } from "lucide-react";
-import { NavLink, Outlet } from "react-router";
-import { useStatus, useTodayWarnings } from "@/api/queries";
+import { LazyMotion, MotionConfig, domMax } from "motion/react";
+import * as m from "motion/react-m";
+import { useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
+import { Toaster } from "sonner";
+import { useTodayWarnings } from "@/api/queries";
+import {
+  BrandJadeMark,
+  OverviewGraphIcon,
+  PagesDocIcon,
+  PersonaUserIcon,
+  RawChatIcon,
+  SettingsCogIcon,
+  WorkstreamsLayersIcon,
+} from "@/components/icons/AnimatedIcons";
+import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
-import { paths } from "@/lib/routes";
+import { JELLY_SPRING, NAV_PILL_SPRING } from "@/lib/motion";
+import { PROJECT_URL, paths } from "@/lib/routes";
+import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const MAIN_NAV = [
-  { to: paths.overview, label: copy.nav.overview, icon: Activity, end: true },
-  { to: paths.persona, label: copy.nav.persona, icon: UserRound, end: false },
-  { to: paths.workstreams, label: copy.nav.workstreams, icon: Layers, end: false },
-  { to: paths.pages, label: copy.nav.pages, icon: FileText, end: false },
-  { to: paths.raw, label: copy.nav.raw, icon: MessageSquareText, end: false },
-  { to: paths.settings, label: copy.nav.settings, icon: Settings, end: false },
+  { to: paths.overview, label: copy.nav.overview, icon: OverviewGraphIcon, end: true },
+  { to: paths.persona, label: copy.nav.persona, icon: PersonaUserIcon, end: false },
+  { to: paths.workstreams, label: copy.nav.workstreams, icon: WorkstreamsLayersIcon, end: false },
+  { to: paths.pages, label: copy.nav.pages, icon: PagesDocIcon, end: false },
+  { to: paths.raw, label: copy.nav.raw, icon: RawChatIcon, end: false },
+  { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: false },
 ] as const;
 
 export function AppShell() {
-  const status = useStatus();
+  const location = useLocation();
   const warnings = useTodayWarnings();
+  const { resolved } = useTheme();
   const warningCount = warnings.data?.count ?? 0;
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   return (
-    <TooltipProvider delay={350}>
-      <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-        <a
-          href="#content"
-          className="sr-only z-50 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
-        >
-          {copy.skipToContent}
-        </a>
-        <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
-          <div className="flex h-14 items-center px-4">
-            <NavLink to={paths.overview} className="flex items-center gap-2.5 text-sidebar-foreground no-underline">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <BookOpen className="size-4" aria-hidden="true" />
-              </span>
-              <span className="text-[15px] font-semibold tracking-[-0.02em]">{copy.brand}</span>
-            </NavLink>
-          </div>
+    <LazyMotion features={domMax}>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider>
+          <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
+            {/* Soft ambient jade aura behind floating chrome */}
+            <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+              <div
+                className="absolute -top-44 left-[12%] h-[40vw] w-[40vw] rounded-full blur-[96px]"
+                style={{ background: "radial-gradient(circle, var(--ambient-1), transparent 70%)" }}
+              />
+              <div
+                className="absolute right-[6%] -bottom-36 h-[34vw] w-[34vw] rounded-full blur-[96px]"
+                style={{ background: "radial-gradient(circle, var(--ambient-2), transparent 70%)" }}
+              />
+              <div
+                className="absolute top-[30%] -left-24 h-[28vw] w-[28vw] rounded-full blur-[96px]"
+                style={{ background: "radial-gradient(circle, var(--ambient-3), transparent 70%)" }}
+              />
+            </div>
 
-          <nav aria-label={copy.nav.label} className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-2">
-            {MAIN_NAV.map(({ to, label, icon: Icon, end }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                className={({ isActive }) =>
-                  cn(
-                    "flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors duration-100 select-none",
-                    isActive
-                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                      : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
-                  )
-                }
-              >
-                <Icon className="size-4 shrink-0 opacity-80" aria-hidden="true" />
-                <span className="flex-1 truncate">{label}</span>
-                {to === paths.settings && warningCount > 0 && (
-                  <span
-                    aria-label={copy.nav.todayWarningsAria(warningCount)}
-                    className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-warn/15 px-1.5 font-mono text-[11px] font-medium text-status-warn tabular-nums"
-                  >
-                    {warningCount}
-                  </span>
-                )}
-              </NavLink>
-            ))}
-          </nav>
-
-          <div className="flex flex-col gap-2.5 border-t border-sidebar-border px-2.5 py-3">
-            <NavLink
-              to={paths.about}
-              className={({ isActive }) =>
-                cn(
-                  "flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 select-none",
-                  isActive
-                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
-                )
-              }
+            <a
+              href="#content"
+              className="sr-only z-50 rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
             >
-              <Info className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-              <span className="shrink-0">{copy.nav.about}</span>
-              {status.data?.version && (
-                <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground tabular-nums">
-                  v{status.data.version}
-                </span>
-              )}
-            </NavLink>
-            <ThemeToggle />
-          </div>
-        </aside>
+              {copy.skipToContent}
+            </a>
 
-        <main id="content" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-          <Outlet />
-        </main>
-      </div>
-    </TooltipProvider>
+            {/* Floating 3-section top bar: bare brand left, 6-route bouncy pill center, tools + liquid status right */}
+            <header className="pointer-events-none fixed inset-x-5 top-3.5 z-40 grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-3">
+              {/* Left: Bare brand mark & title (no capsule shell) */}
+              <div className="pointer-events-auto justify-self-start">
+                <NavLink
+                  to={paths.overview}
+                  className="group inline-flex items-center gap-2.5 px-1 py-1 text-foreground no-underline select-none"
+                >
+                  <m.span
+                    whileHover={{ rotate: -8, scale: 1.08 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={JELLY_SPRING}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_6px_16px_-4px_oklch(0.52_0.165_248/0.48),inset_0_1px_1px_rgba(255,255,255,0.45)]"
+                    style={{ background: "linear-gradient(135deg, var(--primary), var(--status-ok))" }}
+                  >
+                    <BrandJadeMark className="size-4" />
+                  </m.span>
+                  <span className="text-[15.5px] font-semibold tracking-[-0.025em]">{copy.brand}</span>
+                </NavLink>
+              </div>
+
+              {/* Center: Floating 6-route jade pill navigation */}
+              <nav
+                aria-label={copy.nav.label}
+                className="jade-glass pointer-events-auto relative inline-flex h-11 items-center gap-0.5 justify-self-center rounded-full p-1"
+              >
+                {MAIN_NAV.map(({ to, label, icon: Icon, end }) => {
+                  const active = end
+                    ? location.pathname === to
+                    : location.pathname === to || location.pathname.startsWith(`${to}/`);
+                  const iconActive = active || hoveredNav === to;
+                  return (
+                    <Tooltip key={to}>
+                      <TooltipTrigger
+                        render={
+                          <NavLink
+                            to={to}
+                            end={end}
+                            onMouseEnter={() => setHoveredNav(to)}
+                            onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
+                            className={cn(
+                              "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
+                              active
+                                ? "font-semibold text-foreground"
+                                : "font-medium text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {active && (
+                              <m.span
+                                layoutId="topbar-nav-pill"
+                                transition={NAV_PILL_SPRING}
+                                aria-hidden="true"
+                                className="jade-pill-active pointer-events-none absolute inset-0 z-0 rounded-full"
+                              />
+                            )}
+                            <span className="relative z-10 inline-flex items-center gap-1.5">
+                              <Icon active={iconActive} className="size-4 shrink-0" />
+                              <span className="sr-only lg:not-sr-only">{label}</span>
+                              {to === paths.settings && warningCount > 0 && (
+                                <span
+                                  aria-label={copy.nav.todayWarningsAria(warningCount)}
+                                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/18 px-1 font-mono text-[10.5px] font-semibold text-status-warn tabular-nums"
+                                >
+                                  {warningCount}
+                                </span>
+                              )}
+                            </span>
+                          </NavLink>
+                        }
+                      />
+                      <TooltipContent side="bottom" className="lg:hidden">
+                        {label}
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </nav>
+
+              {/* Right: Independent GitHub + Independent Theme Toggle + Liquid Status Pill */}
+              <div className="pointer-events-auto flex items-center gap-2 justify-self-end">
+                <TooltipHint content={copy.about.github} side="bottom">
+                  <m.a
+                    href={PROJECT_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={copy.about.github}
+                    whileHover={{ y: -1, scale: 1.04 }}
+                    whileTap={{ scale: 0.93 }}
+                    transition={JELLY_SPRING}
+                    className="jade-glass inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <GitHubMark className="size-[17px]" />
+                  </m.a>
+                </TooltipHint>
+                <ThemeToggle />
+                <StatusPill />
+              </div>
+            </header>
+
+            <main id="content" className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-16">
+              <Outlet />
+            </main>
+
+            <Toaster
+              theme={resolved}
+              position="bottom-center"
+              offset={72}
+              toastOptions={{
+                className: "jade-glass-strong !rounded-2xl !text-[13px] !text-foreground",
+              }}
+            />
+          </div>
+        </TooltipProvider>
+      </MotionConfig>
+    </LazyMotion>
+  );
+}
+
+function GitHubMark({ className }: { readonly className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+    </svg>
   );
 }

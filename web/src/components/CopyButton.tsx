@@ -1,6 +1,7 @@
 import { Check, Copy, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { copyText } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -33,13 +34,12 @@ export function CopyButton({
   const text =
     state === "copied" ? copy.common.copied : state === "error" ? copy.common.copyFailed : (label ?? copy.common.copy);
 
-  return (
+  const button = (
     <Button
       type="button"
       variant={variant}
       size={size}
       aria-label={text}
-      title={text}
       className={cn("pressable", className)}
       onClick={() => {
         void copyText(value).then(
@@ -57,5 +57,15 @@ export function CopyButton({
       )}
       {showText && <span>{text}</span>}
     </Button>
+  );
+
+  if (showText) {
+    return button;
+  }
+
+  return (
+    <TooltipHint content={text} side="top">
+      {button}
+    </TooltipHint>
   );
 }

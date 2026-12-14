@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { toast } from "sonner";
 import { ApiError, api, call } from "@/api/client";
-import { queryKeys, restartAndWait, useStatus, useTodayWarnings } from "@/api/queries";
+import { queryKeys, useServiceRestart, useStatus, useTodayWarnings } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copy } from "@/copy";
 import { paths } from "@/lib/routes";
-import { useTransientMessage } from "@/lib/use-transient-message";
+import { AboutSection } from "./AboutSection";
 import { ConfigSection } from "./ConfigSection";
 import {
   changeCount,
@@ -33,7 +34,11 @@ export function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const tab = location.pathname.startsWith(paths.logs) ? "logs" : "config";
+  const tab = location.pathname.startsWith(paths.logs)
+    ? "logs"
+    : location.pathname.startsWith(paths.about)
+      ? "about"
+      : "config";
   useDocumentTitle(`${t.tabs[tab]} · ${t.title}`);
 
   const status = useStatus();
@@ -48,15 +53,11 @@ export function SettingsPage() {
   const [serverFieldProblems, setServerFieldProblems] = useState<Problems>({});
   const [serverOtherErrors, setServerOtherErrors] = useState<readonly string[]>([]);
   const [conflict, setConflict] = useState(false);
-  const savedNotice = useTransientMessage();
-  const restartAbortRef = useRef<AbortController | null>(null);
+  const { restarting, restart } = useServiceRestart();
   const [restartState, setRestartState] = useState<{
-    readonly running: boolean;
     readonly message: string | null;
     readonly error: boolean;
-  }>({ running: false, message: null, error: false });
-
-  useEffect(() => () => restartAbortRef.current?.abort(), []);
+  }>({ message: null, error: false });
 
   const doc = settingsQuery.data ?? null;
   const activeForm = useMemo(() => {
@@ -110,7 +111,7 @@ export function SettingsPage() {
       await qc.refetchQueries({ queryKey: queryKeys.settings });
       setEdited(null);
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      savedNotice.show(t.saveBar.saved);
+      toast.success(t.saveBar.saved);
     },
     onError: (err) => {
       if (err instanceof ApiError && err.code === "ConfigChanged") {
@@ -135,41 +136,15 @@ export function SettingsPage() {
   }
 
   async function handleRestart() {
-    if (!status.data || restartState.running) {
+    if (!status.data || restarting) {
       return;
     }
-    restartAbortRef.current?.abort();
-    const controller = new AbortController();
-    restartAbortRef.current = controller;
-    setRestartState({ running: true, message: t.restart.waiting, error: false });
-    try {
-      const outcome = await restartAndWait(status.data.generation, { signal: controller.signal });
-      if (outcome.aborted) {
-        return;
-      }
-      if (outcome.ok) {
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: queryKeys.status }),
-          qc.invalidateQueries({ queryKey: queryKeys.settings }),
-        ]);
-        setRestartState({ running: false, message: t.restart.done, error: false });
-      } else {
-        setRestartState({
-          running: false,
-          message: outcome.problem === "timeout" ? t.restart.timeout : t.restart.failed(outcome.problem ?? ""),
-          error: true,
-        });
-      }
-    } catch (err) {
-      if (controller.signal.aborted) {
-        return;
-      }
-      setRestartState({
-        running: false,
-        message: t.restart.failed(err instanceof Error ? err.message : String(err)),
-        error: true,
-      });
+    setRestartState({ message: t.restart.waiting, error: false });
+    const result = await restart(status.data.generation);
+    if (result.aborted) {
+      return;
     }
+    setRestartState({ message: result.message, error: !result.ok });
   }
 
   const needsRestart = Boolean(doc?.restartNeeded || status.data?.restartNeeded);
@@ -181,16 +156,6 @@ export function SettingsPage() {
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
-            {savedNotice.message && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 text-xs text-status-ok"
-              >
-                <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                {savedNotice.message}
-              </span>
-            )}
           </header>
 
           {needsRestart && (
@@ -201,11 +166,11 @@ export function SettingsPage() {
                 <Button
                   size="xs"
                   variant="default"
-                  disabled={restartState.running || !status.data}
+                  disabled={restarting || !status.data}
                   onClick={() => void handleRestart()}
                 >
-                  {restartState.running ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />}
-                  {restartState.running ? copy.overview.restarting : t.restart.action}
+                  {restarting ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />}
+                  {restarting ? copy.overview.restarting : t.restart.action}
                 </Button>
               </AlertTitle>
               {restartState.message && (
@@ -226,7 +191,7 @@ export function SettingsPage() {
           <Tabs
             value={tab}
             onValueChange={(next) => {
-              navigate(next === "logs" ? paths.logs : paths.settings);
+              navigate(next === "logs" ? paths.logs : next === "about" ? paths.about : paths.settings);
             }}
           >
             <TabsList variant="line" className="border-b border-border pb-1">
@@ -239,6 +204,7 @@ export function SettingsPage() {
                   </span>
                 )}
               </TabsTrigger>
+              <TabsTrigger value="about">{t.tabs.about}</TabsTrigger>
             </TabsList>
 
             <TabsContent value="config" className="pt-5">
@@ -295,6 +261,10 @@ export function SettingsPage() {
 
             <TabsContent value="logs" className="pt-5">
               <LogsSection />
+            </TabsContent>
+
+            <TabsContent value="about" className="pt-5">
+              <AboutSection />
             </TabsContent>
           </Tabs>
         </div>

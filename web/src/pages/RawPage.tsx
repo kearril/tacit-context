@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Folder, MessageSquareText, RefreshCw, Search, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
+import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { queryKeys, useRawScanMutation } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
@@ -21,7 +22,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { clientDisplayName, copy } from "@/copy";
 import { formatClock, formatDateTime, formatShortDate } from "@/lib/format";
 import { rawSessionPath } from "@/lib/routes";
-import { useTransientMessage } from "@/lib/use-transient-message";
 import { cn } from "@/lib/utils";
 
 const t = copy.raw;
@@ -56,12 +56,27 @@ function parseJsonlLine(line: string): ParsedTurn {
 
 export function RawPage() {
   const params = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = params["*"] || null;
 
   const [filterText, setFilterText] = useState("");
   const [machineFilter, setMachineFilter] = useState("all");
-  const [clientFilter, setClientFilter] = useState("all");
-  const scanNotice = useTransientMessage();
+  const clientFilter = searchParams.get("client") ?? "all";
+
+  function setClientFilter(next: string) {
+    setSearchParams(
+      (prev) => {
+        const updated = new URLSearchParams(prev);
+        if (next === "all") {
+          updated.delete("client");
+        } else {
+          updated.set("client", next);
+        }
+        return updated;
+      },
+      { replace: true },
+    );
+  }
 
   const sessionsQuery = useQuery({
     queryKey: queryKeys.rawSessions,
@@ -145,14 +160,13 @@ export function RawPage() {
   const loadedLines = linesQuery.data?.pages.reduce((sum, p) => sum + p.lines.length, 0) ?? 0;
 
   function handleScan() {
-    scanNotice.clear();
     scanMutation.mutate(undefined, {
       onSuccess: (res) => {
         const added = res.clients.reduce((sum, c) => sum + c.added, 0);
-        scanNotice.show(t.scanDone(added), 3000);
+        toast.success(t.scanDone(added));
       },
       onError: (err) => {
-        scanNotice.show(err instanceof Error ? err.message : String(err), 4000);
+        toast.error(err instanceof Error ? err.message : String(err));
       },
     });
   }
@@ -185,12 +199,6 @@ export function RawPage() {
           <TooltipContent side="bottom">{scanMutation.isPending ? t.scanning : t.scan}</TooltipContent>
         </Tooltip>
       </div>
-
-      {scanNotice.message && (
-        <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
-          {scanNotice.message}
-        </p>
-      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -264,7 +272,10 @@ export function RawPage() {
         return (
           <li key={session.id}>
             <Link
-              to={rawSessionPath(session.id)}
+              to={{
+                pathname: rawSessionPath(session.id),
+                search: searchParams.size ? `?${searchParams.toString()}` : "",
+              }}
               aria-current={selected ? "page" : undefined}
               className={cn(
                 "flex w-full flex-col gap-1 rounded-md px-2.5 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",

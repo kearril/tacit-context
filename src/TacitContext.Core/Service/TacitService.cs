@@ -75,7 +75,6 @@ internal sealed class TacitService : IAsyncDisposable
             new WriteHooks((write, ct) => Context.WriteAsync(write, ct), OnCommitted));
         Search = new ContextSearch(Index, embed, decide, settings.AbstainThreshold, time);
         Reads = new ContextReads(settings.ContextPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList(), Index, time);
-        Activity = new ActivityReads(settings.ContextPath, settings.RawPath);
 
         _vectors = new Background("Embedding", logger,
             () => settings.Embedding is null ? Task.CompletedTask : Index.FillVectorsAsync(embed.Invoke, _stopping.Token));
@@ -99,8 +98,6 @@ internal sealed class TacitService : IAsyncDisposable
     public RepoSync Raw { get; }
 
     public ContextReads Reads { get; }
-
-    public ActivityReads Activity { get; }
 
     /// <summary>Why only 127.0.0.1 is listened on, when the other addresses could not be; the host sets it.</summary>
     public string? ListenerProblem { get; set; }

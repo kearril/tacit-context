@@ -10,7 +10,7 @@ export const paths = {
   raw: "/raw",
   settings: "/settings",
   logs: "/settings/logs",
-  about: "/about",
+  about: "/settings/about",
 } as const;
 
 export function workstreamPath(name: string): string {

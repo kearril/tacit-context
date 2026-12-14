@@ -1664,21 +1664,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/activity/days": {
+    "/api/graph": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Sessions per local day from `from` to `to`, both included. A range covers 1 to 126 days; a longer or reversed one is refused with 400. */
         get: {
             parameters: {
-                query: {
-                    from: string;
-                    to: string;
-                    zone?: string;
-                };
+                query?: never;
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1691,82 +1686,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["ActivityDays"];
-                    };
-                };
-                /** @description Bad Request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Internal Server Error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/activity/{date}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: {
-                    zone?: string;
-                };
-                header?: never;
-                path: {
-                    date: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ActivityDay"];
-                    };
-                };
-                /** @description Bad Request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
+                        "application/json": components["schemas"]["ContextGraph"];
                     };
                 };
                 /** @description Forbidden */
@@ -1801,20 +1721,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        ActivityDay: {
-            /** Format: date */
-            date: string;
-            sessions: components["schemas"]["DaySession"][];
-            writes: components["schemas"]["DayWrite"][];
-        };
-        ActivityDays: {
-            /** Format: date */
-            from: string;
-            /** Format: date */
-            to: string;
-            days: components["schemas"]["DayCount"][];
-            clients: components["schemas"]["ClientLatest"][];
-        };
         ApiFailure: {
             error: components["schemas"]["TacitError"];
             message: string;
@@ -1832,12 +1738,6 @@ export interface components {
             contextFile: string;
             sessionsDir?: null | string;
             capture?: null | string[];
-        };
-        ClientLatest: {
-            client: string;
-            machine: string;
-            /** Format: date-time */
-            ended: string;
         };
         ClientPreset: {
             name: string;
@@ -1865,6 +1765,10 @@ export interface components {
             injected: boolean;
             captured: boolean;
         };
+        ContextGraph: {
+            nodes: components["schemas"]["GraphNode"][];
+            edges: components["schemas"]["GraphEdge"][];
+        };
         ContextStatus: {
             /** Format: int32 */
             pages: number;
@@ -1879,33 +1783,27 @@ export interface components {
             /** Format: int32 */
             totalChunks: number;
         };
-        DayCount: {
-            /** Format: date */
-            date: string;
-            /** Format: int32 */
-            sessions: number;
-        };
-        DaySession: {
-            id: string;
-            machine: string;
-            client: string;
-            /** Format: date-time */
-            started: string;
-            /** Format: date-time */
-            ended: string;
-            title: string;
-        };
-        DayWrite: {
-            /** Format: date-time */
-            at: string;
-            kind: string;
-            target: null | string;
-            excerpt: null | string;
-        };
         DomainRules: {
             domain: string;
             trigger: null | string;
             sections: components["schemas"]["RuleGroup"][];
+        };
+        GraphEdge: {
+            source: string;
+            target: string;
+        };
+        GraphNode: {
+            id: string;
+            kind: string;
+            slug: string;
+            title: string;
+            summary: string;
+            status: null | string;
+            /** Format: date */
+            updated: null | string;
+            client?: null | string;
+            /** Format: int32 */
+            entries?: null | number;
         };
         LatestRelease: {
             latestVersion: string;

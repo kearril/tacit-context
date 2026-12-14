@@ -1610,36 +1610,10 @@
         }
       }
     },
-    "/api/activity/days": {
+    "/api/graph": {
       "get": {
         "tags": [
           "tacit"
-        ],
-        "description": "Sessions per local day from `from` to `to`, both included. A range covers 1 to 126 days; a longer or reversed one is refused with 400.",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "zone",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
         ],
         "responses": {
           "200": {
@@ -1647,83 +1621,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ActivityDays"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/activity/{date}": {
-      "get": {
-        "tags": [
-          "tacit"
-        ],
-        "parameters": [
-          {
-            "name": "date",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "zone",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActivityDay"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
+                  "$ref": "#/components/schemas/ContextGraph"
                 }
               }
             }
@@ -1754,63 +1652,6 @@
   },
   "components": {
     "schemas": {
-      "ActivityDay": {
-        "required": [
-          "date",
-          "sessions",
-          "writes"
-        ],
-        "type": "object",
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "sessions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DaySession"
-            }
-          },
-          "writes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DayWrite"
-            }
-          }
-        }
-      },
-      "ActivityDays": {
-        "required": [
-          "from",
-          "to",
-          "days",
-          "clients"
-        ],
-        "type": "object",
-        "properties": {
-          "from": {
-            "type": "string",
-            "format": "date"
-          },
-          "to": {
-            "type": "string",
-            "format": "date"
-          },
-          "days": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DayCount"
-            }
-          },
-          "clients": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ClientLatest"
-            }
-          }
-        }
-      },
       "ApiFailure": {
         "required": [
           "error",
@@ -1892,26 +1733,6 @@
             "items": {
               "type": "string"
             }
-          }
-        }
-      },
-      "ClientLatest": {
-        "required": [
-          "client",
-          "machine",
-          "ended"
-        ],
-        "type": "object",
-        "properties": {
-          "client": {
-            "type": "string"
-          },
-          "machine": {
-            "type": "string"
-          },
-          "ended": {
-            "type": "string",
-            "format": "date-time"
           }
         }
       },
@@ -2006,6 +1827,27 @@
           }
         }
       },
+      "ContextGraph": {
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            }
+          }
+        }
+      },
       "ContextStatus": {
         "required": [
           "pages",
@@ -2043,86 +1885,6 @@
           }
         }
       },
-      "DayCount": {
-        "required": [
-          "date",
-          "sessions"
-        ],
-        "type": "object",
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "sessions": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "DaySession": {
-        "required": [
-          "id",
-          "machine",
-          "client",
-          "started",
-          "ended",
-          "title"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "machine": {
-            "type": "string"
-          },
-          "client": {
-            "type": "string"
-          },
-          "started": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "ended": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
-      "DayWrite": {
-        "required": [
-          "at",
-          "kind",
-          "target",
-          "excerpt"
-        ],
-        "type": "object",
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "target": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "excerpt": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "DomainRules": {
         "required": [
           "domain",
@@ -2145,6 +1907,76 @@
             "items": {
               "$ref": "#/components/schemas/RuleGroup"
             }
+          }
+        }
+      },
+      "GraphEdge": {
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphNode": {
+        "required": [
+          "id",
+          "kind",
+          "slug",
+          "title",
+          "summary",
+          "status",
+          "updated"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updated": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "entries": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

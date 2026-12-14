@@ -31,11 +31,6 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
   --color-status-ok: var(--status-ok);
   --color-status-warn: var(--status-warn);
   --color-status-error: var(--status-error);
@@ -51,41 +46,58 @@
 
 :root {
   color-scheme: light dark;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
 
-  /* Crisp neutral light workbench with restrained ink-blue accent */
-  --background: oklch(0.996 0.001 260);
-  --foreground: oklch(0.18 0.01 260);
-  --surface: oklch(0.975 0.002 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.01 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.01 260);
+  /* Light — Soft Tactile Jade Glass */
+  --background: oklch(0.974 0.007 234);
+  --foreground: oklch(0.195 0.016 246);
+  --surface: oklch(0.96 0.008 236);
+  --card: oklch(0.996 0.003 236);
+  --card-foreground: oklch(0.195 0.016 246);
+  --popover: oklch(0.996 0.003 236);
+  --popover-foreground: oklch(0.195 0.016 246);
 
-  --primary: oklch(0.45 0.13 255);
+  --primary: oklch(0.52 0.165 248);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.955 0.004 260);
-  --secondary-foreground: oklch(0.24 0.01 260);
-  --muted: oklch(0.96 0.003 260);
-  --muted-foreground: oklch(0.5 0.01 260);
-  --accent: oklch(0.95 0.012 255);
-  --accent-foreground: oklch(0.32 0.08 255);
-  --destructive: oklch(0.55 0.2 25);
+  --secondary: oklch(0.948 0.008 238);
+  --secondary-foreground: oklch(0.24 0.016 245);
+  --muted: oklch(0.946 0.007 238);
+  --muted-foreground: oklch(0.49 0.015 242);
+  --accent: oklch(0.94 0.016 242);
+  --accent-foreground: oklch(0.3 0.09 248);
+  --destructive: oklch(0.56 0.2 24);
   --destructive-foreground: oklch(0.99 0 0);
 
-  --border: oklch(0.91 0.004 260);
-  --input: oklch(0.89 0.005 260);
-  --ring: oklch(0.52 0.14 255);
+  --border: oklch(0.885 0.012 238);
+  --input: oklch(0.875 0.013 238);
+  --ring: oklch(0.54 0.165 248);
 
-  --sidebar: oklch(0.972 0.003 260);
-  --sidebar-foreground: oklch(0.25 0.01 260);
-  --sidebar-accent: oklch(0.935 0.012 255);
-  --sidebar-accent-foreground: oklch(0.22 0.04 255);
-  --sidebar-border: oklch(0.915 0.004 260);
+  --status-ok: oklch(0.56 0.14 164);
+  --status-warn: oklch(0.67 0.16 74);
+  --status-error: oklch(0.57 0.195 24);
 
-  --status-ok: oklch(0.52 0.13 155);
-  --status-warn: oklch(0.66 0.15 70);
-  --status-error: oklch(0.56 0.2 25);
+  /* Floating Jade Glass Tokens */
+  --glass-bg: oklch(0.996 0.004 236 / 0.72);
+  --glass-bg-strong: oklch(0.997 0.003 236 / 0.87);
+  --glass-bg-subtle: oklch(0.988 0.006 236 / 0.58);
+  --glass-border: oklch(0.855 0.016 236 / 0.66);
+  --glass-highlight: inset 0 1px 0 oklch(1 0 0 / 0.94), inset 0 -1px 0 oklch(0.78 0.02 236 / 0.16);
+  --glass-shadow: 0 12px 32px -12px oklch(0.3 0.04 242 / 0.14), 0 2px 6px -1px oklch(0.3 0.04 242 / 0.06);
+  --glass-shadow-float: 0 24px 56px -16px oklch(0.28 0.05 242 / 0.22), 0 4px 12px -2px oklch(0.28 0.05 242 / 0.08);
+  --pill-active-bg: oklch(0.998 0.003 236 / 0.96);
+  --pill-active-shadow: 0 3px 10px -2px oklch(0.32 0.05 242 / 0.16), inset 0 1px 0 oklch(1 0 0 / 0.96);
+
+  /* Ambient & Star Graph Tokens */
+  --bg-dot: oklch(0.76 0.018 242 / 0.36);
+  --ambient-1: oklch(0.84 0.085 234 / 0.3);
+  --ambient-2: oklch(0.86 0.068 286 / 0.22);
+  --ambient-3: oklch(0.88 0.055 262 / 0.18);
+  --node-ws: oklch(0.54 0.175 250);
+  --node-ws-ring: oklch(0.54 0.175 250 / 0.18);
+  --node-ws-paused: oklch(0.58 0.032 252);
+  --node-page: oklch(0.56 0.155 288);
+  --node-raw: oklch(0.61 0.095 212);
+  --node-orphan: oklch(0.66 0.025 258);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -96,39 +108,56 @@
 }
 
 .dark {
-  /* Deep slate charcoal, soft contrast, never harsh pure black/white */
-  --background: oklch(0.165 0.007 260);
-  --foreground: oklch(0.925 0.004 260);
-  --surface: oklch(0.195 0.008 260);
-  --card: oklch(0.195 0.008 260);
-  --card-foreground: oklch(0.925 0.004 260);
-  --popover: oklch(0.21 0.009 260);
-  --popover-foreground: oklch(0.925 0.004 260);
+  /* Dark — Obsidian Jade Glass */
+  --background: oklch(0.148 0.014 248);
+  --foreground: oklch(0.935 0.008 236);
+  --surface: oklch(0.182 0.015 248);
+  --card: oklch(0.188 0.016 248);
+  --card-foreground: oklch(0.935 0.008 236);
+  --popover: oklch(0.205 0.018 248);
+  --popover-foreground: oklch(0.935 0.008 236);
 
-  --primary: oklch(0.66 0.14 255);
-  --primary-foreground: oklch(0.14 0.01 260);
-  --secondary: oklch(0.24 0.009 260);
-  --secondary-foreground: oklch(0.9 0.005 260);
-  --muted: oklch(0.23 0.008 260);
-  --muted-foreground: oklch(0.67 0.01 260);
-  --accent: oklch(0.25 0.025 255);
-  --accent-foreground: oklch(0.86 0.06 255);
-  --destructive: oklch(0.62 0.19 25);
+  --primary: oklch(0.7 0.155 246);
+  --primary-foreground: oklch(0.14 0.015 248);
+  --secondary: oklch(0.235 0.017 248);
+  --secondary-foreground: oklch(0.9 0.008 238);
+  --muted: oklch(0.225 0.016 248);
+  --muted-foreground: oklch(0.67 0.014 240);
+  --accent: oklch(0.26 0.03 248);
+  --accent-foreground: oklch(0.88 0.065 246);
+  --destructive: oklch(0.64 0.19 24);
   --destructive-foreground: oklch(0.98 0 0);
 
-  --border: oklch(0.27 0.009 260);
-  --input: oklch(0.3 0.01 260);
-  --ring: oklch(0.66 0.14 255);
+  --border: oklch(0.29 0.018 246);
+  --input: oklch(0.31 0.018 246);
+  --ring: oklch(0.7 0.155 246);
 
-  --sidebar: oklch(0.142 0.007 260);
-  --sidebar-foreground: oklch(0.86 0.006 260);
-  --sidebar-accent: oklch(0.23 0.022 255);
-  --sidebar-accent-foreground: oklch(0.94 0.02 255);
-  --sidebar-border: oklch(0.24 0.008 260);
+  --status-ok: oklch(0.72 0.14 164);
+  --status-warn: oklch(0.79 0.145 78);
+  --status-error: oklch(0.7 0.18 24);
 
-  --status-ok: oklch(0.68 0.14 155);
-  --status-warn: oklch(0.76 0.14 75);
-  --status-error: oklch(0.68 0.18 25);
+  /* Floating Obsidian Glass Tokens */
+  --glass-bg: oklch(0.208 0.018 248 / 0.68);
+  --glass-bg-strong: oklch(0.218 0.019 248 / 0.85);
+  --glass-bg-subtle: oklch(0.192 0.016 248 / 0.54);
+  --glass-border: oklch(0.45 0.026 242 / 0.34);
+  --glass-highlight: inset 0 1px 0 oklch(0.96 0.02 232 / 0.13), inset 0 -1px 0 oklch(0.06 0.01 250 / 0.45);
+  --glass-shadow: 0 16px 38px -14px oklch(0.04 0.01 250 / 0.64), 0 2px 8px -2px oklch(0.04 0.01 250 / 0.42);
+  --glass-shadow-float: 0 28px 64px -16px oklch(0.03 0.01 250 / 0.78), 0 6px 16px -4px oklch(0.03 0.01 250 / 0.52);
+  --pill-active-bg: oklch(0.3 0.028 246 / 0.9);
+  --pill-active-shadow: 0 4px 12px -2px oklch(0.04 0.01 250 / 0.55), inset 0 1px 0 oklch(0.96 0.02 232 / 0.18);
+
+  /* Ambient & Star Graph Tokens */
+  --bg-dot: oklch(0.54 0.028 248 / 0.24);
+  --ambient-1: oklch(0.45 0.12 248 / 0.22);
+  --ambient-2: oklch(0.46 0.11 286 / 0.17);
+  --ambient-3: oklch(0.44 0.09 266 / 0.14);
+  --node-ws: oklch(0.73 0.16 244);
+  --node-ws-ring: oklch(0.73 0.16 244 / 0.24);
+  --node-ws-paused: oklch(0.56 0.03 250);
+  --node-page: oklch(0.74 0.145 288);
+  --node-raw: oklch(0.76 0.095 208);
+  --node-orphan: oklch(0.56 0.024 258);
 }
 
 @layer base {
@@ -154,32 +183,113 @@
   }
 }
 
-/* Tactile micro-feedback (Emil design-eng: crisp 150ms ease-out, compositor-only) */
+/* Native View Transitions API: disable default crossfade for circular theme ripple */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Tactile Jade Glass surfaces (floating layers only) */
+.jade-glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+.jade-glass-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-float), var(--glass-highlight);
+}
+
+.jade-glass-canvas {
+  background:
+    radial-gradient(circle at 1px 1px, var(--bg-dot) 1.15px, transparent 0) 0 0 / 24px 24px,
+    var(--glass-bg-subtle);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+.jade-glass-canvas-live {
+  background: var(--glass-bg-subtle);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+.jade-pill-active {
+  background: var(--pill-active-bg);
+  box-shadow: var(--pill-active-shadow);
+}
+
+/* Tactile jelly button feedback */
 .pressable {
   transition:
-    transform 140ms var(--ease-ui),
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .pressable:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.95);
+    transition-duration: 90ms;
+  }
+
+  .status-pulse::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.25;
+    animation: jade-pulse-ring 2.4s ease-out infinite;
+  }
+}
+
+@keyframes jade-pulse-ring {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
   }
 }
 
 /* Floating bar entrance */
 .float-bar-enter {
   @media (prefers-reduced-motion: no-preference) {
-    animation: float-bar-in 180ms var(--ease-ui) both;
+    animation: float-bar-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
   }
 }
 
 @keyframes float-bar-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(10px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -187,14 +297,14 @@
   }
 }
 
-/* Smooth Base UI overlay transitions using Emil's strong ease-out curve */
+/* Smooth Base UI overlay transitions */
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="select-content"],
   [data-slot="tooltip-content"],
   [data-slot="alert-dialog-content"] {
     transition:
-      opacity 150ms var(--ease-ui),
-      transform 150ms var(--ease-ui);
+      opacity 160ms var(--ease-ui),
+      transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   [data-slot="alert-dialog-overlay"] {
@@ -206,13 +316,13 @@
   [data-slot="tooltip-content"][data-starting-style],
   [data-slot="tooltip-content"][data-ending-style] {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.94);
   }
 
   [data-slot="alert-dialog-content"][data-starting-style],
   [data-slot="alert-dialog-content"][data-ending-style] {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(8px) scale(0.95);
   }
 
   [data-slot="alert-dialog-overlay"][data-starting-style],

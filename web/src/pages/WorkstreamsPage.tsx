@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileText, Layers, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
+import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { queryKeys } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
@@ -18,7 +19,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { copy } from "@/copy";
 import { stripFrontMatter } from "@/lib/format";
 import { pagePath, workstreamPath } from "@/lib/routes";
-import { useTransientMessage } from "@/lib/use-transient-message";
 import { cn } from "@/lib/utils";
 
 const t = copy.workstreams;
@@ -42,8 +42,6 @@ export function WorkstreamsPage() {
   const qc = useQueryClient();
   const [filterText, setFilterText] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const statusNotice = useTransientMessage();
-  const clearStatusNotice = statusNotice.clear;
 
   useDocumentTitle(name ? `${name} · ${t.title}` : t.title);
 
@@ -95,19 +93,19 @@ export function WorkstreamsPage() {
       ),
     onSuccess: (_res, { targetName, nextStatus }) => {
       if (activeNameRef.current === targetName) {
-        statusNotice.show(t.statusUpdated(t.statuses[nextStatus] ?? nextStatus), 2000);
+        toast.success(t.statusUpdated(t.statuses[nextStatus] ?? nextStatus));
       }
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
       void qc.invalidateQueries({ queryKey: queryKeys.workstream(targetName) });
       void qc.invalidateQueries({ queryKey: queryKeys.status });
+      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 
   const resetMutation = setStatusMutation.reset;
   useEffect(() => {
     resetMutation();
-    clearStatusNotice();
-  }, [activeName, resetMutation, clearStatusNotice]);
+  }, [activeName, resetMutation]);
 
   const parsed = useMemo(() => (detailQuery.data ? stripFrontMatter(detailQuery.data.text) : null), [detailQuery.data]);
   const currentStatus =
@@ -240,11 +238,6 @@ export function WorkstreamsPage() {
             <h1 className="truncate font-mono text-lg font-semibold tracking-[-0.02em]">{detailQuery.data.name}</h1>
           </div>
           <div className="flex items-center gap-2">
-            {statusNotice.message && (
-              <span role="status" aria-live="polite" className="text-xs text-status-ok">
-                {statusNotice.message}
-              </span>
-            )}
             {setStatusMutation.isError && (
               <span role="alert" className="text-xs text-status-error">
                 {setStatusMutation.error.message}
