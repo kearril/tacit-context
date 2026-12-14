@@ -37,7 +37,8 @@ internal static class AgentGuide
         - `title` and `summary` are required single lines; `updated` is today's date (`YYYY-MM-DD`); the body must be non-empty.
         - Before creating a new page, run `tacit page search` or `tacit page list` to avoid duplicates. When a page is outdated,
           edit it in place (refreshing `updated`) or delete the file — git history and `raw/` preserve past versions.
-        - Link related pages with `[[slug]]` (never link to a missing page). Keep pages free of secrets.
+        - Link related pages with `[[slug]]` (never link to a missing page); when a page belongs to an active workstream,
+          link `[[slug]]` from `workstreams/<name>.md` too. Keep pages free of secrets.
         - After adding, editing or deleting files under `pages/`, run `tacit check`. The running service reindexes, embeds,
           commits and pushes automatically after a short quiet period.
 
