@@ -32,15 +32,18 @@
 
   <!--
     A publish for a runtime, as the release package is made, gives one executable that carries the runtime, with the
-    framework's unused code trimmed away and the bundle compressed. Only the framework is trimmed (partial): the product's
-    own assemblies and the packages that do not declare themselves trimmable stay whole. Native libraries (SQLite) stay
+    framework's unused code trimmed away and assemblies precompiled (ReadyToRun) for fast CLI startup. Single-file
+    compression stays off so each invocation maps R2R code directly instead of decompressing at launch (the release
+    archive compresses the bundle for distribution). Only the framework is trimmed (partial): the product's own
+    assemblies and the packages that do not declare themselves trimmable stay whole. Native libraries (SQLite) stay
     beside the executable.
   -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
     <PublishSingleFile>true</PublishSingleFile>
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <!--
       Dapper and YamlDotNet use reflection, which the trimmer reports as one warning per assembly (IL2104). They are kept
       whole, and what they reflect on is the product's own types, which are kept whole too. The analyzer that checks the
