@@ -64,22 +64,22 @@ tacit serve    # 启动本地服务，浏览器打开 http://127.0.0.1:18888/
 ```
 
 打开网页 **设置**（`/ui/settings`）填入两个轻量辅助模型（支持直测连通性）、添加客户端并点击 **重启** 即可生效：
-- **嵌入模型（Embedding）**：OpenAI Embeddings 协议，用于语义召回（如 `BGE-M3`、`Qwen3-Embedding`）。
+- **嵌入模型（Embedding）**：OpenAI Embeddings 协议，用于语义召回（如 `harrier-oss-v1-0.6b`、`Qwen3-Embedding`、`BGE-M3`）。
 - **决策模型（Decision）**：System One 协议或 `provider: cloudflare`，用于单次概率精排与弃答（如 `jev-latest`、`clef`）。
 
 Agent 随时可运行 `tacit guide` 获取完整写入指南，或 `tacit --help` 查看全部命令。
 
 ## 基准表现
 
-生产检索管线实测（`qwen3-embedding-0.6b/Q8` + `jev-latest`，`abstainThreshold = 0.85`）：
+生产检索管线实测（`harrier-oss-v1-0.6b` + `jev-latest`，`abstainThreshold = 0.85`）：
 
 | 数据集 | 规模 | Recall@5 | Hit@1 | MRR |
 | :--- | :--- | ---: | ---: | ---: |
-| 内置语料（`own`） | 92 题（73 正 / 19 负） | **99.3%** | **100.0%** | **1.000** |
-| LongMemEval-S | 487 题（458 正 / 29 负） | **83.2%** | **88.4%** | **0.893** |
-| LoCoMo | 1,982 题 | **86.1%** | **81.5%** | **0.852** |
+| 内置语料（`own`） | 92 题（73 正 / 19 负） | **100.0%** | **100.0%** | **1.000** |
+| LongMemEval-S | 487 题（458 正 / 29 负） | **90.1%** | **92.6%** | **0.935** |
+| LoCoMo | 1,982 题 | **86.6%** | **78.8%** | **0.839** |
 
-单进程本地引擎（2,000 切块、1024 维向量）FTS5 检索 P50 为 **0.48 ms**，混合召回 P50 为 **4.91 ms**。完整类别拆解、阈值扫描与复现方法见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+单进程本地引擎（2,000 切块、1024 维向量）FTS5 检索 P50 为 **0.44 ms**，混合召回 P50 为 **4.44 ms**，端到端本地管线 P50 为 **4.48 ms**。完整类别拆解、阈值扫描与复现方法见 [`docs/benchmarks.md`](docs/benchmarks.md)。
 
 ## 文档导航
 
