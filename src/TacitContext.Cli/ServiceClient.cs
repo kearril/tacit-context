@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using TacitContext.Core;
 using TacitContext.Host.Api;
 
@@ -14,7 +13,7 @@ internal sealed record ServiceReply(HttpStatusCode Status, string Json)
 }
 
 /// <summary>
-/// Calls the v2 API of `tacit serve` on 127.0.0.1. The port is read from config.yaml at the first call, so a command
+/// Calls the HTTP API of `tacit serve` on 127.0.0.1. The port is read from config.yaml at the first call, so a command
 /// checks its own arguments before a broken config can answer for them.
 /// </summary>
 internal sealed class ServiceClient(Func<int> readPort) : IDisposable
@@ -32,7 +31,12 @@ internal sealed class ServiceClient(Func<int> readPort) : IDisposable
             if (_http is null)
             {
                 _port = readPort();
-                _http = new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5) })
+                _http = new HttpClient(new SocketsHttpHandler
+                {
+                    ConnectTimeout = TimeSpan.FromSeconds(5),
+                    // Loopback never needs a proxy; skipping default proxy lookup avoids Windows registry/WinINet startup cost.
+                    UseProxy = false,
+                })
                 {
                     BaseAddress = new Uri($"http://127.0.0.1:{_port}/api/"),
                     Timeout = Timeout.InfiniteTimeSpan,
@@ -85,10 +89,12 @@ internal sealed class ServiceClient(Func<int> readPort) : IDisposable
                 throw new ServiceException($"Port {port} took a connection but did not answer within {limit?.TotalSeconds:0} seconds.");
             }
 
-            var json = TryNode(text) as JsonObject;
-            if (json?["error"] is not null && Parse<ApiFailure>(text) is { } failure)
+            using var doc = TryDocument(text);
+            if (doc?.RootElement is not { ValueKind: JsonValueKind.Object } root)
+                throw new ServiceException($"Port {port} answered, but not as tacit serve (HTTP {(int)status}).");
+            if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null && Parse<ApiFailure>(text) is { } failure)
                 throw new ServiceException(failure.Message);
-            if (json is null || (!IsSuccess(status) && json["status"] is null))
+            if (!IsSuccess(status) && (!root.TryGetProperty("status", out var replyStatus) || replyStatus.ValueKind == JsonValueKind.Null))
                 throw new ServiceException($"Port {port} answered, but not as tacit serve (HTTP {(int)status}).");
             return new ServiceReply(status, text);
         }
@@ -96,11 +102,11 @@ internal sealed class ServiceClient(Func<int> readPort) : IDisposable
 
     private static bool IsSuccess(HttpStatusCode status) => (int)status is >= 200 and < 300;
 
-    private static JsonNode? TryNode(string text)
+    private static JsonDocument? TryDocument(string text)
     {
         try
         {
-            return JsonNode.Parse(text);
+            return JsonDocument.Parse(text);
         }
         catch (JsonException)
         {
