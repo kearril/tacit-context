@@ -4,6 +4,18 @@ All user-visible changes are recorded here starting from `1.0.0`. When a `v*` ta
 
 Format: each release has a `## <version> - <date>` heading (without the `v` prefix), with English above and Chinese below. Upcoming changes live under `## Unreleased`.
 
+## 2.1.1 - 2026-12-14
+
+### Performance
+- **Faster CLI cold start**: Release binaries now ship ReadyToRun-precompiled without single-file decompression overhead, cutting typical CLI invocation latency by ~5x on macOS (e.g. `tacit status` and `tacit ws list` drop from ~180–190 ms to ~35–37 ms) with similar reductions on Windows and Linux.
+- **Skip proxy lookup on loopback CLI requests**: `tacit` CLI calls to `127.0.0.1` now bypass system proxy detection, eliminating unnecessary Windows registry/WinINet startup latency when a system proxy is configured.
+
+---
+
+### 性能
+- **大幅缩短 CLI 冷启动耗时**：发行版二进制默认启用 ReadyToRun 预编译并关闭单文件启动期解压，CLI 单次调用延迟显著下降（macOS 实测 `tacit status`、`tacit ws list` 由 ~180–190 ms 降至 ~35–37 ms，Windows 与 Linux 同步受益）。
+- **本地回环请求跳过系统代理探测**：`tacit` 调用 `127.0.0.1` 本地服务时不再触发系统代理查询，消除 Windows 启用系统代理时的额外启动延迟。
+
 ## 2.1.0 - 2026-12-14
 
 ### Breaking Changes & Removals
