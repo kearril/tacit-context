@@ -34,7 +34,7 @@ flowchart LR
 ### 前端工程（`web/`）
 - **契约与请求**：`web/openapi.json` 是 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`；所有接口调用统一经 `src/api/client.ts` 与 `src/api/queries.ts`。
 - **文案与结构词**：全部界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写硬编码中文；上下文结构词（`Persona`、`Workstreams`、`Pages`、`Raw`、`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`Conventions`、`State`、`Log` 等）保持英文原文。
-- **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react`（客户端单色小图标来自 `@lobehub/icons-static-svg`），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，使用系统字体栈（不引入本地字体包），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
+- **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react`（客户端单色小图标静态收纳于 `src/assets/clients/`，并在 `web/vite.config.ts` 中保留其第三方 MIT 声明），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，使用系统字体栈（不引入本地字体包），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
 - **本地开发隔离**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文；日常使用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 重置，额外主机名配置在根目录 `.env` 的 `TACIT_DEV_HOSTS`）。
 
 ## 3. 测试接缝与内置措辞
