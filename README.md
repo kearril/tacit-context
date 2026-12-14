@@ -64,22 +64,22 @@ tacit serve    # Start the local service, then open http://127.0.0.1:18888/
 ```
 
 Open **Settings** (`/ui/settings`) in your browser to configure the two lightweight auxiliary models (with live probing), add your clients, and click **Restart**:
-- **Embedding**: OpenAI Embeddings API for semantic recall (e.g. `BGE-M3`, `Qwen3-Embedding`).
+- **Embedding**: OpenAI Embeddings API for semantic recall (e.g. `harrier-oss-v1-0.6b`, `Qwen3-Embedding`, `BGE-M3`).
 - **Decision**: System One protocol or `provider: cloudflare` for single-shot ranking and abstention (e.g. `jev-latest`, `clef`).
 
 Agents can run `tacit guide` anytime for the full writing manual, or `tacit --help` for commands.
 
 ## Benchmarks
 
-Measured on the production search pipeline (`qwen3-embedding-0.6b/Q8` + `jev-latest`, `abstainThreshold = 0.85`):
+Measured on the production search pipeline (`harrier-oss-v1-0.6b` + `jev-latest`, `abstainThreshold = 0.85`):
 
 | Dataset | Queries | Recall@5 | Hit@1 | MRR |
 | :--- | :--- | ---: | ---: | ---: |
-| Built-in corpus (`own`) | 92 (73 pos / 19 neg) | **99.3%** | **100.0%** | **1.000** |
-| LongMemEval-S | 487 (458 pos / 29 neg) | **83.2%** | **88.4%** | **0.893** |
-| LoCoMo | 1,982 | **86.1%** | **81.5%** | **0.852** |
+| Built-in corpus (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **1.000** |
+| LongMemEval-S | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** |
+| LoCoMo | 1,982 | **86.6%** | **78.8%** | **0.839** |
 
-On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.48 ms** P50 and hybrid recall at **4.91 ms** P50. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
+On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Documentation
 
