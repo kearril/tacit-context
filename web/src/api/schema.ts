@@ -1801,6 +1801,9 @@ export interface components {
             status: null | string;
             /** Format: date */
             updated: null | string;
+            client?: null | string;
+            /** Format: int32 */
+            entries?: null | number;
         };
         LatestRelease: {
             latestVersion: string;

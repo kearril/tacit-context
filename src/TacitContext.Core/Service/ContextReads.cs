@@ -26,7 +26,9 @@ internal sealed record GraphNode(
     string Title,
     string Summary,
     string? Status,
-    DateOnly? Updated);
+    DateOnly? Updated,
+    string? Client = null,
+    int? Entries = null);
 
 internal sealed record GraphEdge(string Source, string Target);
 
@@ -70,6 +72,7 @@ internal sealed partial class ContextReads(
     TimeProvider? time = null)
 {
     public const int DefaultRawLimit = 50;
+    public const int MaxGraphRawSessions = 1500;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -145,8 +148,8 @@ internal sealed partial class ContextReads(
     }
 
     /// <summary>
-    /// Personal knowledge graph of workstreams and pages, with deduplicated edges for existing [[wikilink]] targets.
-    /// Self-loops and dangling targets are filtered out.
+    /// Personal knowledge graph of workstreams, pages, and indexed raw sessions, with deduplicated edges for existing
+    /// [[wikilink]] targets and project-matched workstream-to-raw links. Self-loops and dangling targets are filtered out.
     /// </summary>
     public ContextGraph Graph()
     {
@@ -168,6 +171,7 @@ internal sealed partial class ContextReads(
 
         var wsFolder = Path.Combine(contextPath, "workstreams");
         var wsNodes = new List<GraphNode>();
+        var workstreamsByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(wsFolder))
         {
             foreach (var path in Directory.EnumerateFiles(wsFolder, "*.md"))
@@ -177,6 +181,7 @@ internal sealed partial class ContextReads(
                     continue;
                 var ws = WorkstreamText.Parse(text);
                 var sourceId = $"ws:{name}";
+                workstreamsByName[name] = sourceId;
                 wsNodes.Add(new GraphNode(
                     sourceId,
                     "workstream",
@@ -217,6 +222,30 @@ internal sealed partial class ContextReads(
             }
         }
 
+        var rawRows = index.ListRawSessions(new RawFilter(), month: null, limit: MaxGraphRawSessions);
+        var rawNodes = new List<GraphNode>(rawRows.Count);
+        foreach (var row in rawRows)
+        {
+            var rowCwd = row.Cwd.Length > 0 ? row.Cwd : null;
+            var project = TranscriptFiles.ProjectName(rowCwd);
+            var rawId = $"raw:{row.Id}";
+            var rawTitle = row.Title.Length > 0 ? row.Title : (project ?? row.Id);
+            var updated = ParseIsoDate(row.Ended.Length > 0 ? row.Ended : row.Started);
+            rawNodes.Add(new GraphNode(
+                rawId,
+                "raw",
+                row.Id,
+                rawTitle,
+                row.Cwd,
+                null,
+                updated,
+                row.Client.Length > 0 ? row.Client : null,
+                row.Entries));
+
+            if (project is not null && workstreamsByName.TryGetValue(project, out var wsId))
+                edgeSet.Add(new GraphEdge(wsId, rawId));
+        }
+
         var orderedNodes = wsNodes
             .OrderBy(node => StatusOrder(node.Status ?? "active"))
             .ThenBy(node => node.Slug, StringComparer.Ordinal)
@@ -224,6 +253,7 @@ internal sealed partial class ContextReads(
                 .OrderByDescending(node => node.Updated.HasValue)
                 .ThenByDescending(node => node.Updated)
                 .ThenBy(node => node.Slug, StringComparer.Ordinal))
+            .Concat(rawNodes)
             .ToList();
 
         var orderedEdges = edgeSet
@@ -233,6 +263,13 @@ internal sealed partial class ContextReads(
 
         return new ContextGraph(orderedNodes, orderedEdges);
     }
+
+    private static DateOnly? ParseIsoDate(string? timestamp) =>
+        !string.IsNullOrEmpty(timestamp)
+        && timestamp.Length >= 10
+        && DateOnly.TryParseExact(timestamp.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            ? day
+            : null;
 
     private static DateOnly? LatestWorkstreamLogDate(WorkstreamText ws)
     {

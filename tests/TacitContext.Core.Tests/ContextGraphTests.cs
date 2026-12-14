@@ -122,9 +122,61 @@ public sealed class ContextGraphTests : IDisposable
             graph.Edges);
     }
 
+    [Fact]
+    public void Graph_includes_indexed_raw_sessions_and_links_project_matching_workstreams()
+    {
+        WriteContext("workstreams/my-app.md", """
+            ---
+            status: active
+            summary: Primary application workstream.
+            ---
+
+            ## State
+            Building features.
+            """);
+
+        WriteRaw("dev-box/claude/2026-11/s1.jsonl", """
+            {"ts":"2026-11-05T09:00:00Z","role":"meta","title":"Refine 3D starfield","cwd":"/workspace/My-App"}
+            {"ts":"2026-11-05T09:01:00Z","role":"user","text":"Let's switch to a 3D constellation view."}
+            {"ts":"2026-11-05T09:02:00Z","role":"assistant","text":"On it."}
+            """);
+
+        WriteRaw("dev-box/codex/2026-11/s2.jsonl", """
+            {"ts":"2026-11-04T14:00:00Z","role":"meta","title":"Standalone infra check","cwd":"/workspace/other-repo"}
+            {"ts":"2026-11-04T14:01:00Z","role":"user","text":"Check logs."}
+            """);
+
+        _index.SyncAll();
+
+        var graph = _reads.Graph();
+
+        var rawMatched = Assert.Single(graph.Nodes, n => n.Id == "raw:dev-box/claude/2026-11/s1");
+        Assert.Equal("raw", rawMatched.Kind);
+        Assert.Equal("dev-box/claude/2026-11/s1", rawMatched.Slug);
+        Assert.Equal("Refine 3D starfield", rawMatched.Title);
+        Assert.Equal("/workspace/My-App", rawMatched.Summary);
+        Assert.Equal("claude", rawMatched.Client);
+        Assert.Equal(3, rawMatched.Entries);
+        Assert.Equal(new DateOnly(2026, 11, 5), rawMatched.Updated);
+
+        var rawUnmatched = Assert.Single(graph.Nodes, n => n.Id == "raw:dev-box/codex/2026-11/s2");
+        Assert.Equal("codex", rawUnmatched.Client);
+        Assert.Equal(2, rawUnmatched.Entries);
+
+        Assert.Contains(new GraphEdge("ws:my-app", "raw:dev-box/claude/2026-11/s1"), graph.Edges);
+        Assert.DoesNotContain(graph.Edges, e => e.Target == "raw:dev-box/codex/2026-11/s2");
+    }
+
     private void WriteContext(string relativePath, string content)
     {
         var fullPath = Path.Combine(_root, "context", relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, content);
+    }
+
+    private void WriteRaw(string relativePath, string content)
+    {
+        var fullPath = Path.Combine(_root, "raw", relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         File.WriteAllText(fullPath, content);
     }

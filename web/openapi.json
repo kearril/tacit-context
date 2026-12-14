@@ -1964,6 +1964,19 @@
               "string"
             ],
             "format": "date"
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "entries": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

@@ -656,7 +656,9 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         Assert.NotNull(service["context"]);
         Assert.Equal(0, service["generation"]!.GetValue<int>());
         var graph = await GetAsync("/api/graph");
-        Assert.Single(graph["nodes"]!.AsArray());
+        var graphNodes = graph["nodes"]!.AsArray();
+        Assert.Contains(graphNodes, node => node!["id"]!.GetValue<string>() == "ws:app");
+        Assert.Contains(graphNodes, node => node!["kind"]!.GetValue<string>() == "raw");
         Assert.Empty(graph["edges"]!.AsArray());
         Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/days?from=2026-11-01&to=2026-11-02"))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/2026-11-01"))).StatusCode);
