@@ -10,11 +10,11 @@ export type StarfieldLayoutMode = "constellation" | "sphere" | "layered";
 
 interface StarNode extends NodeObject {
   readonly id: string;
-  readonly data: GraphNodeData;
-  readonly degree: number;
-  readonly isOrphan: boolean;
   readonly colorIndex: number;
-  readonly starScale: number;
+  data: GraphNodeData;
+  degree: number;
+  isOrphan: boolean;
+  starScale: number;
   x?: number;
   y?: number;
   z?: number;
@@ -45,17 +45,13 @@ interface StarClusterBundle {
   readonly particleMix: Float32Array;
   readonly flareSprite: THREE.Sprite;
   readonly flareMat: THREE.SpriteMaterial;
-  readonly coreSprite: THREE.Sprite;
   readonly coreMat: THREE.SpriteMaterial;
-  readonly hitMat: THREE.MeshBasicMaterial;
   readonly baseFlareSize: number;
-  readonly baseCoreSize: number;
   readonly basePointSize: number;
   readonly phase: number;
   readonly spinSpeed: number;
-  targetOpacity: number;
+  appliedDark: boolean;
   targetFlareOpacity: number;
-  targetScale: number;
 }
 
 interface StarRibbonUniforms {
@@ -77,9 +73,22 @@ interface StarRibbonUniforms {
 
 interface StarLineBundle {
   readonly link: StarLink;
-  readonly mesh: THREE.Mesh;
   readonly material: THREE.ShaderMaterial;
   readonly uniforms: StarRibbonUniforms;
+  appliedDark: boolean;
+}
+
+interface VisualHighlightContext {
+  readonly isDark: boolean;
+  readonly reducedMotion: boolean;
+  readonly selectedId: string | null;
+  readonly hoveredId: string | null;
+  readonly focusId: string | null;
+  readonly queryNeedle: string;
+  readonly hasClientSpotlight: boolean;
+  readonly clientHighlightedIds: ReadonlySet<string>;
+  readonly anySpotlight: boolean;
+  readonly adjacency: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 interface OrbitControlsLike {
@@ -177,12 +186,31 @@ varying float v_depthFade;
 void main() {
   vec4 clipA = projectionMatrix * modelViewMatrix * vec4(u_start, 1.0);
   vec4 clipB = projectionMatrix * modelViewMatrix * vec4(u_end, 1.0);
-  vec4 clipPos = mix(clipA, clipB, a_t);
 
-  float wA = max(abs(clipA.w), 0.0001);
-  float wB = max(abs(clipB.w), 0.0001);
-  vec2 ndcA = clipA.xy / wA;
-  vec2 ndcB = clipB.xy / wB;
+  // Clip segment against near plane in clip space so links crossing behind the camera never invert tangents
+  const float NEAR_W = 0.05;
+  if (clipA.w < NEAR_W && clipB.w < NEAR_W) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    v_t = a_t;
+    v_side = a_side;
+    v_pulse = 0.0;
+    v_depthFade = 0.0;
+    return;
+  }
+
+  vec4 cA = clipA;
+  vec4 cB = clipB;
+  if (cA.w < NEAR_W) {
+    float frac = (NEAR_W - cA.w) / max(cB.w - cA.w, 0.0001);
+    cA = mix(cA, cB, clamp(frac, 0.0, 1.0));
+  } else if (cB.w < NEAR_W) {
+    float frac = (NEAR_W - cB.w) / max(cA.w - cB.w, 0.0001);
+    cB = mix(cB, cA, clamp(frac, 0.0, 1.0));
+  }
+
+  vec4 clipPos = mix(cA, cB, a_t);
+  vec2 ndcA = cA.xy / cA.w;
+  vec2 ndcB = cB.xy / cB.w;
   vec2 screenDir = (ndcB - ndcA) * u_resolution * 0.5;
   float segLen = length(screenDir);
   vec2 dir = segLen > 0.001 ? screenDir / segLen : vec2(1.0, 0.0);
@@ -405,6 +433,170 @@ function fillParticleColors(
   colorAttr.needsUpdate = true;
 }
 
+function computeStarScale(data: GraphNodeData, degree: number): number {
+  if (data.kind === "workstream") {
+    return Math.min(1.35, 1 + degree * 0.045);
+  }
+  if (data.kind === "page") {
+    return Math.min(1.25, 0.92 + degree * 0.06);
+  }
+  return Math.min(1.3, 0.85 + Math.log2((data.entries ?? 1) + 1) * 0.08);
+}
+
+function buildVisualContext(
+  state: {
+    readonly selectedId: string | null;
+    readonly hoveredId: string | null;
+    readonly hoveredClient: string | null;
+    readonly searchQuery: string;
+    readonly isDark: boolean;
+    readonly reducedMotion: boolean;
+    readonly adjacency: ReadonlyMap<string, ReadonlySet<string>>;
+  },
+  starNodes: readonly StarNode[],
+): VisualHighlightContext {
+  const queryNeedle = state.searchQuery.trim().toLowerCase();
+  const clientNeedle = state.hoveredClient?.toLowerCase() ?? null;
+  const focusId = state.hoveredId ?? state.selectedId;
+
+  const clientHighlightedIds = new Set<string>();
+  if (clientNeedle) {
+    for (const n of starNodes) {
+      if (n.data.kind === "raw" && n.data.client?.toLowerCase() === clientNeedle) {
+        clientHighlightedIds.add(n.id);
+        const neighbors = state.adjacency.get(n.id);
+        if (neighbors) {
+          for (const nb of neighbors) {
+            clientHighlightedIds.add(nb);
+          }
+        }
+      }
+    }
+  }
+
+  const hasClientSpotlight = clientNeedle !== null && clientHighlightedIds.size > 0;
+  const anySpotlight = Boolean(queryNeedle || hasClientSpotlight || focusId);
+
+  return {
+    isDark: state.isDark,
+    reducedMotion: state.reducedMotion,
+    selectedId: state.selectedId,
+    hoveredId: state.hoveredId,
+    focusId,
+    queryNeedle,
+    hasClientSpotlight,
+    clientHighlightedIds,
+    anySpotlight,
+    adjacency: state.adjacency,
+  };
+}
+
+function applyClusterStyle(bundle: StarClusterBundle, ctx: VisualHighlightContext) {
+  const { node, group, pointsGeo, pointsMat, particleMix, flareMat, coreMat, basePointSize } = bundle;
+  const isWs = node.data.kind === "workstream";
+  const isActiveWs = isWs && node.data.status === "active";
+  const isRaw = node.data.kind === "raw";
+
+  let highlighted = false;
+  let dimmed = false;
+
+  if (ctx.queryNeedle) {
+    const matched =
+      node.data.title.toLowerCase().includes(ctx.queryNeedle) ||
+      node.data.slug.toLowerCase().includes(ctx.queryNeedle) ||
+      node.data.summary.toLowerCase().includes(ctx.queryNeedle) ||
+      (node.data.client?.toLowerCase().includes(ctx.queryNeedle) ?? false);
+    highlighted = matched;
+    dimmed = !matched;
+  } else if (ctx.hasClientSpotlight) {
+    highlighted = ctx.clientHighlightedIds.has(node.id);
+    dimmed = !highlighted;
+  } else if (ctx.focusId) {
+    const isSelf = node.id === ctx.focusId;
+    const isNeighbor = ctx.adjacency.get(ctx.focusId)?.has(node.id) ?? false;
+    highlighted = isSelf || isNeighbor;
+    dimmed = !highlighted;
+  }
+
+  const isPrimaryFocus = node.id === ctx.selectedId || node.id === ctx.hoveredId;
+  const scaleMult = isPrimaryFocus ? (isRaw ? 1.95 : 1.38) : highlighted ? (isRaw ? 1.55 : 1.18) : dimmed ? 0.8 : 1;
+  group.scale.setScalar(scaleMult * node.starScale);
+
+  // Recompute particle vertex colors and blending only when the light/dark theme actually flips.
+  if (bundle.appliedDark !== ctx.isDark) {
+    bundle.appliedDark = ctx.isDark;
+    const starHex = starHexFor(node.colorIndex, ctx.isDark);
+    const blending = ctx.isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const colorAttr = pointsGeo.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (colorAttr) {
+      fillParticleColors(colorAttr, particleMix, starHex, ctx.isDark);
+    }
+    pointsMat.blending = blending;
+    pointsMat.needsUpdate = true;
+    flareMat.color.setHex(starHex);
+    flareMat.blending = blending;
+    coreMat.color.setHex(ctx.isDark ? 0xffffff : starHex);
+    coreMat.blending = blending;
+  }
+
+  const basePointsOpacity = isRaw ? 0.82 : isWs && !isActiveWs ? 0.68 : 0.96;
+  pointsMat.opacity = dimmed ? 0.1 : highlighted ? 1 : basePointsOpacity;
+  pointsMat.size = isPrimaryFocus ? basePointSize * 1.24 : basePointSize;
+
+  const baseFlareOpacity = ctx.isDark
+    ? isActiveWs
+      ? 0.92
+      : isRaw
+        ? 0.54
+        : 0.74
+    : isActiveWs
+      ? 0.58
+      : isRaw
+        ? 0.34
+        : 0.46;
+  bundle.targetFlareOpacity = dimmed ? 0.04 : isPrimaryFocus ? 1 : highlighted ? 0.92 : baseFlareOpacity;
+  flareMat.opacity = bundle.targetFlareOpacity;
+
+  coreMat.opacity = dimmed ? 0.12 : isPrimaryFocus ? 1 : 0.95;
+}
+
+function applyLineStyle(lb: StarLineBundle, ctx: VisualHighlightContext) {
+  const { link, material, uniforms } = lb;
+
+  if (lb.appliedDark !== ctx.isDark) {
+    lb.appliedDark = ctx.isDark;
+    uniforms.u_colorA.value.setHex(starHexFor(link.sourceColorIndex, ctx.isDark));
+    uniforms.u_colorB.value.setHex(starHexFor(link.targetColorIndex, ctx.isDark));
+    uniforms.u_isDark.value = ctx.isDark ? 1 : 0;
+    material.blending = ctx.isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
+  }
+
+  const active = ctx.hasClientSpotlight
+    ? ctx.clientHighlightedIds.has(link.sourceId) && ctx.clientHighlightedIds.has(link.targetId)
+    : ctx.focusId !== null && (link.sourceId === ctx.focusId || link.targetId === ctx.focusId);
+
+  if (active) {
+    uniforms.u_baseWidth.value = 0.68;
+    uniforms.u_pulseBoost.value = 1.45;
+    uniforms.u_speed.value = 0.72;
+    uniforms.u_dutySpan.value = 1.2;
+    uniforms.u_pulseActive.value = ctx.reducedMotion ? 0 : 1;
+    uniforms.u_opacity.value = ctx.isDark ? 0.62 : 0.56;
+  } else if (ctx.anySpotlight) {
+    uniforms.u_baseWidth.value = 0.32;
+    uniforms.u_pulseBoost.value = 0;
+    uniforms.u_pulseActive.value = 0;
+    uniforms.u_opacity.value = 0.03;
+  } else {
+    uniforms.u_baseWidth.value = link.involvesRaw ? 0.32 : 0.44;
+    uniforms.u_pulseBoost.value = link.involvesRaw ? 1.2 : 1.65;
+    uniforms.u_speed.value = 0.42;
+    uniforms.u_dutySpan.value = 3.2;
+    uniforms.u_pulseActive.value = ctx.reducedMotion || link.involvesRaw ? 0 : 1;
+    uniforms.u_opacity.value = link.involvesRaw ? (ctx.isDark ? 0.12 : 0.1) : ctx.isDark ? 0.34 : 0.26;
+  }
+}
+
 export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvasProps>(function Starfield3DCanvas(
   {
     nodes,
@@ -430,17 +622,13 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
   const graphRef = useRef<ForceGraph3DInstance | null>(null);
   const bundlesRef = useRef<Map<string, StarClusterBundle>>(new Map());
   const lineBundlesRef = useRef<Map<string, StarLineBundle>>(new Map());
+  const nodePoolRef = useRef<Map<string, StarNode>>(new Map());
+  const linkPoolRef = useRef<Map<string, StarLink>>(new Map());
   const starNodesRef = useRef<StarNode[]>([]);
-  const positionsCacheRef = useRef<Map<string, { x: number; y: number; z: number }>>(new Map());
   const layoutAnimRafRef = useRef<number | null>(null);
   const zoomAnimRef = useRef<{ rafId: number | null; targetDist: number | null }>({ rafId: null, targetDist: null });
+  const sparkleCtlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const resolutionRef = useRef<THREE.Vector2>(new THREE.Vector2(Math.max(1, width), Math.max(1, height)));
-  const sharedResourcesRef = useRef<{
-    hitSphere: THREE.SphereGeometry;
-    ribbonGeo: THREE.BufferGeometry;
-    sparkleTex: THREE.CanvasTexture;
-    flareTex: THREE.CanvasTexture;
-  } | null>(null);
 
   const callbacksRef = useRef({ onSelect, onHover });
   const visualStateRef = useRef({
@@ -473,19 +661,31 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
     };
   }, [layoutMode, autoRotate, selectedId, hoveredId, hoveredClient, searchQuery, isDark, reducedMotion, adjacency]);
 
+  function cancelZoomAnimation() {
+    if (zoomAnimRef.current.rafId !== null) {
+      cancelAnimationFrame(zoomAnimRef.current.rafId);
+      zoomAnimRef.current.rafId = null;
+    }
+    zoomAnimRef.current.targetDist = null;
+  }
+
   useImperativeHandle(
     ref,
     () => ({
       zoomBy(factor: number) {
         const graph = graphRef.current;
         if (!graph) return;
+
+        // Abort any in-flight fly-to tween from ForceGraph3D before zooming smoothly along the live offset vector.
+        const currentPos = graph.cameraPosition();
+        graph.cameraPosition(currentPos, undefined, 0);
+
         const camera = graph.camera();
         const controls = graph.controls() as unknown as OrbitControlsLike;
         const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
         const currentDist = offset.length();
         if (currentDist < 0.001) return;
 
-        // Accumulate consecutive clicks against targetDist without fighting OrbitControls auto-rotate or resetting lookAt.
         const baseDist = zoomAnimRef.current.targetDist ?? currentDist;
         const nextDist = Math.min(640, Math.max(65, baseDist / factor));
         zoomAnimRef.current.targetDist = nextDist;
@@ -530,11 +730,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
       resetView() {
         const graph = graphRef.current;
         if (!graph) return;
-        if (zoomAnimRef.current.rafId !== null) {
-          cancelAnimationFrame(zoomAnimRef.current.rafId);
-          zoomAnimRef.current.rafId = null;
-          zoomAnimRef.current.targetDist = null;
-        }
+        cancelZoomAnimation();
         const duration = visualStateRef.current.reducedMotion ? 0 : 580;
         graph.zoomToFit(duration, 62);
       },
@@ -545,25 +741,42 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
         if (!target || typeof target.x !== "number" || typeof target.y !== "number" || typeof target.z !== "number") {
           return null;
         }
-        const projected = graph.graph2ScreenCoords(target.x, target.y, target.z);
-        return { x: projected.x, y: projected.y };
+        const projected = new THREE.Vector3(target.x, target.y, target.z).project(graph.camera());
+        // Ignore stars behind the camera or beyond the far clip plane so hover pills never mirror onto the screen.
+        if (projected.z < -1 || projected.z > 1) {
+          return null;
+        }
+        return {
+          x: (projected.x * 0.5 + 0.5) * resolutionRef.current.x,
+          y: (-projected.y * 0.5 + 0.5) * resolutionRef.current.y,
+        };
       },
     }),
     [],
   );
 
-  // Mount ForceGraph3D once with twinkling particle star clusters and flowing thickness-modulated ribbon links.
+  // Mount ForceGraph3D once with twinkling particle star clusters and flowing hairline ribbon links.
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
 
-    const shared = {
-      hitSphere: new THREE.SphereGeometry(1, 8, 8),
-      ribbonGeo: createRibbonGeometry(24),
-      sparkleTex: createSparkleTexture(),
-      flareTex: createStarFlareTexture(),
+    const hitSphere = new THREE.SphereGeometry(1, 8, 8);
+    const ribbonGeo = createRibbonGeometry(24);
+    const sparkleTex = createSparkleTexture();
+    const flareTex = createStarFlareTexture();
+
+    // Prevent three-forcegraph's internal ThreeDigest.onRemoveObj from prematurely disposing component-shared GPU assets.
+    const realDispose = {
+      hitSphere: hitSphere.dispose.bind(hitSphere),
+      ribbonGeo: ribbonGeo.dispose.bind(ribbonGeo),
+      sparkleTex: sparkleTex.dispose.bind(sparkleTex),
+      flareTex: flareTex.dispose.bind(flareTex),
     };
-    sharedResourcesRef.current = shared;
+    const noop = () => {};
+    hitSphere.dispose = noop;
+    ribbonGeo.dispose = noop;
+    sparkleTex.dispose = noop;
+    flareTex.dispose = noop;
 
     const graph = new ForceGraph3D(el, {
       controlType: "orbit",
@@ -667,7 +880,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
         const basePointSize = isActiveWs ? 2.65 : isWs ? 2.1 : isPage ? 2.0 : 1.5;
         const pointsMat = new THREE.PointsMaterial({
           size: basePointSize,
-          map: shared.sparkleTex,
+          map: sparkleTex,
           vertexColors: true,
           transparent: true,
           opacity: isRaw ? 0.82 : isWs && !isActiveWs ? 0.68 : 0.95,
@@ -680,7 +893,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
 
         const baseFlareSize = isActiveWs ? 19.5 : isWs ? 12.5 : isPage ? (node.isOrphan ? 7.2 : 11.0) : 5.2;
         const flareMat = new THREE.SpriteMaterial({
-          map: shared.flareTex,
+          map: flareTex,
           color: starHex,
           transparent: true,
           opacity: currentDark ? (isActiveWs ? 0.9 : isPage ? 0.72 : 0.52) : isActiveWs ? 0.56 : isPage ? 0.46 : 0.34,
@@ -693,7 +906,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
 
         const baseCoreSize = isActiveWs ? 5.8 : isWs ? 4.3 : isPage ? (node.isOrphan ? 2.9 : 4.0) : 2.2;
         const coreMat = new THREE.SpriteMaterial({
-          map: shared.sparkleTex,
+          map: sparkleTex,
           color: currentDark ? 0xffffff : starHex,
           transparent: true,
           opacity: isRaw ? 0.85 : 0.98,
@@ -709,11 +922,11 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
           opacity: 0,
           depthWrite: false,
         });
-        const hitMesh = new THREE.Mesh(shared.hitSphere, hitMat);
+        const hitMesh = new THREE.Mesh(hitSphere, hitMat);
         hitMesh.scale.setScalar(Math.max(4.5, cloudRadius * 1.12));
         group.add(hitMesh);
 
-        bundlesRef.current.set(node.id, {
+        const bundle: StarClusterBundle = {
           node,
           group,
           points,
@@ -722,39 +935,39 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
           particleMix,
           flareSprite,
           flareMat,
-          coreSprite,
           coreMat,
-          hitMat,
           baseFlareSize,
-          baseCoreSize,
           basePointSize,
           phase: rng() * Math.PI * 2,
           spinSpeed: (isActiveWs ? 0.32 : isPage ? 0.24 : 0.16) * (rng() > 0.5 ? 1 : -1),
-          targetOpacity: pointsMat.opacity,
+          appliedDark: currentDark,
           targetFlareOpacity: flareMat.opacity,
-          targetScale: 1,
-        });
+        };
 
+        // Immediately sync visual state against latest spotlight/search/selection so async kapsule digest never flashes defaults.
+        const ctx = buildVisualContext(visualStateRef.current, starNodesRef.current);
+        applyClusterStyle(bundle, ctx);
+
+        bundlesRef.current.set(node.id, bundle);
         return group;
       })
       .linkThreeObject((rawLink) => {
         const link = rawLink as StarLink;
         const currentDark = visualStateRef.current.isDark;
-        const reduced = visualStateRef.current.reducedMotion;
         const uniforms: StarRibbonUniforms = {
           u_start: { value: new THREE.Vector3() },
           u_end: { value: new THREE.Vector3() },
           u_resolution: { value: resolutionRef.current },
-          u_time: { value: 0 },
+          u_time: { value: performance.now() * 0.001 },
           u_phase: { value: link.phase },
           u_speed: { value: 0.42 },
           u_dutySpan: { value: 3.2 },
           u_baseWidth: { value: link.involvesRaw ? 0.32 : 0.44 },
           u_pulseBoost: { value: link.involvesRaw ? 1.2 : 1.65 },
-          u_pulseActive: { value: reduced || link.involvesRaw ? 0 : 1 },
+          u_pulseActive: { value: 0 },
           u_colorA: { value: new THREE.Color(starHexFor(link.sourceColorIndex, currentDark)) },
           u_colorB: { value: new THREE.Color(starHexFor(link.targetColorIndex, currentDark)) },
-          u_opacity: { value: link.involvesRaw ? (currentDark ? 0.12 : 0.1) : currentDark ? 0.34 : 0.26 },
+          u_opacity: { value: 0.26 },
           u_isDark: { value: currentDark ? 1 : 0 },
         };
 
@@ -768,9 +981,14 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
           blending: currentDark ? THREE.AdditiveBlending : THREE.NormalBlending,
         });
 
-        const mesh = new THREE.Mesh(shared.ribbonGeo, material);
+        const mesh = new THREE.Mesh(ribbonGeo, material);
         mesh.frustumCulled = false;
-        lineBundlesRef.current.set(link.id, { link, mesh, material, uniforms });
+
+        const bundle: StarLineBundle = { link, material, uniforms, appliedDark: currentDark };
+        const ctx = buildVisualContext(visualStateRef.current, starNodesRef.current);
+        applyLineStyle(bundle, ctx);
+
+        lineBundlesRef.current.set(link.id, bundle);
         return mesh;
       })
       .linkPositionUpdate((obj, { start, end }, rawLink) => {
@@ -804,78 +1022,88 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
 
     const bundles = bundlesRef.current;
     const lineBundles = lineBundlesRef.current;
+    const nodePool = nodePoolRef.current;
+    const linkPool = linkPoolRef.current;
     const zoomAnim = zoomAnimRef.current;
 
-    // Gentle living sparkle twinkle, slow particle swirl, and flowing constellation pulse clock
     let sparkleRafId: number | null = null;
     let lastTick = performance.now();
+
+    const stopSparkle = () => {
+      if (sparkleRafId !== null) {
+        cancelAnimationFrame(sparkleRafId);
+        sparkleRafId = null;
+      }
+    };
+
     const tickSparkle = (now: number) => {
       sparkleRafId = null;
-      if (document.hidden) return;
+      if (document.hidden || visualStateRef.current.reducedMotion) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
       lastTick = now;
 
-      if (!visualStateRef.current.reducedMotion) {
-        const t = now * 0.001;
-        for (const b of bundles.values()) {
-          b.points.rotation.y += dt * b.spinSpeed;
-          b.points.rotation.x += dt * b.spinSpeed * 0.38;
-          const twinkle = 0.88 + 0.14 * Math.sin(t * 2.1 + b.phase);
-          b.flareMat.opacity = Math.min(1, b.targetFlareOpacity * twinkle);
-          const flareScale = b.baseFlareSize * (0.94 + 0.08 * Math.sin(t * 1.7 + b.phase));
-          b.flareSprite.scale.set(flareScale, flareScale, 1);
-        }
-        for (const lb of lineBundles.values()) {
-          lb.uniforms.u_time.value = t;
-        }
+      const t = now * 0.001;
+      for (const b of bundles.values()) {
+        b.points.rotation.y += dt * b.spinSpeed;
+        b.points.rotation.x += dt * b.spinSpeed * 0.38;
+        const twinkle = 0.88 + 0.14 * Math.sin(t * 2.1 + b.phase);
+        b.flareMat.opacity = Math.min(1, b.targetFlareOpacity * twinkle);
+        const flareScale = b.baseFlareSize * (0.94 + 0.08 * Math.sin(t * 1.7 + b.phase));
+        b.flareSprite.scale.set(flareScale, flareScale, 1);
+      }
+      for (const lb of lineBundles.values()) {
+        lb.uniforms.u_time.value = t;
       }
       sparkleRafId = requestAnimationFrame(tickSparkle);
     };
-    sparkleRafId = requestAnimationFrame(tickSparkle);
+
+    const startSparkle = () => {
+      if (document.hidden || visualStateRef.current.reducedMotion || sparkleRafId !== null) return;
+      lastTick = performance.now();
+      sparkleRafId = requestAnimationFrame(tickSparkle);
+    };
+
+    sparkleCtlRef.current = { start: startSparkle, stop: stopSparkle };
+    startSparkle();
 
     const onVisibility = () => {
       if (document.hidden) {
         graph.pauseAnimation();
-        if (sparkleRafId !== null) {
-          cancelAnimationFrame(sparkleRafId);
-          sparkleRafId = null;
-        }
+        stopSparkle();
       } else {
         graph.resumeAnimation();
-        lastTick = performance.now();
-        if (sparkleRafId === null) {
-          sparkleRafId = requestAnimationFrame(tickSparkle);
-        }
+        startSparkle();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      if (sparkleRafId !== null) cancelAnimationFrame(sparkleRafId);
+      sparkleCtlRef.current = null;
+      stopSparkle();
       if (layoutAnimRafRef.current !== null) cancelAnimationFrame(layoutAnimRafRef.current);
       if (zoomAnim.rafId !== null) cancelAnimationFrame(zoomAnim.rafId);
-      for (const b of bundles.values()) {
-        b.pointsGeo.dispose();
-        b.pointsMat.dispose();
-        b.flareMat.dispose();
-        b.coreMat.dispose();
-        b.hitMat.dispose();
-      }
       bundles.clear();
-      for (const lb of lineBundles.values()) {
-        lb.material.dispose();
-      }
       lineBundles.clear();
+      nodePool.clear();
+      linkPool.clear();
       graph._destructor();
-      shared.hitSphere.dispose();
-      shared.ribbonGeo.dispose();
-      shared.sparkleTex.dispose();
-      shared.flareTex.dispose();
-      sharedResourcesRef.current = null;
+      realDispose.hitSphere();
+      realDispose.ribbonGeo();
+      realDispose.sparkleTex();
+      realDispose.flareTex();
       graphRef.current = null;
     };
   }, []);
+
+  // Stop or restart the sparkle rAF loop whenever reducedMotion toggles.
+  useEffect(() => {
+    if (reducedMotion) {
+      sparkleCtlRef.current?.stop();
+    } else {
+      sparkleCtlRef.current?.start();
+    }
+  }, [reducedMotion]);
 
   // Resize renderer and ribbon resolution uniform smoothly when viewport changes.
   useEffect(() => {
@@ -885,30 +1113,10 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
     graph.width(width).height(height);
   }, [width, height]);
 
-  // Sync graph dataset when nodes or filter visibility changes.
+  // Sync graph dataset while preserving object references for unchanged stars/links to prevent needless rebuilds.
   useEffect(() => {
     const graph = graphRef.current;
     if (!graph) return;
-
-    for (const prev of starNodesRef.current) {
-      if (typeof prev.x === "number" && typeof prev.y === "number" && typeof prev.z === "number") {
-        positionsCacheRef.current.set(prev.id, { x: prev.x, y: prev.y, z: prev.z });
-      }
-    }
-
-    for (const b of bundlesRef.current.values()) {
-      b.pointsGeo.dispose();
-      b.pointsMat.dispose();
-      b.flareMat.dispose();
-      b.coreMat.dispose();
-      b.hitMat.dispose();
-    }
-    bundlesRef.current.clear();
-
-    for (const lb of lineBundlesRef.current.values()) {
-      lb.material.dispose();
-    }
-    lineBundlesRef.current.clear();
 
     const wsList = nodes.filter((n) => n.kind === "workstream");
     const pageList = nodes.filter((n) => n.kind === "page");
@@ -918,22 +1126,25 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
     const pageIndex = new Map(pageList.map((n, i) => [n.id, i]));
     const rawIndex = new Map(rawList.map((n, i) => [n.id, i]));
 
+    const visibleNodeIds = new Set<string>();
     const starNodes: StarNode[] = nodes.map((data) => {
+      visibleNodeIds.add(data.id);
       const degree = adjacency.get(data.id)?.size ?? 0;
       const isOrphan = data.kind === "page" && degree === 0;
-      const colorIndex = hashString(data.id) % DARK_STAR_COLORS.length;
-      const starScale =
-        data.kind === "workstream"
-          ? Math.min(1.35, 1 + degree * 0.045)
-          : data.kind === "page"
-            ? Math.min(1.25, 0.92 + degree * 0.06)
-            : Math.min(1.3, 0.85 + Math.log2((data.entries ?? 1) + 1) * 0.08);
+      const starScale = computeStarScale(data, degree);
 
-      const cached = positionsCacheRef.current.get(data.id);
+      const existing = nodePoolRef.current.get(data.id);
+      if (existing) {
+        existing.data = data;
+        existing.degree = degree;
+        existing.isOrphan = isOrphan;
+        existing.starScale = starScale;
+        return existing;
+      }
+
+      const colorIndex = hashString(data.id) % DARK_STAR_COLORS.length;
       let seed: { x: number; y: number; z: number };
-      if (cached) {
-        seed = cached;
-      } else if (data.kind === "workstream") {
+      if (data.kind === "workstream") {
         seed = fibonacciSpherePoint(wsIndex.get(data.id) ?? 0, wsList.length, 62);
       } else if (data.kind === "page") {
         seed = fibonacciSpherePoint(pageIndex.get(data.id) ?? 0, pageList.length, isOrphan ? 162 : 112);
@@ -943,38 +1154,64 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
         seed = fibonacciSpherePoint(idx, rawList.length, shellR);
       }
 
-      return {
+      const created: StarNode = {
         id: data.id,
+        colorIndex,
         data,
         degree,
         isOrphan,
-        colorIndex,
         starScale,
         x: seed.x,
         y: seed.y,
         z: seed.z,
       };
+      nodePoolRef.current.set(data.id, created);
+      return created;
     });
 
+    // Drop stale entries from bundles map for nodes that are no longer in the visible set.
+    for (const id of bundlesRef.current.keys()) {
+      if (!visibleNodeIds.has(id)) {
+        bundlesRef.current.delete(id);
+      }
+    }
+
     const nodeById = new Map(starNodes.map((n) => [n.id, n]));
+    const visibleLinkIds = new Set<string>();
     const starLinks: StarLink[] = [];
     for (const e of edges) {
       const s = nodeById.get(e.source);
       const t = nodeById.get(e.target);
       if (!s || !t) continue;
       const id = `${e.source}->${e.target}`;
-      starLinks.push({
+      visibleLinkIds.add(id);
+      const existing = linkPoolRef.current.get(id);
+      if (existing) {
+        existing.source = s;
+        existing.target = t;
+        starLinks.push(existing);
+        continue;
+      }
+      const created: StarLink = {
         id,
         sourceId: s.id,
         targetId: t.id,
         sourceColorIndex: s.colorIndex,
         targetColorIndex: t.colorIndex,
         phase: (hashString(id) % 1000) / 1000,
-        source: e.source,
-        target: e.target,
+        source: s,
+        target: t,
         involvesRaw: s.data.kind === "raw" || t.data.kind === "raw",
         involvesWs: s.data.kind === "workstream" || t.data.kind === "workstream",
-      });
+      };
+      linkPoolRef.current.set(id, created);
+      starLinks.push(created);
+    }
+
+    for (const id of lineBundlesRef.current.keys()) {
+      if (!visibleLinkIds.has(id)) {
+        lineBundlesRef.current.delete(id);
+      }
     }
 
     starNodesRef.current = starNodes;
@@ -1068,146 +1305,28 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
         layoutAnimRafRef.current = null;
       }
     };
-  }, [layoutMode, nodes, reducedMotion]);
+  }, [layoutMode, nodes, edges, reducedMotion]);
 
-  // Fast, allocation-free visual update for theme, hover, selection, search, client spotlight, and auto-rotate.
+  // Synchronize spotlight, hover, search, theme, and auto-rotate across existing 3D objects.
   useEffect(() => {
     const graph = graphRef.current;
     if (!graph) return;
 
-    const queryNeedle = searchQuery.trim().toLowerCase();
-    const clientNeedle = hoveredClient?.toLowerCase() ?? null;
-    const focusId = hoveredId ?? selectedId;
-
-    const clientHighlightedIds = new Set<string>();
-    if (clientNeedle) {
-      for (const n of starNodesRef.current) {
-        if (n.data.kind === "raw" && n.data.client?.toLowerCase() === clientNeedle) {
-          clientHighlightedIds.add(n.id);
-          const neighbors = adjacency.get(n.id);
-          if (neighbors) {
-            for (const nb of neighbors) {
-              clientHighlightedIds.add(nb);
-            }
-          }
-        }
-      }
-    }
-
-    const hasClientSpotlight = clientNeedle !== null && clientHighlightedIds.size > 0;
+    const ctx = buildVisualContext(
+      { selectedId, hoveredId, hoveredClient, searchQuery, isDark, reducedMotion, adjacency },
+      starNodesRef.current,
+    );
 
     const controls = graph.controls() as unknown as OrbitControlsLike;
-    controls.autoRotate = autoRotate && !reducedMotion && !focusId && !hasClientSpotlight && queryNeedle.length === 0;
-
-    const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
+    controls.autoRotate =
+      autoRotate && !reducedMotion && !ctx.focusId && !ctx.hasClientSpotlight && ctx.queryNeedle.length === 0;
 
     for (const bundle of bundlesRef.current.values()) {
-      const { node, group, pointsGeo, pointsMat, particleMix, flareMat, coreMat, basePointSize } = bundle;
-      const starHex = starHexFor(node.colorIndex, isDark);
-      const isWs = node.data.kind === "workstream";
-      const isActiveWs = isWs && node.data.status === "active";
-      const isRaw = node.data.kind === "raw";
-
-      let highlighted = false;
-      let dimmed = false;
-
-      if (queryNeedle) {
-        const matched =
-          node.data.title.toLowerCase().includes(queryNeedle) ||
-          node.data.slug.toLowerCase().includes(queryNeedle) ||
-          node.data.summary.toLowerCase().includes(queryNeedle) ||
-          (node.data.client?.toLowerCase().includes(queryNeedle) ?? false);
-        highlighted = matched;
-        dimmed = !matched;
-      } else if (hasClientSpotlight) {
-        highlighted = clientHighlightedIds.has(node.id);
-        dimmed = !highlighted;
-      } else if (focusId) {
-        const isSelf = node.id === focusId;
-        const isNeighbor = adjacency.get(focusId)?.has(node.id) ?? false;
-        highlighted = isSelf || isNeighbor;
-        dimmed = !highlighted;
-      }
-
-      const isPrimaryFocus = node.id === selectedId || node.id === hoveredId;
-      const scaleMult = isPrimaryFocus ? (isRaw ? 1.95 : 1.38) : highlighted ? (isRaw ? 1.55 : 1.18) : dimmed ? 0.8 : 1;
-      bundle.targetScale = scaleMult * node.starScale;
-      group.scale.setScalar(bundle.targetScale);
-
-      const colorAttr = pointsGeo.getAttribute("color") as THREE.BufferAttribute | undefined;
-      if (colorAttr) {
-        fillParticleColors(colorAttr, particleMix, starHex, isDark);
-      }
-
-      const basePointsOpacity = isRaw ? 0.82 : isWs && !isActiveWs ? 0.68 : 0.96;
-      bundle.targetOpacity = dimmed ? 0.1 : highlighted ? 1 : basePointsOpacity;
-      pointsMat.opacity = bundle.targetOpacity;
-      pointsMat.size = isPrimaryFocus ? basePointSize * 1.24 : basePointSize;
-      pointsMat.blending = blending;
-      pointsMat.needsUpdate = true;
-
-      const baseFlareOpacity = isDark
-        ? isActiveWs
-          ? 0.92
-          : isRaw
-            ? 0.54
-            : 0.74
-        : isActiveWs
-          ? 0.58
-          : isRaw
-            ? 0.34
-            : 0.46;
-      bundle.targetFlareOpacity = dimmed ? 0.04 : isPrimaryFocus ? 1 : highlighted ? 0.92 : baseFlareOpacity;
-      flareMat.color.setHex(starHex);
-      flareMat.opacity = bundle.targetFlareOpacity;
-      flareMat.blending = blending;
-
-      coreMat.color.setHex(isDark ? 0xffffff : starHex);
-      coreMat.opacity = dimmed ? 0.12 : isPrimaryFocus ? 1 : 0.95;
-      coreMat.blending = blending;
+      applyClusterStyle(bundle, ctx);
     }
 
-    const isLinkActive = (link: StarLink): boolean => {
-      if (hasClientSpotlight) {
-        return clientHighlightedIds.has(link.sourceId) && clientHighlightedIds.has(link.targetId);
-      }
-      if (focusId) {
-        return link.sourceId === focusId || link.targetId === focusId;
-      }
-      return false;
-    };
-
-    const anySpotlight = Boolean(queryNeedle || hasClientSpotlight || focusId);
-
     for (const lb of lineBundlesRef.current.values()) {
-      const { link, material, uniforms } = lb;
-      uniforms.u_colorA.value.setHex(starHexFor(link.sourceColorIndex, isDark));
-      uniforms.u_colorB.value.setHex(starHexFor(link.targetColorIndex, isDark));
-      uniforms.u_isDark.value = isDark ? 1 : 0;
-
-      const active = isLinkActive(link);
-      material.blending = blending;
-
-      if (active) {
-        uniforms.u_baseWidth.value = 0.68;
-        uniforms.u_pulseBoost.value = 1.45;
-        uniforms.u_speed.value = 0.72;
-        uniforms.u_dutySpan.value = 1.2;
-        uniforms.u_pulseActive.value = reducedMotion ? 0 : 1;
-        uniforms.u_opacity.value = isDark ? 0.62 : 0.56;
-      } else if (anySpotlight) {
-        uniforms.u_baseWidth.value = 0.32;
-        uniforms.u_pulseBoost.value = 0;
-        uniforms.u_pulseActive.value = 0;
-        uniforms.u_opacity.value = 0.03;
-      } else {
-        uniforms.u_baseWidth.value = link.involvesRaw ? 0.32 : 0.44;
-        uniforms.u_pulseBoost.value = link.involvesRaw ? 1.2 : 1.65;
-        uniforms.u_speed.value = 0.42;
-        uniforms.u_dutySpan.value = 3.2;
-        uniforms.u_pulseActive.value = reducedMotion || link.involvesRaw ? 0 : 1;
-        uniforms.u_opacity.value = link.involvesRaw ? (isDark ? 0.12 : 0.1) : isDark ? 0.34 : 0.26;
-      }
+      applyLineStyle(lb, ctx);
     }
   }, [nodes, edges, adjacency, autoRotate, selectedId, hoveredId, hoveredClient, searchQuery, isDark, reducedMotion]);
 
@@ -1220,6 +1339,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
     if (!target || typeof target.x !== "number" || typeof target.y !== "number" || typeof target.z !== "number") {
       return;
     }
+    cancelZoomAnimation();
     const distance = target.data.kind === "raw" ? 94 : target.data.kind === "workstream" ? 130 : 112;
     const len = Math.hypot(target.x, target.y, target.z);
     const dirX = len > 0.01 ? target.x / len : 0;
@@ -1267,6 +1387,7 @@ export const Starfield3DCanvas = forwardRef<Starfield3DHandle, Starfield3DCanvas
     const len = Math.hypot(cx, cy, cz);
     if (len < 1) return;
 
+    cancelZoomAnimation();
     const currentCam = graph.cameraPosition();
     const currentDist = Math.max(240, Math.min(400, Math.hypot(currentCam.x, currentCam.y, currentCam.z)));
     graph.cameraPosition(

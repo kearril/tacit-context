@@ -172,7 +172,7 @@ export function StatusPill() {
 
   const contextRepo = status.data?.repos.find((r) => r.repo === "context");
   const rawRepo = status.data?.repos.find((r) => r.repo === "raw");
-  const repoOk = (state?: string) => state !== "paused" && state !== "offline";
+  const repoOk = (state?: string) => state === "synced" || state === "local";
 
   return (
     <div

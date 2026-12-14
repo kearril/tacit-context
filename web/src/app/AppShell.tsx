@@ -15,7 +15,7 @@ import {
 } from "@/components/icons/AnimatedIcons";
 import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { TooltipHint, TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { JELLY_SPRING, NAV_PILL_SPRING } from "@/lib/motion";
 import { PROJECT_URL, paths } from "@/lib/routes";
@@ -98,40 +98,49 @@ export function AppShell() {
                     : location.pathname === to || location.pathname.startsWith(`${to}/`);
                   const iconActive = active || hoveredNav === to;
                   return (
-                    <NavLink
-                      key={to}
-                      to={to}
-                      end={end}
-                      onMouseEnter={() => setHoveredNav(to)}
-                      onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
-                      className={cn(
-                        "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
-                        active
-                          ? "font-semibold text-foreground"
-                          : "font-medium text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {active && (
-                        <m.span
-                          layoutId="topbar-nav-pill"
-                          transition={NAV_PILL_SPRING}
-                          aria-hidden="true"
-                          className="jade-pill-active pointer-events-none absolute inset-0 z-0 rounded-full"
-                        />
-                      )}
-                      <span className="relative z-10 inline-flex items-center gap-1.5">
-                        <Icon active={iconActive} className="size-4 shrink-0" />
-                        <span className="hidden lg:inline">{label}</span>
-                        {to === paths.settings && warningCount > 0 && (
-                          <span
-                            aria-label={copy.nav.todayWarningsAria(warningCount)}
-                            className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/18 px-1 font-mono text-[10.5px] font-semibold text-status-warn tabular-nums"
+                    <Tooltip key={to}>
+                      <TooltipTrigger
+                        render={
+                          <NavLink
+                            to={to}
+                            end={end}
+                            aria-label={label}
+                            onMouseEnter={() => setHoveredNav(to)}
+                            onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
+                            className={cn(
+                              "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
+                              active
+                                ? "font-semibold text-foreground"
+                                : "font-medium text-muted-foreground hover:text-foreground",
+                            )}
                           >
-                            {warningCount}
-                          </span>
-                        )}
-                      </span>
-                    </NavLink>
+                            {active && (
+                              <m.span
+                                layoutId="topbar-nav-pill"
+                                transition={NAV_PILL_SPRING}
+                                aria-hidden="true"
+                                className="jade-pill-active pointer-events-none absolute inset-0 z-0 rounded-full"
+                              />
+                            )}
+                            <span className="relative z-10 inline-flex items-center gap-1.5">
+                              <Icon active={iconActive} className="size-4 shrink-0" />
+                              <span className="sr-only lg:not-sr-only">{label}</span>
+                              {to === paths.settings && warningCount > 0 && (
+                                <span
+                                  aria-label={copy.nav.todayWarningsAria(warningCount)}
+                                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/18 px-1 font-mono text-[10.5px] font-semibold text-status-warn tabular-nums"
+                                >
+                                  {warningCount}
+                                </span>
+                              )}
+                            </span>
+                          </NavLink>
+                        }
+                      />
+                      <TooltipContent side="bottom" className="lg:hidden">
+                        {label}
+                      </TooltipContent>
+                    </Tooltip>
                   );
                 })}
               </nav>
@@ -164,7 +173,7 @@ export function AppShell() {
             <Toaster
               theme={resolved}
               position="bottom-center"
-              offset={64}
+              offset={72}
               toastOptions={{
                 className: "jade-glass-strong !rounded-2xl !text-[13px] !text-foreground",
               }}

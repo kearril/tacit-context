@@ -35,21 +35,64 @@ export function OverviewPage() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [hoveredClient, setHoveredClient] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [showOrphans, setShowOrphans] = useState(true);
+  const [showPaused, setShowPaused] = useState(true);
+  const [showRaw, setShowRaw] = useState(true);
 
   const nodes = useMemo(() => graph.data?.nodes ?? [], [graph.data]);
   const edges = useMemo(() => graph.data?.edges ?? [], [graph.data]);
 
-  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const fullAdjacency = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const n of nodes) {
+      map.set(n.id, new Set());
+    }
+    for (const e of edges) {
+      map.get(e.source)?.add(e.target);
+      map.get(e.target)?.add(e.source);
+    }
+    return map;
+  }, [nodes, edges]);
+
+  const visibleNodes = useMemo(
+    () =>
+      nodes.filter((node) => {
+        if (!showRaw && node.kind === "raw") return false;
+        if (!showPaused && node.kind === "workstream" && node.status !== "active") return false;
+        if (!showOrphans && node.kind === "page" && (fullAdjacency.get(node.id)?.size ?? 0) === 0) return false;
+        return true;
+      }),
+    [nodes, fullAdjacency, showOrphans, showPaused, showRaw],
+  );
+
+  const visibleNodeMap = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
+
+  const visibleEdges = useMemo(
+    () => edges.filter((e) => visibleNodeMap.has(e.source) && visibleNodeMap.has(e.target)),
+    [edges, visibleNodeMap],
+  );
+
+  const visibleAdjacency = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const n of visibleNodes) {
+      map.set(n.id, new Set());
+    }
+    for (const e of visibleEdges) {
+      map.get(e.source)?.add(e.target);
+      map.get(e.target)?.add(e.source);
+    }
+    return map;
+  }, [visibleNodes, visibleEdges]);
 
   const neighborsById = useMemo(() => {
     const map = new Map<string, GraphNodeData[]>();
-    for (const n of nodes) {
+    for (const n of visibleNodes) {
       map.set(n.id, []);
     }
     const seen = new Map<string, Set<string>>();
-    for (const e of edges) {
-      const a = nodeMap.get(e.source);
-      const b = nodeMap.get(e.target);
+    for (const e of visibleEdges) {
+      const a = visibleNodeMap.get(e.source);
+      const b = visibleNodeMap.get(e.target);
       if (!a || !b) continue;
       let seenA = seen.get(a.id);
       if (!seenA) {
@@ -73,14 +116,16 @@ export function OverviewPage() {
       }
     }
     return map;
-  }, [nodes, edges, nodeMap]);
+  }, [visibleNodes, visibleEdges, visibleNodeMap]);
 
   const activeWorkstreams = useMemo(
     () => nodes.filter((n) => n.kind === "workstream" && n.status === "active"),
     [nodes],
   );
 
-  const selectedNode = selectedId ? (nodeMap.get(selectedId) ?? null) : null;
+  const effectiveSelectedId = selectedId && visibleNodeMap.has(selectedId) ? selectedId : null;
+  const effectiveHoveredId = hoveredId && visibleNodeMap.has(hoveredId) ? hoveredId : null;
+  const selectedNode = effectiveSelectedId ? (visibleNodeMap.get(effectiveSelectedId) ?? null) : null;
   const selectedNeighbors = useMemo(() => {
     if (!selectedNode) return [];
     const list = neighborsById.get(selectedNode.id) ?? [];
@@ -137,10 +182,18 @@ export function OverviewPage() {
             </div>
           ) : (
             <KnowledgeGraph
-              nodes={nodes}
-              edges={edges}
-              selectedId={selectedId}
-              hoveredId={hoveredId}
+              totalNodes={nodes.length}
+              nodes={visibleNodes}
+              edges={visibleEdges}
+              adjacency={visibleAdjacency}
+              showOrphans={showOrphans}
+              showPaused={showPaused}
+              showRaw={showRaw}
+              onToggleOrphans={() => setShowOrphans((v) => !v)}
+              onTogglePaused={() => setShowPaused((v) => !v)}
+              onToggleRaw={() => setShowRaw((v) => !v)}
+              selectedId={effectiveSelectedId}
+              hoveredId={effectiveHoveredId}
               hoveredClient={hoveredClient}
               focusNonce={focusNonce}
               onSelect={focusNode}

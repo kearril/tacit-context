@@ -12,7 +12,6 @@ precision highp float;
 
 uniform vec2 u_res;
 uniform float u_dpr;
-uniform vec2 u_pan;
 uniform float u_interactive;
 
 uniform vec4 u_baseDot;
@@ -30,8 +29,7 @@ out vec4 outColor;
 void main() {
   vec2 px = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) / u_dpr;
   float gap = 24.0;
-  vec2 shifted = px - u_pan;
-  vec2 baseCell = floor(shifted / gap);
+  vec2 baseCell = floor(px / gap);
 
   float dotAlpha = 0.0;
   vec4 dotColor = u_baseDot;
@@ -39,7 +37,7 @@ void main() {
   for (int oy = -1; oy <= 1; oy++) {
     for (int ox = -1; ox <= 1; ox++) {
       vec2 cell = baseCell + vec2(float(ox), float(oy));
-      vec2 anchor = (cell + 0.5) * gap + u_pan;
+      vec2 anchor = (cell + 0.5) * gap;
       vec2 pos = anchor;
       float r = 1.12;
       vec4 thisCol = u_baseDot;
@@ -104,7 +102,6 @@ void main() {
 interface Uniforms {
   readonly res: WebGLUniformLocation | null;
   readonly dpr: WebGLUniformLocation | null;
-  readonly pan: WebGLUniformLocation | null;
   readonly interactive: WebGLUniformLocation | null;
   readonly baseDot: WebGLUniformLocation | null;
   readonly glowA: WebGLUniformLocation | null;
@@ -120,8 +117,6 @@ interface InteractiveDotGridProps {
   readonly containerRef: RefObject<HTMLDivElement | null>;
   readonly isDark: boolean;
   readonly reducedMotion: boolean;
-  readonly panX: number;
-  readonly panY: number;
   readonly onFallback?: () => void;
 }
 
@@ -163,26 +158,17 @@ function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
   return program;
 }
 
-export function InteractiveDotGrid({
-  containerRef,
-  isDark,
-  reducedMotion,
-  panX,
-  panY,
-  onFallback,
-}: InteractiveDotGridProps) {
+export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFallback }: InteractiveDotGridProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const themeRef = useRef(isDark);
   const reducedRef = useRef(reducedMotion);
-  const panRef = useRef({ x: panX, y: panY });
   const kickRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     themeRef.current = isDark;
     reducedRef.current = reducedMotion;
-    panRef.current = { x: panX, y: panY };
     kickRef.current?.();
-  }, [isDark, reducedMotion, panX, panY]);
+  }, [isDark, reducedMotion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -224,7 +210,6 @@ export function InteractiveDotGrid({
     const uniforms: Uniforms = {
       res: gl.getUniformLocation(program, "u_res"),
       dpr: gl.getUniformLocation(program, "u_dpr"),
-      pan: gl.getUniformLocation(program, "u_pan"),
       interactive: gl.getUniformLocation(program, "u_interactive"),
       baseDot: gl.getUniformLocation(program, "u_baseDot"),
       glowA: gl.getUniformLocation(program, "u_glowA"),
@@ -253,7 +238,7 @@ export function InteractiveDotGrid({
     let lastFrameAt = performance.now();
     let disposed = false;
 
-    const resize = () => {
+    const syncCanvasSize = () => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -320,7 +305,6 @@ export function InteractiveDotGrid({
         }
       }
 
-      resize();
       if (canvas.width <= 0 || canvas.height <= 0) return;
 
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -332,16 +316,13 @@ export function InteractiveDotGrid({
 
       gl.uniform2f(uniforms.res, canvas.width, canvas.height);
       gl.uniform1f(uniforms.dpr, dpr);
-      gl.uniform2f(uniforms.pan, panRef.current.x * 0.35, panRef.current.y * 0.35);
       gl.uniform1f(uniforms.interactive, reduced ? 0 : 1);
 
       if (themeRef.current) {
-        // Dark — Obsidian starfield dot matrix (cool sapphire + moonlit violet glow)
         gl.uniform4f(uniforms.baseDot, 0.56, 0.65, 0.8, 0.26);
         gl.uniform4f(uniforms.glowA, 0.48, 0.72, 1.0, 0.88);
         gl.uniform4f(uniforms.glowB, 0.67, 0.58, 0.99, 0.86);
       } else {
-        // Light — Soft tactile jade glass dot matrix (sapphire + moonlit lavender glow)
         gl.uniform4f(uniforms.baseDot, 0.58, 0.65, 0.75, 0.38);
         gl.uniform4f(uniforms.glowA, 0.24, 0.49, 0.91, 0.88);
         gl.uniform4f(uniforms.glowB, 0.48, 0.4, 0.89, 0.84);
@@ -421,15 +402,21 @@ export function InteractiveDotGrid({
       onFallback?.();
     };
 
+    const onResize = () => {
+      syncCanvasSize();
+      schedule();
+    };
+
     container.addEventListener("pointermove", onPointerMove, { passive: true });
     container.addEventListener("pointerleave", onPointerLeave, { passive: true });
     container.addEventListener("pointerdown", onPointerDown, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
     canvas.addEventListener("webglcontextlost", onContextLost);
 
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
     ro?.observe(container);
 
+    syncCanvasSize();
     schedule();
 
     return () => {

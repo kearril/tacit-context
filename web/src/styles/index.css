@@ -96,13 +96,8 @@
   --node-ws-ring: oklch(0.54 0.175 250 / 0.18);
   --node-ws-paused: oklch(0.58 0.032 252);
   --node-page: oklch(0.56 0.155 288);
-  --node-page-ring: oklch(0.56 0.155 288 / 0.18);
   --node-raw: oklch(0.61 0.095 212);
-  --node-raw-ring: oklch(0.61 0.095 212 / 0.18);
   --node-orphan: oklch(0.66 0.025 258);
-  --edge-stroke: oklch(0.56 0.042 262 / 0.3);
-  --edge-active: oklch(0.55 0.17 265 / 0.88);
-  --cluster-ws: oklch(0.62 0.13 255 / 0.085);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -161,13 +156,8 @@
   --node-ws-ring: oklch(0.73 0.16 244 / 0.24);
   --node-ws-paused: oklch(0.56 0.03 250);
   --node-page: oklch(0.74 0.145 288);
-  --node-page-ring: oklch(0.74 0.145 288 / 0.24);
   --node-raw: oklch(0.76 0.095 208);
-  --node-raw-ring: oklch(0.76 0.095 208 / 0.22);
   --node-orphan: oklch(0.56 0.024 258);
-  --edge-stroke: oklch(0.72 0.045 264 / 0.26);
-  --edge-active: oklch(0.76 0.155 268 / 0.92);
-  --cluster-ws: oklch(0.62 0.14 252 / 0.12);
 }
 
 @layer base {
@@ -272,29 +262,6 @@
     opacity: 0.25;
     animation: jade-pulse-ring 2.4s ease-out infinite;
   }
-
-  .graph-flow-edge {
-    stroke-dasharray: 8 14;
-    animation: graph-edge-flow 1.35s linear infinite;
-  }
-
-  .star-halo-breathe {
-    animation: star-halo-breathe 4.2s ease-in-out infinite;
-    transform-box: fill-box;
-    transform-origin: center;
-  }
-}
-
-@keyframes star-halo-breathe {
-  0%,
-  100% {
-    transform: scale(0.96);
-    opacity: 0.42;
-  }
-  50% {
-    transform: scale(1.1);
-    opacity: 0.68;
-  }
 }
 
 @keyframes jade-pulse-ring {
@@ -309,15 +276,6 @@
   100% {
     transform: scale(1.65);
     opacity: 0;
-  }
-}
-
-@keyframes graph-edge-flow {
-  from {
-    stroke-dashoffset: 44;
-  }
-  to {
-    stroke-dashoffset: 0;
   }
 }
 

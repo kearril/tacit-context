@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { copy } from "@/copy";
 import { api, call } from "./client";
 import type { components } from "./schema";
@@ -100,6 +100,7 @@ export function useRawScanMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 }
@@ -112,6 +113,7 @@ export function useClearRawMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 }
@@ -179,20 +181,51 @@ interface ServiceRestartResult {
   readonly message: string;
 }
 
-/** Shared hook coordinating in-process restart, unmount abort and cache invalidation. */
+let restartActive = false;
+const restartListeners = new Set<() => void>();
+
+function setRestartActive(next: boolean) {
+  if (restartActive === next) return;
+  restartActive = next;
+  for (const listener of restartListeners) {
+    listener();
+  }
+}
+
+function subscribeRestart(listener: () => void): () => void {
+  restartListeners.add(listener);
+  return () => restartListeners.delete(listener);
+}
+
+function getRestartSnapshot(): boolean {
+  return restartActive;
+}
+
+/** Shared hook coordinating in-process restart across shell and settings views without concurrent restarts. */
 export function useServiceRestart() {
   const qc = useQueryClient();
-  const [restarting, setRestarting] = useState(false);
+  const restarting = useSyncExternalStore(subscribeRestart, getRestartSnapshot, () => false);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+        setRestartActive(false);
+      }
+    },
+    [],
+  );
 
   const restart = useCallback(
     async (generation: number): Promise<ServiceRestartResult> => {
-      abortRef.current?.abort();
+      if (restartActive) {
+        return { ok: false, aborted: true, message: "" };
+      }
       const controller = new AbortController();
       abortRef.current = controller;
-      setRestarting(true);
+      setRestartActive(true);
       try {
         const outcome = await restartAndWait(generation, { signal: controller.signal });
         if (outcome.aborted) {
@@ -224,8 +257,9 @@ export function useServiceRestart() {
           message: copy.settings.restart.failed(err instanceof Error ? err.message : String(err)),
         };
       } finally {
-        if (!controller.signal.aborted) {
-          setRestarting(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setRestartActive(false);
         }
       }
     },

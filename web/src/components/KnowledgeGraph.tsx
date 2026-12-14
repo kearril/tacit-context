@@ -17,8 +17,16 @@ export type GraphNodeData = components["schemas"]["GraphNode"];
 type GraphEdgeData = components["schemas"]["GraphEdge"];
 
 interface KnowledgeGraphProps {
+  readonly totalNodes: number;
   readonly nodes: readonly GraphNodeData[];
   readonly edges: readonly GraphEdgeData[];
+  readonly adjacency: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly showOrphans: boolean;
+  readonly showPaused: boolean;
+  readonly showRaw: boolean;
+  readonly onToggleOrphans: () => void;
+  readonly onTogglePaused: () => void;
+  readonly onToggleRaw: () => void;
   readonly selectedId: string | null;
   readonly hoveredId: string | null;
   readonly hoveredClient: string | null;
@@ -47,7 +55,10 @@ function supportsWebGL2(): boolean {
   if (typeof document === "undefined" || typeof WebGL2RenderingContext === "undefined") return false;
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2"));
+    const gl = canvas.getContext("webgl2");
+    if (!gl) return false;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
   } catch {
     return false;
   }
@@ -64,8 +75,16 @@ function nodeDotColor(node: GraphNodeData, degree: number): string {
 }
 
 export function KnowledgeGraph({
+  totalNodes,
   nodes,
   edges,
+  adjacency,
+  showOrphans,
+  showPaused,
+  showRaw,
+  onToggleOrphans,
+  onTogglePaused,
+  onToggleRaw,
   selectedId,
   hoveredId,
   hoveredClient,
@@ -80,9 +99,6 @@ export function KnowledgeGraph({
   const [dotGridFailed, setDotGridFailed] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [showOrphans, setShowOrphans] = useState(true);
-  const [showPaused, setShowPaused] = useState(true);
-  const [showRaw, setShowRaw] = useState(true);
   const [layoutMode, setLayoutMode] = useState<StarfieldLayoutMode>("constellation");
   const [autoRotate, setAutoRotate] = useState(true);
   const [viewportSize, setViewportSize] = useState({ width: 860, height: 620 });
@@ -113,35 +129,9 @@ export function KnowledgeGraph({
     return () => ro.disconnect();
   }, []);
 
-  const adjacency = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const n of nodes) {
-      map.set(n.id, new Set());
-    }
-    for (const e of edges) {
-      map.get(e.source)?.add(e.target);
-      map.get(e.target)?.add(e.source);
-    }
-    return map;
-  }, [nodes, edges]);
-
-  const visibleNodes = useMemo(() => {
-    return nodes.filter((node) => {
-      if (!showRaw && node.kind === "raw") return false;
-      if (!showPaused && node.kind === "workstream" && node.status !== "active") return false;
-      if (!showOrphans && node.kind === "page" && (adjacency.get(node.id)?.size ?? 0) === 0) return false;
-      return true;
-    });
-  }, [nodes, adjacency, showOrphans, showPaused, showRaw]);
-
-  const visibleEdges = useMemo(() => {
-    const visibleIds = new Set(visibleNodes.map((n) => n.id));
-    return edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
-  }, [visibleNodes, edges]);
-
   const hoveredNode = useMemo(
-    () => (hoveredId ? (visibleNodes.find((n) => n.id === hoveredId) ?? null) : null),
-    [hoveredId, visibleNodes],
+    () => (hoveredId ? (nodes.find((n) => n.id === hoveredId) ?? null) : null),
+    [hoveredId, nodes],
   );
 
   // Sync floating hover pill position imperatively so pointer motion stays zero-rerender.
@@ -157,7 +147,7 @@ export function KnowledgeGraph({
     const tipH = tip.offsetHeight || 32;
     const maxX = Math.max(12, box.clientWidth - tipW - 12);
     const maxY = Math.max(12, box.clientHeight - tipH - 12);
-    const rawX = anchorToStar ? x + 16 : x + 16;
+    const rawX = x + 16;
     const rawY = anchorToStar ? y - tipH - 10 : y + 14;
     const tx = Math.min(maxX, Math.max(12, rawX));
     const ty = Math.min(maxY, Math.max(12, rawY));
@@ -181,7 +171,7 @@ export function KnowledgeGraph({
 
   const useLiveDotGrid = hasWebGL && !dotGridFailed;
 
-  if (nodes.length === 0) {
+  if (totalNodes === 0) {
     const shaderColors = isDark
       ? ["#0d1424", "#182e52", "#262250", "#17203d"]
       : ["#eef4fc", "#cfe2fb", "#dfd8fb", "#e8e4fb"];
@@ -260,8 +250,6 @@ export function KnowledgeGraph({
           containerRef={containerRef}
           isDark={isDark}
           reducedMotion={reducedMotion}
-          panX={0}
-          panY={0}
           onFallback={handleDotFallback}
         />
       )}
@@ -284,13 +272,13 @@ export function KnowledgeGraph({
           role="group"
           aria-label={gCopy.filterLabel}
         >
-          <FilterToggleChip active={showOrphans} onClick={() => setShowOrphans((v) => !v)}>
+          <FilterToggleChip active={showOrphans} onClick={onToggleOrphans}>
             {gCopy.showOrphans}
           </FilterToggleChip>
-          <FilterToggleChip active={showPaused} onClick={() => setShowPaused((v) => !v)}>
+          <FilterToggleChip active={showPaused} onClick={onTogglePaused}>
             {gCopy.showPaused}
           </FilterToggleChip>
-          <FilterToggleChip active={showRaw} onClick={() => setShowRaw((v) => !v)}>
+          <FilterToggleChip active={showRaw} onClick={onToggleRaw}>
             {gCopy.showRaw}
           </FilterToggleChip>
         </div>
@@ -300,8 +288,8 @@ export function KnowledgeGraph({
         <Suspense fallback={null}>
           <LazyStarfield3D
             ref={starfieldRef}
-            nodes={visibleNodes}
-            edges={visibleEdges}
+            nodes={nodes}
+            edges={edges}
             adjacency={adjacency}
             layoutMode={layoutMode}
             autoRotate={autoRotate}
@@ -320,7 +308,7 @@ export function KnowledgeGraph({
         </Suspense>
       ) : (
         <div className="relative z-[1] flex size-full flex-wrap content-center items-center justify-center gap-2 overflow-y-auto p-16">
-          {visibleNodes.map((node) => {
+          {nodes.map((node) => {
             const degree = adjacency.get(node.id)?.size ?? 0;
             const kindLabel =
               node.kind === "workstream" ? gCopy.kindWorkstream : node.kind === "raw" ? gCopy.kindRaw : gCopy.kindPage;
