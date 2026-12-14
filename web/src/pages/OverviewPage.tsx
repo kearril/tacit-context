@@ -1,8 +1,8 @@
-import NumberFlow from "@number-flow/react";
+import NumberFlow, { continuous, NumberFlowGroup } from "@number-flow/react";
 import { AlertTriangle, ArrowRight, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useGraph, useStatus } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
@@ -11,15 +11,19 @@ import { KnowledgeGraph, type GraphNodeData } from "@/components/KnowledgeGraph"
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
 import { formatShortDate } from "@/lib/format";
 import { JELLY_SPRING, PANEL_SPRING } from "@/lib/motion";
-import { pagePath, paths, workstreamPath } from "@/lib/routes";
+import { pagePath, paths, rawSessionPath, workstreamPath } from "@/lib/routes";
+import { usePrefersReducedMotion } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const t = copy.overview;
 const g = t.graph;
+const NUMBER_PLUGINS = [continuous];
+const NUMBER_SPIN_TIMING: EffectTiming = { duration: 760, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+const NUMBER_TRANSFORM_TIMING: EffectTiming = { duration: 640, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 
 export function OverviewPage() {
   useDocumentTitle(t.title);
@@ -29,6 +33,7 @@ export function OverviewPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hoveredClient, setHoveredClient] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
 
   const nodes = useMemo(() => graph.data?.nodes ?? [], [graph.data]);
@@ -76,7 +81,14 @@ export function OverviewPage() {
   );
 
   const selectedNode = selectedId ? (nodeMap.get(selectedId) ?? null) : null;
-  const selectedNeighbors = selectedNode ? (neighborsById.get(selectedNode.id) ?? []) : [];
+  const selectedNeighbors = useMemo(() => {
+    if (!selectedNode) return [];
+    const list = neighborsById.get(selectedNode.id) ?? [];
+    const order = { workstream: 0, page: 1, raw: 2 } as const;
+    return [...list].sort(
+      (a, b) => (order[a.kind as keyof typeof order] ?? 3) - (order[b.kind as keyof typeof order] ?? 3),
+    );
+  }, [selectedNode, neighborsById]);
 
   function focusNode(id: string | null) {
     setSelectedId(id);
@@ -86,6 +98,23 @@ export function OverviewPage() {
   }
 
   const ctx = status.data?.context;
+  const hasCtx = Boolean(ctx);
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const [metricsRevealed, setMetricsRevealed] = useState(false);
+
+  useEffect(() => {
+    if (!hasCtx) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setMetricsRevealed(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [hasCtx]);
+
+  const showMetricValues = metricsRevealed || prefersReducedMotion;
   const clients = status.data?.clients ?? [];
   const activeClientsCount = clients.filter((c) => c.injected || c.captured).length;
   const hasEmbedding = status.data?.embedding !== null && status.data?.embedding !== undefined;
@@ -112,6 +141,7 @@ export function OverviewPage() {
               edges={edges}
               selectedId={selectedId}
               hoveredId={hoveredId}
+              hoveredClient={hoveredClient}
               focusNonce={focusNonce}
               onSelect={focusNode}
               onHover={setHoveredId}
@@ -145,29 +175,34 @@ export function OverviewPage() {
                             ? selectedNode.status === "active"
                               ? "var(--node-ws)"
                               : "var(--node-ws-paused)"
-                            : selectedNeighbors.length === 0
-                              ? "var(--node-orphan)"
-                              : "var(--node-page)",
+                            : selectedNode.kind === "raw"
+                              ? "var(--node-raw)"
+                              : selectedNeighbors.length === 0
+                                ? "var(--node-orphan)"
+                                : "var(--node-page)",
                       }}
                     />
                     {selectedNode.kind === "workstream"
                       ? `${g.kindWorkstream} · ${copy.workstreams.statuses[selectedNode.status ?? "active"] ?? selectedNode.status}`
-                      : selectedNeighbors.length === 0
-                        ? g.kindOrphanPage
-                        : g.kindPage}
+                      : selectedNode.kind === "raw"
+                        ? `${g.kindRaw}${selectedNode.client ? ` · ${clientDisplayName(selectedNode.client)}` : ""}`
+                        : selectedNeighbors.length === 0
+                          ? g.kindOrphanPage
+                          : g.kindPage}
                   </span>
-                  <m.button
-                    type="button"
-                    whileHover={{ scale: 1.06 }}
-                    whileTap={{ scale: 0.92 }}
-                    transition={JELLY_SPRING}
-                    aria-label={g.closeInspector}
-                    title={g.closeInspector}
-                    onClick={() => setSelectedId(null)}
-                    className="inline-flex size-7 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </m.button>
+                  <TooltipHint content={g.closeInspector} side="left">
+                    <m.button
+                      type="button"
+                      whileHover={{ scale: 1.06 }}
+                      whileTap={{ scale: 0.92 }}
+                      transition={JELLY_SPRING}
+                      aria-label={g.closeInspector}
+                      onClick={() => setSelectedId(null)}
+                      className="inline-flex size-7 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </m.button>
+                  </TooltipHint>
                 </div>
 
                 <div className="flex flex-col gap-1">
@@ -175,13 +210,27 @@ export function OverviewPage() {
                     {selectedNode.title}
                   </h2>
                   <p className="font-mono text-xs text-muted-foreground">
-                    {selectedNode.updated ? `${g.updatedAt(formatShortDate(selectedNode.updated))} · ` : ""}
-                    {g.linkedCount(selectedNeighbors.length)}
+                    {selectedNode.kind === "raw" ? (
+                      <>
+                        {selectedNode.updated ? `${g.capturedAt(formatShortDate(selectedNode.updated))} · ` : ""}
+                        {g.rawEntries(selectedNode.entries ?? 0)}
+                      </>
+                    ) : (
+                      <>
+                        {selectedNode.updated ? `${g.updatedAt(formatShortDate(selectedNode.updated))} · ` : ""}
+                        {g.linkedCount(selectedNeighbors.length)}
+                      </>
+                    )}
                   </p>
                 </div>
 
-                <p className="border-t border-border/70 pt-3.5 text-[13.5px] leading-relaxed text-foreground/85">
-                  {selectedNode.summary || g.noSummary}
+                <p
+                  className={cn(
+                    "border-t border-border/70 pt-3.5 leading-relaxed text-foreground/85",
+                    selectedNode.kind === "raw" ? "font-mono text-xs break-all text-muted-foreground" : "text-[13.5px]",
+                  )}
+                >
+                  {selectedNode.summary || (selectedNode.kind === "raw" ? g.noWorkspace : g.noSummary)}
                 </p>
 
                 <div className="flex flex-col gap-2.5">
@@ -193,7 +242,7 @@ export function OverviewPage() {
                     <p className="text-xs text-muted-foreground">{g.noLinks}</p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {selectedNeighbors.map((neighbor) => (
+                      {selectedNeighbors.slice(0, 18).map((neighbor) => (
                         <m.button
                           key={neighbor.id}
                           type="button"
@@ -207,7 +256,12 @@ export function OverviewPage() {
                             aria-hidden="true"
                             className="size-1.5 shrink-0 rounded-full"
                             style={{
-                              background: neighbor.kind === "workstream" ? "var(--node-ws)" : "var(--node-page)",
+                              background:
+                                neighbor.kind === "workstream"
+                                  ? "var(--node-ws)"
+                                  : neighbor.kind === "raw"
+                                    ? "var(--node-raw)"
+                                    : "var(--node-page)",
                             }}
                           />
                           <span className="truncate">{neighbor.title}</span>
@@ -224,7 +278,9 @@ export function OverviewPage() {
                         to={
                           selectedNode.kind === "workstream"
                             ? workstreamPath(selectedNode.slug)
-                            : pagePath(selectedNode.slug)
+                            : selectedNode.kind === "raw"
+                              ? rawSessionPath(selectedNode.slug)
+                              : pagePath(selectedNode.slug)
                         }
                       />
                     }
@@ -234,7 +290,9 @@ export function OverviewPage() {
                     <span className="truncate">
                       {selectedNode.kind === "workstream"
                         ? g.openWorkstream(selectedNode.slug)
-                        : g.openPage(selectedNode.title)}
+                        : selectedNode.kind === "raw"
+                          ? g.openRaw
+                          : g.openPage(selectedNode.title)}
                     </span>
                     <ArrowRight data-icon="inline-end" />
                   </Button>
@@ -307,40 +365,37 @@ export function OverviewPage() {
                             : paths.settings;
 
                           return (
-                            <Tooltip key={client.name}>
-                              <TooltipTrigger
-                                render={
-                                  <m.button
-                                    type="button"
-                                    whileHover={{ y: -1, scale: 1.02 }}
-                                    whileTap={{ scale: 0.94 }}
-                                    transition={JELLY_SPRING}
-                                    onClick={() => void navigate(target)}
-                                    className={cn(
-                                      "inline-flex h-7.5 items-center gap-1.5 rounded-full border border-border/80 bg-background/55 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-card",
-                                      state === "idle" && "opacity-60",
-                                    )}
-                                  >
-                                    <ClientIcon
-                                      client={client.name}
-                                      className="size-3.5 shrink-0 text-muted-foreground"
-                                    />
-                                    <span>{clientDisplayName(client.name)}</span>
-                                    <span
-                                      aria-hidden="true"
-                                      className={cn(
-                                        "size-1.5 rounded-full",
-                                        state === "full" && "bg-status-ok",
-                                        state === "injected" && "bg-primary/70",
-                                        state === "captured" && "bg-status-warn",
-                                        state === "idle" && "bg-muted-foreground/45",
-                                      )}
-                                    />
-                                  </m.button>
-                                }
-                              />
-                              <TooltipContent side="top">{tip}</TooltipContent>
-                            </Tooltip>
+                            <TooltipHint key={client.name} content={tip} side="top">
+                              <m.button
+                                type="button"
+                                whileHover={{ y: -1, scale: 1.02 }}
+                                whileTap={{ scale: 0.94 }}
+                                transition={JELLY_SPRING}
+                                onMouseEnter={() => setHoveredClient(client.name)}
+                                onMouseLeave={() => setHoveredClient((cur) => (cur === client.name ? null : cur))}
+                                onFocus={() => setHoveredClient(client.name)}
+                                onBlur={() => setHoveredClient((cur) => (cur === client.name ? null : cur))}
+                                onClick={() => void navigate(target)}
+                                className={cn(
+                                  "inline-flex h-7.5 items-center gap-1.5 rounded-full border border-border/80 bg-background/55 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-card",
+                                  hoveredClient === client.name && "border-primary/60 bg-card",
+                                  state === "idle" && "opacity-60",
+                                )}
+                              >
+                                <ClientIcon client={client.name} className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span>{clientDisplayName(client.name)}</span>
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    state === "full" && "bg-status-ok",
+                                    state === "injected" && "bg-primary/70",
+                                    state === "captured" && "bg-status-warn",
+                                    state === "idle" && "bg-muted-foreground/45",
+                                  )}
+                                />
+                              </m.button>
+                            </TooltipHint>
                           );
                         })}
                       </div>
@@ -350,58 +405,81 @@ export function OverviewPage() {
 
                 {/* Borderless 2x2 Number Flow metrics */}
                 {ctx && (
-                  <section aria-label={t.metricsLabel} className="grid grid-cols-2 border-y border-border/75">
-                    <Link
-                      to={paths.pages}
-                      className="group flex flex-col gap-0.5 border-r border-b border-border/75 py-3 pr-3 pl-1 no-underline transition-colors hover:bg-muted/45"
-                    >
-                      <span className="text-xs text-muted-foreground">{t.metrics.pages}</span>
-                      <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums transition-colors group-hover:text-primary">
-                        <NumberFlow value={ctx.pages} />
-                      </span>
-                    </Link>
-
-                    <Link
-                      to={paths.workstreams}
-                      className="group flex flex-col gap-0.5 border-b border-border/75 py-3 pr-1 pl-4 no-underline transition-colors hover:bg-muted/45"
-                    >
-                      <span className="text-xs text-muted-foreground">{t.metrics.workstreams}</span>
-                      <div className="flex items-baseline gap-1.5">
+                  <NumberFlowGroup>
+                    <section aria-label={t.metricsLabel} className="grid grid-cols-2 border-y border-border/75">
+                      <Link
+                        to={paths.pages}
+                        className="group flex flex-col gap-0.5 border-r border-b border-border/75 py-3 pr-3 pl-1 no-underline transition-colors hover:bg-muted/45"
+                      >
+                        <span className="text-xs text-muted-foreground">{t.metrics.pages}</span>
                         <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums transition-colors group-hover:text-primary">
-                          <NumberFlow value={ctx.activeWorkstreams} />
+                          <NumberFlow
+                            value={showMetricValues ? ctx.pages : 0}
+                            plugins={NUMBER_PLUGINS}
+                            spinTiming={NUMBER_SPIN_TIMING}
+                            transformTiming={NUMBER_TRANSFORM_TIMING}
+                          />
                         </span>
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {t.metrics.workstreamsTotal(ctx.totalWorkstreams)}
-                        </span>
-                      </div>
-                    </Link>
+                      </Link>
 
-                    <Link
-                      to={paths.raw}
-                      className="group flex flex-col gap-0.5 border-r border-border/75 py-3 pr-3 pl-1 no-underline transition-colors hover:bg-muted/45"
-                    >
-                      <span className="text-xs text-muted-foreground">{t.metrics.transcripts}</span>
-                      <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums transition-colors group-hover:text-primary">
-                        <NumberFlow value={ctx.totalTranscripts} />
-                      </span>
-                    </Link>
-
-                    <div className="flex flex-col gap-0.5 py-3 pr-1 pl-4">
-                      <span className="text-xs text-muted-foreground">{t.metrics.vectors}</span>
-                      {hasEmbedding ? (
+                      <Link
+                        to={paths.workstreams}
+                        className="group flex flex-col gap-0.5 border-b border-border/75 py-3 pr-1 pl-4 no-underline transition-colors hover:bg-muted/45"
+                      >
+                        <span className="text-xs text-muted-foreground">{t.metrics.workstreams}</span>
                         <div className="flex items-baseline gap-1.5">
-                          <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                            <NumberFlow value={vectorPct ?? 0} suffix="%" />
+                          <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums transition-colors group-hover:text-primary">
+                            <NumberFlow
+                              value={showMetricValues ? ctx.activeWorkstreams : 0}
+                              plugins={NUMBER_PLUGINS}
+                              spinTiming={NUMBER_SPIN_TIMING}
+                              transformTiming={NUMBER_TRANSFORM_TIMING}
+                            />
                           </span>
-                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                            {ctx.embeddedChunks}/{ctx.totalChunks}
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {t.metrics.workstreamsTotal(ctx.totalWorkstreams)}
                           </span>
                         </div>
-                      ) : (
-                        <span className="pt-1 text-xs text-muted-foreground">{t.metrics.vectorsUnconfigured}</span>
-                      )}
-                    </div>
-                  </section>
+                      </Link>
+
+                      <Link
+                        to={paths.raw}
+                        className="group flex flex-col gap-0.5 border-r border-border/75 py-3 pr-3 pl-1 no-underline transition-colors hover:bg-muted/45"
+                      >
+                        <span className="text-xs text-muted-foreground">{t.metrics.transcripts}</span>
+                        <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums transition-colors group-hover:text-primary">
+                          <NumberFlow
+                            value={showMetricValues ? ctx.totalTranscripts : 0}
+                            plugins={NUMBER_PLUGINS}
+                            spinTiming={NUMBER_SPIN_TIMING}
+                            transformTiming={NUMBER_TRANSFORM_TIMING}
+                          />
+                        </span>
+                      </Link>
+
+                      <div className="flex flex-col gap-0.5 py-3 pr-1 pl-4">
+                        <span className="text-xs text-muted-foreground">{t.metrics.vectors}</span>
+                        {hasEmbedding ? (
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                              <NumberFlow
+                                value={showMetricValues ? (vectorPct ?? 0) : 0}
+                                suffix="%"
+                                plugins={NUMBER_PLUGINS}
+                                spinTiming={NUMBER_SPIN_TIMING}
+                                transformTiming={NUMBER_TRANSFORM_TIMING}
+                              />
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                              {ctx.embeddedChunks}/{ctx.totalChunks}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="pt-1 text-xs text-muted-foreground">{t.metrics.vectorsUnconfigured}</span>
+                        )}
+                      </div>
+                    </section>
+                  </NumberFlowGroup>
                 )}
 
                 {/* Active workstreams quick focus list */}

@@ -88,19 +88,21 @@
   --pill-active-shadow: 0 3px 10px -2px oklch(0.32 0.05 242 / 0.16), inset 0 1px 0 oklch(1 0 0 / 0.96);
 
   /* Ambient & Star Graph Tokens */
-  --bg-dot: oklch(0.76 0.018 236 / 0.34);
-  --ambient-1: oklch(0.84 0.085 228 / 0.3);
-  --ambient-2: oklch(0.86 0.075 168 / 0.24);
-  --ambient-3: oklch(0.88 0.055 268 / 0.18);
-  --node-ws: oklch(0.54 0.175 248);
-  --node-ws-ring: oklch(0.54 0.175 248 / 0.2);
-  --node-ws-paused: oklch(0.6 0.035 245);
-  --node-page: oklch(0.58 0.138 166);
-  --node-page-ring: oklch(0.58 0.138 166 / 0.2);
-  --node-orphan: oklch(0.65 0.025 240);
-  --edge-stroke: oklch(0.62 0.03 240 / 0.3);
-  --edge-active: oklch(0.54 0.17 248 / 0.82);
-  --cluster-ws: oklch(0.64 0.14 244 / 0.085);
+  --bg-dot: oklch(0.76 0.018 242 / 0.36);
+  --ambient-1: oklch(0.84 0.085 234 / 0.3);
+  --ambient-2: oklch(0.86 0.068 286 / 0.22);
+  --ambient-3: oklch(0.88 0.055 262 / 0.18);
+  --node-ws: oklch(0.54 0.175 250);
+  --node-ws-ring: oklch(0.54 0.175 250 / 0.18);
+  --node-ws-paused: oklch(0.58 0.032 252);
+  --node-page: oklch(0.56 0.155 288);
+  --node-page-ring: oklch(0.56 0.155 288 / 0.18);
+  --node-raw: oklch(0.61 0.095 212);
+  --node-raw-ring: oklch(0.61 0.095 212 / 0.18);
+  --node-orphan: oklch(0.66 0.025 258);
+  --edge-stroke: oklch(0.56 0.042 262 / 0.3);
+  --edge-active: oklch(0.55 0.17 265 / 0.88);
+  --cluster-ws: oklch(0.62 0.13 255 / 0.085);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -151,19 +153,21 @@
   --pill-active-shadow: 0 4px 12px -2px oklch(0.04 0.01 250 / 0.55), inset 0 1px 0 oklch(0.96 0.02 232 / 0.18);
 
   /* Ambient & Star Graph Tokens */
-  --bg-dot: oklch(0.52 0.025 236 / 0.2);
+  --bg-dot: oklch(0.54 0.028 248 / 0.24);
   --ambient-1: oklch(0.45 0.12 248 / 0.22);
-  --ambient-2: oklch(0.46 0.11 170 / 0.16);
-  --ambient-3: oklch(0.44 0.09 276 / 0.13);
-  --node-ws: oklch(0.71 0.16 245);
-  --node-ws-ring: oklch(0.71 0.16 245 / 0.24);
-  --node-ws-paused: oklch(0.56 0.03 245);
-  --node-page: oklch(0.74 0.135 166);
-  --node-page-ring: oklch(0.74 0.135 166 / 0.22);
-  --node-orphan: oklch(0.56 0.025 240);
-  --edge-stroke: oklch(0.68 0.03 240 / 0.22);
-  --edge-active: oklch(0.74 0.16 242 / 0.88);
-  --cluster-ws: oklch(0.62 0.14 246 / 0.11);
+  --ambient-2: oklch(0.46 0.11 286 / 0.17);
+  --ambient-3: oklch(0.44 0.09 266 / 0.14);
+  --node-ws: oklch(0.73 0.16 244);
+  --node-ws-ring: oklch(0.73 0.16 244 / 0.24);
+  --node-ws-paused: oklch(0.56 0.03 250);
+  --node-page: oklch(0.74 0.145 288);
+  --node-page-ring: oklch(0.74 0.145 288 / 0.24);
+  --node-raw: oklch(0.76 0.095 208);
+  --node-raw-ring: oklch(0.76 0.095 208 / 0.22);
+  --node-orphan: oklch(0.56 0.024 258);
+  --edge-stroke: oklch(0.72 0.045 264 / 0.26);
+  --edge-active: oklch(0.76 0.155 268 / 0.92);
+  --cluster-ws: oklch(0.62 0.14 252 / 0.12);
 }
 
 @layer base {
@@ -231,6 +235,14 @@
   box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
 
+.jade-glass-canvas-live {
+  background: var(--glass-bg-subtle);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
 .jade-pill-active {
   background: var(--pill-active-bg);
   box-shadow: var(--pill-active-shadow);
@@ -264,6 +276,24 @@
   .graph-flow-edge {
     stroke-dasharray: 8 14;
     animation: graph-edge-flow 1.35s linear infinite;
+  }
+
+  .star-halo-breathe {
+    animation: star-halo-breathe 4.2s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+}
+
+@keyframes star-halo-breathe {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.68;
   }
 }
 

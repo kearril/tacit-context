@@ -247,9 +247,21 @@ function createMockBackend(): MockBackend {
           status: null,
           updated: "2026-11-02",
         },
+        {
+          id: "raw:workstation/claude/2026-11/s1",
+          kind: "raw",
+          slug: "workstation/claude/2026-11/s1",
+          title: "Build new web interface",
+          summary: "~/projects/my-app",
+          status: null,
+          updated: today,
+          client: "claude",
+          entries: 100,
+        },
       ],
       edges: [
         { source: "ws:my-app", target: "page:cache-choice" },
+        { source: "ws:my-app", target: "raw:workstation/claude/2026-11/s1" },
         { source: "page:cache-choice", target: "page:deploy-notes" },
       ],
     },
@@ -473,7 +485,7 @@ describe("TacitContext Web UI", () => {
     const user = userEvent.setup();
     renderAt("/");
 
-    expect(await screen.findByRole("group", { name: "个人知识星图" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "个人知识星海" })).toBeTruthy();
     expect(await screen.findByText("workstation")).toBeTruthy();
     expect(screen.getByText("Claude Code")).toBeTruthy();
 
@@ -487,8 +499,14 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
     expect(screen.getByText("Ship clean web UI")).toBeTruthy();
 
-    // Navigating across linked neighbor pills in inspector
-    await user.click(screen.getByRole("button", { name: "Cache Choice" }));
+    // Navigating across linked neighbor pills in inspector (including Raw session preview)
+    await user.click(screen.getByRole("button", { name: "Build new web interface" }));
+    expect(await screen.findByRole("heading", { name: "Build new web interface" })).toBeTruthy();
+    expect(screen.getByText("~/projects/my-app")).toBeTruthy();
+    expect(screen.getByText("查看完整会话原文")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "my-app" }));
+    await user.click(await screen.findByRole("button", { name: "Cache Choice" }));
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
 
     // Closing inspector returns to overview summary
@@ -565,7 +583,7 @@ describe("TacitContext Web UI", () => {
     const user = userEvent.setup();
     renderAt("/");
 
-    expect(await screen.findByText("你的记忆星图正在等待第一颗星")).toBeTruthy();
+    expect(await screen.findByText("你的记忆星海正在等待第一颗星")).toBeTruthy();
     expect(screen.getByText("未启用嵌入")).toBeTruthy();
 
     const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });

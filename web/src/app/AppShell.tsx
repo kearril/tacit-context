@@ -15,7 +15,7 @@ import {
 } from "@/components/icons/AnimatedIcons";
 import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipHint, TooltipProvider } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { JELLY_SPRING, NAV_PILL_SPRING } from "@/lib/motion";
 import { PROJECT_URL, paths } from "@/lib/routes";
@@ -41,7 +41,7 @@ export function AppShell() {
   return (
     <LazyMotion features={domMax}>
       <MotionConfig reducedMotion="user">
-        <TooltipProvider delay={300}>
+        <TooltipProvider>
           <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
             {/* Soft ambient jade aura behind floating chrome */}
             <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
@@ -138,19 +138,20 @@ export function AppShell() {
 
               {/* Right: Independent GitHub + Independent Theme Toggle + Liquid Status Pill */}
               <div className="pointer-events-auto flex items-center gap-2 justify-self-end">
-                <m.a
-                  href={PROJECT_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={copy.about.github}
-                  title={copy.about.github}
-                  whileHover={{ y: -1, scale: 1.04 }}
-                  whileTap={{ scale: 0.93 }}
-                  transition={JELLY_SPRING}
-                  className="jade-glass inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <GitHubMark className="size-[17px]" />
-                </m.a>
+                <TooltipHint content={copy.about.github} side="bottom">
+                  <m.a
+                    href={PROJECT_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={copy.about.github}
+                    whileHover={{ y: -1, scale: 1.04 }}
+                    whileTap={{ scale: 0.93 }}
+                    transition={JELLY_SPRING}
+                    className="jade-glass inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <GitHubMark className="size-[17px]" />
+                  </m.a>
+                </TooltipHint>
                 <ThemeToggle />
                 <StatusPill />
               </div>

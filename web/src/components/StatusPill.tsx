@@ -12,6 +12,7 @@ import {
   useSyncMutation,
   useTodayWarnings,
 } from "@/api/queries";
+import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { resolveHealth } from "@/lib/health";
 import { JELLY_SPRING, LIQUID_SPRING } from "@/lib/motion";
@@ -184,18 +185,18 @@ export function StatusPill() {
         layout
         transition={LIQUID_SPRING}
         aria-label={sp.regionLabel}
-        style={{ borderRadius: expanded ? 22 : 999 }}
+        style={{ borderRadius: expanded ? 22 : 18 }}
         className={cn(
           "jade-glass-strong absolute top-0 right-0 z-50 origin-top-right overflow-hidden",
           expanded ? "w-[308px]" : "w-auto",
         )}
       >
-        <div className="flex h-9 items-center justify-between gap-2 px-3">
+        <m.div layout="position" className="flex h-9 items-center justify-between gap-2 px-3">
           <button
             type="button"
             aria-expanded={expanded}
             onClick={handleHeaderClick}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left select-none"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left whitespace-nowrap select-none"
           >
             {dotTone === "busy" ? (
               <span
@@ -220,22 +221,21 @@ export function StatusPill() {
             <button
               type="button"
               onClick={handleHeaderClick}
-              className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               {pinned ? sp.pinned : sp.pin}
             </button>
           )}
-        </div>
+        </m.div>
 
-        <AnimatePresence initial={false}>
+        <AnimatePresence mode="popLayout" initial={false}>
           {expanded && (
             <m.div
               key="status-panel-body"
               initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
-              className="flex flex-col gap-2.5 px-3 pt-0.5 pb-3"
+              animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } }}
+              exit={{ opacity: 0, y: -4, transition: { duration: 0.1, ease: "easeOut" } }}
+              className="flex w-[308px] flex-col gap-2.5 px-3 pt-0.5 pb-3"
             >
               {/* Realtime pulse rows: repos + models */}
               <div className="flex flex-col gap-2 rounded-2xl border border-border/70 bg-background/45 px-3 py-2.5 text-xs">
@@ -379,17 +379,18 @@ function StatusBean({
     "inline-flex items-center gap-1.5 rounded-full bg-muted/75 px-2 py-0.5 text-[11px] font-medium text-foreground",
     onClick && "transition-colors hover:bg-muted",
   );
-  if (onClick) {
-    return (
-      <button type="button" title={title} onClick={onClick} className={className}>
-        {content}
-      </button>
-    );
-  }
-  return (
-    <span title={title} className={className}>
+  const trigger = onClick ? (
+    <button type="button" onClick={onClick} className={className}>
       {content}
-    </span>
+    </button>
+  ) : (
+    <span className={className}>{content}</span>
+  );
+
+  return (
+    <TooltipHint content={title} side="top">
+      {trigger}
+    </TooltipHint>
   );
 }
 
