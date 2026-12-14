@@ -15,7 +15,7 @@
 
 ## 2. 参考基线
 
-测试环境与模型：Apple Silicon M6（macOS，Release 构建），嵌入模型 `harrier-oss-v1-0.6b`（BF16，1024 维），决策模型 `jev-latest`，默认 `retrieval.abstainThreshold = 0.85`。
+测试环境与模型：Apple Silicon M6（macOS，Release 构建），嵌入模型 `microsoft/harrier-oss-v1-0.6b`（BF16，1024 维；查询与文档均原样编码，未附加额外任务前缀），决策模型 `jev-latest`，默认 `retrieval.abstainThreshold = 0.85`。
 
 ### 召回与弃答基线（`regress`，默认 `abstain = 0.85`）
 
@@ -36,7 +36,7 @@
 ### 核心观察
 
 - **零漏检与高首条精度**：LongMemEval-S 全量 458 道正例中，返回结果但未命中目标的漏检数为 **0（0.0%）**，只要未弃答即 100% 命中目标会话；内置 `own` 全 73 道正例达到 `100.0%` 召回与 `1.000` MRR，19 道负例弃答 `94.7%`；借助精确会话日期与时序优先决策指令，`knowledge-update` 首条命中率达 `98.6%`，单会话类目 `Recall@5` 达 `93.1%–98.2%`，LoCoMo `single-hop` 达 `96.8%`、`temporal` 达 `93.5%`。
-- **主要失分边界**：① 多目标题要求所有目标会话齐聚前 5，决策模型倾向只返回最相关的若干条（`multi-session`、`temporal-reasoning` 与 LoCoMo `multi-hop` 至少命中一个目标会话的比例达 `92.4%–95.0%`）；② LoCoMo `open-domain` 依赖对话外常识推理，`adversarial` 把一人经历安到另一人头上，决策模型按预期对后者判为「无相关上下文」弃答（`19.1%`）；③ `temporal-reasoning` 存在 `7.2%` 保守弃答。
+- **主要失分边界**：① 多目标题要求所有目标会话齐聚前 5，决策模型倾向只返回最相关的若干条（`multi-session`、`temporal-reasoning` 与 LoCoMo `multi-hop` 至少命中一个目标会话的比例达 `92.4%–95.0%`）；② LoCoMo `open-domain` 依赖对话外常识推理；`adversarial` 把一人经历安到另一人头上，原数据集仍为其标注了原始证据会话，本基准按统一证据检索口径计入正例，决策模型对其中 `19.1%` 判为「无相关上下文」弃答（在汇总 `Recall@5` 中计为未命中，但在检索防误导上属合理拒答）；③ `temporal-reasoning` 存在 `7.2%` 保守弃答。
 - **阈值权衡（默认 `0.85`）**：默认 `0.85` 侧重压低正例误拒（LongMemEval-S 与 LoCoMo 均为 `5.5%`），把灰色地带交给主力 Agent 阅读切块裁决；若场景更强调对长对话无关查询严格拒答，可调低至 `0.75`（LongMemEval-S 负例弃答升至 `69.0%`，同时 `Recall@5` 维持 `88.0%`、`MRR` `0.914`）。
 
 <details>
