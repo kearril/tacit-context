@@ -324,13 +324,8 @@ internal static class TacitApi
             Reply(reads.Raw(id, from, limit, to, tail) ?? throw NotFound($"There is no transcript {id}.")))
             .Produces<RawLines>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
 
-        api.MapGet("/activity/days", (string from, string to, string? zone) =>
-            Reply(service.Activity.Days(Date(from), Date(to), Zone(zone, options))))
-            .Produces<ActivityDays>().Errors(StatusCodes.Status400BadRequest)
-            .WithDescription($"Sessions per local day from `from` to `to`, both included. A range covers 1 to {ActivityReads.MaxDays} days; a longer or reversed one is refused with 400.");
-        api.MapGet("/activity/{date}", async (string date, string? zone, HttpContext context) =>
-            Reply(await service.Activity.DayAsync(Date(date), Zone(zone, options), context.RequestAborted)))
-            .Produces<ActivityDay>().Errors(StatusCodes.Status400BadRequest);
+        api.MapGet("/graph", () => Reply(reads.Graph()))
+            .Produces<ContextGraph>();
 
         app.MapOpenApi(Prefix + "/openapi.json");
     }
@@ -340,27 +335,6 @@ internal static class TacitApi
 
     private static RawSearchHit RawHit(RawSearchItem item) => new(
         item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability);
-
-    private static DateOnly Date(string text) =>
-        // The first and last years are left out: reading a day needs days on both sides of it, in any time zone.
-        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day.Year is > 1 and < 9999
-            ? day
-            : throw new TacitException(TacitError.RequestInvalid, $"\"{text}\" is not a date (YYYY-MM-DD).");
-
-    // The browser's time zone, as an IANA name such as Asia/Shanghai; the service's own when the request names none.
-    private static TimeZoneInfo Zone(string? zone, TacitOptions options)
-    {
-        if (zone is null)
-            return options.Time.LocalTimeZone;
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(zone);
-        }
-        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException)
-        {
-            throw new TacitException(TacitError.RequestInvalid, $"\"{zone}\" is not a time zone (an IANA name such as Asia/Shanghai).");
-        }
-    }
 
     private static DateOnly Today(TacitOptions options) => DateOnly.FromDateTime(options.Time.GetLocalNow().DateTime);
 

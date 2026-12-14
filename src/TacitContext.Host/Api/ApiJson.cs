@@ -40,8 +40,7 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(RawSessionsReply))]
 [JsonSerializable(typeof(RawLines))]
 [JsonSerializable(typeof(WriteResult))]
-[JsonSerializable(typeof(ActivityDays))]
-[JsonSerializable(typeof(ActivityDay))]
+[JsonSerializable(typeof(ContextGraph))]
 // Query parameters: the OpenAPI document reads their schemas from this context too, and a trimmed release has no other.
 [JsonSerializable(typeof(bool?))]
 [JsonSerializable(typeof(int?))]
