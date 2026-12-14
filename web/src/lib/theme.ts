@@ -99,19 +99,21 @@ export function prefersReducedMotion(): boolean {
     : false;
 }
 
+function subscribeReducedMotion(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+  media.addEventListener?.("change", onStoreChange);
+  return () => media.removeEventListener?.("change", onStoreChange);
+}
+
+function serverReducedMotionSnapshot(): boolean {
+  return false;
+}
+
 export function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-        return () => {};
-      }
-      const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-      media.addEventListener?.("change", onStoreChange);
-      return () => media.removeEventListener?.("change", onStoreChange);
-    },
-    prefersReducedMotion,
-    () => false,
-  );
+  return useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion, serverReducedMotionSnapshot);
 }
 
 export function toggleThemeWithTransition(origin?: { readonly x: number; readonly y: number }): "light" | "dark" {

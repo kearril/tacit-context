@@ -272,7 +272,10 @@ export function RawPage() {
         return (
           <li key={session.id}>
             <Link
-              to={rawSessionPath(session.id)}
+              to={{
+                pathname: rawSessionPath(session.id),
+                search: searchParams.size ? `?${searchParams.toString()}` : "",
+              }}
               aria-current={selected ? "page" : undefined}
               className={cn(
                 "flex w-full flex-col gap-1 rounded-md px-2.5 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",

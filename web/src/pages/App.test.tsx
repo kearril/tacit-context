@@ -652,10 +652,12 @@ describe("TacitContext Web UI", () => {
     await user.click(screen.getByRole("combobox", { name: "全部机器" }));
     await user.click(await screen.findByRole("option", { name: "全部机器" }));
 
-    // Filter by client
+    // Filter by client and ensure selecting a session preserves the active client query
     await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
     await user.click(await screen.findByRole("option", { name: "Codex" }));
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("link", { name: /Debug proxy timeouts/ }));
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
     await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
     await user.click(await screen.findByRole("option", { name: "全部客户端" }));

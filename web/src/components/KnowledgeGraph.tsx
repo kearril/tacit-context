@@ -537,9 +537,6 @@ export function KnowledgeGraph({
             if (!drag.moved) {
               if (dist < DRAG_DEADZONE_PX) return;
               drag.moved = true;
-              const startPos = posOf(drag.node);
-              drag.node.fx = startPos.x;
-              drag.node.fy = startPos.y;
               simRef.current?.alphaTarget(0.22).restart();
             }
             const pt = screenToWorld(ev.clientX, ev.clientY);

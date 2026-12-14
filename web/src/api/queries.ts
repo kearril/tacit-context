@@ -116,7 +116,7 @@ export function useClearRawMutation() {
   });
 }
 
-export interface RestartOutcome {
+interface RestartOutcome {
   readonly ok: boolean;
   readonly problem: string | null;
   readonly aborted?: boolean;
@@ -141,7 +141,7 @@ function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Triggers in-process restart and polls `/api/status` until generation increments, aborted, or timeout elapses. */
-export async function restartAndWait(
+async function restartAndWait(
   previousGeneration: number,
   options?: { readonly timeoutMs?: number; readonly pollMs?: number; readonly signal?: AbortSignal },
 ): Promise<RestartOutcome> {
@@ -173,7 +173,7 @@ export async function restartAndWait(
   return { ok: false, problem: "timeout" };
 }
 
-export interface ServiceRestartResult {
+interface ServiceRestartResult {
   readonly ok: boolean;
   readonly aborted: boolean;
   readonly message: string;
