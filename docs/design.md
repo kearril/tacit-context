@@ -36,9 +36,10 @@ flowchart LR
 | **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经独立 Pages 管道检索（`tacit page search` / `list`），就地修改或删除 |
 | **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经独立 Raw 管道检索（`tacit raw search`）与可读对话渲染（`tacit raw show`） |
 
-**两条写入路径的设计分工**：
+**两条写入路径的设计分工与权限边界**：
 - **文档型上下文（Persona / Pages）回归原生文件编辑**：现代 Agent 的文件读写比 CLI 参数拼接更可靠且无转义损耗。文件改完由 `tacit check` 做格式、双目录 `[[slug]]` 死链与高置信度秘钥校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交、刷新索引、补算向量、热更新托管区块并推送。
 - **结构化主线（Workstreams）走服务原子事务**：主线存在多端并发更新和滚动日志裁剪，由 `ContextWrites` 在仓级串行锁内完成预拉取、写前凭据硬拦截、原子落盘、单次 Git 提交（附带 `Tacit-Op` trailer 记入 `WriteJournal`），且完全不依赖辅助模型。
+- **Agent 写入权限与确认边界**（完整规范以 `tacit guide` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线及执行状态变更型运维命令（`init`、`serve`、`restart`、`sync`、`raw scan`、`raw clear`、`reindex`）前须经用户要求或同意；`pages/` 允许 Agent 主动沉淀，但建页前须先检索查重、过时页就地更新或删除并运行 `tacit check`；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
 
 ## 3. 独立双管道检索与概率门控
 

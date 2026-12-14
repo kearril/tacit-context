@@ -22,6 +22,17 @@ TacitContext stays silent by default. A thin static managed block keeps only you
 
 Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw/`) in two private Git repositories you own, served by a single private-network process with an embedded SQLite FTS5 + SIMD vector index and a lightweight light/dark Web console.
 
+## How It Works Day-to-Day
+
+TacitContext is not a black-box memory daemon that rewrites your context behind the scenes; it is a lightweight context layer maintained jointly by you and your primary agents:
+
+- **Silent at session start**: Each client shares core rules, domain triggers, and active workstream summaries through a thin static managed block—no repeated introductions and no speculative per-turn injection.
+- **Pulled on demand**: When a task enters a specific domain, continues a cross-device workstream, or needs a past debugging trace, the agent calls the `tacit` CLI to fetch the exact domain rules, evergreen page (`context/`), or archived transcript (`raw/`).
+- **Curated with you, not guessed in the background**: At milestones or after solving a problem, the agent writes lasting notes to `pages/` or updates the active workstream; durable preference changes go into `persona.md` only after you agree.
+- **Captured as a safety net, trimmed occasionally**: Capture plugins quietly redact and archive client transcripts into `raw/` so nothing is lost even when you forget to take notes; every now and then, archive finished workstreams or prune stale pages in the Web console or chat to keep the context crisp.
+
+> **Is this for you?** TacitContext fits developers who care about clean context windows and prefer curating their rules and notes like code alongside their agents. If you are looking for a zero-touch, fully automated memory layer that extracts facts in the background and injects them into every turn, this is probably not the right tool.
+
 ## Quick Start
 
 Prebuilt releases are self-contained binaries (`osx-arm64`, `win-x64`, `linux-x64`, `linux-arm64`) and require only `git` on `PATH`.
