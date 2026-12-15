@@ -9,8 +9,6 @@ export const paths = {
   pages: "/pages",
   raw: "/raw",
   settings: "/settings",
-  logs: "/settings/logs",
-  about: "/settings/about",
 } as const;
 
 export function workstreamPath(name: string): string {

@@ -289,7 +289,7 @@ export function StatusPill() {
                   {health.action === "logs" && (
                     <button
                       type="button"
-                      onClick={() => closeAndGo(paths.logs)}
+                      onClick={() => closeAndGo(`${paths.settings}#logs`)}
                       className="shrink-0 font-semibold text-primary underline underline-offset-3"
                     >
                       {t.goLogs}

@@ -18,7 +18,7 @@ export const routes: RouteObject[] = [
       { path: `${paths.workstreams.slice(1)}/:name?`, element: <WorkstreamsPage /> },
       { path: `${paths.pages.slice(1)}/:slug?`, element: <PagesPage /> },
       { path: `${paths.raw.slice(1)}/*`, element: <RawPage /> },
-      { path: `${paths.settings.slice(1)}/*`, element: <SettingsPage /> },
+      { path: paths.settings.slice(1), element: <SettingsPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

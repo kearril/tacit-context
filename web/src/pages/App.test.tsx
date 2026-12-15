@@ -820,7 +820,7 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("未找到该会话")).toBeTruthy();
   });
 
-  it("handles settings edits, probe output, non-conflict 409, ConfigChanged reload, save, restart polling and log filtering", async () => {
+  it("handles unified settings bento edits, client modal editing, probe output, 409 reload, save, restart polling and log filtering", async () => {
     const user = userEvent.setup();
     renderAt("/settings");
 
@@ -835,6 +835,30 @@ describe("TacitContext Web UI", () => {
     expect((abstainInput as HTMLInputElement).value).toBe("0.75");
 
     expect(await screen.findByText("2 项未保存更改")).toBeTruthy();
+
+    // Open two-step Add Client dialog: step 1 picker (presets + custom) -> step 2 form, cancel without dirtying draft
+    await user.click(screen.getByRole("button", { name: "新增客户端" }));
+    const pickerDialog = await screen.findByRole("dialog");
+    expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
+    await user.click(within(pickerDialog).getByRole("button", { name: "Codex" }));
+    expect((within(pickerDialog).getByLabelText("上下文文件路径") as HTMLInputElement).value).toBe(
+      "~/.codex/AGENTS.md",
+    );
+    await user.click(within(pickerDialog).getByRole("button", { name: "返回选择" }));
+    expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
+    await user.click(within(pickerDialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("2 项未保存更改")).toBeTruthy();
+
+    // Click an existing client square tile to edit it in the modal dialog
+    await user.click(screen.getByRole("button", { name: "编辑客户端 claude" }));
+    const editDialog = await screen.findByRole("dialog");
+    const sessionsInput = within(editDialog).getByLabelText("会话目录");
+    await user.clear(sessionsInput);
+    await user.type(sessionsInput, "~/.claude/custom-projects");
+    await user.click(within(editDialog).getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("3 项未保存更改")).toBeTruthy();
 
     // Probe embedding model and verify returned model + elapsed ms
     const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
@@ -863,17 +887,17 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("服务已完成热重启。")).toBeTruthy();
     expect(backend.status.generation).toBe(2);
 
-    // Switch to Logs tab and filter error-only
-    await user.click(screen.getByRole("tab", { name: /日志/ }));
+    // Logs card is rendered inline on the same page with radiogroup filtering
     expect(await screen.findByText(/Slow sync/)).toBeTruthy();
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "仅错误" }));
+    const logFilterGroup = screen.getByRole("radiogroup", { name: "日志级别过滤" });
+    await user.click(within(logFilterGroup).getByRole("radio", { name: "仅错误" }));
     expect(screen.queryByText(/Slow sync/)).toBeNull();
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
   });
 
-  it("checks updates, runs reindex, copies paths, and confirms/cancels Clear Raw in Settings About tab", async () => {
+  it("checks updates, copies paths, and confirms/cancels Clear Raw in Settings About card without duplicate topbar ops", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -881,17 +905,15 @@ describe("TacitContext Web UI", () => {
       value: { writeText },
     });
 
-    renderAt("/settings/about");
+    renderAt("/settings");
 
     expect(await screen.findByText("v2.1.0")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重建索引" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "复制 config.yaml 路径" }));
     expect(writeText).toHaveBeenCalledWith("/home/dev/.tacit/config.yaml");
-
-    await user.click(screen.getByRole("button", { name: "重建索引" }));
-    expect(await screen.findByText("索引重建完成（7 篇 Page，12 段 Raw）")).toBeTruthy();
 
     // Cancel Clear Raw first
     await user.click(screen.getByRole("button", { name: "清空原始会话" }));
@@ -907,11 +929,13 @@ describe("TacitContext Web UI", () => {
     expect(backend.clearRawCalled).toBe(1);
   });
 
-  it("removes standalone /about route and persists light/dark theme toggle", async () => {
+  it("removes legacy /about and /settings/* sub-routes and persists light/dark theme toggle", async () => {
     const user = userEvent.setup();
-    const notFound = renderAt("/about");
-    expect(await screen.findByText("页面不存在")).toBeTruthy();
-    notFound.unmount();
+    for (const legacyPath of ["/about", "/settings/logs", "/settings/about"]) {
+      const notFound = renderAt(legacyPath);
+      expect(await screen.findByText("页面不存在")).toBeTruthy();
+      notFound.unmount();
+    }
 
     renderAt("/");
     await screen.findByText("workstation");
