@@ -123,6 +123,8 @@ internal static class SettingsLoader
         var raw = reader.Mapping(root, "", "raw");
         reader.OnlyKnown(raw, "raw", "path", "scanMinutes", "idleMinutes");
         var rawPath = Expand(reader.Text(raw, "raw", "path"), options, "raw");
+        if (PathsOverlap(contextPath, rawPath))
+            reader.Error("raw.path", "Must not be the same folder as or nested with context.path.");
         var scanMinutes = reader.Integer(raw, "raw", "scanMinutes", DefaultScanMinutes, 0, 1440);
         var idleMinutes = reader.Integer(raw, "raw", "idleMinutes", DefaultIdleMinutes, 1, 1440);
 
@@ -166,6 +168,18 @@ internal static class SettingsLoader
     /// <summary>A repository folder: the configured path, or the default under TACIT_HOME.</summary>
     public static string Expand(string? configured, TacitOptions options, string fallback) =>
         configured is null ? Path.Combine(options.TacitHome, fallback) : HomePaths.Expand(configured, options.UserHome);
+
+    private static bool PathsOverlap(string first, string second)
+    {
+        var a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first));
+        var b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second));
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(a, b, comparison))
+            return true;
+        var aPrefix = a.EndsWith(Path.DirectorySeparatorChar) ? a : a + Path.DirectorySeparatorChar;
+        var bPrefix = b.EndsWith(Path.DirectorySeparatorChar) ? b : b + Path.DirectorySeparatorChar;
+        return a.StartsWith(bPrefix, comparison) || b.StartsWith(aPrefix, comparison);
+    }
 
     private static IReadOnlyList<ClientSettings> ReadClients(Reader reader, YamlMappingNode root, TacitOptions options)
     {

@@ -73,7 +73,7 @@ jobs:
   # Only once every package has passed its smoke test, so a Release never holds some platforms and not others.
   release:
     needs: package
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

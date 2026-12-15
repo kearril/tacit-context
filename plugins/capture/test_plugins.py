@@ -370,6 +370,59 @@ class ReferencePluginTests(unittest.TestCase):
             )
             self.assertEqual(second, [])
 
+    def test_plugins_keep_tool_only_assistant_turns_and_handle_unc_uri(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "claude-projects"
+            proj = root / "-work-my-app"
+            proj.mkdir(parents=True)
+            sess = proj / "tool-only.jsonl"
+            lines = [
+                {
+                    "type": "user",
+                    "timestamp": "2026-11-12T10:00:00Z",
+                    "cwd": "/work/my-app",
+                    "message": {"role": "user", "content": "Run tests"},
+                },
+                {
+                    "type": "assistant",
+                    "timestamp": "2026-11-12T10:00:02Z",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "tool_use", "name": "Bash", "input": {"command": "dotnet test"}},
+                        ],
+                    },
+                },
+            ]
+            sess.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            make_old(sess)
+
+            events = run_plugin(
+                "claude.py",
+                {
+                    "version": 1,
+                    "client": "claude",
+                    "machine": "dev-box",
+                    "sessionsDir": str(root),
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+            )
+            sessions = [e for e in events if e["type"] == "session"]
+            self.assertEqual(len(sessions), 1)
+            self.assertEqual([e["role"] for e in sessions[0]["entries"]], ["user", "tool"])
+
+            # Verify Antigravity UNC URI conversion keeps host/share.
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location("antigravity_plugin", PLUGINS_DIR / "antigravity.py")
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            self.assertEqual(mod.file_uri_to_path("file://fileserver/share/my-app"), "//fileserver/share/my-app")
+            self.assertEqual(mod.file_uri_to_path("file:///C:/work/my-app"), "C:/work/my-app")
+
 
 if __name__ == "__main__":
     unittest.main()

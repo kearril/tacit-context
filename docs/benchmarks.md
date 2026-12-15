@@ -1,6 +1,6 @@
 # TacitContext 基准测试
 
-仓库内置独立基准工具 `benchmarks/TacitContext.Benchmarks` 与脱敏语料 `benchmarks/corpus/`，用于量化评估本地索引/检索性能以及不同模型配置下的召回与弃答质量。该工具仅用于开发调优与模型选型，不包含在预编译发行包内，也不随 `dotnet test` 自动执行。
+仓库内置独立基准工具 `benchmarks/TacitContext.Benchmarks` 与脱敏语料 `benchmarks/corpus/`，用于量化评估本地索引/检索性能以及不同模型配置下的召回与弃答质量。该工具仅用于开发调优与模型选型，不包含在预编译发行包内；真实模型跑分与全量基准不随 `dotnet test` 执行（`tests/TacitContext.Benchmarks.Tests` 仅用小规模进程内替身验证工具逻辑本身）。
 
 ## 1. 评测范围与口径
 

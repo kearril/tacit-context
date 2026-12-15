@@ -29,11 +29,20 @@ web-dev:
     "$tacit" serve > "{{justfile_directory()}}/.dev/serve.log" 2>&1 &
     service=$!
     trap 'kill $service 2> /dev/null || true' EXIT
+    ready=false
     for _ in $(seq 60); do
-        if curl -fs -o /dev/null "http://127.0.0.1:{{dev_port}}/api/openapi.json"; then break; fi
+        if curl -fs -o /dev/null "http://127.0.0.1:{{dev_port}}/api/openapi.json"; then
+            ready=true
+            break
+        fi
         if ! kill -0 $service 2> /dev/null; then cat .dev/serve.log >&2; exit 1; fi
         sleep 0.5
     done
+    if [ "$ready" != true ]; then
+        echo "Timed out waiting for service on 127.0.0.1:{{dev_port}}." >&2
+        cat .dev/serve.log >&2
+        exit 1
+    fi
     echo "Service on 127.0.0.1:{{dev_port}} (data in .dev/home, log in .dev/serve.log)."
     cd web
     TACIT_SERVICE_PORT={{dev_port}} bun run dev --host 0.0.0.0 --port {{web_port}} --strictPort

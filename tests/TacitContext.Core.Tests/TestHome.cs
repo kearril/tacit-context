@@ -112,9 +112,6 @@ internal sealed class FixedTime(DateTimeOffset now, TimeZoneInfo? localTimeZone 
 {
     private readonly Lock _gate = new();
     private readonly List<PendingTimer> _pending = [];
-    private readonly List<TimeSpan> _created = [];
-    private readonly List<(TimeSpan Duration, TaskCompletionSource<TimeSpan> Created)> _waiters = [];
-    private int _claimed;
     private DateTimeOffset _now = now;
 
     public override DateTimeOffset GetUtcNow()
@@ -152,29 +149,6 @@ internal sealed class FixedTime(DateTimeOffset now, TimeZoneInfo? localTimeZone 
         }
     }
 
-    /// <summary>
-    /// Waits for the next timer of <paramref name="duration"/> the code under test creates, and claims it: the next call
-    /// looks only at timers created after it. Attempt timeouts and pauses are told apart by their lengths, which is
-    /// why a background request that creates timers of its own does not shift what a test waits for.
-    /// </summary>
-    public Task<TimeSpan> NextTimerAsync(TimeSpan duration)
-    {
-        lock (_gate)
-        {
-            for (var i = _claimed; i < _created.Count; i++)
-            {
-                if (_created[i] == duration)
-                {
-                    _claimed = i + 1;
-                    return Task.FromResult(duration);
-                }
-            }
-            var created = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _waiters.Add((duration, created));
-            return created.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        }
-    }
-
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         if (period != Timeout.InfiniteTimeSpan)
@@ -186,14 +160,6 @@ internal sealed class FixedTime(DateTimeOffset now, TimeZoneInfo? localTimeZone 
                 return timer;
             timer.Due = _now + dueTime;
             _pending.Add(timer);
-            _created.Add(dueTime);
-            var waiter = _waiters.FirstOrDefault(candidate => candidate.Duration == dueTime);
-            if (waiter.Created is not null)
-            {
-                _waiters.Remove(waiter);
-                _claimed = _created.Count;
-                waiter.Created.SetResult(dueTime);
-            }
             return timer;
         }
     }

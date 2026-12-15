@@ -186,4 +186,12 @@ public sealed class SettingsLoaderTests
     {
         Assert.Contains("one YAML document", Problems(Models + "\n---\nserver:\n  port: 1\n"), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Context_and_raw_paths_cannot_overlap()
+    {
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared\nraw:\n  path: ~/shared\n"), StringComparison.Ordinal);
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared\nraw:\n  path: ~/shared/raw\n"), StringComparison.Ordinal);
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared/context\nraw:\n  path: ~/shared\n"), StringComparison.Ordinal);
+    }
 }

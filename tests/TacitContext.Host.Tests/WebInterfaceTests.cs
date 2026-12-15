@@ -35,6 +35,7 @@ public sealed class WebInterfaceTests : TacitApiTestBase
     [InlineData("/ui")]
     [InlineData("/ui/context")]
     [InlineData("/ui/settings/models")]
+    [InlineData("/ui/raw/workstation/claude/2026-12/sess.v2")]
     [InlineData("/ui/index.html")]
     public async Task Interface_paths_answer_the_page_without_caching(string path)
     {

@@ -154,9 +154,11 @@ def is_substantive(entries: list[dict[str, str]]) -> bool:
     users = [e["text"] for e in entries if e["role"] == "user"]
     assistants = [e["text"] for e in entries if e["role"] == "assistant"]
     tools = sum(1 for e in entries if e["role"] == "tool")
+    if tools > 0 and (users or assistants):
+        return True
     if not users or not assistants:
         return False
-    if tools > 0 or len(users) > 1 or len(assistants) > 1:
+    if len(users) > 1 or len(assistants) > 1:
         return True
     return len(users[0]) + len(assistants[0]) > MIN_SINGLE_TURN_CHARS
 

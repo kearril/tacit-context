@@ -98,7 +98,7 @@ Major v2 release built around a person-centered, dual-repo white-box memory arch
 
 ### Packaging & Migration
 - **Four-target prebuilt packages**: Added native `linux-arm64` releases alongside `osx-arm64`, `win-x64`, and `linux-x64`, with automated Homebrew and Scoop updates.
-- **Upgrading from v1**: v2 introduces breaking changes to repository layout, `config.yaml`, and client integration; follow [`docs/migration-v2.md`](docs/migration-v2.md) for the one-time migration and `tacit check` verification.
+- **Upgrading from v1**: v2 introduces breaking changes to repository layout, `config.yaml`, and client integration; migrate existing data to the v2 layout and verify with `tacit check`.
 
 ---
 
@@ -120,7 +120,7 @@ v2 架构级大版本发布：围绕人本身重构为双 Git 仓白盒记忆、
 
 ### 发布与升级
 - **四架构预编译发布**：新增原生 `linux-arm64` 发行包（覆盖 `osx-arm64`、`win-x64`、`linux-x64`、`linux-arm64`），正式发版自动更新 Homebrew tap 与 Scoop bucket。
-- **从 v1 升级**：v2 对记忆仓库结构、`config.yaml` 与客户端接入方式有破坏性改动，请按 [`docs/migration-v2.md`](docs/migration-v2.md) 完成一次性迁移与 `tacit check` 验收。
+- **从 v1 升级**：v2 对记忆仓库结构、`config.yaml` 与客户端接入方式有破坏性改动，升级时需迁移至 v2 目录布局并用 `tacit check` 完成验收。
 
 ## 1.1.0 - 2026-11-22
 

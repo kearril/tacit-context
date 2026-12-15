@@ -332,9 +332,15 @@ internal sealed class TacitService : IAsyncDisposable
                     throw new TacitException(TacitError.ContextNotFound, $"No transcript raw:{bare}.");
                 File.Delete(fullPath);
                 PruneEmptyDirectories(Path.GetDirectoryName(fullPath), _settings.RawPath);
-                await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
-                _collector.Marks.ClearOutput(relPath);
-                Index.SyncLayer(Layers.Raw);
+                try
+                {
+                    await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
+                }
+                finally
+                {
+                    _collector.Marks.ClearOutput(relPath);
+                    Index.SyncLayer(Layers.Raw);
+                }
                 return 0;
             }, cancellationToken);
             _pushRaw.Request();
@@ -351,9 +357,15 @@ internal sealed class TacitService : IAsyncDisposable
             var removed = await Raw.WriteAsync(async () =>
             {
                 var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name, trimmedClient));
-                await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
-                _collector.Marks.DeleteClient(trimmedClient);
-                Index.SyncLayer(Layers.Raw);
+                try
+                {
+                    await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
+                }
+                finally
+                {
+                    _collector.Marks.DeleteClient(trimmedClient);
+                    Index.SyncLayer(Layers.Raw);
+                }
                 return count;
             }, cancellationToken);
             if (removed > 0)
@@ -364,9 +376,15 @@ internal sealed class TacitService : IAsyncDisposable
         var machineRemoved = await Raw.WriteAsync(async () =>
         {
             var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name));
-            await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
-            _collector.Marks.ClearAll();
-            Index.SyncLayer(Layers.Raw);
+            try
+            {
+                await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
+            }
+            finally
+            {
+                _collector.Marks.ClearAll();
+                Index.SyncLayer(Layers.Raw);
+            }
             return count;
         }, cancellationToken);
         if (machineRemoved > 0)

@@ -112,9 +112,20 @@ internal sealed class RepoSync(
     private string PausePath => Path.Combine(stateDirectory, $"sync-{name}-paused.txt");
 
     /// <summary>The state of the last sync, or of the pause the user has to clear.</summary>
-    public RepoStatus Status =>
-        File.Exists(PausePath) ? new RepoStatus(name, repoPath, RepoState.Paused, _last?.Ahead ?? 0, File.ReadAllText(PausePath))
-        : _last ?? new RepoStatus(name, repoPath, RepoState.Synced, 0, null);
+    public RepoStatus Status
+    {
+        get
+        {
+            try
+            {
+                return new RepoStatus(name, repoPath, RepoState.Paused, _last?.Ahead ?? 0, File.ReadAllText(PausePath));
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return _last ?? new RepoStatus(name, repoPath, RepoState.Synced, 0, null);
+            }
+        }
+    }
 
     /// <summary>Commits each changed file the user edited by hand as "manual: &lt;path&gt;"; true when any was committed.</summary>
     public Task<bool> CommitHandEditsAsync(CancellationToken cancellationToken) =>

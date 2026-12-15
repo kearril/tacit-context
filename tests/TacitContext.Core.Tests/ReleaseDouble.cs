@@ -8,13 +8,11 @@ namespace TacitContext.Core.Tests;
 
 /// <summary>
 /// GitHub's latest-release page on 127.0.0.1: every request is answered with <see cref="Status"/> and, when set,
-/// <see cref="Location"/>, or is held until the test ends when <see cref="Hang"/> is set.
+/// <see cref="Location"/>.
 /// </summary>
 internal sealed class ReleaseDouble : IDisposable
 {
     private readonly WebApplication _app;
-    private readonly CancellationTokenSource _stopping = new();
-    private int _requests;
 
     public ReleaseDouble()
     {
@@ -33,10 +31,6 @@ internal sealed class ReleaseDouble : IDisposable
 
     public string? Location { get; set; }
 
-    public bool Hang { get; set; }
-
-    public int Requests => Volatile.Read(ref _requests);
-
     /// <summary>Answers as GitHub does when <paramref name="tag"/> is the latest release.</summary>
     public void Latest(string tag)
     {
@@ -44,24 +38,17 @@ internal sealed class ReleaseDouble : IDisposable
         Location = "https://github.com/kearril/tacit-context/releases/tag/" + tag;
     }
 
-    private async Task HandleAsync(HttpContext context)
+    private Task HandleAsync(HttpContext context)
     {
-        Interlocked.Increment(ref _requests);
-        if (Hang)
-        {
-            await Task.Delay(Timeout.Infinite, _stopping.Token).ContinueWith(_ => { }, TaskScheduler.Default);
-            return;
-        }
         context.Response.StatusCode = Status;
         if (Location is not null)
             context.Response.Headers.Location = Location;
+        return Task.CompletedTask;
     }
 
     public void Dispose()
     {
-        _stopping.Cancel();
         _app.StopAsync().GetAwaiter().GetResult();
         _app.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _stopping.Dispose();
     }
 }

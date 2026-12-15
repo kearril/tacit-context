@@ -292,10 +292,10 @@ internal sealed partial class TranscriptCollector(
         markUpdates.Add(new CaptureMarkUpdate(key, cursor, output, PreserveExistingOutput: false));
         existingMarks[key] = (cursor, output);
 
+        redactions += hits;
         if (existingSha == sha)
             return;
 
-        redactions += hits;
         if (existingSha is null)
             added++;
         else
