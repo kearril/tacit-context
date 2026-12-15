@@ -115,7 +115,7 @@ export function PersonaPage() {
   );
 
   const detail = (
-    <div className="mx-auto flex max-w-3xl flex-col gap-5 px-8 py-7">
+    <div className="mx-auto flex max-w-5xl flex-col gap-5 px-8 py-7">
       {persona.isPending ? (
         <div className="flex flex-col gap-3">
           <Skeleton className="h-7 w-40" />

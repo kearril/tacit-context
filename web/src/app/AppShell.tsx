@@ -74,21 +74,15 @@ export function AppShell() {
       <MotionConfig reducedMotion="user">
         <TooltipProvider>
           <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
-            {/* Soft ambient jade aura behind floating chrome (pure radial gradients avoid costly large CSS blurs) */}
-            <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-              <div
-                className="absolute -top-48 left-[8%] h-[46vw] w-[46vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-1) 0%, transparent 66%)" }}
-              />
-              <div
-                className="absolute right-[2%] -bottom-44 h-[40vw] w-[40vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-2) 0%, transparent 66%)" }}
-              />
-              <div
-                className="absolute top-[26%] -left-32 h-[34vw] w-[34vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-3) 0%, transparent 66%)" }}
-              />
-            </div>
+            {/* Subtle full-bleed porcelain skylight wash (no colored corner blobs) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-0"
+              style={{
+                background:
+                  "radial-gradient(120% 72% at 50% -12%, var(--ambient-1) 0%, transparent 68%), linear-gradient(180deg, transparent 58%, var(--ambient-2) 100%)",
+              }}
+            />
 
             <a
               href="#content"

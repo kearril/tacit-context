@@ -48,14 +48,14 @@
   color-scheme: light dark;
   --radius: 0.625rem;
 
-  /* Light — Soft Tactile Jade Glass */
-  --background: oklch(0.974 0.007 234);
-  --foreground: oklch(0.195 0.016 246);
-  --surface: oklch(0.96 0.008 236);
-  --card: oklch(0.996 0.003 236);
-  --card-foreground: oklch(0.195 0.016 246);
-  --popover: oklch(0.996 0.003 236);
-  --popover-foreground: oklch(0.195 0.016 246);
+  /* Light — Matte Celadon Porcelain */
+  --background: oklch(0.946 0.008 210);
+  --foreground: oklch(0.19 0.014 236);
+  --surface: oklch(0.962 0.006 212);
+  --card: oklch(0.994 0.003 208);
+  --card-foreground: oklch(0.19 0.014 236);
+  --popover: oklch(0.994 0.003 208);
+  --popover-foreground: oklch(0.19 0.014 236);
 
   --primary: oklch(0.52 0.165 248);
   --primary-foreground: oklch(0.99 0 0);
@@ -76,22 +76,28 @@
   --status-warn: oklch(0.67 0.16 74);
   --status-error: oklch(0.57 0.195 24);
 
-  /* Floating Jade Glass Tokens */
-  --glass-bg: oklch(0.996 0.004 236 / 0.72);
-  --glass-bg-strong: oklch(0.997 0.003 236 / 0.87);
-  --glass-bg-subtle: oklch(0.988 0.006 236 / 0.58);
-  --glass-border: oklch(0.855 0.016 236 / 0.66);
-  --glass-highlight: inset 0 1px 0 oklch(1 0 0 / 0.94), inset 0 -1px 0 oklch(0.78 0.02 236 / 0.16);
-  --glass-shadow: 0 12px 32px -12px oklch(0.3 0.04 242 / 0.14), 0 2px 6px -1px oklch(0.3 0.04 242 / 0.06);
-  --glass-shadow-float: 0 24px 56px -16px oklch(0.28 0.05 242 / 0.22), 0 4px 12px -2px oklch(0.28 0.05 242 / 0.08);
-  --pill-active-bg: oklch(0.998 0.003 236 / 0.96);
-  --pill-active-shadow: 0 3px 10px -2px oklch(0.32 0.05 242 / 0.16), inset 0 1px 0 oklch(1 0 0 / 0.96);
+  /* Floating Matte Jade Tokens */
+  --glass-bg: oklch(0.992 0.004 205 / 0.9);
+  --glass-bg-strong: oklch(0.996 0.003 205 / 0.96);
+  --glass-bg-subtle: oklch(0.98 0.006 208 / 0.78);
+  --glass-sheen: linear-gradient(
+    180deg,
+    oklch(1 0 0 / 0.56) 0%,
+    oklch(0.985 0.005 208 / 0) 28%,
+    oklch(0.962 0.008 210 / 0.14) 100%
+  );
+  --glass-border: oklch(0.865 0.011 212 / 0.78);
+  --glass-highlight: inset 0 1px 0 oklch(1 0 0 / 0.98), inset 0 -1px 0 oklch(0.82 0.012 212 / 0.24);
+  --glass-shadow: 0 12px 30px -14px oklch(0.28 0.02 220 / 0.1), 0 2px 6px -2px oklch(0.28 0.02 220 / 0.05);
+  --glass-shadow-float: 0 22px 48px -16px oklch(0.26 0.022 220 / 0.16), 0 4px 12px -2px oklch(0.26 0.02 220 / 0.07);
+  --pill-active-bg: oklch(0.998 0.002 208 / 0.98);
+  --pill-active-shadow: 0 2px 8px -2px oklch(0.28 0.02 220 / 0.12), inset 0 1px 0 oklch(1 0 0 / 0.98);
+  --scrollbar-thumb: oklch(0.56 0.014 218 / 0.44);
 
   /* Ambient & Star Graph Tokens */
-  --bg-dot: oklch(0.76 0.018 242 / 0.36);
-  --ambient-1: oklch(0.84 0.085 234 / 0.3);
-  --ambient-2: oklch(0.86 0.068 286 / 0.22);
-  --ambient-3: oklch(0.88 0.055 262 / 0.18);
+  --bg-dot: oklch(0.74 0.015 216 / 0.34);
+  --ambient-1: oklch(0.985 0.008 196 / 0.85);
+  --ambient-2: oklch(0.918 0.012 216 / 0.45);
   --node-ws: oklch(0.54 0.175 250);
   --node-ws-ring: oklch(0.54 0.175 250 / 0.18);
   --node-ws-paused: oklch(0.58 0.032 252);
@@ -108,14 +114,14 @@
 }
 
 .dark {
-  /* Dark — Obsidian Jade Glass */
-  --background: oklch(0.148 0.014 248);
-  --foreground: oklch(0.935 0.008 236);
-  --surface: oklch(0.182 0.015 248);
-  --card: oklch(0.188 0.016 248);
-  --card-foreground: oklch(0.935 0.008 236);
-  --popover: oklch(0.205 0.018 248);
-  --popover-foreground: oklch(0.935 0.008 236);
+  /* Dark — Matte Obsidian Porcelain */
+  --background: oklch(0.138 0.01 232);
+  --foreground: oklch(0.938 0.006 220);
+  --surface: oklch(0.175 0.011 234);
+  --card: oklch(0.188 0.012 234);
+  --card-foreground: oklch(0.938 0.006 220);
+  --popover: oklch(0.204 0.013 234);
+  --popover-foreground: oklch(0.938 0.006 220);
 
   --primary: oklch(0.7 0.155 246);
   --primary-foreground: oklch(0.14 0.015 248);
@@ -137,21 +143,27 @@
   --status-error: oklch(0.7 0.18 24);
 
   /* Floating Obsidian Glass Tokens */
-  --glass-bg: oklch(0.208 0.018 248 / 0.68);
-  --glass-bg-strong: oklch(0.218 0.019 248 / 0.85);
-  --glass-bg-subtle: oklch(0.192 0.016 248 / 0.54);
-  --glass-border: oklch(0.45 0.026 242 / 0.34);
-  --glass-highlight: inset 0 1px 0 oklch(0.96 0.02 232 / 0.13), inset 0 -1px 0 oklch(0.06 0.01 250 / 0.45);
-  --glass-shadow: 0 16px 38px -14px oklch(0.04 0.01 250 / 0.64), 0 2px 8px -2px oklch(0.04 0.01 250 / 0.42);
-  --glass-shadow-float: 0 28px 64px -16px oklch(0.03 0.01 250 / 0.78), 0 6px 16px -4px oklch(0.03 0.01 250 / 0.52);
-  --pill-active-bg: oklch(0.3 0.028 246 / 0.9);
-  --pill-active-shadow: 0 4px 12px -2px oklch(0.04 0.01 250 / 0.55), inset 0 1px 0 oklch(0.96 0.02 232 / 0.18);
+  --glass-bg: oklch(0.194 0.014 230 / 0.78);
+  --glass-bg-strong: oklch(0.214 0.015 230 / 0.9);
+  --glass-bg-subtle: oklch(0.172 0.013 230 / 0.64);
+  --glass-sheen: linear-gradient(
+    180deg,
+    oklch(0.93 0.022 208 / 0.09) 0%,
+    transparent 30%,
+    oklch(0.08 0.012 235 / 0.16) 100%
+  );
+  --glass-border: oklch(0.46 0.022 220 / 0.44);
+  --glass-highlight: inset 0 1px 0 oklch(0.95 0.022 206 / 0.16), inset 0 -1px 0 oklch(0.04 0.01 240 / 0.56);
+  --glass-shadow: 0 16px 36px -14px oklch(0.02 0.01 240 / 0.66), 0 2px 8px -2px oklch(0.02 0.01 240 / 0.42);
+  --glass-shadow-float: 0 26px 56px -16px oklch(0.02 0.01 240 / 0.78), 0 6px 16px -4px oklch(0.02 0.01 240 / 0.52);
+  --pill-active-bg: oklch(0.295 0.022 228 / 0.94);
+  --pill-active-shadow: 0 3px 10px -2px oklch(0.04 0.01 240 / 0.54), inset 0 1px 0 oklch(0.95 0.02 208 / 0.18);
+  --scrollbar-thumb: oklch(0.64 0.016 222 / 0.44);
 
   /* Ambient & Star Graph Tokens */
-  --bg-dot: oklch(0.54 0.028 248 / 0.24);
-  --ambient-1: oklch(0.45 0.12 248 / 0.22);
-  --ambient-2: oklch(0.46 0.11 286 / 0.17);
-  --ambient-3: oklch(0.44 0.09 266 / 0.14);
+  --bg-dot: oklch(0.54 0.022 224 / 0.24);
+  --ambient-1: oklch(0.34 0.052 212 / 0.44);
+  --ambient-2: oklch(0.1 0.01 240 / 0.5);
   --node-ws: oklch(0.73 0.16 244);
   --node-ws-ring: oklch(0.73 0.16 244 / 0.24);
   --node-ws-paused: oklch(0.56 0.03 250);
@@ -198,19 +210,19 @@
   z-index: 9999;
 }
 
-/* Tactile Jade Glass surfaces (floating layers only) */
+/* Tactile Matte Jade / Porcelain surfaces (floating layers only) */
 .jade-glass {
-  background: var(--glass-bg);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  background: var(--glass-sheen), var(--glass-bg);
+  backdrop-filter: blur(16px) saturate(125%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
 
 .jade-glass-strong {
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  background: var(--glass-sheen), var(--glass-bg-strong);
+  backdrop-filter: blur(20px) saturate(130%);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow-float), var(--glass-highlight);
 }
@@ -218,17 +230,18 @@
 .jade-glass-canvas {
   background:
     radial-gradient(circle at 1px 1px, var(--bg-dot) 1.15px, transparent 0) 0 0 / 24px 24px,
+    var(--glass-sheen),
     var(--glass-bg-subtle);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
 
 .jade-glass-canvas-live {
-  background: var(--glass-bg-subtle);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  background: var(--glass-sheen), var(--glass-bg-subtle);
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
@@ -236,6 +249,11 @@
 .jade-pill-active {
   background: var(--pill-active-bg);
   box-shadow: var(--pill-active-shadow);
+}
+
+.jade-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 /* Tactile jelly button feedback */
@@ -344,7 +362,6 @@
 
 /* Clean Markdown reading typography */
 .prose-tacit {
-  max-width: 72ch;
   color: var(--foreground);
   font-size: 0.9375rem;
   line-height: 1.72;
@@ -376,7 +393,7 @@
   margin-top: 1.6rem;
   margin-bottom: 0.6rem;
   padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
 }
 
 .prose-tacit h3 {
@@ -419,57 +436,71 @@
 
 .prose-tacit blockquote {
   margin: 0.9rem 0;
-  padding: 0.15rem 0 0.15rem 0.95rem;
+  padding: 0.65rem 1rem;
+  border-radius: 0.85rem;
+  background-color: color-mix(in oklab, var(--muted) 52%, transparent);
   color: var(--muted-foreground);
-  border-left: 2px solid var(--border);
 }
 
-.prose-tacit code {
+.prose-tacit blockquote > :first-child {
+  margin-top: 0;
+}
+
+.prose-tacit blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.prose-tacit :not(pre) > code {
   font-family: var(--font-mono);
   font-size: 0.84em;
-  padding: 0.12rem 0.36rem;
-  border-radius: 0.3rem;
-  background-color: var(--muted);
+  padding: 0.12rem 0.38rem;
+  border-radius: 0.35rem;
+  background-color: color-mix(in oklab, var(--muted) 68%, transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 50%, transparent);
 }
 
-.prose-tacit pre {
-  margin: 0.9rem 0;
-  padding: 0.85rem 1rem;
-  border-radius: var(--radius-md);
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  overflow-x: auto;
-  line-height: 1.55;
+.prose-tacit .prose-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .prose-tacit pre code {
+  font-family: var(--font-mono);
   background: transparent;
+  border: 0;
   padding: 0;
   font-size: 0.8125rem;
 }
 
-.prose-tacit table {
+.prose-tacit .prose-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.9rem 0;
+  margin: 0;
   font-size: 0.875rem;
 }
 
 .prose-tacit th,
 .prose-tacit td {
   text-align: left;
-  padding: 0.45rem 0.65rem;
-  border-bottom: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
 }
 
-.prose-tacit th {
+.prose-tacit thead th {
   font-weight: 600;
   color: var(--muted-foreground);
+  background-color: color-mix(in oklab, var(--muted) 45%, transparent);
+}
+
+.prose-tacit tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .prose-tacit hr {
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
   margin: 1.25rem 0;
 }
 

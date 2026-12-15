@@ -410,20 +410,20 @@ export function RawPage() {
       </Empty>
     </div>
   ) : linesQuery.isPending ? (
-    <div className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex max-w-6xl flex-col gap-3 px-8 py-7">
       <Skeleton className="h-8 w-72" />
       <Skeleton className="h-20 w-full" />
       <Skeleton className="h-28 w-full" />
     </div>
   ) : linesQuery.isError ? (
-    <div className="mx-auto max-w-3xl px-8 py-7">
+    <div className="mx-auto max-w-6xl px-8 py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle>{copy.common.loadFailed(linesQuery.error.message)}</AlertTitle>
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex max-w-3xl flex-col gap-5 px-8 py-7">
+    <div className="mx-auto flex max-w-6xl flex-col gap-5 px-8 py-7">
       <header className="flex flex-col gap-2 border-b border-border pb-4">
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-lg font-semibold tracking-[-0.02em]">
