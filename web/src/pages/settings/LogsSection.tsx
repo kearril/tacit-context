@@ -210,7 +210,7 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
           </EmptyHeader>
         </Empty>
       ) : (
-        <ScrollArea className="max-h-[420px]">
+        <ScrollArea viewportClassName="max-h-[420px]">
           <div className="flex flex-col gap-5 pr-2">
             {shownDays.map((day) => (
               <div key={day.date} className="flex flex-col gap-1.5">

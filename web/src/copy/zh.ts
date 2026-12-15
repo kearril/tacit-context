@@ -298,7 +298,6 @@ export const zh = {
       clientCustom: "自定义",
       clientBack: "返回选择",
       clientDialogAddTitle: "配置客户端",
-      clientDialogEditTitle: (name: string) => name,
       clientDialogConfirmAdd: "添加",
       clientDialogConfirmEdit: "确定",
       clientName: "客户端标识",
@@ -353,7 +352,6 @@ export const zh = {
     },
   },
   about: {
-    version: "当前版本",
     checkUpdate: "检查更新",
     checking: "检查中…",
     latest: "已是最新版本",

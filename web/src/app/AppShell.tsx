@@ -47,7 +47,7 @@ const MAIN_NAV = [
   { to: paths.workstreams, label: copy.nav.workstreams, icon: WorkstreamsLayersIcon, end: false },
   { to: paths.pages, label: copy.nav.pages, icon: PagesDocIcon, end: false },
   { to: paths.raw, label: copy.nav.raw, icon: RawChatIcon, end: false },
-  { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: false },
+  { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: true },
 ] as const;
 
 export function AppShell() {

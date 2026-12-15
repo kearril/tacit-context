@@ -840,30 +840,50 @@ describe("TacitContext Web UI", () => {
     await user.click(screen.getByRole("button", { name: "新增客户端" }));
     const pickerDialog = await screen.findByRole("dialog");
     expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
+
+    // Typing into custom client name must not immediately alert untouched required contextFile
+    await user.click(within(pickerDialog).getByRole("button", { name: "自定义" }));
+    await user.type(within(pickerDialog).getByLabelText("客户端标识"), "my-ide");
+    expect(within(pickerDialog).queryByRole("alert")).toBeNull();
+    await user.click(within(pickerDialog).getByRole("button", { name: "返回选择" }));
+
+    // Add Codex preset so we have 2 clients, then ensure editing the earlier client detects shared-file conflict with later client
     await user.click(within(pickerDialog).getByRole("button", { name: "Codex" }));
     expect((within(pickerDialog).getByLabelText("上下文文件路径") as HTMLInputElement).value).toBe(
       "~/.codex/AGENTS.md",
     );
-    await user.click(within(pickerDialog).getByRole("button", { name: "返回选择" }));
-    expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
-    await user.click(within(pickerDialog).getByRole("button", { name: "关闭" }));
+    await user.click(within(pickerDialog).getByRole("button", { name: "添加" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("2 项未保存更改")).toBeTruthy();
+    expect(await screen.findByText("3 项未保存更改")).toBeTruthy();
 
-    // Click an existing client square tile to edit it in the modal dialog
     await user.click(screen.getByRole("button", { name: "编辑客户端 claude" }));
     const editDialog = await screen.findByRole("dialog");
+    const contextFileInput = within(editDialog).getByLabelText("上下文文件路径");
+    await user.clear(contextFileInput);
+    await user.type(contextFileInput, "~/.codex/AGENTS.md");
+    await user.click(within(editDialog).getByRole("button", { name: "确定" }));
+    expect(await within(editDialog).findByText("与另一客户端共用同一上下文文件。")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    // Restore valid path and update sessionsDir cleanly
+    await user.clear(contextFileInput);
+    await user.type(contextFileInput, "~/.claude/CLAUDE.md");
     const sessionsInput = within(editDialog).getByLabelText("会话目录");
     await user.clear(sessionsInput);
     await user.type(sessionsInput, "~/.claude/custom-projects");
     await user.click(within(editDialog).getByRole("button", { name: "确定" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByText("3 项未保存更改")).toBeTruthy();
 
-    // Probe embedding model and verify returned model + elapsed ms
+    // Probe embedding model, verify output, and confirm editing URL clears stale probe output
     const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
     await user.click(probeButtons[0]!);
     expect(await screen.findByText("连通正常（bge-m3，42 ms）")).toBeTruthy();
+    const embedUrl = screen.getAllByLabelText("接口 URL")[0]!;
+    await user.type(embedUrl, " ");
+    await user.type(embedUrl, "/extra");
+    expect(screen.queryByText("连通正常（bge-m3，42 ms）")).toBeNull();
+    await user.clear(embedUrl);
+    await user.type(embedUrl, "http://127.0.0.1:8000/v1");
 
     // Non-ConfigChanged 409 (e.g. MarkersBroken) must show real server error, not conflict dialog
     backend.markersBrokenOnce = true;
@@ -934,6 +954,7 @@ describe("TacitContext Web UI", () => {
     for (const legacyPath of ["/about", "/settings/logs", "/settings/about"]) {
       const notFound = renderAt(legacyPath);
       expect(await screen.findByText("页面不存在")).toBeTruthy();
+      expect(screen.getByRole("link", { name: /设置/ }).getAttribute("aria-current")).toBeNull();
       notFound.unmount();
     }
 

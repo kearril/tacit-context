@@ -83,11 +83,15 @@ function ModelBlock({
   readonly problems: Problems;
   readonly onChange: (next: ModelForm) => void;
 }) {
-  const [probeResult, setProbeResult] = useState<ProbeResult | null>(null);
-  const [probeError, setProbeError] = useState<string | null>(null);
+  const probeKey = JSON.stringify([role, value.url.trim(), value.model.trim(), value.provider, value.key]);
+  const [probeState, setProbeState] = useState<{
+    readonly key: string;
+    readonly result: ProbeResult | null;
+    readonly error: string | null;
+  } | null>(null);
 
   const probe = useMutation({
-    mutationFn: () =>
+    mutationFn: (snapshotKey: string) =>
       call(
         api.POST("/api/probe", {
           body: {
@@ -99,16 +103,18 @@ function ModelBlock({
             clearApiKey: value.key.kind === "clear",
           },
         }),
-      ),
-    onSuccess: (res) => {
-      setProbeError(null);
-      setProbeResult(res.results[0] ?? null);
+      ).then((res) => ({ snapshotKey, result: res.results[0] ?? null })),
+    onSuccess: ({ snapshotKey, result }) => {
+      setProbeState({ key: snapshotKey, result, error: null });
     },
-    onError: (err) => {
-      setProbeResult(null);
-      setProbeError(err instanceof Error ? err.message : String(err));
+    onError: (err, snapshotKey) => {
+      setProbeState({ key: snapshotKey, result: null, error: err instanceof Error ? err.message : String(err) });
     },
   });
+
+  const activeProbe = probeState?.key === probeKey ? probeState : null;
+  const probeResult = activeProbe?.result ?? null;
+  const probeError = activeProbe?.error ?? null;
 
   const urlErr = problemMessage(problems[`${role}.url`]);
   const modelErr = problemMessage(problems[`${role}.model`]);
@@ -137,7 +143,7 @@ function ModelBlock({
           size="xs"
           className="pressable rounded-full px-3"
           disabled={!canProbe || probe.isPending}
-          onClick={() => probe.mutate()}
+          onClick={() => probe.mutate(probeKey)}
         >
           {probe.isPending ? <Spinner data-icon="inline-start" /> : <Zap data-icon="inline-start" />}
           {probe.isPending ? f.probing : f.probe}
@@ -515,15 +521,22 @@ export function BehaviorCard({
   );
 }
 
+type ClientField = "name" | "contextFile" | "sessionsDir" | "capture";
+
 type ClientDialogState =
   | { readonly step: "pick" }
-  | { readonly step: "form"; readonly mode: "add"; readonly draft: ClientForm; readonly dirty: boolean }
+  | {
+      readonly step: "form";
+      readonly mode: "add";
+      readonly draft: ClientForm;
+      readonly touched: ReadonlySet<ClientField>;
+    }
   | {
       readonly step: "form";
       readonly mode: "edit";
-      readonly index: number;
+      readonly clientId: string;
       readonly draft: ClientForm;
-      readonly dirty: boolean;
+      readonly touched: ReadonlySet<ClientField>;
     };
 
 function displayClientName(name: string, presets: SettingsDocument["presets"]): string {
@@ -540,7 +553,11 @@ function displayClientName(name: string, presets: SettingsDocument["presets"]): 
 }
 
 function clientRowError(index: number, problems: Problems): string | null {
-  const prefix = `clients[${index}].`;
+  const itemKey = `clients[${index}]`;
+  if (problems[itemKey]) {
+    return problemMessage(problems[itemKey]);
+  }
+  const prefix = `${itemKey}.`;
   for (const [key, problem] of Object.entries(problems)) {
     if (key.startsWith(prefix)) {
       return problemMessage(problem);
@@ -572,42 +589,53 @@ export function ClientsCard({
 
   function enterAddForm(preset?: SettingsDocument["presets"][number]) {
     setSubmitted(false);
-    setDialog({ step: "form", mode: "add", draft: newClient(preset), dirty: false });
+    setDialog({ step: "form", mode: "add", draft: newClient(preset), touched: new Set() });
   }
 
-  function openEdit(index: number) {
-    const existing = form.clients[index];
+  function openEdit(clientId: string) {
+    const existing = form.clients.find((c) => c.id === clientId);
     if (!existing) {
       return;
     }
     setSubmitted(false);
-    setDialog({ step: "form", mode: "edit", index, draft: { ...existing }, dirty: false });
+    setDialog({ step: "form", mode: "edit", clientId, draft: { ...existing }, touched: new Set() });
   }
 
-  function removeAt(index: number) {
-    onChange({ ...form, clients: form.clients.filter((_, idx) => idx !== index) });
+  function removeById(clientId: string) {
+    onChange({ ...form, clients: form.clients.filter((item) => item.id !== clientId) });
   }
 
-  function updateDraft(patch: Partial<ClientForm>) {
-    setDialog((cur) => (cur && cur.step === "form" ? { ...cur, draft: { ...cur.draft, ...patch }, dirty: true } : cur));
+  function updateDraft(field: ClientField, patch: Partial<ClientForm>) {
+    setDialog((cur) => {
+      if (!cur || cur.step !== "form") {
+        return cur;
+      }
+      const nextTouched = new Set(cur.touched);
+      nextTouched.add(field);
+      return { ...cur, draft: { ...cur.draft, ...patch }, touched: nextTouched };
+    });
   }
 
-  // Validate candidate client against sibling clients using the single draft.ts validator.
+  const editIndex =
+    dialog?.step === "form" && dialog.mode === "edit"
+      ? form.clients.findIndex((item) => item.id === dialog.clientId)
+      : -1;
+
+  // Place the candidate client last so duplicate-name / shared-file conflicts always attribute to the open dialog.
   const dialogProblems = (() => {
     if (!dialog || dialog.step !== "form") {
       return { name: null, contextFile: null, sessionsDir: null, capture: null, hasAny: false };
     }
-    const candidateClients =
-      dialog.mode === "edit"
-        ? form.clients.map((item, i) => (i === dialog.index ? dialog.draft : item))
-        : [...form.clients, dialog.draft];
-    const targetIdx = dialog.mode === "edit" ? dialog.index : candidateClients.length - 1;
+    const siblings = dialog.mode === "edit" ? form.clients.filter((item) => item.id !== dialog.clientId) : form.clients;
+    const candidateClients = [...siblings, dialog.draft];
+    const targetIdx = candidateClients.length - 1;
     const computed = problemsOf({ ...form, clients: candidateClients });
-    const showServer = dialog.mode === "edit" && !dialog.dirty;
-    const pick = (field: "name" | "contextFile" | "sessionsDir" | "capture") => {
-      const key = `clients[${targetIdx}].${field}`;
-      const local = computed[key];
-      const server = showServer ? problems[key] : undefined;
+    const pick = (field: ClientField) => {
+      const local = computed[`clients[${targetIdx}].${field}`];
+      const server =
+        dialog.mode === "edit" && editIndex >= 0 && !dialog.touched.has(field)
+          ? problems[`clients[${editIndex}].${field}`]
+          : undefined;
       return problemMessage(local ?? server);
     };
     const name = pick("name");
@@ -617,7 +645,18 @@ export function ClientsCard({
     return { name, contextFile, sessionsDir, capture, hasAny: Boolean(name || contextFile || sessionsDir || capture) };
   })();
 
-  const showDialogErrors = dialog?.step === "form" && (submitted || dialog.mode === "edit" || Boolean(dialog.dirty));
+  function fieldError(field: ClientField): string | null {
+    if (!dialog || dialog.step !== "form") {
+      return null;
+    }
+    const visible = submitted || dialog.mode === "edit" || dialog.touched.has(field);
+    return visible ? dialogProblems[field] : null;
+  }
+
+  const nameError = fieldError("name");
+  const contextFileError = fieldError("contextFile");
+  const sessionsDirError = fieldError("sessionsDir");
+  const captureError = fieldError("capture");
 
   function handleDialogSubmit(event: FormEvent) {
     event.preventDefault();
@@ -628,8 +667,8 @@ export function ClientsCard({
     if (dialogProblems.hasAny) {
       return;
     }
-    if (dialog.mode === "edit") {
-      const next = form.clients.map((item, i) => (i === dialog.index ? dialog.draft : item));
+    if (dialog.mode === "edit" && editIndex >= 0) {
+      const next = form.clients.map((item) => (item.id === dialog.clientId ? dialog.draft : item));
       onChange({ ...form, clients: next });
     } else {
       onChange({ ...form, clients: [...form.clients, dialog.draft] });
@@ -655,6 +694,8 @@ export function ClientsCard({
         }
       />
 
+      {problems.clients && <FieldError>{problemMessage(problems.clients)}</FieldError>}
+
       {form.clients.length === 0 ? (
         <p className="py-5 text-center text-xs text-muted-foreground">{copy.overview.side.noClients}</p>
       ) : (
@@ -670,7 +711,7 @@ export function ClientsCard({
                 <button
                   type="button"
                   aria-label={f.editClientAria(client.name.trim() || `#${i + 1}`)}
-                  onClick={() => openEdit(i)}
+                  onClick={() => openEdit(client.id)}
                   className={cn(
                     "pressable relative flex aspect-square flex-col items-center justify-center gap-2.5 rounded-2xl border px-2.5 py-3 text-center transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     rowErr
@@ -751,9 +792,7 @@ export function ClientsCard({
                   {dialog.draft.name.trim() && <ClientIcon client={dialog.draft.name} className="size-5" />}
                   <span>
                     {dialog.mode === "edit"
-                      ? f.clientDialogEditTitle(
-                          displayClientName(dialog.draft.name, doc.presets) || `#${dialog.index + 1}`,
-                        )
+                      ? displayClientName(dialog.draft.name, doc.presets) || `#${Math.max(editIndex, 0) + 1}`
                       : dialog.draft.name.trim()
                         ? displayClientName(dialog.draft.name, doc.presets)
                         : f.clientDialogAddTitle}
@@ -765,7 +804,7 @@ export function ClientsCard({
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <Field
                     data-disabled={dialog.draft.nameFixed ? true : undefined}
-                    data-invalid={showDialogErrors && dialogProblems.name ? true : undefined}
+                    data-invalid={nameError ? true : undefined}
                   >
                     <FieldLabel htmlFor="dialog-client-name">{f.clientName}</FieldLabel>
                     <Input
@@ -776,13 +815,13 @@ export function ClientsCard({
                       autoComplete="off"
                       value={dialog.draft.name}
                       placeholder="claude"
-                      aria-invalid={showDialogErrors && dialogProblems.name ? true : undefined}
-                      onChange={(e) => updateDraft({ name: e.target.value })}
+                      aria-invalid={nameError ? true : undefined}
+                      onChange={(e) => updateDraft("name", { name: e.target.value })}
                     />
-                    {showDialogErrors && dialogProblems.name && <FieldError>{dialogProblems.name}</FieldError>}
+                    {nameError && <FieldError>{nameError}</FieldError>}
                   </Field>
 
-                  <Field data-invalid={showDialogErrors && dialogProblems.contextFile ? true : undefined}>
+                  <Field data-invalid={contextFileError ? true : undefined}>
                     <FieldLabel htmlFor="dialog-client-file">{f.contextFile}</FieldLabel>
                     <Input
                       id="dialog-client-file"
@@ -791,16 +830,14 @@ export function ClientsCard({
                       autoComplete="off"
                       value={dialog.draft.contextFile}
                       placeholder="~/.claude/CLAUDE.md"
-                      aria-invalid={showDialogErrors && dialogProblems.contextFile ? true : undefined}
-                      onChange={(e) => updateDraft({ contextFile: e.target.value })}
+                      aria-invalid={contextFileError ? true : undefined}
+                      onChange={(e) => updateDraft("contextFile", { contextFile: e.target.value })}
                     />
-                    {showDialogErrors && dialogProblems.contextFile && (
-                      <FieldError>{dialogProblems.contextFile}</FieldError>
-                    )}
+                    {contextFileError && <FieldError>{contextFileError}</FieldError>}
                   </Field>
                 </div>
 
-                <Field data-invalid={showDialogErrors && dialogProblems.sessionsDir ? true : undefined}>
+                <Field data-invalid={sessionsDirError ? true : undefined}>
                   <FieldLabel htmlFor="dialog-client-sessions">{f.sessionsDir}</FieldLabel>
                   <Input
                     id="dialog-client-sessions"
@@ -808,15 +845,13 @@ export function ClientsCard({
                     autoComplete="off"
                     value={dialog.draft.sessionsDir}
                     placeholder="~/.claude/projects"
-                    aria-invalid={showDialogErrors && dialogProblems.sessionsDir ? true : undefined}
-                    onChange={(e) => updateDraft({ sessionsDir: e.target.value })}
+                    aria-invalid={sessionsDirError ? true : undefined}
+                    onChange={(e) => updateDraft("sessionsDir", { sessionsDir: e.target.value })}
                   />
-                  {showDialogErrors && dialogProblems.sessionsDir && (
-                    <FieldError>{dialogProblems.sessionsDir}</FieldError>
-                  )}
+                  {sessionsDirError && <FieldError>{sessionsDirError}</FieldError>}
                 </Field>
 
-                <Field data-invalid={showDialogErrors && dialogProblems.capture ? true : undefined}>
+                <Field data-invalid={captureError ? true : undefined}>
                   <FieldLabel htmlFor="dialog-client-capture">{f.captureCmd}</FieldLabel>
                   <Textarea
                     id="dialog-client-capture"
@@ -825,22 +860,22 @@ export function ClientsCard({
                     value={dialog.draft.capture}
                     placeholder={"python3\n/path/to/plugin.py"}
                     className="font-mono text-xs"
-                    aria-invalid={showDialogErrors && dialogProblems.capture ? true : undefined}
-                    onChange={(e) => updateDraft({ capture: e.target.value })}
+                    aria-invalid={captureError ? true : undefined}
+                    onChange={(e) => updateDraft("capture", { capture: e.target.value })}
                   />
-                  {showDialogErrors && dialogProblems.capture && <FieldError>{dialogProblems.capture}</FieldError>}
+                  {captureError && <FieldError>{captureError}</FieldError>}
                 </Field>
               </FieldGroup>
 
               <DialogFooter className="sm:justify-between">
-                {dialog.mode === "edit" ? (
+                {dialog.mode === "edit" && editIndex >= 0 ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     className="rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => {
-                      removeAt(dialog.index);
+                      removeById(dialog.clientId);
                       setDialog(null);
                     }}
                   >

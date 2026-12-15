@@ -13,6 +13,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/copy";
+import { prefersReducedMotion } from "@/lib/theme";
 import { AboutSection } from "./AboutSection";
 import { BehaviorCard, ClientsCard, IdentityCard, ModelsCard } from "./ConfigCards";
 import {
@@ -54,10 +55,12 @@ export function SettingsPage() {
   }>({ message: null, error: false });
 
   useEffect(() => {
-    if (location.hash === "#logs") {
-      document.getElementById("logs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (location.hash === "#logs" && !settingsQuery.isPending) {
+      document
+        .getElementById("logs")
+        ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
     }
-  }, [location.hash]);
+  }, [location.hash, location.key, settingsQuery.isPending]);
 
   const doc = settingsQuery.data ?? null;
   const activeForm = useMemo(() => {
