@@ -63,7 +63,7 @@ tacit init     # Initialize dual repos and config (pass --context-remote / --raw
 tacit serve    # Start the local service, then open http://127.0.0.1:18888/
 ```
 
-Open **Settings** (`/ui/settings`) in your browser to configure the two lightweight auxiliary models (with live probing), add your clients, and click **Restart**:
+Once the service is running, the Web UI is served at `http://127.0.0.1:18888` by default (configurable in `config.yaml`). Open **Settings** (`http://127.0.0.1:18888/ui/settings`) to configure the two lightweight auxiliary models (with live probing), add your clients, and click **Restart**:
 - **Embedding**: OpenAI Embeddings API for semantic recall (e.g. `harrier-oss-v1-0.6b`, `Qwen3-Embedding`, `BGE-M3`).
 - **Decision**: System One protocol or `provider: cloudflare` for single-shot ranking and abstention (e.g. `jev-latest`, `clef`).
 

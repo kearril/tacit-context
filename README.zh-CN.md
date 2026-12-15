@@ -63,7 +63,7 @@ tacit init     # 初始化双仓库与配置（多机接入可加 --context-remo
 tacit serve    # 启动本地服务，浏览器打开 http://127.0.0.1:18888/
 ```
 
-打开网页 **设置**（`/ui/settings`）填入两个轻量辅助模型（支持直测连通性）、添加客户端并点击 **重启** 即可生效：
+服务启动后，Web 控制台默认运行在 `http://127.0.0.1:18888`（可在 `config.yaml` 中修改端口）。进入 **设置**（`http://127.0.0.1:18888/ui/settings`）填入两个轻量辅助模型（支持直测连通性）、添加客户端并点击 **重启** 即可生效：
 - **嵌入模型（Embedding）**：OpenAI Embeddings 协议，用于语义召回（如 `harrier-oss-v1-0.6b`、`Qwen3-Embedding`、`BGE-M3`）。
 - **决策模型（Decision）**：System One 协议或 `provider: cloudflare`，用于单次概率精排与弃答（如 `jev-latest`、`clef`）。
 
