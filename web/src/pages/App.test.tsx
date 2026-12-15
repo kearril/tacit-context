@@ -29,7 +29,6 @@ interface MockBackend {
   lastPutWorkstream: { name: string; status: string } | null;
   lastClearRawBody: { id?: string | null; client?: string | null } | null;
   clearRawCalled: number;
-  scanCalled: number;
 }
 
 function setting<T>(value: T, def: T = value, source: "default" | "file" = "default", editable = true) {
@@ -301,7 +300,6 @@ function createMockBackend(): MockBackend {
     lastPutWorkstream: null,
     lastClearRawBody: null,
     clearRawCalled: 0,
-    scanCalled: 0,
   };
 }
 
@@ -386,7 +384,6 @@ function installFetchMock(backend: MockBackend) {
       });
     }
     if (method === "POST" && pathname === "/api/raw/scan") {
-      backend.scanCalled += 1;
       return jsonResponse({
         clients: [{ client: "claude", added: 1, skipped: 0, waiting: 0, error: null }],
       });
@@ -784,7 +781,10 @@ describe("TacitContext Web UI", () => {
 
     // Consecutive tool calls collapse into a native disclosure group with header expand-all toggle
     expect(await screen.findByText("Check proxy logs")).toBeTruthy();
-    expect(screen.getByText("2 次工具调用")).toBeTruthy();
+    const toolSummary = screen.getByText("2 次工具调用").closest("summary");
+    expect(toolSummary).toBeTruthy();
+    // Same-minute tool calls render a single clock timestamp rather than a duplicated "HH:mm–HH:mm" range
+    expect(toolSummary?.textContent).not.toContain("–");
     const toggleToolsBtn = screen.getByRole("button", { name: "展开工具 (2)" });
     expect(toggleToolsBtn.getAttribute("aria-expanded")).toBe("false");
     await user.click(toggleToolsBtn);

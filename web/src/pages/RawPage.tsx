@@ -142,12 +142,10 @@ const ToolGroupRow = memo(function ToolGroupRow({
   const first = turns[0];
   const last = turns[turns.length - 1];
   const preview = first?.summary ?? first?.text ?? first?.rawLine ?? "";
+  const firstTime = first?.ts ? formatClock(first.ts) : "";
+  const lastTime = last?.ts ? formatClock(last.ts) : "";
   const timeLabel =
-    first?.ts && last?.ts && first.ts !== last.ts
-      ? `${formatClock(first.ts)}–${formatClock(last.ts)}`
-      : first?.ts
-        ? formatClock(first.ts)
-        : null;
+    firstTime && lastTime && firstTime !== lastTime ? `${firstTime}–${lastTime}` : firstTime || lastTime || null;
 
   return (
     <li className="turn-row-virtual">
@@ -237,13 +235,18 @@ export function RawPage() {
   const [filterText, setFilterText] = useState("");
   const deferredFilter = useDeferredValue(filterText);
   const [selectedMachines, setSelectedMachines] = useState<ReadonlySet<string>>(() => new Set());
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteDialogSessionId, setDeleteDialogSessionId] = useState<string | null>(null);
   const [autoLoadSessionId, setAutoLoadSessionId] = useState<string | null>(null);
   const [toolState, setToolState] = useState<ToolExpandState>({
     sessionId: null,
     expandAll: false,
     overrides: {},
   });
+
+  const selectedIdRef = useRef(selectedId);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadMoreListRef = useRef<HTMLDivElement>(null);
@@ -521,6 +524,13 @@ export function RawPage() {
   const isMissingSession =
     linesQuery.isError && linesQuery.error instanceof ApiError && linesQuery.error.status === 404;
 
+  const isDeleteDialogOpen = loadedId !== null && deleteDialogSessionId === loadedId;
+
+  function handleDeleteDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && clearRawMutation.isPending) return;
+    setDeleteDialogSessionId(nextOpen ? loadedId : null);
+  }
+
   function handleDeleteSession() {
     if (!loadedId || !canDeleteDetail || clearRawMutation.isPending) return;
     const deletedId = loadedId;
@@ -531,9 +541,9 @@ export function RawPage() {
       { id: deletedId },
       {
         onSuccess: () => {
-          setDeleteDialogOpen(false);
+          setDeleteDialogSessionId((prev) => (prev === deletedId ? null : prev));
           toast.success(t.deleteDone);
-          if (selectedId === deletedId) {
+          if (selectedIdRef.current === deletedId) {
             void navigate(
               {
                 pathname: nextSession ? rawSessionPath(nextSession.id) : paths.raw,
@@ -637,25 +647,6 @@ export function RawPage() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[11px] font-medium tracking-wide text-muted-foreground">{t.filterMachines}</span>
-                {clients.length === 0 && (
-                  <div className="flex items-center gap-2">
-                    {hasAnyFilter && (
-                      <button
-                        type="button"
-                        onClick={clearAllFilters}
-                        className="pressable inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground"
-                      >
-                        <RotateCcw className="size-2.5" aria-hidden="true" />
-                        <span>{t.clearFilters}</span>
-                      </button>
-                    )}
-                    {sessionsQuery.data && (
-                      <span className="font-mono text-[11px] text-muted-foreground/75 tabular-nums">
-                        {hasAnyFilter ? `${filtered.length}/${allSessions.length}` : allSessions.length}
-                      </span>
-                    )}
-                  </div>
-                )}
               </div>
               <div role="group" aria-label={t.filterMachines} className="flex flex-wrap gap-1.5">
                 {machines.map((machine) => {
@@ -767,7 +758,7 @@ export function RawPage() {
 
   const deleteControl = loadedId ? (
     canDeleteDetail ? (
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+      <AlertDialog open={isDeleteDialogOpen} onOpenChange={handleDeleteDialogOpenChange}>
         <AlertDialogTrigger
           render={
             <Button
@@ -805,7 +796,10 @@ export function RawPage() {
       </AlertDialog>
     ) : (
       <TooltipHint content={localMachine ? t.deleteOnlyLocal(localMachine) : null} side="bottom">
-        <span className="inline-flex">
+        <span
+          tabIndex={localMachine ? 0 : undefined}
+          className="inline-flex rounded-full focus-visible:outline-2 focus-visible:outline-ring"
+        >
           <Button type="button" variant="outline" size="sm" className="rounded-full" disabled>
             <Trash2 data-icon="inline-start" />
             {t.deleteSession}

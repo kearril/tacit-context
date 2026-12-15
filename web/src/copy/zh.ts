@@ -222,8 +222,6 @@ export const zh = {
     filterClients: "客户端",
     filterMachines: "机器",
     clearFilters: "清空",
-    scan: "扫描新会话",
-    scanning: "扫描中…",
     scanDone: (added: number) => (added > 0 ? `新增采集 ${added} 段会话` : "没有新的会话"),
     empty: "暂无原始会话记录。",
     emptyFiltered: "没有匹配的会话。",
