@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""TacitContext reference capture plugin for Antigravity (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Antigravity (Capture Plugin Protocol v1.1).
 
-Reads Antigravity conversation transcripts under sessionsDir (typically
-~/.gemini/antigravity-cli/brain), enriches title/cwd and subagent status from the
+Reads Antigravity conversation transcripts (default ~/.gemini/antigravity-cli/brain,
+overridable via --sessions-dir), enriches title/cwd and subagent status from the
 sibling conversation_summaries.db when present, keeps meta(title, cwd) + user +
 assistant + action-only tool summaries, and emits NDJSON events on stdout.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sqlite3
@@ -269,16 +270,28 @@ def discover(sessions_dir: Path) -> list[tuple[str, Path]]:
     return found
 
 
+def parse_sessions_dir(argv: list[str] | None = None) -> Path:
+    parser = argparse.ArgumentParser(description="TacitContext reference capture plugin for Antigravity.")
+    parser.add_argument(
+        "--sessions-dir",
+        help="Override default sessions directory (~/.gemini/antigravity-cli/brain).",
+    )
+    args = parser.parse_args(argv)
+    if args.sessions_dir is not None:
+        raw = args.sessions_dir.strip()
+        if not raw:
+            parser.error("--sessions-dir must not be empty.")
+        return Path(raw).expanduser()
+    return Path.home() / ".gemini" / "antigravity-cli" / "brain"
+
+
 def main() -> int:
     configure_stdio()
+    sessions_dir = parse_sessions_dir()
     raw_in = sys.stdin.read()
     if not raw_in.strip():
         return 0
     req = json.loads(raw_in)
-    sessions_dir_str = req.get("sessionsDir")
-    if not sessions_dir_str:
-        return 0
-    sessions_dir = Path(sessions_dir_str)
     if not sessions_dir.is_dir():
         return 0
 

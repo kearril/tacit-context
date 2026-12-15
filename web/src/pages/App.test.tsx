@@ -100,7 +100,6 @@ function createMockBackend(): MockBackend {
           {
             name: "claude",
             contextFile: "~/.claude/CLAUDE.md",
-            sessionsDir: "~/.claude/projects",
             capture: ["python3", "/opt/plugins/claude.py"],
           },
         ],
@@ -108,8 +107,8 @@ function createMockBackend(): MockBackend {
         "file",
       ),
       presets: [
-        { name: "claude", label: "Claude Code", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects" },
-        { name: "codex", label: "Codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: "~/.codex/sessions" },
+        { name: "claude", label: "Claude Code", contextFile: "~/.claude/CLAUDE.md" },
+        { name: "codex", label: "Codex", contextFile: "~/.codex/AGENTS.md" },
       ],
     },
     personaText: [
@@ -872,12 +871,13 @@ describe("TacitContext Web UI", () => {
     expect(await within(editDialog).findByText("与另一客户端共用同一上下文文件。")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
 
-    // Restore valid path and update sessionsDir cleanly
+    // Restore valid path and update capture command cleanly (no sessionsDir input)
+    expect(within(editDialog).queryByLabelText("会话目录")).toBeNull();
     await user.clear(contextFileInput);
     await user.type(contextFileInput, "~/.claude/CLAUDE.md");
-    const sessionsInput = within(editDialog).getByLabelText("会话目录");
-    await user.clear(sessionsInput);
-    await user.type(sessionsInput, "~/.claude/custom-projects");
+    const captureInput = within(editDialog).getByLabelText("采集插件命令");
+    await user.clear(captureInput);
+    await user.type(captureInput, "python3{enter}/opt/plugins/claude.py{enter}--sessions-dir{enter}~/.claude/custom");
     await user.click(within(editDialog).getByRole("button", { name: "确定" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

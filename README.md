@@ -87,7 +87,7 @@ On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.44 ms** P50, hybrid rec
 
 - [`docs/design.md`](docs/design.md) — Core system design: four-layer model, independent Pages/Raw retrieval, managed blocks, dual-repo sync, and security boundaries
 - [`docs/operations.md`](docs/operations.md) — Data layout, file formats, environment variables, `config.yaml` reference, multi-machine sync, maintenance, troubleshooting, and packaging
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1 specification (`stdin` JSON / `stdout` NDJSON) and zero-dependency Python 3 reference plugins
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1.1 specification (`stdin` JSON / `stdout` NDJSON) and zero-dependency Python 3 reference plugins
 - [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin and Web conventions, and testing seams
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval and local index performance baselines and reproduction
 - [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history

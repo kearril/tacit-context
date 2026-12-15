@@ -48,7 +48,6 @@ function sampleDocument(overrides: Partial<SettingsDocument> = {}): SettingsDocu
         {
           name: "claude",
           contextFile: "~/.claude/CLAUDE.md",
-          sessionsDir: "~/.claude/projects",
           capture: ["python3", "/opt/plugins/claude.py"],
         },
       ],
@@ -56,8 +55,8 @@ function sampleDocument(overrides: Partial<SettingsDocument> = {}): SettingsDocu
       "file",
     ),
     presets: [
-      { name: "claude", label: "Claude Code", contextFile: "~/.claude/CLAUDE.md", sessionsDir: "~/.claude/projects" },
-      { name: "codex", label: "Codex", contextFile: "~/.codex/AGENTS.md", sessionsDir: "~/.codex/sessions" },
+      { name: "claude", label: "Claude Code", contextFile: "~/.claude/CLAUDE.md" },
+      { name: "codex", label: "Codex", contextFile: "~/.codex/AGENTS.md" },
     ],
     ...overrides,
   };

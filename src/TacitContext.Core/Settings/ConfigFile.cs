@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
@@ -6,7 +7,8 @@ using YamlDotNet.RepresentationModel;
 namespace TacitContext.Core.Settings;
 
 /// <summary>A client as config.yaml writes it: paths as written, `~` and all.</summary>
-internal sealed record ClientEntry(string Name, string ContextFile, string? SessionsDir = null, IReadOnlyList<string>? Capture = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record ClientEntry(string Name, string ContextFile, IReadOnlyList<string>? Capture = null);
 
 /// <summary>A model as config.yaml writes it; the API key is the file's own, never one from the environment.</summary>
 internal sealed record ModelEntryText(string Url, string Model, string? Provider, string? ApiKey);
@@ -72,7 +74,6 @@ internal sealed class ConfigFile
                 .Select(client => new ClientEntry(
                     Text(client, "name")!,
                     Text(client, "contextFile")!,
-                    Text(client, "sessionsDir"),
                     List(client, "capture")?.OfType<YamlScalarNode>().Select(node => (node.Value ?? "").Trim()).ToList()))
                 .ToList(),
             Embedding = Model(Map(models, "embedding")),
@@ -100,7 +101,6 @@ internal sealed class ConfigFile
             sections.Add(("clients", new ListNode(clients.Select(client => (Node)Section(
                 ("name", Scalar(client.Name)),
                 ("contextFile", Scalar(client.ContextFile)),
-                ("sessionsDir", Scalar(client.SessionsDir)),
                 ("capture", client.Capture is { } capture ? new ListNode(capture.Select(arg => (Node)new ScalarNode(arg)).ToList()) : null))!).ToList())));
         }
         Add(sections, "models", Section(("embedding", ModelNode(Embedding)), ("decision", ModelNode(Decision))));

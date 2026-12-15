@@ -385,11 +385,12 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.False(settings["port"]!["editable"]!.GetValue<bool>());
         Assert.Equal(2, settings["clients"]!["value"]!.AsArray().Count);
         Assert.Equal("~/CLAUDE.md", settings["clients"]!["value"]![0]!["contextFile"]!.GetValue<string>());
+        Assert.All(settings["clients"]!["value"]!.AsArray(), client => Assert.False(client!.AsObject().ContainsKey("sessionsDir")));
 
         var presets = settings["presets"]!.AsArray();
         Assert.Equal(["claude", "codex", "opencode", "pi", "omp", "agy", "dsh", "hermes"], presets.Select(preset => preset!["name"]!.GetValue<string>()));
         Assert.Equal(Path.Combine(_home.UserHome, ".claude", "CLAUDE.md"), presets[0]!["contextFile"]!.GetValue<string>());
-        Assert.Equal(["claude", "omp", "agy"], presets.Where(preset => preset!["sessionsDir"] is not null).Select(preset => preset!["name"]!.GetValue<string>()));
+        Assert.All(presets, preset => Assert.False(preset!.AsObject().ContainsKey("sessionsDir")));
     }
 
     [Fact]
@@ -457,8 +458,10 @@ public sealed class TacitApiTests : TacitApiTestBase
 
         var port = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { port = 1 } });
         var contextPath = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { contextPath = "/elsewhere" } });
+        var retiredSessionsDir = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { clients = new[] { new { name = "claude", contextFile = "~/CLAUDE.md", sessionsDir = "~/.claude/projects" } } } });
         Assert.Equal(HttpStatusCode.BadRequest, port.Status);
         Assert.Equal(HttpStatusCode.BadRequest, contextPath.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, retiredSessionsDir.Status);
         Assert.Equal(before, File.ReadAllText(Path.Combine(_home.TacitHome, "config.yaml")));
 
         var clients = settings["clients"]!["value"]!.AsArray().Select(client => client!.DeepClone()).Append(omp.DeepClone()).ToList();

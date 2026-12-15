@@ -16,18 +16,41 @@ from pathlib import Path
 PLUGINS_DIR = Path(__file__).resolve().parent
 
 
-def run_plugin(script: str, payload: dict) -> list[dict]:
-    proc = subprocess.run(
-        [sys.executable, str(PLUGINS_DIR / script)],
+def run_plugin_raw(
+    script: str,
+    payload: dict,
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    cmd = [sys.executable, str(PLUGINS_DIR / script), *(args or [])]
+    return subprocess.run(
+        cmd,
         input=json.dumps(payload),
         text=True,
         capture_output=True,
         check=False,
         encoding="utf-8",
+        env=env,
     )
+
+
+def run_plugin(
+    script: str,
+    payload: dict,
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> list[dict]:
+    proc = run_plugin_raw(script, payload, args=args, env=env)
     if proc.returncode != 0:
         raise AssertionError(f"{script} failed ({proc.returncode}): {proc.stderr}")
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+
+def isolated_home_env(home: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    return env
 
 
 def make_old(path: Path, seconds_ago: int = 600) -> None:
@@ -118,14 +141,14 @@ class ReferencePluginTests(unittest.TestCase):
             events = run_plugin(
                 "claude.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "claude",
                     "machine": "dev-box",
-                    "sessionsDir": str(root),
                     "idleMinutes": 5,
                     "force": False,
                     "known": {},
                 },
+                args=["--sessions-dir", str(root)],
             )
 
             sessions = [e for e in events if e["type"] == "session"]
@@ -151,14 +174,14 @@ class ReferencePluginTests(unittest.TestCase):
             second = run_plugin(
                 "claude.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "claude",
                     "machine": "dev-box",
-                    "sessionsDir": str(root),
                     "idleMinutes": 5,
                     "force": False,
                     "known": known,
                 },
+                args=["--sessions-dir", str(root)],
             )
             self.assertEqual(second, [{"type": "waiting", "count": 1}])
 
@@ -217,14 +240,14 @@ class ReferencePluginTests(unittest.TestCase):
             events = run_plugin(
                 "omp.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "omp",
                     "machine": "dev-box",
-                    "sessionsDir": str(root),
                     "idleMinutes": 5,
                     "force": False,
                     "known": {},
                 },
+                args=["--sessions-dir", str(root)],
             )
             self.assertEqual(len(events), 1)
             sess = events[0]
@@ -236,14 +259,14 @@ class ReferencePluginTests(unittest.TestCase):
             second = run_plugin(
                 "omp.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "omp",
                     "machine": "dev-box",
-                    "sessionsDir": str(root),
                     "idleMinutes": 5,
                     "force": False,
                     "known": {sess["key"]: sess["cursor"]},
                 },
+                args=["--sessions-dir", str(root)],
             )
             self.assertEqual(second, [])
 
@@ -332,14 +355,14 @@ class ReferencePluginTests(unittest.TestCase):
             events = run_plugin(
                 "antigravity.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "agy",
                     "machine": "dev-box",
-                    "sessionsDir": str(brain),
                     "idleMinutes": 5,
                     "force": False,
                     "known": {},
                 },
+                args=["--sessions-dir", str(brain)],
             )
             sessions = [e for e in events if e["type"] == "session"]
             skips = {e["key"]: e["cursor"] for e in events if e["type"] == "skip"}
@@ -359,14 +382,14 @@ class ReferencePluginTests(unittest.TestCase):
             second = run_plugin(
                 "antigravity.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "agy",
                     "machine": "dev-box",
-                    "sessionsDir": str(brain),
                     "idleMinutes": 5,
                     "force": False,
                     "known": known,
                 },
+                args=["--sessions-dir", str(brain)],
             )
             self.assertEqual(second, [])
 
@@ -400,14 +423,14 @@ class ReferencePluginTests(unittest.TestCase):
             events = run_plugin(
                 "claude.py",
                 {
-                    "version": 1,
+                    "version": "1.1",
                     "client": "claude",
                     "machine": "dev-box",
-                    "sessionsDir": str(root),
                     "idleMinutes": 5,
                     "force": False,
                     "known": {},
                 },
+                args=["--sessions-dir", str(root)],
             )
             sessions = [e for e in events if e["type"] == "session"]
             self.assertEqual(len(sessions), 1)
@@ -422,6 +445,114 @@ class ReferencePluginTests(unittest.TestCase):
             spec.loader.exec_module(mod)
             self.assertEqual(mod.file_uri_to_path("file://fileserver/share/my-app"), "//fileserver/share/my-app")
             self.assertEqual(mod.file_uri_to_path("file:///C:/work/my-app"), "C:/work/my-app")
+
+    def test_plugins_resolve_default_home_tilde_missing_dir_and_invalid_cli_flags(self) -> None:
+        base_payload = {
+            "version": "1.1",
+            "client": "test",
+            "machine": "dev-box",
+            "idleMinutes": 5,
+            "force": True,
+            "known": {},
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            env = isolated_home_env(fake_home)
+
+            # Default paths under isolated HOME: each plugin auto-discovers its standard directory.
+            claude_file = fake_home / ".claude" / "projects" / "demo" / "s1.jsonl"
+            claude_file.parent.mkdir(parents=True)
+            claude_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "user", "timestamp": "2026-11-12T10:00:00Z", "message": {"content": "Check default Claude path discovery with enough characters."}}),
+                        json.dumps({"type": "assistant", "timestamp": "2026-11-12T10:00:02Z", "message": {"content": "Discovered via default home directory."}}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(claude_file)
+
+            omp_file = fake_home / ".omp" / "agent" / "sessions" / "s2.jsonl"
+            omp_file.parent.mkdir(parents=True)
+            omp_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "session", "cwd": "/work/my-app", "timestamp": "2026-11-12T10:00:00Z"}),
+                        json.dumps({"type": "message", "timestamp": "2026-11-12T10:00:01Z", "message": {"role": "user", "content": "Check default omp path discovery with enough characters."}}),
+                        json.dumps({"type": "message", "timestamp": "2026-11-12T10:00:02Z", "message": {"role": "assistant", "content": "Discovered via default home directory."}}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(omp_file)
+
+            agy_file = fake_home / ".gemini" / "antigravity-cli" / "brain" / "conv-default" / ".system_generated" / "logs" / "transcript.jsonl"
+            agy_file.parent.mkdir(parents=True)
+            agy_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "USER_INPUT", "created_at": "2026-11-12T10:00:00Z", "content": "<USER_REQUEST>Check default Antigravity path discovery with enough characters.</USER_REQUEST>"}),
+                        json.dumps({"type": "PLANNER_RESPONSE", "created_at": "2026-11-12T10:00:02Z", "content": "Discovered via default home directory."}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(agy_file)
+
+            for script, expected_id in [
+                ("claude.py", "s1"),
+                ("omp.py", "s2"),
+                ("antigravity.py", "conv-default"),
+            ]:
+                with self.subTest(case="default-home", script=script):
+                    events = run_plugin(script, base_payload, env=env)
+                    self.assertEqual([e["id"] for e in events if e["type"] == "session"], [expected_id])
+
+            # Explicit --sessions-dir with leading '~/' is expanded by the plugin itself.
+            tilde_cases = [
+                ("claude.py", "~/.claude/projects", "s1"),
+                ("omp.py", "~/.omp/agent/sessions", "s2"),
+                ("antigravity.py", "~/.gemini/antigravity-cli/brain", "conv-default"),
+            ]
+            for script, tilde_path, expected_id in tilde_cases:
+                with self.subTest(case="tilde-override", script=script):
+                    events = run_plugin(script, base_payload, args=[f"--sessions-dir={tilde_path}"], env=env)
+                    self.assertEqual([e["id"] for e in events if e["type"] == "session"], [expected_id])
+
+            # Missing target directory (both default and explicit --sessions-dir) exits 0 with no output.
+            empty_home = fake_home / "empty-home"
+            empty_home.mkdir()
+            empty_env = isolated_home_env(empty_home)
+            for script in ("claude.py", "omp.py", "antigravity.py"):
+                with self.subTest(case="missing-default", script=script):
+                    proc = run_plugin_raw(script, base_payload, env=empty_env)
+                    self.assertEqual(proc.returncode, 0)
+                    self.assertEqual(proc.stdout.strip(), "")
+
+                with self.subTest(case="missing-override", script=script):
+                    proc = run_plugin_raw(
+                        script,
+                        base_payload,
+                        args=["--sessions-dir", str(fake_home / "does-not-exist")],
+                        env=env,
+                    )
+                    self.assertEqual(proc.returncode, 0)
+                    self.assertEqual(proc.stdout.strip(), "")
+
+                with self.subTest(case="unknown-flag", script=script):
+                    proc = run_plugin_raw(script, base_payload, args=["--unknown-flag"], env=env)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertTrue(proc.stderr.strip())
+
+                with self.subTest(case="empty-sessions-dir", script=script):
+                    proc = run_plugin_raw(script, base_payload, args=["--sessions-dir", "   "], env=env)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertTrue(proc.stderr.strip())
 
 
 if __name__ == "__main__":

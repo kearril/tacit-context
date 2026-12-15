@@ -24,7 +24,6 @@ export interface ClientForm {
   readonly nameFixed: boolean;
   readonly name: string;
   readonly contextFile: string;
-  readonly sessionsDir: string;
   readonly capture: string;
 }
 
@@ -70,7 +69,6 @@ function clientForm(client: ClientEntry, id: string): ClientForm {
     nameFixed: true,
     name: client.name,
     contextFile: client.contextFile,
-    sessionsDir: client.sessionsDir ?? "",
     capture: (client.capture ?? []).join("\n"),
   };
 }
@@ -100,18 +98,15 @@ function sameClient(a: ClientForm, b: ClientForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
     a.contextFile.trim() === b.contextFile.trim() &&
-    a.sessionsDir.trim() === b.sessionsDir.trim() &&
     ((aCap === null && bCap === null) || (aCap !== null && bCap !== null && sameList(aCap, bCap)))
   );
 }
 
 function entryOf(client: ClientForm): ClientEntry {
-  const sessionsDir = client.sessionsDir.trim();
   const capture = parseCapture(client.capture);
   return {
     name: client.name.trim(),
     contextFile: client.contextFile.trim(),
-    sessionsDir: sessionsDir === "" ? null : sessionsDir,
     capture: capture === null ? null : [...capture],
   };
 }
@@ -360,9 +355,6 @@ export function newClient(preset?: ClientPreset): ClientForm {
   addedCounter += 1;
   const id = `added-${addedCounter}`;
   return preset
-    ? clientForm(
-        { name: preset.name, contextFile: preset.contextFile, sessionsDir: preset.sessionsDir, capture: null },
-        id,
-      )
-    : { id, nameFixed: false, name: "", contextFile: "", sessionsDir: "", capture: "" };
+    ? clientForm({ name: preset.name, contextFile: preset.contextFile, capture: null }, id)
+    : { id, nameFixed: false, name: "", contextFile: "", capture: "" };
 }

@@ -34,8 +34,8 @@ public sealed class TranscriptCaptureTests : IDisposable
         return path;
     }
 
-    private static TranscriptSource PluginSource(string client, string scriptPath, string? sessionsDir = null) =>
-        new(client, sessionsDir, [TestHome.PythonExecutable, scriptPath]);
+    private static TranscriptSource PluginSource(string client, string scriptPath) =>
+        new(client, [TestHome.PythonExecutable, scriptPath]);
 
     private string RawText(string relative) => File.ReadAllText(Path.Combine(Raw, relative));
 
@@ -88,17 +88,18 @@ public sealed class TranscriptCaptureTests : IDisposable
             """);
 
         var collector = Collector();
-        var scan = await collector.ScanAsync([PluginSource("claude", script, _home.PathFor("sessions"))], dryRun: false, CancellationToken.None);
+        var scan = await collector.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
 
         Assert.Equal("1", File.ReadAllText(countFile));
         using (var reqDoc = JsonDocument.Parse(File.ReadAllText(receivedFile)))
         {
             var req = reqDoc.RootElement;
-            Assert.Equal(1, req.GetProperty("version").GetInt32());
+            Assert.Equal("1.1", req.GetProperty("version").GetString());
             Assert.Equal("claude", req.GetProperty("client").GetString());
             Assert.Equal("dev-box", req.GetProperty("machine").GetString());
             Assert.Equal(5, req.GetProperty("idleMinutes").GetInt32());
             Assert.False(req.GetProperty("force").GetBoolean());
+            Assert.False(req.TryGetProperty("sessionsDir", out _));
         }
 
         Assert.Equal((1, 0, 2, 2), (scan.Added, scan.Updated, scan.Waiting, scan.Skipped));
@@ -133,7 +134,7 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(("c-tool", ""), marks["proj/tool-only"]);
 
         // Second scan sends known cursors back and skips unchanged & skipped sessions.
-        var second = await collector.ScanAsync([PluginSource("claude", script, _home.PathFor("sessions"))], dryRun: false, CancellationToken.None);
+        var second = await collector.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
         Assert.Equal((0, 0, 2, 0), (second.Added, second.Updated, second.Waiting, second.Skipped));
     }
 

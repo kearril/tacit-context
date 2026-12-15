@@ -576,7 +576,7 @@ public sealed class CliTests : IAsyncLifetime
         var configPath = Path.Combine(_cli.Home.TacitHome, "config.yaml");
         var yaml = File.ReadAllText(configPath).Replace(
             "  - name: claude\n    contextFile: ~/CLAUDE.md",
-            $"  - name: claude\n    contextFile: ~/CLAUDE.md\n  - name: omp\n    contextFile: ~/OMP.md\n    sessionsDir: '{sessionsDir}'\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{ompPlugin}'\n  - name: broken\n    contextFile: ~/BROKEN.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{failingScript}'",
+            $"  - name: claude\n    contextFile: ~/CLAUDE.md\n  - name: omp\n    contextFile: ~/OMP.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{ompPlugin}'\n      - '--sessions-dir'\n      - '{sessionsDir}'\n  - name: broken\n    contextFile: ~/BROKEN.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{failingScript}'",
             StringComparison.Ordinal);
         File.WriteAllText(configPath, yaml);
 
