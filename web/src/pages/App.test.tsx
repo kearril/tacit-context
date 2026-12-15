@@ -27,6 +27,7 @@ interface MockBackend {
   markersBrokenOnce: boolean;
   updateLatest: string;
   lastPutWorkstream: { name: string; status: string } | null;
+  lastClearRawBody: { id?: string | null; client?: string | null } | null;
   clearRawCalled: number;
   scanCalled: number;
 }
@@ -224,6 +225,7 @@ function createMockBackend(): MockBackend {
       "dev-box/codex/2026-11/s2": [
         JSON.stringify({ ts: `${yesterday}T14:00:00Z`, role: "user", text: "Check proxy logs" }),
         JSON.stringify({ ts: `${yesterday}T14:01:00Z`, role: "tool", summary: "bash: tail -n 20 proxy.log" }),
+        JSON.stringify({ ts: `${yesterday}T14:01:12Z`, role: "tool", summary: "read: config/proxy.yaml" }),
       ],
     },
     graph: {
@@ -297,6 +299,7 @@ function createMockBackend(): MockBackend {
     markersBrokenOnce: false,
     updateLatest: "2.2.0",
     lastPutWorkstream: null,
+    lastClearRawBody: null,
     clearRawCalled: 0,
     scanCalled: 0,
   };
@@ -367,7 +370,10 @@ function installFetchMock(backend: MockBackend) {
       const id = url.searchParams.get("id") ?? "";
       const from = Number.parseInt(url.searchParams.get("from") ?? "1", 10);
       const limit = Number.parseInt(url.searchParams.get("limit") ?? "80", 10);
-      const all = backend.rawLines[id] ?? [];
+      const all = backend.rawLines[id];
+      if (!all) {
+        return jsonResponse({ error: "not_found", message: `There is no transcript ${id}.` }, 404);
+      }
       const slice = all.slice(from - 1, from - 1 + limit);
       return jsonResponse({
         id,
@@ -387,6 +393,14 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "POST" && pathname === "/api/raw/clear") {
       backend.clearRawCalled += 1;
+      const rawBody = init?.body ? String(init.body) : input instanceof Request ? await input.clone().text() : "{}";
+      const body = JSON.parse(rawBody || "{}") as { id?: string | null; client?: string | null };
+      backend.lastClearRawBody = body;
+      if (body.id) {
+        backend.rawSessions = backend.rawSessions.filter((s) => s.id !== body.id);
+        delete backend.rawLines[body.id];
+        return jsonResponse({ removed: 1, scope: "session" });
+      }
       return jsonResponse({ removed: 12, scope: "local" });
     }
     if (method === "POST" && pathname === "/api/reindex") {
@@ -741,42 +755,69 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("未找到页面 [[no-such-page]]")).toBeTruthy();
   });
 
-  it("filters raw sessions by machine, client and text, scans, and loads additional transcript lines", async () => {
+  it("filters raw sessions with multi-select pills, collapses tool groups, loads more lines, and deletes local sessions", async () => {
     const user = userEvent.setup();
     renderAt("/raw");
 
     expect(await screen.findByText("Turn number 1")).toBeTruthy();
     expect(screen.queryByText("Turn number 95")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "加载更多" }));
+    // Load next chunk via bottom pill button (remaining count shown)
+    await user.click(screen.getByRole("button", { name: "加载更多（剩余 20 条）" }));
     expect(await screen.findByText("Turn number 95")).toBeTruthy();
 
-    // Filter by machine
-    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
-    await user.click(await screen.findByRole("option", { name: "dev-box" }));
+    const machineGroup = screen.getByRole("group", { name: "机器" });
+    const clientGroup = screen.getByRole("group", { name: "客户端" });
+
+    // Filter by machine pill
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
-    await user.click(await screen.findByRole("option", { name: "全部机器" }));
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
 
-    // Filter by client and ensure selecting a session preserves the active client query
-    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
-    await user.click(await screen.findByRole("option", { name: "Codex" }));
+    // Filter by client pill and ensure selecting a session preserves the active client query
+    await user.click(within(clientGroup).getByRole("button", { name: "Codex" }));
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
     await user.click(screen.getByRole("link", { name: /Debug proxy timeouts/ }));
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
-    await user.click(await screen.findByRole("option", { name: "全部客户端" }));
 
-    // Filter by text
-    await user.type(screen.getByLabelText("过滤会话标题或项目目录…"), "proxy");
+    // Consecutive tool calls collapse into a native disclosure group with header expand-all toggle
+    expect(await screen.findByText("Check proxy logs")).toBeTruthy();
+    expect(screen.getByText("2 次工具调用")).toBeTruthy();
+    const toggleToolsBtn = screen.getByRole("button", { name: "展开工具 (2)" });
+    expect(toggleToolsBtn.getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggleToolsBtn);
+    expect(screen.getByRole("button", { name: "收起工具 (2)" }).getAttribute("aria-expanded")).toBe("true");
+
+    // Remote-machine session cannot be deleted on this machine
+    expect((screen.getByRole("button", { name: "删除会话" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Clear client filter and filter by text, then clear search with focus return
+    await user.click(within(clientGroup).getByRole("button", { name: "Codex" }));
+    const searchInput = screen.getByLabelText("过滤会话标题、项目或目录…");
+    await user.type(searchInput, "proxy");
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(document.activeElement).toBe(searchInput);
 
-    await user.click(screen.getByRole("button", { name: "扫描新会话" }));
-    expect(await screen.findByText("新增采集 1 段会话")).toBeTruthy();
-    expect(backend.scanCalled).toBe(1);
+    // Switch to local-machine session and delete it via confirmation dialog
+    await user.click(screen.getByRole("link", { name: /Build new web interface/ }));
+    expect(await screen.findByText("Turn number 1")).toBeTruthy();
+    const deleteBtn = screen.getByRole("button", { name: "删除会话" });
+    expect((deleteBtn as HTMLButtonElement).disabled).toBe(false);
+    await user.click(deleteBtn);
+    await user.click(await screen.findByRole("button", { name: "确认删除" }));
+
+    await waitFor(() => expect(backend.lastClearRawBody).toEqual({ id: "workstation/claude/2026-11/s1" }));
+    expect(await screen.findByText("已删除该会话")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull());
+  });
+
+  it("shows a friendly missing-session state when opening an unknown raw transcript route", async () => {
+    renderAt("/raw/workstation/claude/2026-11/missing-id");
+    expect(await screen.findByText("未找到该会话")).toBeTruthy();
   });
 
   it("handles settings edits, probe output, non-conflict 409, ConfigChanged reload, save, restart polling and log filtering", async () => {

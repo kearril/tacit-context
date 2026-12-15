@@ -35,7 +35,7 @@ export function SplitPane({
         </ScrollArea>
       </aside>
       <section className="jade-glass flex min-w-0 flex-1 flex-col overflow-hidden rounded-[26px]">
-        <ScrollArea viewportRef={detailViewportRef} className="min-h-0 flex-1">
+        <ScrollArea dataSplitScroll viewportRef={detailViewportRef} className="min-h-0 flex-1">
           {detail}
         </ScrollArea>
       </section>

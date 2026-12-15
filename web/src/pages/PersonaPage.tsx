@@ -72,7 +72,7 @@ function ApplyTagPills({
               <Fragment key={`${tag.key}-${tagIdx}`}>
                 {tagIdx > 0 && <span className="text-muted-foreground/60">/</span>}
                 {isClient ? (
-                  <ClientIcon client={tag.key} colored className="size-3.5" />
+                  <ClientIcon client={tag.key} className="size-3.5" />
                 ) : (
                   <Monitor className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                 )}
@@ -281,7 +281,7 @@ export function PersonaPage() {
                           : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
                       )}
                     >
-                      <ClientIcon client={client.key} colored className="size-3.5" />
+                      <ClientIcon client={client.key} className="size-3.5" />
                       <span>{clientDisplayName(client.key)}</span>
                     </button>
                   );
