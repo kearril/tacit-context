@@ -261,7 +261,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                     initial={{ opacity: 0, y: 7 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={PANEL_SWAP}
-                    className="flex min-h-full flex-col gap-4"
+                    className="flex flex-1 flex-col gap-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">

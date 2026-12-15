@@ -18,6 +18,7 @@ import {
   filterPersonaSections,
   serializePersonaSections,
   splitPersona,
+  type PersonaApplyTag,
   type PersonaApplyTags,
   type PersonaSectionBlock,
 } from "@/lib/format";
@@ -27,6 +28,17 @@ import { cn } from "@/lib/utils";
 const t = copy.persona;
 
 type Selection = { readonly kind: "global" } | { readonly kind: "domain"; readonly name: string };
+
+const BLOCK_START_RE = /^(```|~~~|\| |> |#{1,6} |[-*+] |\d+[.)] |(?:---|___|\*\*\*)\s*$)/;
+const INLINE_DISALLOWED_RE = /\n\n|\n(?:```|~~~|\| |> |#{1,6} |[-*+] |\d+[.)] )/;
+
+function canFloatInlinePill(text: string, tags: PersonaApplyTags): boolean {
+  if (tags.length > 1 || (tags[0]?.length ?? 0) > 2) {
+    return false;
+  }
+  const trimmed = text.trimStart();
+  return !BLOCK_START_RE.test(trimmed) && !INLINE_DISALLOWED_RE.test(trimmed);
+}
 
 function toggleSetValue(prev: ReadonlySet<string>, value: string): ReadonlySet<string> {
   const next = new Set(prev);
@@ -54,19 +66,18 @@ function ApplyTagPills({
           key={clauseIdx}
           className="inline-flex items-center gap-1 rounded-full border border-border/65 bg-surface/75 px-2 py-0.5 text-[11.5px] leading-tight font-medium text-foreground/85 select-none"
         >
-          {clause.map((rawTag, tagIdx) => {
-            const tag = rawTag.toLowerCase();
-            const isClient = knownClients.has(tag);
+          {clause.map((tag, tagIdx) => {
+            const isClient = knownClients.has(tag.key);
             return (
-              <Fragment key={tag}>
+              <Fragment key={`${tag.key}-${tagIdx}`}>
                 {tagIdx > 0 && <span className="text-muted-foreground/60">/</span>}
                 {isClient ? (
-                  <ClientIcon client={tag} colored className="size-3.5" />
+                  <ClientIcon client={tag.key} colored className="size-3.5" />
                 ) : (
                   <Monitor className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                 )}
                 <span className={cn(!isClient && "font-mono text-[11px]")}>
-                  {isClient ? clientDisplayName(tag) : rawTag}
+                  {isClient ? clientDisplayName(tag.key) : tag.label}
                 </span>
               </Fragment>
             );
@@ -110,32 +121,34 @@ function PersonaSectionsView({
               showActionInline && <div className="flex justify-end">{topRightAction}</div>
             )}
 
-            {section.looseMarkdown && <MarkdownView markdown={section.looseMarkdown} />}
-
-            {section.rules.length > 0 && (
-              <ul className="flex flex-col gap-2.5 pl-1">
-                {section.rules.map((rule, ruleIdx) => {
-                  const startsWithBlock = /^(```|~~~|\| |> |#{1,6} )/.test(rule.text.trimStart());
-                  return (
-                    <li key={ruleIdx} className="flex items-start gap-2.5">
-                      <span
-                        aria-hidden="true"
-                        className="mt-[10px] size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
-                      />
-                      <div className="flow-root min-w-0 flex-1">
-                        {rule.tags && (
-                          <ApplyTagPills
-                            tags={rule.tags}
-                            knownClients={knownClients}
-                            className={startsWithBlock ? "mb-1.5 flex" : "float-left mt-[3px] mr-2"}
-                          />
-                        )}
-                        <MarkdownView markdown={rule.text} className="[&>p:first-child]:mt-0 [&>p:last-child]:mb-0" />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+            {section.items.map((item, itemIdx) =>
+              item.kind === "markdown" ? (
+                <MarkdownView key={`md-${itemIdx}`} markdown={item.markdown} />
+              ) : (
+                <ul key={`rules-${itemIdx}`} className="flex flex-col gap-2.5 pl-1">
+                  {item.rules.map((rule, ruleIdx) => {
+                    const floatInline = rule.tags !== null && canFloatInlinePill(rule.text, rule.tags);
+                    return (
+                      <li key={ruleIdx} className="flex items-start gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[10px] size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                        />
+                        <div className="flow-root min-w-0 flex-1">
+                          {rule.tags && (
+                            <ApplyTagPills
+                              tags={rule.tags}
+                              knownClients={knownClients}
+                              className={floatInline ? "float-left mt-[3px] mr-2" : "mb-1.5 flex"}
+                            />
+                          )}
+                          <MarkdownView markdown={rule.text} className="[&>p:first-child]:mt-0 [&>p:last-child]:mb-0" />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ),
             )}
           </section>
         );
@@ -169,10 +182,10 @@ export function PersonaPage() {
   }, [status.data]);
 
   const { clientOptions, machineOptions } = useMemo(() => {
-    const clients: string[] = [];
-    const machines: string[] = [];
+    const clients: PersonaApplyTag[] = [];
+    const machines: PersonaApplyTag[] = [];
     for (const tag of parsed.allTags) {
-      if (knownClients.has(tag)) {
+      if (knownClients.has(tag.key)) {
         clients.push(tag);
       } else {
         machines.push(tag);
@@ -181,17 +194,39 @@ export function PersonaPage() {
     return { clientOptions: clients, machineOptions: machines };
   }, [parsed.allTags, knownClients]);
 
+  // Prune stale selections when persona tags or knownClients change asynchronously.
+  const effectiveClients = useMemo(() => {
+    if (selectedClients.size === 0) return selectedClients;
+    const validKeys = new Set(clientOptions.map((c) => c.key));
+    const pruned = new Set<string>();
+    for (const key of selectedClients) {
+      if (validKeys.has(key)) pruned.add(key);
+    }
+    return pruned;
+  }, [selectedClients, clientOptions]);
+
+  const effectiveMachines = useMemo(() => {
+    if (selectedMachines.size === 0) return selectedMachines;
+    const validKeys = new Set(machineOptions.map((mItem) => mItem.key));
+    const pruned = new Set<string>();
+    for (const key of selectedMachines) {
+      if (validKeys.has(key)) pruned.add(key);
+    }
+    return pruned;
+  }, [selectedMachines, machineOptions]);
+
   const activeDomain = useMemo(
     () => (selection.kind === "domain" ? (parsed.domains.find((d) => d.name === selection.name) ?? null) : null),
     [parsed.domains, selection],
   );
+  const isGlobalActive = activeDomain === null;
 
   const rawSections = activeDomain ? activeDomain.sections : parsed.globalSections;
-  const hasFilters = selectedClients.size > 0 || selectedMachines.size > 0;
+  const hasFilters = effectiveClients.size > 0 || effectiveMachines.size > 0;
 
   const filteredSections = useMemo(
-    () => filterPersonaSections(rawSections, selectedClients, selectedMachines, knownClients),
-    [rawSections, selectedClients, selectedMachines, knownClients],
+    () => filterPersonaSections(rawSections, effectiveClients, effectiveMachines, knownClients),
+    [rawSections, effectiveClients, effectiveMachines, knownClients],
   );
 
   const copyPayload = useMemo(
@@ -203,7 +238,7 @@ export function PersonaPage() {
     [filteredSections, activeDomain],
   );
 
-  const selectionKey = selection.kind === "domain" ? `domain:${selection.name}` : "global";
+  const selectionKey = activeDomain ? `domain:${activeDomain.name}` : "global";
 
   function clearFilters() {
     setSelectedClients(new Set());
@@ -232,13 +267,13 @@ export function PersonaPage() {
               </div>
               <div role="group" aria-label={t.filterClients} className="flex flex-wrap gap-1.5">
                 {clientOptions.map((client) => {
-                  const active = selectedClients.has(client);
+                  const active = effectiveClients.has(client.key);
                   return (
                     <button
-                      key={client}
+                      key={client.key}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setSelectedClients((prev) => toggleSetValue(prev, client))}
+                      onClick={() => setSelectedClients((prev) => toggleSetValue(prev, client.key))}
                       className={cn(
                         "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-all",
                         active
@@ -246,8 +281,8 @@ export function PersonaPage() {
                           : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
                       )}
                     >
-                      <ClientIcon client={client} colored className="size-3.5" />
-                      <span>{clientDisplayName(client)}</span>
+                      <ClientIcon client={client.key} colored className="size-3.5" />
+                      <span>{clientDisplayName(client.key)}</span>
                     </button>
                   );
                 })}
@@ -272,13 +307,13 @@ export function PersonaPage() {
               </div>
               <div role="group" aria-label={t.filterMachines} className="flex flex-wrap gap-1.5">
                 {machineOptions.map((machine) => {
-                  const active = selectedMachines.has(machine);
+                  const active = effectiveMachines.has(machine.key);
                   return (
                     <button
-                      key={machine}
+                      key={machine.key}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setSelectedMachines((prev) => toggleSetValue(prev, machine))}
+                      onClick={() => setSelectedMachines((prev) => toggleSetValue(prev, machine.key))}
                       className={cn(
                         "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[11.5px] font-medium transition-all",
                         active
@@ -287,7 +322,7 @@ export function PersonaPage() {
                       )}
                     >
                       <Monitor className="size-3 shrink-0 opacity-75" aria-hidden="true" />
-                      <span>{machine}</span>
+                      <span>{machine.label}</span>
                     </button>
                   );
                 })}
@@ -301,15 +336,16 @@ export function PersonaPage() {
       <div className="flex flex-col gap-1">
         <button
           type="button"
+          aria-current={isGlobalActive ? "page" : undefined}
           onClick={() => setSelection({ kind: "global" })}
           className={cn(
             "pressable relative flex w-full items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left text-[13.5px] transition-colors",
-            selection.kind === "global"
+            isGlobalActive
               ? "font-medium text-foreground"
               : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
           )}
         >
-          {selection.kind === "global" && (
+          {isGlobalActive && (
             <m.span
               layoutId="persona-nav-pill"
               transition={NAV_PILL_SPRING}
@@ -330,11 +366,12 @@ export function PersonaPage() {
           </div>
           <ul className="flex flex-col gap-1">
             {parsed.domains.map((domain) => {
-              const active = selection.kind === "domain" && selection.name === domain.name;
+              const active = activeDomain?.name === domain.name;
               return (
                 <li key={domain.name}>
                   <button
                     type="button"
+                    aria-current={active ? "page" : undefined}
                     onClick={() => setSelection({ kind: "domain", name: domain.name })}
                     className={cn(
                       "pressable relative flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left transition-colors",
@@ -374,7 +411,7 @@ export function PersonaPage() {
   );
 
   const detail = (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-8 py-7">
       {persona.isPending ? (
         <div className="flex flex-col gap-3">
           <Skeleton className="h-7 w-40" />
@@ -409,9 +446,7 @@ export function PersonaPage() {
                   {activeDomain.name}
                 </h1>
                 {activeDomain.trigger && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t.triggerPrefix}：{activeDomain.trigger}
-                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t.triggerLine(activeDomain.trigger)}</p>
                 )}
               </div>
               {filteredSections.length > 0 && copyButton}
@@ -421,8 +456,8 @@ export function PersonaPage() {
           {filteredSections.length === 0 ? (
             <Empty className="py-16">
               <EmptyHeader>
-                <EmptyTitle>{t.emptyFiltered}</EmptyTitle>
-                {hasFilters && (
+                <EmptyTitle>{hasFilters ? t.emptyFiltered : t.emptyRules}</EmptyTitle>
+                {hasFilters ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -433,6 +468,8 @@ export function PersonaPage() {
                     <RotateCcw data-icon="inline-start" />
                     {t.clearFilters}
                   </Button>
+                ) : (
+                  <EmptyDescription>{t.subtitle}</EmptyDescription>
                 )}
               </EmptyHeader>
             </Empty>

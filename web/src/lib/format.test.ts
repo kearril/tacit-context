@@ -29,21 +29,27 @@ describe("format utilities", () => {
     ].join("\n");
 
     const parsed = splitPersona(md);
-    expect(parsed.global).toContain("Be concise.");
+    expect(serializePersonaSections(parsed.globalSections)).toContain("Be concise.");
     expect(parsed.domains).toHaveLength(2);
     expect(parsed.domains[0]?.name).toBe("network-proxy");
     expect(parsed.domains[0]?.trigger).toBe("When configuring proxy routes");
     expect(parsed.domains[1]?.name).toBe("frontend-design");
-    expect(parsed.domains[1]?.markdown).toContain("Avoid nested cards.");
+    expect(serializePersonaSections(parsed.domains[1]?.sections ?? [])).toContain("Avoid nested cards.");
   });
 
-  it("parses persona apply tags, filters by multi-select client/machine, and serializes filtered markdown", () => {
+  it("parses persona apply tags, preserves block order, handles multi-paragraph/fence edge cases and filters cleanly", () => {
     expect(parseApplyTags("{claude} Use concise replies.")).toEqual({
-      tags: [["claude"]],
+      tags: [[{ key: "claude", label: "claude" }]],
       text: "Use concise replies.",
     });
-    expect(parseApplyTags("{dev-box,claude|codex} Run checks.")).toEqual({
-      tags: [["dev-box"], ["claude", "codex"]],
+    expect(parseApplyTags("{Dev-Box,claude|codex} Run checks.")).toEqual({
+      tags: [
+        [{ key: "dev-box", label: "Dev-Box" }],
+        [
+          { key: "claude", label: "claude" },
+          { key: "codex", label: "codex" },
+        ],
+      ],
       text: "Run checks.",
     });
     expect(parseApplyTags('{"foo": "bar"} stays untagged.')).toEqual({
@@ -54,22 +60,48 @@ describe("format utilities", () => {
     const md = [
       "## Must",
       "- Always verify tests.",
-      "- {claude} Use Claude hooks.",
+      "-  {claude} Multi-paragraph rule line 1.",
+      "",
+      "  Multi-paragraph rule line 2.",
+      "### Sub-heading stays in place",
       "- {codex} Use Codex sandbox.",
       "- {dev-box} Sync local mirror.",
       "- {workstation,claude} Open desktop viewer.",
+      "",
+      "## Domain: fenced-check",
+      "~~~md",
+      "## Domain: fake-inside-tilde-fence",
+      "Trigger: fake-trigger-in-code",
+      "~~~",
+      "### Notes",
+      "- Keep fence parsing aligned.",
     ].join("\n");
 
     const parsed = splitPersona(md);
+    expect(parsed.domains).toHaveLength(1);
+    expect(parsed.domains[0]?.name).toBe("fenced-check");
+    expect(parsed.domains[0]?.trigger).toBeNull();
+
     const knownClients = new Set(["claude", "codex"]);
 
     const claudeOnly = filterPersonaSections(parsed.globalSections, new Set(["claude"]), new Set(), knownClients);
     const claudeMd = serializePersonaSections(claudeOnly);
     expect(claudeMd).toContain("Always verify tests.");
-    expect(claudeMd).toContain("Use Claude hooks.");
+    expect(claudeMd).toContain("Multi-paragraph rule line 1.");
+    expect(claudeMd).toContain("Multi-paragraph rule line 2.");
     expect(claudeMd).toContain("Sync local mirror.");
     expect(claudeMd).toContain("Open desktop viewer.");
     expect(claudeMd).not.toContain("Use Codex sandbox.");
+    // Verify original order: Must rule precedes sub-heading which precedes dev-box rule
+    expect(claudeMd.indexOf("Multi-paragraph rule line 2.")).toBeLessThan(
+      claudeMd.indexOf("### Sub-heading stays in place"),
+    );
+    expect(claudeMd.indexOf("### Sub-heading stays in place")).toBeLessThan(claudeMd.indexOf("Sync local mirror."));
+
+    const codexOnly = filterPersonaSections(parsed.globalSections, new Set(["codex"]), new Set(), knownClients);
+    const codexMd = serializePersonaSections(codexOnly);
+    expect(codexMd).not.toContain("Multi-paragraph rule line 1.");
+    expect(codexMd).not.toContain("Multi-paragraph rule line 2.");
 
     const devBoxAndClaude = filterPersonaSections(
       parsed.globalSections,
@@ -79,7 +111,7 @@ describe("format utilities", () => {
     );
     const combinedMd = serializePersonaSections(devBoxAndClaude);
     expect(combinedMd).toContain("Always verify tests.");
-    expect(combinedMd).toContain("Use Claude hooks.");
+    expect(combinedMd).toContain("Multi-paragraph rule line 1.");
     expect(combinedMd).toContain("Sync local mirror.");
     expect(combinedMd).not.toContain("Open desktop viewer.");
     expect(combinedMd).not.toContain("Use Codex sandbox.");

@@ -122,7 +122,12 @@ export async function copyText(text: string): Promise<void> {
   }
 }
 
-export type PersonaApplyClause = readonly string[];
+export interface PersonaApplyTag {
+  readonly key: string;
+  readonly label: string;
+}
+
+export type PersonaApplyClause = readonly PersonaApplyTag[];
 export type PersonaApplyTags = readonly PersonaApplyClause[];
 
 export interface PersonaRuleItem {
@@ -131,28 +136,51 @@ export interface PersonaRuleItem {
   readonly rawMarkdown: string;
 }
 
+export type PersonaBlockItem =
+  | { readonly kind: "rules"; readonly rules: readonly PersonaRuleItem[] }
+  | { readonly kind: "markdown"; readonly markdown: string };
+
 export interface PersonaSectionBlock {
   readonly heading: string;
   readonly level: 2 | 3;
-  readonly rules: readonly PersonaRuleItem[];
-  readonly looseMarkdown: string;
+  readonly items: readonly PersonaBlockItem[];
 }
 
 export interface PersonaDomainSection {
   readonly name: string;
   readonly trigger: string | null;
-  readonly markdown: string;
   readonly sections: readonly PersonaSectionBlock[];
 }
 
 export interface PersonaSections {
-  readonly global: string;
   readonly globalSections: readonly PersonaSectionBlock[];
   readonly domains: readonly PersonaDomainSection[];
-  readonly allTags: readonly string[];
+  readonly allTags: readonly PersonaApplyTag[];
 }
 
+const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const APPLY_TAG_PREFIX_RE = /^\{([a-z0-9-]+(?:[,|][a-z0-9-]+)*)\}\s+/i;
+
+/** Marks which lines belong to fenced code blocks, matching Core's Markdown.CodeFlags rules. */
+function computeCodeFlags(lines: readonly string[]): readonly boolean[] {
+  const flags: boolean[] = new Array<boolean>(lines.length);
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const match = FENCE_LINE_RE.exec(lines[i] ?? "");
+    if (!match?.[1]) {
+      flags[i] = fence !== null;
+      continue;
+    }
+    const marker = match[1];
+    if (fence === null) {
+      fence = marker;
+    } else if (marker[0] === fence[0] && marker.length >= fence.length) {
+      fence = null;
+    }
+    flags[i] = true;
+  }
+  return flags;
+}
 
 /** Parses a leading `{expr} ` tag prefix matching Core's ApplyTags syntax (commas = AND, bars = OR). */
 export function parseApplyTags(text: string): { readonly tags: PersonaApplyTags | null; readonly text: string } {
@@ -160,169 +188,234 @@ export function parseApplyTags(text: string): { readonly tags: PersonaApplyTags 
   if (!match?.[1]) {
     return { tags: null, text };
   }
-  const clauses = match[1]
-    .toLowerCase()
-    .split(",")
-    .map((clause) => clause.split("|"));
+  const clauses: PersonaApplyClause[] = match[1].split(",").map((clause) =>
+    clause.split("|").map((raw) => ({
+      key: raw.toLowerCase(),
+      label: raw,
+    })),
+  );
   return { tags: clauses, text: text.slice(match[0].length) };
 }
 
-function parseRulesFromLines(lines: readonly string[]): {
-  readonly rules: readonly PersonaRuleItem[];
-  readonly looseMarkdown: string;
-} {
-  const rules: PersonaRuleItem[] = [];
-  const looseLines: string[] = [];
-  let inFence = false;
+function parseSectionItems(
+  lines: readonly string[],
+  inCode: readonly boolean[],
+  from: number,
+  to: number,
+  skipLine: number | null = null,
+): readonly PersonaBlockItem[] {
+  const items: PersonaBlockItem[] = [];
+  let pendingRules: PersonaRuleItem[] = [];
+  let pendingMarkdown: string[] = [];
   let activeRuleBody: string[] | null = null;
   let activeRuleRaw: string[] | null = null;
 
-  function flushRule() {
+  function flushMarkdown() {
+    const md = pendingMarkdown.join("\n").trim();
+    if (md.length > 0) {
+      items.push({ kind: "markdown", markdown: md });
+    }
+    pendingMarkdown = [];
+  }
+
+  function flushRulesGroup() {
+    if (pendingRules.length > 0) {
+      items.push({ kind: "rules", rules: pendingRules });
+      pendingRules = [];
+    }
+  }
+
+  function flushActiveRule() {
     if (!activeRuleBody || !activeRuleRaw) {
       return;
     }
-    const { tags, text: firstLine } = parseApplyTags(activeRuleBody[0] ?? "");
+    const { tags, text: firstLine } = parseApplyTags((activeRuleBody[0] ?? "").trimStart());
     const text = [firstLine, ...activeRuleBody.slice(1)].join("\n").trimEnd();
     const rawMarkdown = activeRuleRaw.join("\n").trimEnd();
-    rules.push({ tags, text, rawMarkdown });
+    pendingRules.push({ tags, text, rawMarkdown });
     activeRuleBody = null;
     activeRuleRaw = null;
   }
 
-  for (const rawLine of lines) {
-    const line = rawLine.trimEnd();
-    const trimmedStart = line.trimStart();
-    const isFenceToggle = trimmedStart.startsWith("```") || trimmedStart.startsWith("~~~");
-    const indented = line.length > 0 && /^\s/.test(line);
-
-    if (activeRuleBody && activeRuleRaw && (indented || (inFence && line.length === 0))) {
-      activeRuleBody.push(line.startsWith("  ") ? line.slice(2) : trimmedStart);
-      activeRuleRaw.push(line);
-      if (isFenceToggle) {
-        inFence = !inFence;
-      }
+  for (let i = from; i < to; i++) {
+    if (i === skipLine) {
       continue;
     }
+    const line = (lines[i] ?? "").trimEnd();
+    const isCode = inCode[i] ?? false;
+    const indented = line.length > 0 && /^\s/.test(line);
 
-    if (activeRuleBody) {
-      flushRule();
+    if (activeRuleBody && activeRuleRaw) {
+      if (indented) {
+        activeRuleBody.push(line.startsWith("  ") ? line.slice(2) : line.trimStart());
+        activeRuleRaw.push(line);
+        continue;
+      }
+      if (line.length === 0) {
+        if (isCode) {
+          activeRuleBody.push("");
+          activeRuleRaw.push("");
+          continue;
+        }
+        // Keep blank lines inside multi-paragraph rules when followed by an indented continuation line.
+        let nextNonEmpty = i + 1;
+        while (nextNonEmpty < to && (nextNonEmpty === skipLine || (lines[nextNonEmpty] ?? "").trim().length === 0)) {
+          nextNonEmpty++;
+        }
+        if (nextNonEmpty < to && /^\s/.test(lines[nextNonEmpty] ?? "")) {
+          activeRuleBody.push("");
+          activeRuleRaw.push("");
+          continue;
+        }
+        flushActiveRule();
+        continue;
+      }
+      flushActiveRule();
     }
 
-    if (!inFence && line.startsWith("- ")) {
+    if (!isCode && line.startsWith("- ")) {
+      flushMarkdown();
       activeRuleBody = [line.slice(2)];
       activeRuleRaw = [line];
       continue;
     }
 
-    if (isFenceToggle) {
-      inFence = !inFence;
+    if (line.length > 0 || pendingMarkdown.length > 0) {
+      if (line.length > 0) {
+        flushRulesGroup();
+      }
+      pendingMarkdown.push(line);
     }
-    looseLines.push(line);
   }
 
-  flushRule();
-  return { rules, looseMarkdown: looseLines.join("\n").trim() };
+  flushActiveRule();
+  flushRulesGroup();
+  flushMarkdown();
+  return items;
 }
 
-function parseBlocks(lines: readonly string[], headingLevel: 2 | 3): readonly PersonaSectionBlock[] {
-  const headingRe = headingLevel === 2 ? /^##\s+(.+?)\s*$/ : /^###\s+(.+?)\s*$/;
-  const blocks: { heading: string; lines: string[] }[] = [];
-  let current: { heading: string; lines: string[] } | null = null;
-  let inFence = false;
-
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      inFence = !inFence;
+function parseSubsectionBlocks(
+  lines: readonly string[],
+  inCode: readonly boolean[],
+  from: number,
+  to: number,
+  headingLevel: 2 | 3,
+  skipLine: number | null = null,
+): readonly PersonaSectionBlock[] {
+  const prefix = `${"#".repeat(headingLevel)} `;
+  const headings: { readonly line: number; readonly heading: string }[] = [];
+  for (let i = from; i < to; i++) {
+    if (i === skipLine || inCode[i]) {
+      continue;
     }
-    if (!inFence) {
-      const match = headingRe.exec(line);
-      if (match?.[1]) {
-        current = { heading: match[1].trim(), lines: [] };
-        blocks.push(current);
-        continue;
-      }
+    const raw = lines[i] ?? "";
+    if (raw.startsWith(prefix)) {
+      headings.push({ line: i, heading: raw.slice(prefix.length).trim() });
     }
-    if (!current) {
-      if (line.trim().length === 0) {
-        continue;
-      }
-      current = { heading: "", lines: [] };
-      blocks.push(current);
-    }
-    current.lines.push(line);
   }
 
-  return blocks
-    .map((block) => {
-      const parsed = parseRulesFromLines(block.lines);
-      return {
-        heading: block.heading,
-        level: headingLevel,
-        rules: parsed.rules,
-        looseMarkdown: parsed.looseMarkdown,
-      };
-    })
-    .filter((block) => block.heading.length > 0 || block.rules.length > 0 || block.looseMarkdown.length > 0);
+  const blocks: PersonaSectionBlock[] = [];
+  const preambleEnd = headings[0]?.line ?? to;
+  const preambleItems = parseSectionItems(lines, inCode, from, preambleEnd, skipLine);
+  if (preambleItems.length > 0) {
+    blocks.push({ heading: "", level: headingLevel, items: preambleItems });
+  }
+
+  for (let k = 0; k < headings.length; k++) {
+    const h = headings[k];
+    if (!h) continue;
+    const end = headings[k + 1]?.line ?? to;
+    blocks.push({
+      heading: h.heading,
+      level: headingLevel,
+      items: parseSectionItems(lines, inCode, h.line + 1, end, skipLine),
+    });
+  }
+
+  return blocks;
 }
 
 /** Splits persona.md into structured global sections, domain sections, and discovered apply tags. */
 export function splitPersona(markdown: string): PersonaSections {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const globalLines: string[] = [];
-  const domains: { name: string; trigger: string | null; lines: string[]; bodyLines: string[] }[] = [];
-  let current: { name: string; trigger: string | null; lines: string[]; bodyLines: string[] } | null = null;
-  let inFence = false;
+  const lines = markdown
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
+  const inCode = computeCodeFlags(lines);
 
-  for (const line of lines) {
-    if (line.trimStart().startsWith("```")) {
-      inFence = !inFence;
-    }
-    if (!inFence) {
-      const match = /^##\s+Domain:\s*(.+?)\s*$/i.exec(line);
-      if (match) {
-        current = { name: match[1] ?? "", trigger: null, lines: [line], bodyLines: [] };
-        domains.push(current);
-        continue;
-      }
-      if (current && /^##\s+/.test(line)) {
-        current = null;
-      }
-    }
-    if (current) {
-      current.lines.push(line);
-      if (current.trigger === null && /^Trigger:\s*/i.test(line.trim())) {
-        current.trigger = line
-          .trim()
-          .replace(/^Trigger:\s*/i, "")
-          .trim();
-      } else {
-        current.bodyLines.push(line);
-      }
-    } else {
-      globalLines.push(line);
+  const topHeadings: { readonly line: number; readonly name: string }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!inCode[i] && (lines[i] ?? "").startsWith("## ")) {
+      topHeadings.push({ line: i, name: (lines[i] ?? "").slice(3).trim() });
     }
   }
 
-  const globalSections = parseBlocks(globalLines, 2);
-  const parsedDomains: PersonaDomainSection[] = domains.map((d) => ({
-    name: d.name,
-    trigger: d.trigger,
-    markdown: d.lines.join("\n").trim(),
-    sections: parseBlocks(d.bodyLines, 3),
-  }));
+  const globalSections: PersonaSectionBlock[] = [];
+  const domains: PersonaDomainSection[] = [];
 
-  const seenTags = new Set<string>();
-  const allTags: string[] = [];
+  const preambleEnd = topHeadings[0]?.line ?? lines.length;
+  const preambleItems = parseSectionItems(lines, inCode, 0, preambleEnd);
+  if (preambleItems.length > 0) {
+    globalSections.push({ heading: "", level: 2, items: preambleItems });
+  }
+
+  for (let k = 0; k < topHeadings.length; k++) {
+    const top = topHeadings[k];
+    if (!top) continue;
+    const from = top.line + 1;
+    const to = topHeadings[k + 1]?.line ?? lines.length;
+
+    const domainMatch = /^Domain:\s*(.+?)\s*$/i.exec(top.name);
+    if (domainMatch?.[1]) {
+      let firstSubHeading = to;
+      for (let i = from; i < to; i++) {
+        if (!inCode[i] && (lines[i] ?? "").startsWith("### ")) {
+          firstSubHeading = i;
+          break;
+        }
+      }
+      // Match Core PersonaText.cs: Trigger must be the first non-empty line right under the Domain heading.
+      let triggerLine: number | null = null;
+      let trigger: string | null = null;
+      for (let i = from; i < firstSubHeading; i++) {
+        if (inCode[i]) continue;
+        const trimmed = (lines[i] ?? "").trim();
+        if (trimmed.length === 0) continue;
+        if (/^Trigger:\s*/i.test(trimmed)) {
+          triggerLine = i;
+          trigger = trimmed.replace(/^Trigger:\s*/i, "").trim();
+        }
+        break;
+      }
+
+      domains.push({
+        name: domainMatch[1].trim(),
+        trigger,
+        sections: parseSubsectionBlocks(lines, inCode, from, to, 3, triggerLine),
+      });
+    } else {
+      globalSections.push({
+        heading: top.name,
+        level: 2,
+        items: parseSectionItems(lines, inCode, from, to),
+      });
+    }
+  }
+
+  const seenTagKeys = new Set<string>();
+  const allTags: PersonaApplyTag[] = [];
   const collectTags = (blocks: readonly PersonaSectionBlock[]) => {
     for (const block of blocks) {
-      for (const rule of block.rules) {
-        if (!rule.tags) continue;
-        for (const clause of rule.tags) {
-          for (const tag of clause) {
-            if (!seenTags.has(tag)) {
-              seenTags.add(tag);
-              allTags.push(tag);
+      for (const item of block.items) {
+        if (item.kind !== "rules") continue;
+        for (const rule of item.rules) {
+          if (!rule.tags) continue;
+          for (const clause of rule.tags) {
+            for (const tag of clause) {
+              if (!seenTagKeys.has(tag.key)) {
+                seenTagKeys.add(tag.key);
+                allTags.push(tag);
+              }
             }
           }
         }
@@ -330,16 +423,11 @@ export function splitPersona(markdown: string): PersonaSections {
     }
   };
   collectTags(globalSections);
-  for (const domain of parsedDomains) {
+  for (const domain of domains) {
     collectTags(domain.sections);
   }
 
-  return {
-    global: globalLines.join("\n").trim(),
-    globalSections,
-    domains: parsedDomains,
-    allTags,
-  };
+  return { globalSections, domains, allTags };
 }
 
 /** Matches a rule's apply tags against multi-select client/machine filters (untagged rules always pass). */
@@ -353,35 +441,47 @@ export function matchesPersonaFilter(
     return true;
   }
   return tags.every((clause) =>
-    clause.some((rawTag) => {
-      const tag = rawTag.toLowerCase();
-      if (selectedClients.has(tag) || selectedMachines.has(tag)) {
+    clause.some((tag) => {
+      if (selectedClients.has(tag.key) || selectedMachines.has(tag.key)) {
         return true;
       }
-      const isClient = knownClients.has(tag);
+      const isClient = knownClients.has(tag.key);
       return isClient ? selectedClients.size === 0 : selectedMachines.size === 0;
     }),
   );
 }
 
-/** Filters persona sections by selected clients/machines, dropping sections whose rules are all filtered out. */
+/** Filters persona sections by selected clients/machines while preserving block ordering. */
 export function filterPersonaSections(
   sections: readonly PersonaSectionBlock[],
   selectedClients: ReadonlySet<string>,
   selectedMachines: ReadonlySet<string>,
   knownClients: ReadonlySet<string>,
 ): readonly PersonaSectionBlock[] {
+  const hasFilters = selectedClients.size > 0 || selectedMachines.size > 0;
   return sections
-    .map((section) => ({
-      ...section,
-      rules: section.rules.filter((rule) =>
-        matchesPersonaFilter(rule.tags, selectedClients, selectedMachines, knownClients),
-      ),
-    }))
-    .filter((section) => section.rules.length > 0 || section.looseMarkdown.length > 0);
+    .map((section) => {
+      const nextItems: PersonaBlockItem[] = [];
+      for (const item of section.items) {
+        if (item.kind === "markdown") {
+          nextItems.push(item);
+          continue;
+        }
+        const rules = hasFilters
+          ? item.rules.filter((rule) =>
+              matchesPersonaFilter(rule.tags, selectedClients, selectedMachines, knownClients),
+            )
+          : item.rules;
+        if (rules.length > 0) {
+          nextItems.push({ kind: "rules", rules });
+        }
+      }
+      return { ...section, items: nextItems };
+    })
+    .filter((section) => section.items.length > 0);
 }
 
-/** Serializes filtered persona sections back into clean Markdown for clipboard copy. */
+/** Serializes filtered persona sections back into clean Markdown in original order for clipboard copy. */
 export function serializePersonaSections(
   sections: readonly PersonaSectionBlock[],
   domain?: { readonly name: string; readonly trigger: string | null },
@@ -399,11 +499,12 @@ export function serializePersonaSections(
     if (section.heading) {
       chunk.push(`${"#".repeat(section.level)} ${section.heading}`);
     }
-    if (section.looseMarkdown) {
-      chunk.push(section.looseMarkdown);
-    }
-    if (section.rules.length > 0) {
-      chunk.push(section.rules.map((r) => r.rawMarkdown).join("\n"));
+    for (const item of section.items) {
+      if (item.kind === "markdown") {
+        chunk.push(item.markdown);
+      } else if (item.rules.length > 0) {
+        chunk.push(item.rules.map((r) => r.rawMarkdown).join("\n"));
+      }
     }
     if (chunk.length > 0) {
       parts.push(chunk.join("\n"));

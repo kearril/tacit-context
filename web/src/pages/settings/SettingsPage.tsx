@@ -154,7 +154,7 @@ export function SettingsPage() {
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-7">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
           </header>

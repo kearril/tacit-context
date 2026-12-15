@@ -168,7 +168,7 @@ export function PagesPage() {
   );
 
   const detail = !activeSlug ? (
-    <div className="flex h-full items-center justify-center p-8">
+    <div className="flex flex-1 items-center justify-center p-8">
       <Empty>
         <EmptyHeader>
           <EmptyMedia variant="icon">
@@ -180,20 +180,20 @@ export function PagesPage() {
       </Empty>
     </div>
   ) : detailQuery.isPending ? (
-    <div className="mx-auto flex max-w-5xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-8 py-7">
       <Skeleton className="h-8 w-64" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />
     </div>
   ) : detailQuery.isError ? (
-    <div className="mx-auto max-w-5xl px-8 py-7">
+    <div className="mx-auto w-full max-w-5xl px-8 py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle>{copy.common.loadFailed(detailQuery.error.message)}</AlertTitle>
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-8 py-7">
       <header className="flex flex-col gap-2 border-b border-border pb-4">
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-xl font-semibold tracking-[-0.02em]">
@@ -232,5 +232,5 @@ export function PagesPage() {
     </div>
   );
 
-  return <SplitPane header={header} list={list} detail={detail} />;
+  return <SplitPane header={header} list={list} detail={detail} detailScrollKey={activeSlug} />;
 }

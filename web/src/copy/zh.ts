@@ -173,8 +173,9 @@ export const zh = {
     copyMarkdown: "复制原文",
     copyFiltered: "复制筛选结果",
     empty: "尚未编写 persona.md。",
+    emptyRules: "当前视图尚未添加任何规则。",
     emptyFiltered: "当前筛选条件下没有匹配的规则。",
-    triggerPrefix: "触发条件",
+    triggerLine: (trigger: string) => `Trigger: ${trigger}`,
   },
   workstreams: {
     title: "Workstreams",

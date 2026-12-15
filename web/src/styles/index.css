@@ -251,14 +251,6 @@
   box-shadow: var(--pill-active-shadow);
 }
 
-.hide-native-scrollbar {
-  scrollbar-width: none;
-}
-
-.hide-native-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
 /* Tactile jelly button feedback */
 .pressable {
   transition:
@@ -478,7 +470,8 @@
 }
 
 .prose-tacit .prose-table-wrap table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   margin: 0;
   font-size: 0.875rem;
@@ -489,12 +482,20 @@
   text-align: left;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .prose-tacit thead th {
   font-weight: 600;
   color: var(--muted-foreground);
   background-color: color-mix(in oklab, var(--muted) 45%, transparent);
+  white-space: nowrap;
+}
+
+.prose-tacit tbody td {
+  max-width: 36rem;
+  overflow-wrap: break-word;
 }
 
 .prose-tacit tbody tr:last-child td {
