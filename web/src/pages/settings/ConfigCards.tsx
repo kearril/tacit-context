@@ -347,8 +347,9 @@ export function IdentityCard({
       setHostError(copy.settings.problems.invalidHost);
       return;
     }
-    if (!form.allowedHosts.includes(trimmed)) {
-      onChange({ ...form, allowedHosts: [...form.allowedHosts, trimmed] });
+    const normalized = trimmed.toLowerCase();
+    if (!form.allowedHosts.some((h) => h.toLowerCase() === normalized)) {
+      onChange({ ...form, allowedHosts: [...form.allowedHosts, normalized] });
     }
     setHostDraft("");
     setHostError(null);

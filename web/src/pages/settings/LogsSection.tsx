@@ -47,14 +47,13 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
   const qc = useQueryClient();
   const [filter, setFilter] = useState<LogFilter>("all");
   const filterRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const today = dateKey(new Date());
-
   const datesQuery = useQuery({
     queryKey: queryKeys.logs,
     queryFn: () => call(api.GET("/api/logs")),
     staleTime: 20_000,
   });
 
+  const today = datesQuery.data?.today ?? dateKey(new Date());
   const dates = datesQuery.data?.dates ?? [];
 
   const logsQuery = useInfiniteQuery<ServiceLogDay | null, Error>({
@@ -91,7 +90,8 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
           .filter((day) => day.entries.length > 0);
 
   const isPending = datesQuery.isPending || (dates.length > 0 && logsQuery.isPending);
-  const error = datesQuery.error ?? logsQuery.error;
+  const hasLoadedPages = (logsQuery.data?.pages.length ?? 0) > 0;
+  const fatalError = datesQuery.error ?? (!hasLoadedPages ? logsQuery.error : null);
   const isFetching = datesQuery.isFetching || logsQuery.isFetching;
 
   function handleFilterKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIdx: number) {
@@ -192,10 +192,24 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
           <Skeleton className="h-11 w-full rounded-2xl" />
           <Skeleton className="h-11 w-full rounded-2xl" />
         </div>
-      ) : error ? (
+      ) : fatalError ? (
         <Alert variant="destructive" className="rounded-2xl">
           <AlertTriangle />
-          <AlertTitle>{copy.common.loadFailed(error.message)}</AlertTitle>
+          <AlertTitle className="flex items-center justify-between gap-2">
+            <span>{copy.common.loadFailed(fatalError.message)}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="rounded-full"
+              onClick={() => {
+                void datesQuery.refetch();
+                void logsQuery.refetch();
+              }}
+            >
+              {copy.common.retry}
+            </Button>
+          </AlertTitle>
         </Alert>
       ) : allDays.length === 0 ? (
         <Empty className="py-10">
@@ -242,8 +256,11 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
         </ScrollArea>
       )}
 
-      {!isPending && !error && logsQuery.hasNextPage && (
-        <div className="flex justify-center pt-1">
+      {!isPending && !fatalError && logsQuery.hasNextPage && (
+        <div className="flex flex-col items-center gap-2 pt-1">
+          {logsQuery.isFetchNextPageError && logsQuery.error && (
+            <p className="text-xs text-status-error">{copy.common.loadFailed(logsQuery.error.message)}</p>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -253,7 +270,7 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
             onClick={() => void logsQuery.fetchNextPage()}
           >
             {logsQuery.isFetchingNextPage && <Spinner data-icon="inline-start" />}
-            {t.loadOlder}
+            {logsQuery.isFetchNextPageError ? copy.common.retry : t.loadOlder}
           </Button>
         </div>
       )}

@@ -74,7 +74,11 @@ interface ToolExpandState {
 
 function parseJsonlLine(line: string): ParsedTurn {
   try {
-    const obj = JSON.parse(line) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(line);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { role: "raw", text: line, rawLine: line };
+    }
+    const obj = parsed as Record<string, unknown>;
     return {
       role: typeof obj.role === "string" ? obj.role : "unknown",
       ts: typeof obj.ts === "string" ? obj.ts : undefined,
@@ -481,8 +485,9 @@ export function RawPage() {
     return () => io.disconnect();
   }, [filterKey, hasMoreSessions, minVisibleCount, visibleCount]);
 
-  const { hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage } = linesQuery;
-  const autoLoadEnabled = loadedId !== null && autoLoadSessionId === loadedId;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, isPlaceholderData, fetchNextPage } = linesQuery;
+  const isStaleSession = isPlaceholderData || (activeId !== null && loadedId !== activeId);
+  const autoLoadEnabled = !isStaleSession && loadedId !== null && autoLoadSessionId === loadedId;
 
   // Auto-load subsequent transcript chunks only after the user explicitly clicks "Load more" once in this session.
   useEffect(() => {
@@ -492,7 +497,8 @@ export function RawPage() {
       !autoLoadEnabled ||
       !hasNextPage ||
       isFetchingNextPage ||
-      isPlaceholderData ||
+      isFetchNextPageError ||
+      isStaleSession ||
       isTurnsStale ||
       typeof IntersectionObserver === "undefined"
     ) {
@@ -510,7 +516,16 @@ export function RawPage() {
     );
     io.observe(sentinel);
     return () => io.disconnect();
-  }, [loadedId, autoLoadEnabled, hasNextPage, isFetchingNextPage, isPlaceholderData, isTurnsStale, fetchNextPage]);
+  }, [
+    loadedId,
+    autoLoadEnabled,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    isStaleSession,
+    isTurnsStale,
+    fetchNextPage,
+  ]);
 
   const totalLines = firstPage?.total ?? detailSession?.entries ?? 0;
   const loadedLines = linesQuery.data?.pages.reduce((sum, p) => sum + p.lines.length, 0) ?? 0;
@@ -524,15 +539,16 @@ export function RawPage() {
   const isMissingSession =
     linesQuery.isError && linesQuery.error instanceof ApiError && linesQuery.error.status === 404;
 
-  const isDeleteDialogOpen = loadedId !== null && deleteDialogSessionId === loadedId;
+  const isDeleteDialogOpen = !isStaleSession && loadedId !== null && deleteDialogSessionId === loadedId;
 
   function handleDeleteDialogOpenChange(nextOpen: boolean) {
     if (!nextOpen && clearRawMutation.isPending) return;
+    if (nextOpen && isStaleSession) return;
     setDeleteDialogSessionId(nextOpen ? loadedId : null);
   }
 
   function handleDeleteSession() {
-    if (!loadedId || !canDeleteDetail || clearRawMutation.isPending) return;
+    if (isStaleSession || !loadedId || !canDeleteDetail || clearRawMutation.isPending) return;
     const deletedId = loadedId;
     const currentIndex = filtered.findIndex((s) => s.id === deletedId);
     const nextSession = currentIndex >= 0 ? (filtered[currentIndex + 1] ?? filtered[currentIndex - 1] ?? null) : null;
@@ -687,7 +703,18 @@ export function RawPage() {
     <div className="p-3">
       <Alert variant="destructive">
         <AlertTriangle />
-        <AlertTitle>{copy.common.loadFailed(sessionsQuery.error.message)}</AlertTitle>
+        <AlertTitle className="flex items-center justify-between gap-2">
+          <span>{copy.common.loadFailed(sessionsQuery.error.message)}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="rounded-full"
+            onClick={() => void sessionsQuery.refetch()}
+          >
+            {copy.common.retry}
+          </Button>
+        </AlertTitle>
       </Alert>
     </div>
   ) : filtered.length === 0 ? (
@@ -766,7 +793,7 @@ export function RawPage() {
               variant="outline"
               size="sm"
               className="pressable rounded-full text-muted-foreground hover:border-destructive/45 hover:bg-destructive/10 hover:text-destructive"
-              disabled={clearRawMutation.isPending}
+              disabled={clearRawMutation.isPending || isStaleSession}
             >
               {clearRawMutation.isPending ? <Spinner data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />}
               {t.deleteSession}
@@ -839,11 +866,22 @@ export function RawPage() {
         </EmptyHeader>
       </Empty>
     </div>
-  ) : linesQuery.isError ? (
+  ) : linesQuery.isError && !linesQuery.data ? (
     <div className="mx-auto w-full max-w-5xl px-8 py-7">
       <Alert variant="destructive">
         <AlertTriangle />
-        <AlertTitle>{copy.common.loadFailed(linesQuery.error.message)}</AlertTitle>
+        <AlertTitle className="flex items-center justify-between gap-2">
+          <span>{copy.common.loadFailed(linesQuery.error.message)}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="rounded-full"
+            onClick={() => void linesQuery.refetch()}
+          >
+            {copy.common.retry}
+          </Button>
+        </AlertTitle>
       </Alert>
     </div>
   ) : (
@@ -872,7 +910,7 @@ export function RawPage() {
                   {allToolGroupsOpen ? t.collapseTools(totalToolCalls) : t.expandTools(totalToolCalls)}
                 </Button>
               )}
-              {loadedId && (
+              {loadedId && !isStaleSession && (
                 <CopyButton
                   value={loadedId}
                   label={t.copyId}
@@ -927,8 +965,11 @@ export function RawPage() {
           )}
         </ol>
 
-        {hasNextPage && (
-          <div ref={loadMoreTurnsRef} className="flex justify-center pt-2 pb-6">
+        {hasNextPage && !isStaleSession && (
+          <div ref={loadMoreTurnsRef} className="flex flex-col items-center gap-2 pt-2 pb-6">
+            {isFetchNextPageError && linesQuery.error && (
+              <p className="text-xs text-status-error">{copy.common.loadFailed(linesQuery.error.message)}</p>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -941,7 +982,11 @@ export function RawPage() {
               }}
             >
               {isFetchingNextPage && <Spinner data-icon="inline-start" />}
-              {isFetchingNextPage ? t.loadingMore : t.loadMore(remainingLines)}
+              {isFetchingNextPage
+                ? t.loadingMore
+                : isFetchNextPageError
+                  ? copy.common.retry
+                  : t.loadMore(remainingLines)}
             </Button>
           </div>
         )}

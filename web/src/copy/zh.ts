@@ -1,6 +1,5 @@
 export const zh = {
   brand: "TacitContext",
-  tagline: "跨客户端本地个人上下文层",
   skipToContent: "跳至正文",
   nav: {
     label: "主导航",
@@ -32,10 +31,8 @@ export const zh = {
     tableRegion: "数据表格",
     cancel: "取消",
     close: "关闭",
-    confirm: "确认",
     save: "保存",
     discard: "放弃更改",
-    all: "全部",
     empty: "暂无内容",
     loadFailed: (message: string) => `加载失败：${message}`,
   },
@@ -325,6 +322,7 @@ export const zh = {
       conflictTitle: "配置文件已在别处被修改",
       conflictBody: "重新加载最新配置并保留当前编辑的字段？",
       reload: "重载最新配置",
+      loadHint: "若 config.yaml 存在语法或字段错误，可在终端运行 tacit check 定位并修复。",
     },
     restart: {
       banner: "部分更改需要重启服务才能生效。",

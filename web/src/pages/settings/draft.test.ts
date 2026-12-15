@@ -134,6 +134,9 @@ describe("settings draft helpers", () => {
     expect(isHostName("dev-box.local")).toBe(true);
     expect(isHostName("http://dev-box")).toBe(false);
     expect(isHostName("dev-box:18888")).toBe(false);
+    expect(isHostName("foo.-bar")).toBe(false);
+    expect(isHostName("a-.b")).toBe(false);
+    expect(isHostName("192.168.1.10")).toBe(false);
     expect(parseCapture("  python3 \n\n /tmp/p.py \n")).toEqual(["python3", "/tmp/p.py"]);
     expect(parseCapture("   \n  ")).toBeNull();
   });

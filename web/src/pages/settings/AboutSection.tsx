@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, call } from "@/api/client";
-import { queryKeys, useClearRawMutation, useStatus } from "@/api/queries";
+import { useClearRawMutation, useStatus } from "@/api/queries";
 import { CopyButton } from "@/components/CopyButton";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,14 +26,12 @@ import { isNewerVersion } from "@/lib/format";
 const t = copy.about;
 
 export function AboutSection() {
-  const qc = useQueryClient();
   const status = useStatus();
   const clearRawMutation = useClearRawMutation();
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
 
   const updateCheck = useMutation({
     mutationFn: () => call(api.GET("/api/update-check", { params: { query: { refresh: true } } })),
-    onSuccess: (release) => qc.setQueryData(queryKeys.updateCheck, release),
   });
 
   const files = status.data?.files;
@@ -57,7 +56,7 @@ export function AboutSection() {
               {copy.settings.sections.about}
             </h2>
             <span className="inline-flex h-5 items-center rounded-full bg-surface/80 px-2 font-mono text-[11.5px] font-medium text-foreground tabular-nums ring-1 ring-border/55">
-              {status.data ? `v${status.data.version}` : "…"}
+              {status.data ? `v${status.data.version}` : status.isError ? "—" : "…"}
             </span>
           </div>
           <Button
@@ -105,6 +104,22 @@ export function AboutSection() {
         <h3 className="text-xs font-semibold text-muted-foreground">{t.pathsHeading}</h3>
         {status.isPending ? (
           <Skeleton className="h-24 w-full rounded-2xl" />
+        ) : status.isError ? (
+          <Alert variant="destructive" className="rounded-2xl">
+            <AlertTriangle />
+            <AlertTitle className="flex items-center justify-between gap-2">
+              <span>{copy.common.loadFailed(status.error.message)}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="rounded-full"
+                onClick={() => void status.refetch()}
+              >
+                {copy.common.retry}
+              </Button>
+            </AlertTitle>
+          </Alert>
         ) : (
           <ul className="flex flex-col gap-1">
             {pathRows.map((row) => (

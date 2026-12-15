@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 
 const t = copy.persona;
 
-type Selection = { readonly kind: "global" } | { readonly kind: "domain"; readonly name: string };
+type Selection = { readonly kind: "global" } | { readonly kind: "domain"; readonly index: number };
 
 const BLOCK_START_RE = /^(```|~~~|\| |> |#{1,6} |[-*+] |\d+[.)] |(?:---|___|\*\*\*)\s*$)/;
 const INLINE_DISALLOWED_RE = /\n\n|\n(?:```|~~~|\| |> |#{1,6} |[-*+] |\d+[.)] )/;
@@ -216,7 +216,7 @@ export function PersonaPage() {
   }, [selectedMachines, machineOptions]);
 
   const activeDomain = useMemo(
-    () => (selection.kind === "domain" ? (parsed.domains.find((d) => d.name === selection.name) ?? null) : null),
+    () => (selection.kind === "domain" ? (parsed.domains[selection.index] ?? null) : null),
     [parsed.domains, selection],
   );
   const isGlobalActive = activeDomain === null;
@@ -238,7 +238,8 @@ export function PersonaPage() {
     [filteredSections, activeDomain],
   );
 
-  const selectionKey = activeDomain ? `domain:${activeDomain.name}` : "global";
+  const selectionKey =
+    activeDomain && selection.kind === "domain" ? `domain:${selection.index}:${activeDomain.name}` : "global";
 
   function clearFilters() {
     setSelectedClients(new Set());
@@ -365,14 +366,14 @@ export function PersonaPage() {
             <span className="font-mono text-[11px] text-muted-foreground/75 tabular-nums">{parsed.domains.length}</span>
           </div>
           <ul className="flex flex-col gap-1">
-            {parsed.domains.map((domain) => {
-              const active = activeDomain?.name === domain.name;
+            {parsed.domains.map((domain, index) => {
+              const active = selection.kind === "domain" && selection.index === index;
               return (
-                <li key={domain.name}>
+                <li key={`${domain.name}-${index}`}>
                   <button
                     type="button"
                     aria-current={active ? "page" : undefined}
-                    onClick={() => setSelection({ kind: "domain", name: domain.name })}
+                    onClick={() => setSelection({ kind: "domain", index })}
                     className={cn(
                       "pressable relative flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left transition-colors",
                       active
@@ -422,7 +423,18 @@ export function PersonaPage() {
       ) : persona.isError ? (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>{copy.common.loadFailed(persona.error.message)}</AlertTitle>
+          <AlertTitle className="flex items-center justify-between gap-2">
+            <span>{copy.common.loadFailed(persona.error.message)}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="rounded-full"
+              onClick={() => void persona.refetch()}
+            >
+              {copy.common.retry}
+            </Button>
+          </AlertTitle>
         </Alert>
       ) : !personaText.trim() ? (
         <Empty className="py-16">

@@ -322,7 +322,18 @@ export function WorkstreamsPage() {
       ) : listQuery.isError ? (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>{copy.common.loadFailed(listQuery.error.message)}</AlertTitle>
+          <AlertTitle className="flex items-center justify-between gap-2">
+            <span>{copy.common.loadFailed(listQuery.error.message)}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="rounded-full"
+              onClick={() => void listQuery.refetch()}
+            >
+              {copy.common.retry}
+            </Button>
+          </AlertTitle>
         </Alert>
       ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center gap-2.5 px-3 py-8 text-center">
@@ -402,7 +413,18 @@ export function WorkstreamsPage() {
     <div className="mx-auto w-full max-w-5xl px-8 py-7">
       <Alert variant="destructive">
         <AlertTriangle />
-        <AlertTitle>{copy.common.loadFailed(detailQuery.error.message)}</AlertTitle>
+        <AlertTitle className="flex items-center justify-between gap-2">
+          <span>{copy.common.loadFailed(detailQuery.error.message)}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="rounded-full"
+            onClick={() => void detailQuery.refetch()}
+          >
+            {copy.common.retry}
+          </Button>
+        </AlertTitle>
       </Alert>
     </div>
   ) : (

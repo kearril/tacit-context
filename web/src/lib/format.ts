@@ -431,7 +431,7 @@ export function splitPersona(markdown: string): PersonaSections {
 }
 
 /** Matches a rule's apply tags against multi-select client/machine filters (untagged rules always pass). */
-export function matchesPersonaFilter(
+function matchesPersonaFilter(
   tags: PersonaApplyTags | null,
   selectedClients: ReadonlySet<string>,
   selectedMachines: ReadonlySet<string>,

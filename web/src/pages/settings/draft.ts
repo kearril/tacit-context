@@ -9,7 +9,7 @@ export type ModelRole = components["schemas"]["ModelRole"];
 type ModelChange = components["schemas"]["ModelChange"];
 type ModelSetting = components["schemas"]["ModelSetting"];
 
-export type KeyEdit =
+type KeyEdit =
   { readonly kind: "keep" } | { readonly kind: "replace"; readonly value: string } | { readonly kind: "clear" };
 
 export interface ModelForm {
@@ -55,7 +55,7 @@ const MINUTES = {
   pullMinutes: { min: 0, max: 1440 },
 } as const;
 
-export type MinutesKey = keyof typeof MINUTES;
+type MinutesKey = keyof typeof MINUTES;
 const TOP_K = { min: 1, max: 16 } as const;
 
 function modelForm(model: ModelSetting): ModelForm {
@@ -311,8 +311,21 @@ export function problemsOf(form: SettingsForm): Problems {
   return problems;
 }
 
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
 export function isHostName(text: string): boolean {
-  return /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(text) && !text.endsWith("-");
+  if (text.length === 0 || text.length > 253) {
+    return false;
+  }
+  const labels = text.split(".");
+  // Match backend Uri.CheckHostName(...) == Dns: valid DNS labels only, and reject numeric IPv4 literals.
+  if (!labels.every((label) => DNS_LABEL.test(label))) {
+    return false;
+  }
+  if (labels.every((label) => /^\d+$/.test(label))) {
+    return false;
+  }
+  return true;
 }
 
 const FILE_PATHS: readonly (readonly [RegExp, string])[] = [

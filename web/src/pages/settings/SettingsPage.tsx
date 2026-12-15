@@ -97,22 +97,23 @@ export function SettingsPage() {
   }, [dirtyCount]);
 
   const saveMutation = useMutation({
-    mutationFn: () => {
-      if (!doc) {
-        return Promise.reject(new Error("Settings document unavailable"));
-      }
-      return call(
+    mutationFn: (payload: {
+      readonly hash: string;
+      readonly changes: ReturnType<typeof changesOf>;
+      readonly form: SettingsForm;
+    }) =>
+      call(
         api.PUT("/api/settings", {
-          body: { hash: doc.hash, changes },
+          body: { hash: payload.hash, changes: payload.changes },
         }),
-      );
-    },
-    onSuccess: async () => {
+      ),
+    onSuccess: async (_res, payload) => {
       setServerFieldProblems({});
       setServerOtherErrors([]);
       setConflict(false);
       await qc.refetchQueries({ queryKey: queryKeys.settings });
-      setEdited(null);
+      // Keep any edits typed while the save request was in flight instead of silently discarding them.
+      setEdited((current) => (current?.form === payload.form ? null : current));
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       toast.success(t.saveBar.saved);
     },
@@ -145,6 +146,7 @@ export function SettingsPage() {
     setRestartState({ message: t.restart.waiting, error: false });
     const result = await restart(status.data.generation);
     if (result.aborted) {
+      setRestartState({ message: null, error: false });
       return;
     }
     setRestartState({ message: result.message, error: !result.ok });
@@ -238,7 +240,19 @@ export function SettingsPage() {
           {settingsQuery.isError && (
             <Alert variant="destructive" className="jade-glass rounded-2xl">
               <AlertTriangle />
-              <AlertTitle>{copy.common.loadFailed(settingsQuery.error.message)}</AlertTitle>
+              <AlertTitle className="flex items-center justify-between gap-2">
+                <span>{copy.common.loadFailed(settingsQuery.error.message)}</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="pressable rounded-full px-3"
+                  onClick={() => void settingsQuery.refetch()}
+                >
+                  {copy.common.retry}
+                </Button>
+              </AlertTitle>
+              <AlertDescription>{t.saveBar.loadHint}</AlertDescription>
             </Alert>
           )}
 
@@ -312,8 +326,12 @@ export function SettingsPage() {
               variant="default"
               size="sm"
               className="pressable rounded-full px-4"
-              disabled={hasProblems || saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
+              disabled={hasProblems || saveMutation.isPending || !doc || !activeForm}
+              onClick={() => {
+                if (doc && activeForm) {
+                  saveMutation.mutate({ hash: doc.hash, changes, form: activeForm });
+                }
+              }}
             >
               {saveMutation.isPending && <Spinner data-icon="inline-start" />}
               {saveMutation.isPending ? t.saveBar.saving : copy.common.save}

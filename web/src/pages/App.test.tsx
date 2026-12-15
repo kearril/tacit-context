@@ -316,6 +316,13 @@ function installFetchMock(backend: MockBackend) {
     const url = new URL(rawUrl, "http://localhost");
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const pathname = url.pathname;
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (
+      (method === "POST" || method === "PUT") &&
+      headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
+    ) {
+      return jsonResponse({ error: "ApiContentTypeRefused", message: "Writes must send application/json." }, 415);
+    }
 
     if (method === "GET" && pathname === "/api/status") {
       return jsonResponse(backend.status);
@@ -971,5 +978,16 @@ describe("TacitContext Web UI", () => {
     expect(window.localStorage.getItem("tacit-theme")).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("light");
+  });
+
+  it("renders JSON null lines in Raw without crashing", async () => {
+    const id = backend.rawSessions[0].id;
+    backend.rawLines[id] = [
+      "null",
+      JSON.stringify({ role: "user", text: "Survived null line", ts: "2026-11-12T10:00:00Z" }),
+    ];
+    renderAt("/raw");
+    expect(await screen.findByText("Survived null line")).toBeTruthy();
+    expect(screen.getByText("null")).toBeTruthy();
   });
 });
