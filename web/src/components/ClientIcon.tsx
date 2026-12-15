@@ -3,6 +3,7 @@ import claudeCodeColor from "@/assets/clients/claudecode-color.svg";
 import codexColor from "@/assets/clients/codex-color.svg";
 import deepseekColor from "@/assets/clients/deepseek-color.svg";
 import hermes from "@/assets/clients/hermesagent.svg";
+import ompColor from "@/assets/clients/omp-color.svg";
 import openCode from "@/assets/clients/opencode.svg";
 import pi from "@/assets/clients/pi.svg";
 import { Terminal } from "lucide-react";
@@ -22,7 +23,7 @@ const CLIENT_ICONS: Record<string, ClientIconAsset | undefined> = {
   dsh: { src: deepseekColor },
   opencode: { src: openCode, invertInDark: true },
   pi: { src: pi, invertInDark: true },
-  omp: { src: pi, invertInDark: true },
+  omp: { src: ompColor },
   hermes: { src: hermes, invertInDark: true },
 };
 
