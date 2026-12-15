@@ -5,7 +5,6 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import { Toaster } from "sonner";
 import { useTodayWarnings } from "@/api/queries";
 import {
-  BrandJadeMark,
   OverviewGraphIcon,
   PagesDocIcon,
   PersonaUserIcon,
@@ -99,15 +98,18 @@ export function AppShell() {
                   to={paths.overview}
                   className="group inline-flex items-center gap-2.5 px-1 py-1 text-foreground no-underline select-none"
                 >
-                  <m.span
+                  <m.img
+                    src={`${import.meta.env.BASE_URL}favicon.svg`}
+                    alt=""
+                    width={32}
+                    height={32}
+                    decoding="async"
+                    aria-hidden="true"
                     whileHover={{ rotate: -8, scale: 1.08 }}
                     whileTap={{ scale: 0.92 }}
                     transition={JELLY_SPRING}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_6px_16px_-4px_oklch(0.52_0.165_248/0.48),inset_0_1px_1px_rgba(255,255,255,0.45)]"
-                    style={{ background: "linear-gradient(135deg, var(--primary), var(--status-ok))" }}
-                  >
-                    <BrandJadeMark className="size-4" />
-                  </m.span>
+                    className="size-8 shrink-0 drop-shadow-[0_6px_14px_oklch(0.18_0.06_255/0.28)]"
+                  />
                   <span className="text-[15.5px] font-semibold tracking-[-0.025em]">{copy.brand}</span>
                 </NavLink>
               </div>
