@@ -268,6 +268,63 @@
   -webkit-backdrop-filter: blur(10px) saturate(135%);
 }
 
+.jade-liquid-btn {
+  background: var(--pill-active-bg);
+  box-shadow: var(--pill-active-shadow);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  transition:
+    filter 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.jade-liquid-btn:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+
+.dark .jade-liquid-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.jade-liquid-btn-warn {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--status-warn) 22%, white 48%) 0%,
+    color-mix(in oklch, var(--status-warn) 14%, transparent) 55%,
+    color-mix(in oklch, var(--status-warn) 20%, transparent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0.5px oklch(1 0 0 / 0.72),
+    inset 0 -1px 2px color-mix(in oklch, var(--status-warn) 24%, transparent),
+    0 0 0 1px color-mix(in oklch, var(--status-warn) 38%, transparent),
+    0 4px 12px -4px color-mix(in oklch, var(--status-warn) 22%, transparent);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  transition:
+    filter 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.dark .jade-liquid-btn-warn {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--status-warn) 28%, oklch(0.32 0.02 225) 60%) 0%,
+    color-mix(in oklch, var(--status-warn) 16%, oklch(0.24 0.018 228) 60%) 60%,
+    color-mix(in oklch, var(--status-warn) 22%, oklch(0.28 0.02 224) 60%) 100%
+  );
+  box-shadow:
+    inset 0 1px 0.5px oklch(0.98 0.02 80 / 0.34),
+    inset 0 -1px 2px oklch(0.06 0.01 240 / 0.42),
+    0 0 0 1px color-mix(in oklch, var(--status-warn) 42%, transparent),
+    0 6px 16px -4px oklch(0.02 0.01 240 / 0.58);
+}
+
+.jade-liquid-btn-warn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
 /* Tactile jelly button feedback */
 .pressable {
   transition:

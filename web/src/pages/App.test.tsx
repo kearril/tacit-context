@@ -551,17 +551,17 @@ describe("TacitContext Web UI", () => {
     // Expanding top-right liquid status pill shows pulse & quick actions, Escape closes it
     const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
     await user.hover(statusRegion);
-    expect(await within(statusRegion).findByRole("button", { name: /同步双仓/ })).toBeTruthy();
+    expect(await within(statusRegion).findByRole("button", { name: /立即同步/ })).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /立即同步/ })).toBeNull());
 
     // Clicking pins status pill, running Sync displays toast, outside click dismisses
     await user.click(within(statusRegion).getByRole("button", { expanded: false }));
     expect(await within(statusRegion).findByRole("button", { name: "已钉住" })).toBeTruthy();
-    await user.click(within(statusRegion).getByRole("button", { name: /同步双仓/ }));
+    await user.click(within(statusRegion).getByRole("button", { name: /立即同步/ }));
     expect(await screen.findByText("同步完成")).toBeTruthy();
     await user.click(document.body);
-    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /立即同步/ })).toBeNull());
   });
 
   it("surfaces restart-needed, paused repo, and today warnings in liquid status pill", async () => {
