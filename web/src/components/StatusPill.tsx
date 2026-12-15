@@ -12,6 +12,7 @@ import {
   useSyncMutation,
   useTodayWarnings,
 } from "@/api/queries";
+import { StatusDot } from "@/components/StatusIndicator";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { resolveHealth } from "@/lib/health";
@@ -201,18 +202,10 @@ export function StatusPill() {
             {dotTone === "busy" ? (
               <span
                 aria-hidden="true"
-                className="size-2.5 shrink-0 animate-spin rounded-full border-2 border-primary/25 border-t-primary"
+                className="size-3 shrink-0 animate-spin rounded-full border-2 border-primary/25 border-t-primary"
               />
             ) : (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "status-pulse relative size-2 shrink-0 rounded-full",
-                  dotTone === "ok" && "bg-status-ok text-status-ok",
-                  dotTone === "warn" && "bg-status-warn text-status-warn",
-                  dotTone === "error" && "bg-status-error text-status-error",
-                )}
-              />
+              <StatusDot tone={dotTone} size="md" pulse />
             )}
             <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">{pillLabel}</span>
           </button>
@@ -238,7 +231,7 @@ export function StatusPill() {
               className="flex w-[308px] flex-col gap-2.5 px-3 pt-0.5 pb-3"
             >
               {/* Realtime pulse rows: repos + models */}
-              <div className="flex flex-col gap-2 rounded-2xl border border-border/70 bg-background/45 px-3 py-2.5 text-xs">
+              <div className="flex flex-col gap-2 px-1 py-0.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-muted-foreground">{sp.reposLabel}</span>
                   <div className="flex items-center gap-1.5">
@@ -296,8 +289,8 @@ export function StatusPill() {
                   {health.action === "logs" && (
                     <button
                       type="button"
-                      onClick={() => closeAndGo(paths.logs)}
-                      className="shrink-0 font-semibold text-primary underline underline-offset-3"
+                      onClick={() => closeAndGo(`${paths.settings}#logs`)}
+                      className="shrink-0 font-semibold text-primary transition-opacity hover:opacity-75"
                     >
                       {t.goLogs}
                     </button>
@@ -306,7 +299,7 @@ export function StatusPill() {
                     <button
                       type="button"
                       onClick={() => closeAndGo(paths.settings)}
-                      className="shrink-0 font-semibold text-primary underline underline-offset-3"
+                      className="shrink-0 font-semibold text-primary transition-opacity hover:opacity-75"
                     >
                       {t.goSettings}
                     </button>
@@ -319,7 +312,6 @@ export function StatusPill() {
                 <QuickActionBtn
                   icon={RefreshCw}
                   title={sp.syncTitle}
-                  subtitle={sp.syncSub}
                   spinning={syncMutation.isPending}
                   disabled={anyBusy}
                   onClick={handleSync}
@@ -327,7 +319,6 @@ export function StatusPill() {
                 <QuickActionBtn
                   icon={ScanSearch}
                   title={sp.scanTitle}
-                  subtitle={sp.scanSub}
                   spinning={scanMutation.isPending}
                   disabled={anyBusy}
                   onClick={handleScan}
@@ -335,7 +326,6 @@ export function StatusPill() {
                 <QuickActionBtn
                   icon={Database}
                   title={sp.reindexTitle}
-                  subtitle={sp.reindexSub}
                   spinning={reindexMutation.isPending}
                   disabled={anyBusy}
                   onClick={handleReindex}
@@ -343,7 +333,6 @@ export function StatusPill() {
                 <QuickActionBtn
                   icon={RotateCw}
                   title={sp.restartTitle}
-                  subtitle={sp.restartSub}
                   spinning={restarting}
                   highlighted={needsRestart}
                   disabled={anyBusy || !status.data}
@@ -371,7 +360,7 @@ function StatusBean({
 }) {
   const content = (
     <>
-      <span aria-hidden="true" className={cn("size-1.5 rounded-full", ok ? "bg-status-ok" : "bg-status-warn")} />
+      <StatusDot tone={ok ? "ok" : "warn"} size="sm" />
       <span>{label}</span>
     </>
   );
@@ -397,7 +386,6 @@ function StatusBean({
 function QuickActionBtn({
   icon: Icon,
   title,
-  subtitle,
   spinning,
   highlighted = false,
   disabled,
@@ -405,7 +393,6 @@ function QuickActionBtn({
 }: {
   readonly icon: typeof RefreshCw;
   readonly title: string;
-  readonly subtitle: string;
   readonly spinning: boolean;
   readonly highlighted?: boolean;
   readonly disabled: boolean;
@@ -416,24 +403,23 @@ function QuickActionBtn({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      whileHover={disabled ? undefined : { y: -1, scale: 1.02 }}
-      whileTap={disabled ? undefined : { scale: 0.94 }}
+      whileHover={disabled ? undefined : { y: -1, scale: 1.015 }}
+      whileTap={disabled ? undefined : { scale: 0.95 }}
       transition={JELLY_SPRING}
       className={cn(
-        "flex h-11 items-center gap-2.5 rounded-2xl border px-3 text-left transition-colors disabled:opacity-55",
-        highlighted
-          ? "border-status-warn/45 bg-status-warn/16 hover:bg-status-warn/22"
-          : "border-border/75 bg-background/50 hover:border-border hover:bg-card/85",
+        "flex h-9.5 items-center justify-center gap-2 rounded-2xl px-3 disabled:opacity-55",
+        highlighted ? "jade-liquid-btn-warn" : "jade-liquid-btn",
       )}
     >
       <Icon
-        className={cn("size-4 shrink-0", highlighted ? "text-status-warn" : "text-primary", spinning && "animate-spin")}
+        className={cn(
+          "size-3.5 shrink-0",
+          highlighted ? "text-status-warn" : "text-primary",
+          spinning && "animate-spin",
+        )}
         aria-hidden="true"
       />
-      <span className="min-w-0 leading-tight">
-        <span className="block truncate text-[12.5px] font-semibold text-foreground">{title}</span>
-        <span className="block truncate text-[10.5px] text-muted-foreground">{subtitle}</span>
-      </span>
+      <span className="truncate text-[12.5px] font-medium text-foreground">{title}</span>
     </m.button>
   );
 }

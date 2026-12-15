@@ -5,7 +5,6 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import { Toaster } from "sonner";
 import { useTodayWarnings } from "@/api/queries";
 import {
-  BrandJadeMark,
   OverviewGraphIcon,
   PagesDocIcon,
   PersonaUserIcon,
@@ -47,7 +46,7 @@ const MAIN_NAV = [
   { to: paths.workstreams, label: copy.nav.workstreams, icon: WorkstreamsLayersIcon, end: false },
   { to: paths.pages, label: copy.nav.pages, icon: PagesDocIcon, end: false },
   { to: paths.raw, label: copy.nav.raw, icon: RawChatIcon, end: false },
-  { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: false },
+  { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: true },
 ] as const;
 
 export function AppShell() {
@@ -74,21 +73,15 @@ export function AppShell() {
       <MotionConfig reducedMotion="user">
         <TooltipProvider>
           <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
-            {/* Soft ambient jade aura behind floating chrome (pure radial gradients avoid costly large CSS blurs) */}
-            <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-              <div
-                className="absolute -top-48 left-[8%] h-[46vw] w-[46vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-1) 0%, transparent 66%)" }}
-              />
-              <div
-                className="absolute right-[2%] -bottom-44 h-[40vw] w-[40vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-2) 0%, transparent 66%)" }}
-              />
-              <div
-                className="absolute top-[26%] -left-32 h-[34vw] w-[34vw] rounded-full"
-                style={{ background: "radial-gradient(circle, var(--ambient-3) 0%, transparent 66%)" }}
-              />
-            </div>
+            {/* Subtle full-bleed porcelain skylight wash (no colored corner blobs) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-0"
+              style={{
+                background:
+                  "radial-gradient(120% 72% at 50% -12%, var(--ambient-1) 0%, transparent 68%), linear-gradient(180deg, transparent 58%, var(--ambient-2) 100%)",
+              }}
+            />
 
             <a
               href="#content"
@@ -105,15 +98,18 @@ export function AppShell() {
                   to={paths.overview}
                   className="group inline-flex items-center gap-2.5 px-1 py-1 text-foreground no-underline select-none"
                 >
-                  <m.span
+                  <m.img
+                    src={`${import.meta.env.BASE_URL}favicon.svg`}
+                    alt=""
+                    width={32}
+                    height={32}
+                    decoding="async"
+                    aria-hidden="true"
                     whileHover={{ rotate: -8, scale: 1.08 }}
                     whileTap={{ scale: 0.92 }}
                     transition={JELLY_SPRING}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_6px_16px_-4px_oklch(0.52_0.165_248/0.48),inset_0_1px_1px_rgba(255,255,255,0.45)]"
-                    style={{ background: "linear-gradient(135deg, var(--primary), var(--status-ok))" }}
-                  >
-                    <BrandJadeMark className="size-4" />
-                  </m.span>
+                    className="size-8 shrink-0 drop-shadow-[0_6px_14px_oklch(0.18_0.06_255/0.28)]"
+                  />
                   <span className="text-[15.5px] font-semibold tracking-[-0.025em]">{copy.brand}</span>
                 </NavLink>
               </div>

@@ -125,21 +125,3 @@ export function SettingsCogIcon({ active = false, className = "size-4" }: Animat
     </m.svg>
   );
 }
-
-export function BrandJadeMark({ className = "size-4" }: { readonly className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3z" />
-      <path d="M12 12 20 7.5M12 12v9M12 12 4 7.5" />
-    </svg>
-  );
-}

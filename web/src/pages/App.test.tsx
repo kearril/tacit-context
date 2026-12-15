@@ -27,8 +27,8 @@ interface MockBackend {
   markersBrokenOnce: boolean;
   updateLatest: string;
   lastPutWorkstream: { name: string; status: string } | null;
+  lastClearRawBody: { id?: string | null; client?: string | null } | null;
   clearRawCalled: number;
-  scanCalled: number;
 }
 
 function setting<T>(value: T, def: T = value, source: "default" | "file" = "default", editable = true) {
@@ -115,6 +115,9 @@ function createMockBackend(): MockBackend {
     personaText: [
       "## Must",
       "- Reply in concise Chinese.",
+      "- {claude} Prefer tool hooks in Claude sessions.",
+      "- {dev-box} Check local build cache first.",
+      "- {workstation} Use desktop preview window.",
       "",
       "## Domain: network-proxy",
       "Trigger: When configuring local proxies",
@@ -128,7 +131,21 @@ function createMockBackend(): MockBackend {
     workstreamDocs: {
       "my-app": {
         name: "my-app",
-        text: "---\nstatus: active\nsummary: Ship clean web UI\n---\n\n## State\nBuilding [[cache-choice]].\n",
+        text: [
+          "---",
+          "status: active",
+          "summary: Ship clean web UI",
+          "---",
+          "",
+          "## State",
+          "Building [[cache-choice]].",
+          "",
+          "## Log",
+          "- 2026-11-05 (workstation): Shipped layout base.",
+          "",
+          "## References",
+          "- [[cache-choice]]",
+        ].join("\n"),
         referencedPages: [
           {
             slug: "cache-choice",
@@ -207,6 +224,7 @@ function createMockBackend(): MockBackend {
       "dev-box/codex/2026-11/s2": [
         JSON.stringify({ ts: `${yesterday}T14:00:00Z`, role: "user", text: "Check proxy logs" }),
         JSON.stringify({ ts: `${yesterday}T14:01:00Z`, role: "tool", summary: "bash: tail -n 20 proxy.log" }),
+        JSON.stringify({ ts: `${yesterday}T14:01:12Z`, role: "tool", summary: "read: config/proxy.yaml" }),
       ],
     },
     graph: {
@@ -280,8 +298,8 @@ function createMockBackend(): MockBackend {
     markersBrokenOnce: false,
     updateLatest: "2.2.0",
     lastPutWorkstream: null,
+    lastClearRawBody: null,
     clearRawCalled: 0,
-    scanCalled: 0,
   };
 }
 
@@ -350,7 +368,10 @@ function installFetchMock(backend: MockBackend) {
       const id = url.searchParams.get("id") ?? "";
       const from = Number.parseInt(url.searchParams.get("from") ?? "1", 10);
       const limit = Number.parseInt(url.searchParams.get("limit") ?? "80", 10);
-      const all = backend.rawLines[id] ?? [];
+      const all = backend.rawLines[id];
+      if (!all) {
+        return jsonResponse({ error: "not_found", message: `There is no transcript ${id}.` }, 404);
+      }
       const slice = all.slice(from - 1, from - 1 + limit);
       return jsonResponse({
         id,
@@ -363,13 +384,20 @@ function installFetchMock(backend: MockBackend) {
       });
     }
     if (method === "POST" && pathname === "/api/raw/scan") {
-      backend.scanCalled += 1;
       return jsonResponse({
         clients: [{ client: "claude", added: 1, skipped: 0, waiting: 0, error: null }],
       });
     }
     if (method === "POST" && pathname === "/api/raw/clear") {
       backend.clearRawCalled += 1;
+      const rawBody = init?.body ? String(init.body) : input instanceof Request ? await input.clone().text() : "{}";
+      const body = JSON.parse(rawBody || "{}") as { id?: string | null; client?: string | null };
+      backend.lastClearRawBody = body;
+      if (body.id) {
+        backend.rawSessions = backend.rawSessions.filter((s) => s.id !== body.id);
+        delete backend.rawLines[body.id];
+        return jsonResponse({ removed: 1, scope: "session" });
+      }
       return jsonResponse({ removed: 12, scope: "local" });
     }
     if (method === "POST" && pathname === "/api/reindex") {
@@ -523,17 +551,17 @@ describe("TacitContext Web UI", () => {
     // Expanding top-right liquid status pill shows pulse & quick actions, Escape closes it
     const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
     await user.hover(statusRegion);
-    expect(await within(statusRegion).findByRole("button", { name: /同步双仓/ })).toBeTruthy();
+    expect(await within(statusRegion).findByRole("button", { name: /立即同步/ })).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /立即同步/ })).toBeNull());
 
     // Clicking pins status pill, running Sync displays toast, outside click dismisses
     await user.click(within(statusRegion).getByRole("button", { expanded: false }));
     expect(await within(statusRegion).findByRole("button", { name: "已钉住" })).toBeTruthy();
-    await user.click(within(statusRegion).getByRole("button", { name: /同步双仓/ }));
+    await user.click(within(statusRegion).getByRole("button", { name: /立即同步/ }));
     expect(await screen.findByText("同步完成")).toBeTruthy();
     await user.click(document.body);
-    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /同步双仓/ })).toBeNull());
+    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /立即同步/ })).toBeNull());
   });
 
   it("surfaces restart-needed, paused repo, and today warnings in liquid status pill", async () => {
@@ -591,51 +619,95 @@ describe("TacitContext Web UI", () => {
     expect(await within(statusRegion).findByText("未配置 Embedding 模型")).toBeTruthy();
   });
 
-  it("navigates persona global and domain views", async () => {
+  it("navigates persona global and domain views and filters by client/machine toggles", async () => {
     const user = userEvent.setup();
     renderAt("/persona");
 
     expect(await screen.findByText("Reply in concise Chinese.")).toBeTruthy();
+    expect(screen.getByText("Prefer tool hooks in Claude sessions.")).toBeTruthy();
+    expect(screen.getByText("Check local build cache first.")).toBeTruthy();
+    expect(screen.getByText("Use desktop preview window.")).toBeTruthy();
+
+    // Multi-select filter toggle by machine keeps untagged + matching rules and hides non-matching machine rules
+    const machineGroup = screen.getByRole("group", { name: "机器" });
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
+    expect(screen.getByText("Check local build cache first.")).toBeTruthy();
+    expect(screen.queryByText("Use desktop preview window.")).toBeNull();
+
     await user.click(screen.getByRole("button", { name: /network-proxy/ }));
     expect(await screen.findByText("Verify TLS before switching traffic.")).toBeTruthy();
+    expect(screen.getByText("Trigger: When configuring local proxies")).toBeTruthy();
   });
 
-  it("filters workstreams by status and text, updates status, and follows referenced page links", async () => {
+  it("filters workstreams by multi-select status pills, hides duplicate References, switches status via segmented control, and follows referenced page links", async () => {
     const user = userEvent.setup();
     renderAt("/workstreams");
 
     expect(await screen.findByText(/Building/)).toBeTruthy();
+    expect(screen.getByText("2026-11-05")).toBeTruthy();
+    expect(screen.getByText("workstation")).toBeTruthy();
+    // Pure wikilink ## References section is hidden because header chips already list referencedPages
+    expect(screen.queryByRole("heading", { name: "References" })).toBeNull();
 
-    // Filter by status toggle group
-    await user.click(screen.getByRole("button", { name: "Paused" }));
-    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Active" }));
+    // Multi-select status filter pills
+    const filterGroup = screen.getByRole("group", { name: "状态" });
+    await user.click(within(filterGroup).getByRole("button", { name: /Active/ }));
     expect(screen.getByRole("link", { name: /my-app/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /db-migration/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "全部" }));
 
-    await user.type(screen.getByLabelText("过滤主线名称或摘要…"), "migration");
-    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
+    // Changing status under an active filter without URL :name pins the detail view instead of jumping away
+    const statusSwitch = screen.getByRole("radiogroup", { name: "状态" });
+    const activeRadio = within(statusSwitch).getByRole("radio", { name: "Active" });
+    const pausedRadio = within(statusSwitch).getByRole("radio", { name: "Paused" });
+    expect(activeRadio.tabIndex).toBe(0);
+    expect(pausedRadio.tabIndex).toBe(-1);
 
-    await user.clear(screen.getByLabelText("过滤主线名称或摘要…"));
-    await user.click(screen.getByRole("link", { name: /my-app/ }));
-
-    // Toggle workstream status via Select
-    await user.click(screen.getByRole("combobox", { name: "状态" }));
-    await user.click(await screen.findByRole("option", { name: "Paused" }));
+    // Keyboard ArrowRight moves focus and updates status
+    activeRadio.focus();
+    await user.keyboard("{ArrowRight}");
     await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "paused" }));
+    expect(screen.getByRole("heading", { name: "my-app" })).toBeTruthy();
 
-    // Referenced page badge navigates directly into Pages view
+    await user.click(within(statusSwitch).getByRole("radio", { name: "Done" }));
+    await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "done" }));
+
+    // Clear filter and verify db-migration is selectable
+    await user.click(screen.getAllByRole("button", { name: "清空" })[0]!);
+    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+
+    // Referenced page pill navigates directly into Pages view
     await user.click(await screen.findByRole("link", { name: /Cache Choice/ }));
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
   });
 
-  it("filters pages locally, sanitizes unsafe markdown links, and navigates across wikilinks", async () => {
+  it("keeps ## References visible when it contains unresolved wikilinks not covered by header chips", async () => {
+    backend.workstreamDocs["my-app"] = {
+      ...backend.workstreamDocs["my-app"]!,
+      text: [
+        "---",
+        "status: active",
+        "summary: Ship clean web UI",
+        "---",
+        "",
+        "## References",
+        "- [[cache-choice]]",
+        "- [[future-plan]]",
+      ].join("\n"),
+    };
+    renderAt("/workstreams/my-app");
+
+    expect(await screen.findByRole("heading", { name: "References" })).toBeTruthy();
+    expect(screen.getByText("future-plan")).toBeTruthy();
+  });
+
+  it("filters and sorts pages locally, shows related workstream/page pills, sanitizes links, and handles missing pages", async () => {
     backend.pageDocs["cache-choice"] = {
       slug: "cache-choice",
       text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
+    };
+    backend.pageDocs["deploy-notes"] = {
+      slug: "deploy-notes",
+      text: "---\ntitle: Deploy Notes\nsummary: Release archive packaging checklist\nupdated: 2026-11-02\n---\n\nRun smoke checks before tagging. See [[no-such-page|Missing Doc]].\n",
     };
     const user = userEvent.setup();
     renderAt("/pages");
@@ -644,53 +716,111 @@ describe("TacitContext Web UI", () => {
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("broken")).toBeTruthy();
 
-    await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
-    expect(await screen.findByText("Run smoke checks before tagging.")).toBeTruthy();
+    // Header shows both Copy Path and Copy Markdown buttons plus related Workstream/Page pills from graph
+    expect(screen.getByRole("button", { name: "复制路径" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制原文" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "my-app" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Deploy Notes" })).toBeTruthy();
 
-    await user.type(screen.getByLabelText("过滤标题、slug 或摘要…"), "SQLite");
-    expect(screen.getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+    // Sort segmented control supports keyboard navigation
+    const sortGroup = screen.getByRole("radiogroup", { name: "排序方式" });
+    const updatedRadio = within(sortGroup).getByRole("radio", { name: "按更新时间" });
+    const titleRadio = within(sortGroup).getByRole("radio", { name: "按标题" });
+    expect(updatedRadio.tabIndex).toBe(0);
+    expect(titleRadio.tabIndex).toBe(-1);
+    updatedRadio.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(titleRadio.getAttribute("aria-checked")).toBe("true");
+
+    // Navigate via wikilink in body
+    await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
+    expect(await screen.findByText(/Run smoke checks before tagging/)).toBeTruthy();
+
+    // Filter pages locally, clear via search clear button, and return focus to search input
+    const searchInput = screen.getByLabelText("过滤标题、slug 或摘要…");
+    const pageList = screen.getByRole("list", { name: "Pages 列表" });
+    await user.type(searchInput, "SQLite");
+    expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(within(pageList).getByRole("link", { name: /Deploy Notes/ })).toBeTruthy();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Navigating from a loaded page to a broken wikilink settles immediately into the missing-page state
+    await user.click(screen.getByRole("link", { name: "Missing Doc" }));
+    expect(await screen.findByText("未找到页面 [[no-such-page]]")).toBeTruthy();
   });
 
-  it("filters raw sessions by machine, client and text, scans, and loads additional transcript lines", async () => {
+  it("filters raw sessions with multi-select pills, collapses tool groups, loads more lines, and deletes local sessions", async () => {
     const user = userEvent.setup();
     renderAt("/raw");
 
     expect(await screen.findByText("Turn number 1")).toBeTruthy();
     expect(screen.queryByText("Turn number 95")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "加载更多" }));
+    // Load next chunk via bottom pill button (remaining count shown)
+    await user.click(screen.getByRole("button", { name: "加载更多（剩余 20 条）" }));
     expect(await screen.findByText("Turn number 95")).toBeTruthy();
 
-    // Filter by machine
-    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
-    await user.click(await screen.findByRole("option", { name: "dev-box" }));
+    const machineGroup = screen.getByRole("group", { name: "机器" });
+    const clientGroup = screen.getByRole("group", { name: "客户端" });
+
+    // Filter by machine pill
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "全部机器" }));
-    await user.click(await screen.findByRole("option", { name: "全部机器" }));
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
 
-    // Filter by client and ensure selecting a session preserves the active client query
-    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
-    await user.click(await screen.findByRole("option", { name: "Codex" }));
+    // Filter by client pill and ensure selecting a session preserves the active client query
+    await user.click(within(clientGroup).getByRole("button", { name: "Codex" }));
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
     await user.click(screen.getByRole("link", { name: /Debug proxy timeouts/ }));
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "全部客户端" }));
-    await user.click(await screen.findByRole("option", { name: "全部客户端" }));
 
-    // Filter by text
-    await user.type(screen.getByLabelText("过滤会话标题或项目目录…"), "proxy");
+    // Consecutive tool calls collapse into a native disclosure group with header expand-all toggle
+    expect(await screen.findByText("Check proxy logs")).toBeTruthy();
+    const toolSummary = screen.getByText("2 次工具调用").closest("summary");
+    expect(toolSummary).toBeTruthy();
+    // Same-minute tool calls render a single clock timestamp rather than a duplicated "HH:mm–HH:mm" range
+    expect(toolSummary?.textContent).not.toContain("–");
+    const toggleToolsBtn = screen.getByRole("button", { name: "展开工具 (2)" });
+    expect(toggleToolsBtn.getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggleToolsBtn);
+    expect(screen.getByRole("button", { name: "收起工具 (2)" }).getAttribute("aria-expanded")).toBe("true");
+
+    // Remote-machine session cannot be deleted on this machine
+    expect((screen.getByRole("button", { name: "删除会话" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Clear client filter and filter by text, then clear search with focus return
+    await user.click(within(clientGroup).getByRole("button", { name: "Codex" }));
+    const searchInput = screen.getByLabelText("过滤会话标题、项目或目录…");
+    await user.type(searchInput, "proxy");
     expect(screen.getByRole("link", { name: /Debug proxy timeouts/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(document.activeElement).toBe(searchInput);
 
-    await user.click(screen.getByRole("button", { name: "扫描新会话" }));
-    expect(await screen.findByText("新增采集 1 段会话")).toBeTruthy();
-    expect(backend.scanCalled).toBe(1);
+    // Switch to local-machine session and delete it via confirmation dialog
+    await user.click(screen.getByRole("link", { name: /Build new web interface/ }));
+    expect(await screen.findByText("Turn number 1")).toBeTruthy();
+    const deleteBtn = screen.getByRole("button", { name: "删除会话" });
+    expect((deleteBtn as HTMLButtonElement).disabled).toBe(false);
+    await user.click(deleteBtn);
+    await user.click(await screen.findByRole("button", { name: "确认删除" }));
+
+    await waitFor(() => expect(backend.lastClearRawBody).toEqual({ id: "workstation/claude/2026-11/s1" }));
+    expect(await screen.findByText("已删除该会话")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull());
   });
 
-  it("handles settings edits, probe output, non-conflict 409, ConfigChanged reload, save, restart polling and log filtering", async () => {
+  it("shows a friendly missing-session state when opening an unknown raw transcript route", async () => {
+    renderAt("/raw/workstation/claude/2026-11/missing-id");
+    expect(await screen.findByText("未找到该会话")).toBeTruthy();
+  });
+
+  it("handles unified settings bento edits, client modal editing, probe output, 409 reload, save, restart polling and log filtering", async () => {
     const user = userEvent.setup();
     renderAt("/settings");
 
@@ -706,10 +836,54 @@ describe("TacitContext Web UI", () => {
 
     expect(await screen.findByText("2 项未保存更改")).toBeTruthy();
 
-    // Probe embedding model and verify returned model + elapsed ms
+    // Open two-step Add Client dialog: step 1 picker (presets + custom) -> step 2 form, cancel without dirtying draft
+    await user.click(screen.getByRole("button", { name: "新增客户端" }));
+    const pickerDialog = await screen.findByRole("dialog");
+    expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
+
+    // Typing into custom client name must not immediately alert untouched required contextFile
+    await user.click(within(pickerDialog).getByRole("button", { name: "自定义" }));
+    await user.type(within(pickerDialog).getByLabelText("客户端标识"), "my-ide");
+    expect(within(pickerDialog).queryByRole("alert")).toBeNull();
+    await user.click(within(pickerDialog).getByRole("button", { name: "返回选择" }));
+
+    // Add Codex preset so we have 2 clients, then ensure editing the earlier client detects shared-file conflict with later client
+    await user.click(within(pickerDialog).getByRole("button", { name: "Codex" }));
+    expect((within(pickerDialog).getByLabelText("上下文文件路径") as HTMLInputElement).value).toBe(
+      "~/.codex/AGENTS.md",
+    );
+    await user.click(within(pickerDialog).getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("3 项未保存更改")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "编辑客户端 claude" }));
+    const editDialog = await screen.findByRole("dialog");
+    const contextFileInput = within(editDialog).getByLabelText("上下文文件路径");
+    await user.clear(contextFileInput);
+    await user.type(contextFileInput, "~/.codex/AGENTS.md");
+    await user.click(within(editDialog).getByRole("button", { name: "确定" }));
+    expect(await within(editDialog).findByText("与另一客户端共用同一上下文文件。")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    // Restore valid path and update sessionsDir cleanly
+    await user.clear(contextFileInput);
+    await user.type(contextFileInput, "~/.claude/CLAUDE.md");
+    const sessionsInput = within(editDialog).getByLabelText("会话目录");
+    await user.clear(sessionsInput);
+    await user.type(sessionsInput, "~/.claude/custom-projects");
+    await user.click(within(editDialog).getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Probe embedding model, verify output, and confirm editing URL clears stale probe output
     const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
     await user.click(probeButtons[0]!);
     expect(await screen.findByText("连通正常（bge-m3，42 ms）")).toBeTruthy();
+    const embedUrl = screen.getAllByLabelText("接口 URL")[0]!;
+    await user.type(embedUrl, " ");
+    await user.type(embedUrl, "/extra");
+    expect(screen.queryByText("连通正常（bge-m3，42 ms）")).toBeNull();
+    await user.clear(embedUrl);
+    await user.type(embedUrl, "http://127.0.0.1:8000/v1");
 
     // Non-ConfigChanged 409 (e.g. MarkersBroken) must show real server error, not conflict dialog
     backend.markersBrokenOnce = true;
@@ -733,17 +907,17 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("服务已完成热重启。")).toBeTruthy();
     expect(backend.status.generation).toBe(2);
 
-    // Switch to Logs tab and filter error-only
-    await user.click(screen.getByRole("tab", { name: /日志/ }));
+    // Logs card is rendered inline on the same page with radiogroup filtering
     expect(await screen.findByText(/Slow sync/)).toBeTruthy();
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "仅错误" }));
+    const logFilterGroup = screen.getByRole("radiogroup", { name: "日志级别过滤" });
+    await user.click(within(logFilterGroup).getByRole("radio", { name: "仅错误" }));
     expect(screen.queryByText(/Slow sync/)).toBeNull();
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
   });
 
-  it("checks updates, runs reindex, copies paths, and confirms/cancels Clear Raw in Settings About tab", async () => {
+  it("checks updates, copies paths, and confirms/cancels Clear Raw in Settings About card without duplicate topbar ops", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -751,17 +925,15 @@ describe("TacitContext Web UI", () => {
       value: { writeText },
     });
 
-    renderAt("/settings/about");
+    renderAt("/settings");
 
     expect(await screen.findByText("v2.1.0")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重建索引" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "复制 config.yaml 路径" }));
     expect(writeText).toHaveBeenCalledWith("/home/dev/.tacit/config.yaml");
-
-    await user.click(screen.getByRole("button", { name: "重建索引" }));
-    expect(await screen.findByText("索引重建完成（7 篇 Page，12 段 Raw）")).toBeTruthy();
 
     // Cancel Clear Raw first
     await user.click(screen.getByRole("button", { name: "清空原始会话" }));
@@ -777,11 +949,14 @@ describe("TacitContext Web UI", () => {
     expect(backend.clearRawCalled).toBe(1);
   });
 
-  it("removes standalone /about route and persists light/dark theme toggle", async () => {
+  it("removes legacy /about and /settings/* sub-routes and persists light/dark theme toggle", async () => {
     const user = userEvent.setup();
-    const notFound = renderAt("/about");
-    expect(await screen.findByText("页面不存在")).toBeTruthy();
-    notFound.unmount();
+    for (const legacyPath of ["/about", "/settings/logs", "/settings/about"]) {
+      const notFound = renderAt(legacyPath);
+      expect(await screen.findByText("页面不存在")).toBeTruthy();
+      expect(screen.getByRole("link", { name: /设置/ }).getAttribute("aria-current")).toBeNull();
+      notFound.unmount();
+    }
 
     renderAt("/");
     await screen.findByText("workstation");

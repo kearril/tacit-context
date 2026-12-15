@@ -108,8 +108,15 @@ export function useRawScanMutation() {
 export function useClearRawMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => call(api.POST("/api/raw/clear", { body: { confirm: true } })),
-    onSuccess: () => {
+    mutationFn: (target?: { readonly id?: string; readonly client?: string }) =>
+      call(api.POST("/api/raw/clear", { body: target ? { id: target.id, client: target.client } : {} })),
+    onSuccess: (_res, target) => {
+      if (target?.id) {
+        qc.removeQueries({ queryKey: queryKeys.rawTranscript(target.id) });
+        qc.setQueryData<components["schemas"]["RawSessionsReply"]>(queryKeys.rawSessions, (prev) =>
+          prev ? { ...prev, sessions: prev.sessions.filter((s) => s.id !== target.id) } : prev,
+        );
+      }
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });

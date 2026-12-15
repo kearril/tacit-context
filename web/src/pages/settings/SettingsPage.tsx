@@ -1,20 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation } from "react-router";
 import { toast } from "sonner";
 import { ApiError, api, call } from "@/api/client";
 import { queryKeys, useServiceRestart, useStatus, useTodayWarnings } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
+import { StatusDot } from "@/components/StatusIndicator";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copy } from "@/copy";
-import { paths } from "@/lib/routes";
+import { prefersReducedMotion } from "@/lib/theme";
 import { AboutSection } from "./AboutSection";
-import { ConfigSection } from "./ConfigSection";
+import { BehaviorCard, ClientsCard, IdentityCard, ModelsCard } from "./ConfigCards";
 import {
   changeCount,
   changesOf,
@@ -32,14 +33,8 @@ const t = copy.settings;
 
 export function SettingsPage() {
   const location = useLocation();
-  const navigate = useNavigate();
   const qc = useQueryClient();
-  const tab = location.pathname.startsWith(paths.logs)
-    ? "logs"
-    : location.pathname.startsWith(paths.about)
-      ? "about"
-      : "config";
-  useDocumentTitle(`${t.tabs[tab]} · ${t.title}`);
+  useDocumentTitle(t.title);
 
   const status = useStatus();
   const warnings = useTodayWarnings();
@@ -58,6 +53,14 @@ export function SettingsPage() {
     readonly message: string | null;
     readonly error: boolean;
   }>({ message: null, error: false });
+
+  useEffect(() => {
+    if (location.hash === "#logs" && !settingsQuery.isPending) {
+      document
+        .getElementById("logs")
+        ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    }
+  }, [location.hash, location.key, settingsQuery.isPending]);
 
   const doc = settingsQuery.data ?? null;
   const activeForm = useMemo(() => {
@@ -147,142 +150,153 @@ export function SettingsPage() {
     setRestartState({ message: result.message, error: !result.ok });
   }
 
+  function handleFormChange(nextForm: SettingsForm) {
+    if (!doc) {
+      return;
+    }
+    setEdited({ base: doc, form: nextForm });
+    setServerFieldProblems({});
+    setServerOtherErrors([]);
+  }
+
   const needsRestart = Boolean(doc?.restartNeeded || status.data?.restartNeeded);
   const warningCount = warnings.data?.count ?? 0;
 
   return (
-    <div className="relative flex flex-1 flex-col overflow-hidden">
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
-          <header className="flex flex-wrap items-center justify-between gap-4">
-            <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
-          </header>
-
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-4 px-5 pt-2 pb-28">
           {needsRestart && (
-            <Alert>
-              <AlertTriangle />
-              <AlertTitle className="flex flex-wrap items-center justify-between gap-3">
-                <span>{t.restart.banner}</span>
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={restarting || !status.data}
-                  onClick={() => void handleRestart()}
-                >
-                  {restarting ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />}
-                  {restarting ? copy.overview.restarting : t.restart.action}
-                </Button>
-              </AlertTitle>
-              {restartState.message && (
-                <AlertDescription className={restartState.error ? "text-status-error" : undefined}>
-                  {restartState.message}
-                </AlertDescription>
-              )}
-            </Alert>
+            <div className="jade-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <StatusDot tone="warn" size="md" pulse />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">{t.restart.banner}</p>
+                  {restartState.message && (
+                    <p
+                      className={
+                        restartState.error ? "mt-0.5 text-xs text-status-error" : "mt-0.5 text-xs text-muted-foreground"
+                      }
+                    >
+                      {restartState.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                className="pressable shrink-0 rounded-full px-4"
+                disabled={restarting || !status.data}
+                onClick={() => void handleRestart()}
+              >
+                {restarting ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />}
+                {restarting ? copy.overview.restarting : t.restart.action}
+              </Button>
+            </div>
           )}
 
           {!needsRestart && restartState.message && (
-            <Alert variant={restartState.error ? "destructive" : "default"}>
+            <Alert variant={restartState.error ? "destructive" : "default"} className="jade-glass rounded-2xl">
               {restartState.error ? <AlertTriangle /> : <CheckCircle2 />}
               <AlertTitle>{restartState.message}</AlertTitle>
             </Alert>
           )}
 
-          <Tabs
-            value={tab}
-            onValueChange={(next) => {
-              navigate(next === "logs" ? paths.logs : next === "about" ? paths.about : paths.settings);
-            }}
-          >
-            <TabsList variant="line" className="border-b border-border pb-1">
-              <TabsTrigger value="config">{t.tabs.config}</TabsTrigger>
-              <TabsTrigger value="logs" className="gap-1.5">
-                <span>{t.tabs.logs}</span>
-                {warningCount > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/15 px-1 font-mono text-[11px] text-status-warn tabular-nums">
-                    {warningCount}
-                  </span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger value="about">{t.tabs.about}</TabsTrigger>
-            </TabsList>
+          {conflict && (
+            <Alert variant="destructive" className="jade-glass rounded-2xl">
+              <AlertTriangle />
+              <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
+                <span>{t.saveBar.conflictTitle}</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="pressable rounded-full px-3"
+                  onClick={() => void handleReloadLatest()}
+                >
+                  {t.saveBar.reload}
+                </Button>
+              </AlertTitle>
+              <AlertDescription>{t.saveBar.conflictBody}</AlertDescription>
+            </Alert>
+          )}
 
-            <TabsContent value="config" className="pt-5">
+          {serverOtherErrors.length > 0 && (
+            <Alert variant="destructive" className="jade-glass rounded-2xl">
+              <AlertTriangle />
+              <AlertTitle>{t.saveBar.validationFailed}</AlertTitle>
+              <AlertDescription>
+                {serverOtherErrors.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {settingsQuery.isError && (
+            <Alert variant="destructive" className="jade-glass rounded-2xl">
+              <AlertTriangle />
+              <AlertTitle>{copy.common.loadFailed(settingsQuery.error.message)}</AlertTitle>
+            </Alert>
+          )}
+
+          {/* Asymmetric 2-column Bento layout: left wide column (~58%) for models, clients & logs; right column (~42%) for identity, behavior & about */}
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+            <div className="flex min-w-0 flex-col gap-4">
               {settingsQuery.isPending ? (
-                <div className="flex flex-col gap-4">
-                  <Skeleton className="h-28 w-full" />
-                  <Skeleton className="h-44 w-full" />
-                </div>
-              ) : settingsQuery.isError ? (
-                <Alert variant="destructive">
-                  <AlertTriangle />
-                  <AlertTitle>{copy.common.loadFailed(settingsQuery.error.message)}</AlertTitle>
-                </Alert>
+                <>
+                  <Skeleton className="h-80 w-full rounded-[26px]" />
+                  <Skeleton className="h-52 w-full rounded-[26px]" />
+                </>
               ) : doc && activeForm ? (
                 <>
-                  {conflict && (
-                    <Alert variant="destructive" className="mb-5">
-                      <AlertTriangle />
-                      <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-                        <span>{t.saveBar.conflictTitle}</span>
-                        <Button size="xs" variant="outline" onClick={() => void handleReloadLatest()}>
-                          {t.saveBar.reload}
-                        </Button>
-                      </AlertTitle>
-                      <AlertDescription>{t.saveBar.conflictBody}</AlertDescription>
-                    </Alert>
-                  )}
+                  <ModelsCard document={doc} form={activeForm} problems={mergedProblems} onChange={handleFormChange} />
+                  <ClientsCard document={doc} form={activeForm} problems={mergedProblems} onChange={handleFormChange} />
+                </>
+              ) : null}
+              <LogsSection warningCount={warningCount} />
+            </div>
 
-                  {serverOtherErrors.length > 0 && (
-                    <Alert variant="destructive" className="mb-5">
-                      <AlertTriangle />
-                      <AlertTitle>{t.saveBar.validationFailed}</AlertTitle>
-                      <AlertDescription>
-                        {serverOtherErrors.map((line, i) => (
-                          <p key={i}>{line}</p>
-                        ))}
-                      </AlertDescription>
-                    </Alert>
-                  )}
-
-                  <ConfigSection
+            <div className="flex min-w-0 flex-col gap-4">
+              {settingsQuery.isPending ? (
+                <>
+                  <Skeleton className="h-60 w-full rounded-[26px]" />
+                  <Skeleton className="h-52 w-full rounded-[26px]" />
+                </>
+              ) : doc && activeForm ? (
+                <>
+                  <IdentityCard
                     document={doc}
                     form={activeForm}
                     problems={mergedProblems}
-                    onChange={(nextForm) => {
-                      setEdited({ base: doc, form: nextForm });
-                      setServerFieldProblems({});
-                      setServerOtherErrors([]);
-                    }}
+                    onChange={handleFormChange}
                   />
+                  <BehaviorCard form={activeForm} problems={mergedProblems} onChange={handleFormChange} />
                 </>
               ) : null}
-            </TabsContent>
-
-            <TabsContent value="logs" className="pt-5">
-              <LogsSection />
-            </TabsContent>
-
-            <TabsContent value="about" className="pt-5">
               <AboutSection />
-            </TabsContent>
-          </Tabs>
+            </div>
+          </div>
         </div>
-      </div>
+      </ScrollArea>
 
-      {/* Floating save bar when config has unsaved changes */}
-      {tab === "config" && dirtyCount > 0 && (
+      {/* Floating jade save capsule when config has unsaved changes */}
+      {dirtyCount > 0 && (
         <div
           role="region"
           aria-label={t.saveBar.regionLabel}
-          className="float-bar-enter pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-6"
+          className="float-bar-enter pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-6"
         >
-          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-popover/95 px-4 py-2.5 shadow-lg backdrop-blur-sm">
+          <div className="jade-glass-strong pointer-events-auto flex items-center gap-3 rounded-full py-2 pr-2.5 pl-4">
+            <StatusDot tone={hasProblems ? "error" : "warn"} size="sm" pulse={!hasProblems} />
             <span className="text-[13px] font-medium tabular-nums">{t.saveBar.changes(dirtyCount)}</span>
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              className="rounded-full"
               disabled={saveMutation.isPending}
               onClick={() => {
                 setEdited(null);
@@ -297,7 +311,7 @@ export function SettingsPage() {
               type="button"
               variant="default"
               size="sm"
-              className="pressable"
+              className="pressable rounded-full px-4"
               disabled={hasProblems || saveMutation.isPending}
               onClick={() => saveMutation.mutate()}
             >
