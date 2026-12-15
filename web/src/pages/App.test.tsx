@@ -689,7 +689,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByText("future-plan")).toBeTruthy();
   });
 
-  it("filters pages locally, sanitizes unsafe markdown links, and navigates across wikilinks", async () => {
+  it("filters and sorts pages locally, shows related workstream/page pills, sanitizes links, and handles missing pages", async () => {
     backend.pageDocs["cache-choice"] = {
       slug: "cache-choice",
       text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
@@ -701,12 +701,39 @@ describe("TacitContext Web UI", () => {
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("broken")).toBeTruthy();
 
+    // Header shows both Copy Path and Copy Markdown buttons plus related Workstream/Page pills from graph
+    expect(screen.getByRole("button", { name: "复制路径" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制原文" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "my-app" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Deploy Notes" })).toBeTruthy();
+
+    // Sort segmented control supports keyboard navigation
+    const sortGroup = screen.getByRole("radiogroup", { name: "排序方式" });
+    const updatedRadio = within(sortGroup).getByRole("radio", { name: "按更新时间" });
+    const titleRadio = within(sortGroup).getByRole("radio", { name: "按标题" });
+    expect(updatedRadio.tabIndex).toBe(0);
+    expect(titleRadio.tabIndex).toBe(-1);
+    updatedRadio.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(titleRadio.getAttribute("aria-checked")).toBe("true");
+
+    // Navigate via wikilink in body
     await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
     expect(await screen.findByText("Run smoke checks before tagging.")).toBeTruthy();
 
-    await user.type(screen.getByLabelText("过滤标题、slug 或摘要…"), "SQLite");
-    expect(screen.getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+    // Filter pages locally and clear via search clear button
+    const searchInput = screen.getByLabelText("过滤标题、slug 或摘要…");
+    const pageList = screen.getByRole("list", { name: "Pages 列表" });
+    await user.type(searchInput, "SQLite");
+    expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(within(pageList).getByRole("link", { name: /Deploy Notes/ })).toBeTruthy();
+
+    // Missing page slug renders friendly missing-link empty state
+    renderAt("/pages/no-such-page");
+    expect(await screen.findByText("未找到页面 [[no-such-page]]")).toBeTruthy();
   });
 
   it("filters raw sessions by machine, client and text, scans, and loads additional transcript lines", async () => {

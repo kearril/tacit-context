@@ -196,7 +196,10 @@ export const zh = {
   },
   pages: {
     title: "Pages",
+    listLabel: "Pages 列表",
     filterPlaceholder: "过滤标题、slug 或摘要…",
+    clearSearch: "清空搜索",
+    clearFilters: "清空",
     sortLabel: "排序方式",
     sortUpdated: "按更新时间",
     sortTitle: "按标题",
@@ -206,7 +209,10 @@ export const zh = {
     lines: (count: number) => `${count} 行`,
     updated: "更新于",
     copyPath: "复制路径",
+    copyMarkdown: "复制原文",
+    related: "关联",
     missingLink: (slug: string) => `未找到页面 [[${slug}]]`,
+    missingLinkDesc: "该页面尚未创建或已被移除。",
   },
   raw: {
     title: "Raw",

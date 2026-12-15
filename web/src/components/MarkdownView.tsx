@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 function safeDecodeSlug(raw: string): string | null {
   try {
     const decoded = decodeURIComponent(raw);
-    return /^[a-z0-9-]+$/i.test(decoded) ? decoded : null;
+    return /^[a-z0-9][a-z0-9-]*$/.test(decoded) ? decoded : null;
   } catch {
     return null;
   }

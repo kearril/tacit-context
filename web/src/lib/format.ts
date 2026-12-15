@@ -740,14 +740,10 @@ export function splitWorkstreamBody(body: string): readonly WorkstreamSection[] 
 /** Rewrites `[[slug]]` and `[[slug|label]]` outside fenced and inline code blocks into internal page links. */
 export function rewriteWikilinks(markdown: string): string {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  let inFence = false;
+  const inCode = computeCodeFlags(lines);
   return lines
-    .map((line) => {
-      if (line.trimStart().startsWith("```")) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) {
+    .map((line, i) => {
+      if (inCode[i]) {
         return line;
       }
       return line
@@ -756,10 +752,13 @@ export function rewriteWikilinks(markdown: string): string {
           if (index % 2 === 1) {
             return segment;
           }
-          return segment.replace(/\[\[([a-z0-9-]+)(?:\|([^\]]+))?\]\]/g, (_match, slug: string, label?: string) => {
-            const text = (label ?? slug).trim();
-            return `[${text}](${WIKILINK_SCHEME}${encodeURIComponent(slug)})`;
-          });
+          return segment.replace(
+            /\[\[([a-z0-9][a-z0-9-]*)(?:\|([^\]]+))?\]\]/g,
+            (_match, slug: string, label?: string) => {
+              const text = (label ?? slug).trim();
+              return `[${text}](${WIKILINK_SCHEME}${encodeURIComponent(slug)})`;
+            },
+          );
         })
         .join("");
     })
