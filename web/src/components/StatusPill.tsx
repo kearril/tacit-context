@@ -12,6 +12,7 @@ import {
   useSyncMutation,
   useTodayWarnings,
 } from "@/api/queries";
+import { StatusDot } from "@/components/StatusIndicator";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { resolveHealth } from "@/lib/health";
@@ -201,18 +202,10 @@ export function StatusPill() {
             {dotTone === "busy" ? (
               <span
                 aria-hidden="true"
-                className="size-2.5 shrink-0 animate-spin rounded-full border-2 border-primary/25 border-t-primary"
+                className="size-3 shrink-0 animate-spin rounded-full border-2 border-primary/25 border-t-primary"
               />
             ) : (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "status-pulse relative size-2 shrink-0 rounded-full",
-                  dotTone === "ok" && "bg-status-ok text-status-ok",
-                  dotTone === "warn" && "bg-status-warn text-status-warn",
-                  dotTone === "error" && "bg-status-error text-status-error",
-                )}
-              />
+              <StatusDot tone={dotTone} size="md" pulse />
             )}
             <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">{pillLabel}</span>
           </button>
@@ -371,7 +364,7 @@ function StatusBean({
 }) {
   const content = (
     <>
-      <span aria-hidden="true" className={cn("size-1.5 rounded-full", ok ? "bg-status-ok" : "bg-status-warn")} />
+      <StatusDot tone={ok ? "ok" : "warn"} size="sm" />
       <span>{label}</span>
     </>
   );

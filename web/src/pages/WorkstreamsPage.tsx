@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, FileText, Layers, Search } from "lucide-react";
+import { AlertTriangle, FileText, Layers, Monitor, RotateCcw } from "lucide-react";
+import * as m from "motion/react-m";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
@@ -9,39 +10,129 @@ import { useDocumentTitle } from "@/app/use-document-title";
 import { CopyButton } from "@/components/CopyButton";
 import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
+import { WorkstreamStatusIcon } from "@/components/StatusIndicator";
 import { Alert, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { copy } from "@/copy";
-import { stripFrontMatter } from "@/lib/format";
+import { splitWorkstreamBody, stripFrontMatter, type WorkstreamSection } from "@/lib/format";
+import { NAV_PILL_SPRING, PANEL_SWAP } from "@/lib/motion";
 import { pagePath, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 const t = copy.workstreams;
 
-type StatusFilter = "all" | "active" | "paused" | "archived";
-const WORKSTREAM_STATUSES = ["active", "paused", "archived"] as const;
+const WORKSTREAM_STATUSES = ["active", "paused", "done"] as const;
+type WorkstreamStatus = (typeof WORKSTREAM_STATUSES)[number];
 
-function statusDotClass(status: string): string {
-  switch (status) {
-    case "active":
-      return "bg-status-ok";
-    case "paused":
-      return "bg-status-warn";
-    default:
-      return "bg-muted-foreground/45";
+function toggleStatus(prev: ReadonlySet<WorkstreamStatus>, value: WorkstreamStatus): ReadonlySet<WorkstreamStatus> {
+  const next = new Set(prev);
+  if (next.has(value)) {
+    next.delete(value);
+  } else {
+    next.add(value);
   }
+  return next;
+}
+
+function WorkstreamBodyView({
+  sections,
+  hasHeaderReferences,
+}: {
+  readonly sections: readonly WorkstreamSection[];
+  readonly hasHeaderReferences: boolean;
+}) {
+  const visible = sections.filter(
+    (section) => !(hasHeaderReferences && section.kind === "references" && section.pureWikilinkList),
+  );
+
+  if (visible.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-7">
+      {visible.map((section, idx) => {
+        if (section.kind === "state") {
+          return (
+            <section
+              key={`${section.heading}-${idx}`}
+              className="flex flex-col gap-2.5 rounded-2xl border border-border/45 bg-surface/60 px-5 py-4"
+            >
+              <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                {section.heading}
+              </h2>
+              {section.markdown && (
+                <MarkdownView markdown={section.markdown} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+              )}
+            </section>
+          );
+        }
+
+        if (section.kind === "log") {
+          return (
+            <section key={`${section.heading}-${idx}`} className="flex flex-col gap-3">
+              <h2 className="border-b border-border/55 pb-2 text-[17px] font-semibold tracking-[-0.018em] text-foreground">
+                {section.heading}
+              </h2>
+              {section.logBlocks?.map((block, blockIdx) =>
+                block.kind === "markdown" ? (
+                  <MarkdownView key={`md-${blockIdx}`} markdown={block.markdown} />
+                ) : (
+                  <ol key={`log-${blockIdx}`} className="flex flex-col divide-y divide-border/40">
+                    {block.entries.map((entry, entryIdx) => (
+                      <li
+                        key={`${entry.date}-${entryIdx}`}
+                        className="flex flex-col gap-1.5 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-baseline sm:gap-5"
+                      >
+                        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 sm:w-44 sm:flex-col sm:items-start">
+                          <time className="font-mono text-xs font-medium text-foreground/80 tabular-nums">
+                            {entry.date}
+                          </time>
+                          {entry.machine && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                              <Monitor className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                              <span className="truncate">{entry.machine}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <MarkdownView
+                            markdown={entry.text}
+                            className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                ),
+              )}
+            </section>
+          );
+        }
+
+        return (
+          <section key={`${section.heading}-${idx}`} className="flex flex-col gap-3">
+            {section.heading && (
+              <h2 className="border-b border-border/55 pb-2 text-[17px] font-semibold tracking-[-0.018em] text-foreground">
+                {section.heading}
+              </h2>
+            )}
+            {section.markdown && (
+              <MarkdownView markdown={section.markdown} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
 }
 
 export function WorkstreamsPage() {
   const { name } = useParams();
   const qc = useQueryClient();
-  const [filterText, setFilterText] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [selectedStatuses, setSelectedStatuses] = useState<ReadonlySet<WorkstreamStatus>>(() => new Set());
 
   useDocumentTitle(name ? `${name} · ${t.title}` : t.title);
 
@@ -51,19 +142,26 @@ export function WorkstreamsPage() {
     staleTime: 15_000,
   });
 
+  const allItems = useMemo(() => listQuery.data?.workstreams ?? [], [listQuery.data]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<WorkstreamStatus, number> = { active: 0, paused: 0, done: 0 };
+    for (const item of allItems) {
+      if (item.status === "active" || item.status === "paused" || item.status === "done") {
+        counts[item.status] += 1;
+      }
+    }
+    return counts;
+  }, [allItems]);
+
+  const hasFilters = selectedStatuses.size > 0;
+
   const filtered = useMemo(() => {
-    const items = listQuery.data?.workstreams ?? [];
-    const needle = filterText.trim().toLowerCase();
-    return items.filter((item) => {
-      if (statusFilter !== "all" && item.status !== statusFilter) {
-        return false;
-      }
-      if (!needle) {
-        return true;
-      }
-      return item.name.toLowerCase().includes(needle) || (item.summary ?? "").toLowerCase().includes(needle);
-    });
-  }, [listQuery.data, filterText, statusFilter]);
+    if (!hasFilters) {
+      return allItems;
+    }
+    return allItems.filter((item) => selectedStatuses.has(item.status as WorkstreamStatus));
+  }, [allItems, hasFilters, selectedStatuses]);
 
   const activeName = name ?? filtered[0]?.name ?? null;
   const activeNameRef = useRef(activeName);
@@ -84,7 +182,7 @@ export function WorkstreamsPage() {
   });
 
   const setStatusMutation = useMutation({
-    mutationFn: ({ targetName, nextStatus }: { readonly targetName: string; readonly nextStatus: string }) =>
+    mutationFn: ({ targetName, nextStatus }: { readonly targetName: string; readonly nextStatus: WorkstreamStatus }) =>
       call(
         api.PUT("/api/workstreams/{name}", {
           params: { path: { name: targetName } },
@@ -107,101 +205,137 @@ export function WorkstreamsPage() {
     resetMutation();
   }, [activeName, resetMutation]);
 
+  const activeListItem = useMemo(() => allItems.find((w) => w.name === activeName) ?? null, [allItems, activeName]);
   const parsed = useMemo(() => (detailQuery.data ? stripFrontMatter(detailQuery.data.text) : null), [detailQuery.data]);
-  const currentStatus =
-    parsed?.frontMatter.status ?? listQuery.data?.workstreams.find((w) => w.name === activeName)?.status ?? "active";
-
-  const header = (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold">{t.title}</span>
-        {listQuery.data && (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {filtered.length}/{listQuery.data.workstreams.length}
-          </span>
-        )}
-      </div>
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          type="search"
-          aria-label={t.filterPlaceholder}
-          placeholder={t.filterPlaceholder}
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-          className="h-8 pl-8 text-[13px]"
-        />
-      </div>
-      <ToggleGroup
-        aria-label={t.statusFilterLabel}
-        value={[statusFilter]}
-        onValueChange={(vals) => {
-          const next = vals[0] as StatusFilter | undefined;
-          if (next) {
-            setStatusFilter(next);
-          }
-        }}
-        size="sm"
-        variant="outline"
-        className="w-full"
-      >
-        <ToggleGroupItem value="all" className="flex-1 text-xs">
-          {copy.common.all}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="active" className="flex-1 text-xs">
-          {t.statuses.active}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="paused" className="flex-1 text-xs">
-          {t.statuses.paused}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="archived" className="flex-1 text-xs">
-          {t.statuses.archived}
-        </ToggleGroupItem>
-      </ToggleGroup>
-    </div>
+  const bodySections = useMemo(
+    () => (detailQuery.data ? splitWorkstreamBody(parsed?.body ?? detailQuery.data.text) : []),
+    [detailQuery.data, parsed],
   );
 
-  const list = listQuery.isPending ? (
-    <div className="flex flex-col gap-2 p-3">
-      <Skeleton className="h-14 w-full" />
-      <Skeleton className="h-14 w-full" />
-      <Skeleton className="h-14 w-full" />
+  const currentStatus = parsed?.frontMatter.status ?? activeListItem?.status ?? "active";
+  const displaySummary = parsed?.frontMatter.summary || activeListItem?.summary || "";
+
+  function clearFilters() {
+    setSelectedStatuses(new Set());
+  }
+
+  const list = (
+    <div className="flex flex-col gap-3.5 p-3.5">
+      {/* Multi-select status filter pills (no title, no search bar) */}
+      <div className="flex flex-col gap-2 border-b border-border/50 pb-3.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[11px] font-medium tracking-wide text-muted-foreground">{t.statusFilterLabel}</span>
+          <div className="flex items-center gap-2">
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="pressable inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground"
+              >
+                <RotateCcw className="size-2.5" aria-hidden="true" />
+                <span>{t.clearFilters}</span>
+              </button>
+            )}
+            {listQuery.data && (
+              <span className="font-mono text-[11px] text-muted-foreground/75 tabular-nums">
+                {hasFilters ? `${filtered.length}/${allItems.length}` : allItems.length}
+              </span>
+            )}
+          </div>
+        </div>
+        <div role="group" aria-label={t.statusFilterLabel} className="flex flex-wrap gap-1.5">
+          {WORKSTREAM_STATUSES.map((st) => {
+            const active = selectedStatuses.has(st);
+            return (
+              <button
+                key={st}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedStatuses((prev) => toggleStatus(prev, st))}
+                className={cn(
+                  "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-all",
+                  active
+                    ? "jade-pill-active text-foreground ring-1 ring-primary/35"
+                    : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
+                )}
+              >
+                <WorkstreamStatusIcon status={st} className="size-3.5" />
+                <span>{t.statuses[st] ?? st}</span>
+                {listQuery.data && (
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-65">{statusCounts[st]}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Workstream list */}
+      {listQuery.isPending ? (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-16 w-full rounded-2xl" />
+          <Skeleton className="h-16 w-full rounded-2xl" />
+          <Skeleton className="h-16 w-full rounded-2xl" />
+        </div>
+      ) : listQuery.isError ? (
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>{copy.common.loadFailed(listQuery.error.message)}</AlertTitle>
+        </Alert>
+      ) : filtered.length === 0 ? (
+        <div className="flex flex-col items-center gap-2.5 px-3 py-8 text-center">
+          <p className="text-xs text-muted-foreground">{allItems.length === 0 ? t.empty : t.emptyFiltered}</p>
+          {hasFilters && (
+            <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="rounded-full">
+              <RotateCcw data-icon="inline-start" />
+              {t.clearFilters}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {filtered.map((ws) => {
+            const selected = ws.name === activeName;
+            return (
+              <li key={ws.name}>
+                <Link
+                  to={workstreamPath(ws.name)}
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    "pressable relative flex w-full flex-col gap-1 rounded-2xl px-3 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    selected ? "text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                  )}
+                >
+                  {selected && (
+                    <m.span
+                      layoutId="workstream-nav-pill"
+                      transition={NAV_PILL_SPRING}
+                      className="jade-pill-active absolute inset-0 rounded-2xl"
+                    />
+                  )}
+                  <div className="relative z-10 flex items-center gap-2">
+                    <WorkstreamStatusIcon status={ws.status} className="size-3.5" />
+                    <span
+                      className={cn(
+                        "truncate font-mono text-[13px]",
+                        selected ? "font-semibold text-foreground" : "font-medium text-foreground/90",
+                      )}
+                    >
+                      {ws.name}
+                    </span>
+                  </div>
+                  {ws.summary && (
+                    <p className="relative z-10 line-clamp-2 pl-5.5 text-xs leading-relaxed text-muted-foreground">
+                      {ws.summary}
+                    </p>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
-  ) : listQuery.isError ? (
-    <div className="p-3">
-      <Alert variant="destructive">
-        <AlertTriangle />
-        <AlertTitle>{copy.common.loadFailed(listQuery.error.message)}</AlertTitle>
-      </Alert>
-    </div>
-  ) : filtered.length === 0 ? (
-    <div className="p-6 text-center text-xs text-muted-foreground">
-      {listQuery.data.workstreams.length === 0 ? t.empty : t.emptyFiltered}
-    </div>
-  ) : (
-    <ul className="flex flex-col gap-0.5 p-2">
-      {filtered.map((ws) => {
-        const selected = ws.name === activeName;
-        return (
-          <li key={ws.name}>
-            <Link
-              to={workstreamPath(ws.name)}
-              aria-current={selected ? "page" : undefined}
-              className={cn(
-                "flex w-full flex-col gap-1 rounded-md px-2.5 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                selected ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted",
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <span className={cn("size-2 shrink-0 rounded-full", statusDotClass(ws.status))} />
-                <span className="truncate font-mono text-[13px] font-medium">{ws.name}</span>
-              </div>
-              {ws.summary && <p className="line-clamp-2 pl-4 text-xs text-muted-foreground">{ws.summary}</p>}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
   );
 
   const detail = !activeName ? (
@@ -218,7 +352,7 @@ export function WorkstreamsPage() {
     </div>
   ) : detailQuery.isPending ? (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-8 py-7">
-      <Skeleton className="h-8 w-56" />
+      <Skeleton className="h-8 w-56 rounded-xl" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />
     </div>
@@ -230,65 +364,102 @@ export function WorkstreamsPage() {
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-8 py-7">
-      <header className="flex flex-col gap-3 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className={cn("size-2.5 shrink-0 rounded-full", statusDotClass(currentStatus))} />
-            <h1 className="truncate font-mono text-lg font-semibold tracking-[-0.02em]">{detailQuery.data.name}</h1>
-          </div>
-          <div className="flex items-center gap-2">
-            {setStatusMutation.isError && (
-              <span role="alert" className="text-xs text-status-error">
-                {setStatusMutation.error.message}
-              </span>
-            )}
-            <Select
-              value={currentStatus}
-              disabled={setStatusMutation.isPending}
-              onValueChange={(val) => {
-                if (val && val !== currentStatus && activeName) {
-                  setStatusMutation.mutate({ targetName: activeName, nextStatus: val });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={t.statusLabel} className="w-30">
-                <SelectValue>{t.statuses[currentStatus] ?? currentStatus}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {WORKSTREAM_STATUSES.map((st) => (
-                    <SelectItem key={st} value={st}>
-                      {t.statuses[st] ?? st}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <CopyButton value={detailQuery.data.text} variant="outline" size="icon-sm" />
-          </div>
-        </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
+      <m.div
+        key={detailQuery.data.name}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={PANEL_SWAP}
+        className="flex flex-col gap-6"
+      >
+        <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <WorkstreamStatusIcon status={currentStatus} className="size-4.5" />
+              <h1 className="truncate font-mono text-lg font-semibold tracking-[-0.02em] text-foreground">
+                {detailQuery.data.name}
+              </h1>
+            </div>
 
-        {parsed?.frontMatter.summary && <p className="text-sm text-muted-foreground">{parsed.frontMatter.summary}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="radiogroup"
+                aria-label={t.statusLabel}
+                className="inline-flex items-center rounded-full border border-border/60 bg-surface/65 p-0.5"
+              >
+                {WORKSTREAM_STATUSES.map((st) => {
+                  const active = currentStatus === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={setStatusMutation.isPending}
+                      onClick={() => {
+                        if (!active && activeName) {
+                          setStatusMutation.mutate({ targetName: activeName, nextStatus: st });
+                        }
+                      }}
+                      className={cn(
+                        "pressable relative inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors disabled:opacity-60",
+                        active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {active && (
+                        <m.span
+                          layoutId="workstream-status-pill"
+                          transition={NAV_PILL_SPRING}
+                          className="jade-pill-active absolute inset-0 rounded-full"
+                        />
+                      )}
+                      <WorkstreamStatusIcon status={st} className="relative z-10 size-3.5" />
+                      <span className="relative z-10">{t.statuses[st] ?? st}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-        {detailQuery.data.referencedPages.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="mr-1 text-xs text-muted-foreground">{t.referencedPages}:</span>
-            {detailQuery.data.referencedPages.map((ref) => (
-              <Link key={ref.slug} to={pagePath(ref.slug)}>
-                <Badge variant="secondary" className="gap-1 font-normal hover:bg-accent hover:text-accent-foreground">
-                  <FileText className="size-3 opacity-70" />
-                  {ref.title || ref.slug}
-                </Badge>
-              </Link>
-            ))}
+              <CopyButton
+                value={detailQuery.data.text}
+                label={t.copyMarkdown}
+                variant="outline"
+                size="sm"
+                showText
+                className="rounded-full"
+              />
+            </div>
           </div>
-        )}
-      </header>
 
-      <MarkdownView markdown={parsed?.body ?? detailQuery.data.text} />
+          {setStatusMutation.isError && (
+            <p role="alert" className="text-xs text-status-error">
+              {setStatusMutation.error.message}
+            </p>
+          )}
+
+          {displaySummary && <p className="text-sm leading-relaxed text-muted-foreground">{displaySummary}</p>}
+
+          {detailQuery.data.referencedPages.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="mr-0.5 text-xs text-muted-foreground">{t.referencedPages}</span>
+              {detailQuery.data.referencedPages.map((ref) => (
+                <Link
+                  key={ref.slug}
+                  to={pagePath(ref.slug)}
+                  className="pressable inline-flex h-7 items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                >
+                  <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>{ref.title || ref.slug}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </header>
+
+        <WorkstreamBodyView sections={bodySections} hasHeaderReferences={detailQuery.data.referencedPages.length > 0} />
+      </m.div>
     </div>
   );
 
-  return <SplitPane header={header} list={list} detail={detail} detailScrollKey={activeName} />;
+  return <SplitPane list={list} detail={detail} detailScrollKey={activeName} />;
 }

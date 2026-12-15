@@ -8,6 +8,7 @@ import { useGraph, useStatus } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { ClientIcon } from "@/components/ClientIcon";
 import { KnowledgeGraph, type GraphNodeData } from "@/components/KnowledgeGraph";
+import { StatusDot, WorkstreamStatusIcon } from "@/components/StatusIndicator";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -265,22 +266,22 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                        <span
-                          aria-hidden="true"
-                          className="size-2.5 rounded-full"
-                          style={{
-                            background:
-                              selectedNode.kind === "workstream"
-                                ? selectedNode.status === "active"
-                                  ? "var(--node-ws)"
-                                  : "var(--node-ws-paused)"
-                                : selectedNode.kind === "raw"
+                        {selectedNode.kind === "workstream" ? (
+                          <WorkstreamStatusIcon status={selectedNode.status ?? "active"} className="size-3.5" />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="size-2.5 rounded-full"
+                            style={{
+                              background:
+                                selectedNode.kind === "raw"
                                   ? "var(--node-raw)"
                                   : selectedNeighbors.length === 0
                                     ? "var(--node-orphan)"
                                     : "var(--node-page)",
-                          }}
-                        />
+                            }}
+                          />
+                        )}
                         {selectedNode.kind === "workstream"
                           ? `${g.kindWorkstream} · ${copy.workstreams.statuses[selectedNode.status ?? "active"] ?? selectedNode.status}`
                           : selectedNode.kind === "raw"
@@ -491,15 +492,17 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                       className="size-3.5 shrink-0 text-muted-foreground"
                                     />
                                     <span>{clientDisplayName(client.name)}</span>
-                                    <span
-                                      aria-hidden="true"
-                                      className={cn(
-                                        "size-1.5 rounded-full",
-                                        state === "full" && "bg-status-ok",
-                                        state === "injected" && "bg-primary/70",
-                                        state === "captured" && "bg-status-warn",
-                                        state === "idle" && "bg-muted-foreground/45",
-                                      )}
+                                    <StatusDot
+                                      tone={
+                                        state === "full"
+                                          ? "ok"
+                                          : state === "injected"
+                                            ? "info"
+                                            : state === "captured"
+                                              ? "warn"
+                                              : "muted"
+                                      }
+                                      size="sm"
                                     />
                                   </m.button>
                                 </TooltipHint>
@@ -625,14 +628,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                               onClick={() => focusNode(ws.id)}
                               className="flex items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left transition-colors hover:bg-muted/55"
                             >
-                              <span
-                                aria-hidden="true"
-                                className="mt-1.5 size-2 shrink-0 rounded-full"
-                                style={{
-                                  background: "var(--node-ws)",
-                                  boxShadow: "0 0 0 4px var(--node-ws-ring)",
-                                }}
-                              />
+                              <WorkstreamStatusIcon status={ws.status ?? "active"} className="mt-1 size-3.5" />
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center justify-between gap-2">
                                   <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">

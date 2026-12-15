@@ -8,6 +8,7 @@ import {
   serializePersonaSections,
   shiftDateKey,
   splitPersona,
+  splitWorkstreamBody,
   stripFrontMatter,
 } from "./format";
 
@@ -147,6 +148,49 @@ describe("format utilities", () => {
     expect(out).toContain("[DB Pool](tacit-page://db-pool)");
     expect(out).toContain("`[[inline-ignored]]`");
     expect(out).toContain("[[fenced-ignored]]");
+  });
+
+  it("splits workstream sections, parses timeline log entries, and detects pure wikilink References", () => {
+    const body = [
+      "## Background",
+      "Core project context.",
+      "",
+      "## State",
+      "Working on [[cache-choice]].",
+      "",
+      "## Log",
+      "- 2026-11-01 (workstation): Initialized repository.",
+      "  Added baseline checks.",
+      "- 2026-11-03: Completed migration.",
+      "Additional unformatted note.",
+      "```md",
+      "## Fake Heading Inside Fence",
+      "```",
+      "",
+      "## References",
+      "- [[cache-choice]]",
+      "- [[deploy-notes|Deploy Guide]]",
+    ].join("\n");
+
+    const sections = splitWorkstreamBody(body);
+    expect(sections.map((s) => s.kind)).toEqual(["default", "state", "log", "references"]);
+    expect(sections[1]?.heading).toBe("State");
+    expect(sections[3]?.pureWikilinkList).toBe(true);
+
+    const logBlocks = sections[2]?.logBlocks ?? [];
+    expect(logBlocks).toHaveLength(2);
+    expect(logBlocks[0]).toEqual({
+      kind: "entries",
+      entries: [
+        { date: "2026-11-01", machine: "workstation", text: "Initialized repository.\nAdded baseline checks." },
+        { date: "2026-11-03", machine: null, text: "Completed migration." },
+      ],
+    });
+    expect(logBlocks[1]?.kind).toBe("markdown");
+
+    const mixedRefs = splitWorkstreamBody("## References\n- [[cache-choice]]\n- External note without wikilink");
+    expect(mixedRefs[0]?.kind).toBe("references");
+    expect(mixedRefs[0]?.pureWikilinkList).toBe(false);
   });
 
   it("compares semantic versions and shifts date keys", () => {

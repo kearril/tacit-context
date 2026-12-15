@@ -72,9 +72,9 @@
   --input: oklch(0.875 0.013 238);
   --ring: oklch(0.54 0.165 248);
 
-  --status-ok: oklch(0.56 0.14 164);
-  --status-warn: oklch(0.67 0.16 74);
-  --status-error: oklch(0.57 0.195 24);
+  --status-ok: oklch(0.55 0.105 170);
+  --status-warn: oklch(0.64 0.12 72);
+  --status-error: oklch(0.56 0.155 22);
 
   /* Floating Matte Jade Tokens */
   --glass-bg: oklch(0.992 0.004 205 / 0.9);
@@ -138,9 +138,9 @@
   --input: oklch(0.31 0.018 246);
   --ring: oklch(0.7 0.155 246);
 
-  --status-ok: oklch(0.72 0.14 164);
-  --status-warn: oklch(0.79 0.145 78);
-  --status-error: oklch(0.7 0.18 24);
+  --status-ok: oklch(0.73 0.105 170);
+  --status-warn: oklch(0.78 0.11 76);
+  --status-error: oklch(0.71 0.145 22);
 
   /* Floating Obsidian Glass Tokens */
   --glass-bg: oklch(0.194 0.014 230 / 0.78);
@@ -269,11 +269,11 @@
   .status-pulse::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -3px;
     border-radius: 999px;
     background: currentColor;
-    opacity: 0.25;
-    animation: jade-pulse-ring 2.4s ease-out infinite;
+    opacity: 0.22;
+    animation: jade-pulse-ring 2.6s ease-out infinite;
   }
 }
 

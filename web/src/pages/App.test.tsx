@@ -131,7 +131,21 @@ function createMockBackend(): MockBackend {
     workstreamDocs: {
       "my-app": {
         name: "my-app",
-        text: "---\nstatus: active\nsummary: Ship clean web UI\n---\n\n## State\nBuilding [[cache-choice]].\n",
+        text: [
+          "---",
+          "status: active",
+          "summary: Ship clean web UI",
+          "---",
+          "",
+          "## State",
+          "Building [[cache-choice]].",
+          "",
+          "## Log",
+          "- 2026-11-05 (workstation): Shipped layout base.",
+          "",
+          "## References",
+          "- [[cache-choice]]",
+        ].join("\n"),
         referencedPages: [
           {
             slug: "cache-choice",
@@ -614,34 +628,38 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByText("Trigger: When configuring local proxies")).toBeTruthy();
   });
 
-  it("filters workstreams by status and text, updates status, and follows referenced page links", async () => {
+  it("filters workstreams by multi-select status pills, hides duplicate References, switches status via segmented control, and follows referenced page links", async () => {
     const user = userEvent.setup();
     renderAt("/workstreams");
 
     expect(await screen.findByText(/Building/)).toBeTruthy();
+    expect(screen.getByText("2026-11-05")).toBeTruthy();
+    expect(screen.getByText("workstation")).toBeTruthy();
+    // Pure wikilink ## References section is hidden because header chips already list referencedPages
+    expect(screen.queryByRole("heading", { name: "References" })).toBeNull();
 
-    // Filter by status toggle group
-    await user.click(screen.getByRole("button", { name: "Paused" }));
+    // Multi-select status filter pills
+    const filterGroup = screen.getByRole("group", { name: "状态" });
+    await user.click(within(filterGroup).getByRole("button", { name: /Paused/ }));
     expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Active" }));
+
+    await user.click(within(filterGroup).getByRole("button", { name: /Active/ }));
     expect(screen.getByRole("link", { name: /my-app/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /db-migration/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "全部" }));
-
-    await user.type(screen.getByLabelText("过滤主线名称或摘要…"), "migration");
     expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
 
-    await user.clear(screen.getByLabelText("过滤主线名称或摘要…"));
+    await user.click(screen.getByRole("button", { name: "清空" }));
     await user.click(screen.getByRole("link", { name: /my-app/ }));
 
-    // Toggle workstream status via Select
-    await user.click(screen.getByRole("combobox", { name: "状态" }));
-    await user.click(await screen.findByRole("option", { name: "Paused" }));
+    // Switch workstream status via segmented radio group (including done)
+    const statusSwitch = screen.getByRole("radiogroup", { name: "状态" });
+    await user.click(within(statusSwitch).getByRole("radio", { name: "Paused" }));
     await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "paused" }));
 
-    // Referenced page badge navigates directly into Pages view
+    await user.click(within(statusSwitch).getByRole("radio", { name: "Done" }));
+    await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "done" }));
+
+    // Referenced page pill navigates directly into Pages view
     await user.click(await screen.findByRole("link", { name: /Cache Choice/ }));
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
   });
