@@ -140,7 +140,7 @@ export function PagesPage() {
       {filtered.map((item) => {
         const selected = item.slug === activeSlug;
         return (
-          <li key={item.slug}>
+          <li key={item.slug} className="list-row-virtual">
             <Link
               to={pagePath(item.slug)}
               aria-current={selected ? "page" : undefined}

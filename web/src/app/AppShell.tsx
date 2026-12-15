@@ -17,10 +17,29 @@ import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
-import { JELLY_SPRING, NAV_PILL_SPRING } from "@/lib/motion";
+import { JELLY_SPRING, NAV_PILL_SPRING, PAGE_SLIDE } from "@/lib/motion";
 import { PROJECT_URL, paths } from "@/lib/routes";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { OverviewPage } from "@/pages/OverviewPage";
+
+const ROUTE_ORDER: Readonly<Record<string, number>> = {
+  overview: 0,
+  persona: 1,
+  workstreams: 2,
+  pages: 3,
+  raw: 4,
+  settings: 5,
+};
+
+function routeGroupKey(pathname: string): string {
+  const first = pathname.split("/").filter(Boolean)[0];
+  return first ?? "overview";
+}
+
+function routeOrderIndex(key: string): number {
+  return ROUTE_ORDER[key] ?? 6;
+}
 
 const MAIN_NAV = [
   { to: paths.overview, label: copy.nav.overview, icon: OverviewGraphIcon, end: true },
@@ -37,25 +56,37 @@ export function AppShell() {
   const { resolved } = useTheme();
   const warningCount = warnings.data?.count ?? 0;
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const isOverview = location.pathname === paths.overview;
+  const [overviewMounted, setOverviewMounted] = useState(isOverview);
+  if (isOverview && !overviewMounted) {
+    setOverviewMounted(true);
+  }
+  const topRouteKey = routeGroupKey(location.pathname);
+  const currentIdx = routeOrderIndex(topRouteKey);
+  const [navTrack, setNavTrack] = useState({ idx: currentIdx, dir: 1 as 1 | -1 });
+  if (currentIdx !== navTrack.idx) {
+    setNavTrack({ idx: currentIdx, dir: currentIdx > navTrack.idx ? 1 : -1 });
+  }
+  const slideOffset = navTrack.dir * 24;
 
   return (
     <LazyMotion features={domMax}>
       <MotionConfig reducedMotion="user">
         <TooltipProvider>
           <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
-            {/* Soft ambient jade aura behind floating chrome */}
+            {/* Soft ambient jade aura behind floating chrome (pure radial gradients avoid costly large CSS blurs) */}
             <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
               <div
-                className="absolute -top-44 left-[12%] h-[40vw] w-[40vw] rounded-full blur-[96px]"
-                style={{ background: "radial-gradient(circle, var(--ambient-1), transparent 70%)" }}
+                className="absolute -top-48 left-[8%] h-[46vw] w-[46vw] rounded-full"
+                style={{ background: "radial-gradient(circle, var(--ambient-1) 0%, transparent 66%)" }}
               />
               <div
-                className="absolute right-[6%] -bottom-36 h-[34vw] w-[34vw] rounded-full blur-[96px]"
-                style={{ background: "radial-gradient(circle, var(--ambient-2), transparent 70%)" }}
+                className="absolute right-[2%] -bottom-44 h-[40vw] w-[40vw] rounded-full"
+                style={{ background: "radial-gradient(circle, var(--ambient-2) 0%, transparent 66%)" }}
               />
               <div
-                className="absolute top-[30%] -left-24 h-[28vw] w-[28vw] rounded-full blur-[96px]"
-                style={{ background: "radial-gradient(circle, var(--ambient-3), transparent 70%)" }}
+                className="absolute top-[26%] -left-32 h-[34vw] w-[34vw] rounded-full"
+                style={{ background: "radial-gradient(circle, var(--ambient-3) 0%, transparent 66%)" }}
               />
             </div>
 
@@ -166,7 +197,32 @@ export function AppShell() {
             </header>
 
             <main id="content" className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-16">
-              <Outlet />
+              {overviewMounted && (
+                <m.div
+                  hidden={!isOverview}
+                  aria-hidden={!isOverview}
+                  initial={false}
+                  animate={
+                    isOverview
+                      ? { opacity: 1, x: 0, transition: PAGE_SLIDE }
+                      : { opacity: 0, x: -24, transition: { duration: 0 } }
+                  }
+                  className={cn("min-h-0 flex-1 flex-col overflow-hidden", isOverview ? "flex" : "hidden")}
+                >
+                  <OverviewPage active={isOverview} />
+                </m.div>
+              )}
+              {!isOverview && (
+                <m.div
+                  key={topRouteKey}
+                  initial={{ opacity: 0, x: slideOffset }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={PAGE_SLIDE}
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
+                  <Outlet />
+                </m.div>
+              )}
             </main>
 
             <Toaster

@@ -20,6 +20,21 @@ export function shiftDateKey(key: string, days: number): string {
   return dateKey(dt);
 }
 
+const CLOCK_FMT = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+const SHORT_DATE_FMT = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit" });
+const FULL_DATE_FMT = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+const DAY_HEADING_SAME_YEAR_FMT = new Intl.DateTimeFormat("zh-CN", {
+  month: "long",
+  day: "numeric",
+  weekday: "short",
+});
+const DAY_HEADING_WITH_YEAR_FMT = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  weekday: "short",
+});
+
 export function formatClock(iso: string | null | undefined): string {
   if (!iso) {
     return "";
@@ -28,7 +43,7 @@ export function formatClock(iso: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return CLOCK_FMT.format(date);
 }
 
 export function formatShortDate(iso: string | null | undefined): string {
@@ -39,7 +54,7 @@ export function formatShortDate(iso: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+  return SHORT_DATE_FMT.format(date);
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
@@ -50,7 +65,7 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return `${date.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" })} ${formatClock(iso)}`;
+  return `${FULL_DATE_FMT.format(date)} ${CLOCK_FMT.format(date)}`;
 }
 
 export function formatDayHeading(key: string, today: string): string {
@@ -63,12 +78,7 @@ export function formatDayHeading(key: string, today: string): string {
   const [y, m, d] = key.split("-").map(Number);
   const [todayYear] = today.split("-").map(Number);
   const date = new Date(y, (m ?? 1) - 1, d ?? 1);
-  return date.toLocaleDateString("zh-CN", {
-    year: date.getFullYear() === todayYear ? undefined : "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-  });
+  return (date.getFullYear() === todayYear ? DAY_HEADING_SAME_YEAR_FMT : DAY_HEADING_WITH_YEAR_FMT).format(date);
 }
 
 export function isNewerVersion(candidate: string | null | undefined, current: string | null | undefined): boolean {

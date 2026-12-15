@@ -115,6 +115,7 @@ interface Uniforms {
 
 interface InteractiveDotGridProps {
   readonly containerRef: RefObject<HTMLDivElement | null>;
+  readonly active?: boolean;
   readonly isDark: boolean;
   readonly reducedMotion: boolean;
   readonly onFallback?: () => void;
@@ -158,17 +159,29 @@ function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
   return program;
 }
 
-export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFallback }: InteractiveDotGridProps) {
+export function InteractiveDotGrid({
+  containerRef,
+  active = true,
+  isDark,
+  reducedMotion,
+  onFallback,
+}: InteractiveDotGridProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const activeRef = useRef(active);
   const themeRef = useRef(isDark);
   const reducedRef = useRef(reducedMotion);
-  const kickRef = useRef<(() => void) | null>(null);
+  const ctlRef = useRef<{ syncAndKick: () => void; stop: () => void } | null>(null);
 
   useEffect(() => {
+    activeRef.current = active;
     themeRef.current = isDark;
     reducedRef.current = reducedMotion;
-    kickRef.current?.();
-  }, [isDark, reducedMotion]);
+    if (active) {
+      ctlRef.current?.syncAndKick();
+    } else {
+      ctlRef.current?.stop();
+    }
+  }, [active, isDark, reducedMotion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -239,11 +252,12 @@ export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFall
     let disposed = false;
 
     const syncCanvasSize = () => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (width <= 0 || height <= 0) return;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.round(rect.width * dpr));
-      const h = Math.max(1, Math.round(rect.height * dpr));
+      const w = Math.max(1, Math.round(width * dpr));
+      const h = Math.max(1, Math.round(height * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -252,7 +266,7 @@ export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFall
 
     const renderFrame = (now: number) => {
       rafId = null;
-      if (disposed || document.hidden) return;
+      if (disposed || document.hidden || !activeRef.current) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
 
@@ -342,13 +356,37 @@ export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFall
       }
     };
 
+    const stop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      mouse.inside = false;
+      mouse.energy = 0;
+      mouse.x = -9999;
+      mouse.y = -9999;
+      mouse.targetX = -9999;
+      mouse.targetY = -9999;
+      trailAge.fill(-1);
+      for (let i = 0; i < 4; i++) {
+        ripples[i * 4 + 2] = -1;
+        ripples[i * 4 + 3] = 0;
+      }
+    };
+
     const schedule = () => {
-      if (disposed || document.hidden || rafId !== null) return;
+      if (disposed || document.hidden || !activeRef.current || rafId !== null) return;
       lastFrameAt = performance.now();
       rafId = requestAnimationFrame(renderFrame);
     };
 
-    kickRef.current = schedule;
+    ctlRef.current = {
+      syncAndKick() {
+        syncCanvasSize();
+        schedule();
+      },
+      stop,
+    };
 
     const onPointerMove = (ev: PointerEvent) => {
       if (reducedRef.current) return;
@@ -421,8 +459,8 @@ export function InteractiveDotGrid({ containerRef, isDark, reducedMotion, onFall
 
     return () => {
       disposed = true;
-      kickRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      ctlRef.current = null;
+      stop();
       ro?.disconnect();
       container.removeEventListener("pointermove", onPointerMove);
       container.removeEventListener("pointerleave", onPointerLeave);

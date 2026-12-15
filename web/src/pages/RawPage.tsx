@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Folder, MessageSquareText, RefreshCw, Search, Wrench } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { api, call } from "@/api/client";
@@ -26,6 +26,18 @@ import { cn } from "@/lib/utils";
 
 const t = copy.raw;
 const PAGE_SIZE = 80;
+const LIST_INITIAL_COUNT = 40;
+const LIST_BATCH_STEP = 60;
+const EMPTY_TURNS: readonly ParsedTurn[] = [];
+const PARSED_PAGE_CACHE = new WeakMap<readonly string[], readonly ParsedTurn[]>();
+
+function parsePageLines(lines: readonly string[]): readonly ParsedTurn[] {
+  const cached = PARSED_PAGE_CACHE.get(lines);
+  if (cached) return cached;
+  const parsed = lines.map(parseJsonlLine).filter((turn) => turn.role !== "meta");
+  PARSED_PAGE_CACHE.set(lines, parsed);
+  return parsed;
+}
 
 interface ParsedTurn {
   readonly role: string;
@@ -54,6 +66,44 @@ function parseJsonlLine(line: string): ParsedTurn {
   }
 }
 
+const TranscriptTurnRow = memo(function TranscriptTurnRow({ turn }: { readonly turn: ParsedTurn }) {
+  if (turn.role === "tool") {
+    return (
+      <li className="turn-row-virtual flex items-start gap-2 rounded-md border border-border/80 bg-surface/60 px-3 py-2 font-mono text-xs text-muted-foreground">
+        <Wrench className="mt-0.5 size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{turn.summary ?? turn.text ?? turn.rawLine}</span>
+        {turn.ts && <span className="shrink-0 tabular-nums">{formatClock(turn.ts)}</span>}
+      </li>
+    );
+  }
+
+  const isUser = turn.role === "user";
+  return (
+    <li
+      className={cn(
+        "turn-row-virtual flex flex-col gap-1.5 rounded-lg px-4 py-3",
+        isUser ? "border border-border/80 bg-surface" : "bg-transparent px-1 py-1",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Badge variant={isUser ? "secondary" : "outline"} className="h-5 px-1.5 text-[11px]">
+          {t.roles[turn.role] ?? turn.role}
+        </Badge>
+        {turn.ts && (
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{formatClock(turn.ts)}</span>
+        )}
+      </div>
+      {isUser ? (
+        <p className="text-[14px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
+          {turn.text ?? ""}
+        </p>
+      ) : (
+        <MarkdownView markdown={turn.text ?? ""} className="text-[14px]" />
+      )}
+    </li>
+  );
+});
+
 export function RawPage() {
   const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -62,6 +112,9 @@ export function RawPage() {
   const [filterText, setFilterText] = useState("");
   const [machineFilter, setMachineFilter] = useState("all");
   const clientFilter = searchParams.get("client") ?? "all";
+  const filterKey = `${machineFilter}\0${clientFilter}\0${filterText}`;
+  const [listWindow, setListWindow] = useState({ key: filterKey, count: LIST_INITIAL_COUNT });
+  const loadMoreListRef = useRef<HTMLDivElement>(null);
 
   function setClientFilter(next: string) {
     setSearchParams(
@@ -151,9 +204,44 @@ export function RawPage() {
   });
 
   const turns = useMemo(() => {
-    const rawLines = linesQuery.data?.pages.flatMap((p) => p.lines) ?? [];
-    return rawLines.map(parseJsonlLine).filter((turn) => turn.role !== "meta");
+    const pages = linesQuery.data?.pages;
+    if (!pages || pages.length === 0) return EMPTY_TURNS;
+    if (pages.length === 1) return parsePageLines(pages[0].lines);
+    return pages.flatMap((p) => parsePageLines(p.lines));
   }, [linesQuery.data]);
+
+  // Defer Markdown-heavy transcript turns (including on cached remount) so top-bar pill and route slide never stall.
+  const deferredTurns = useDeferredValue(turns, EMPTY_TURNS);
+  const isTurnsStale = deferredTurns !== turns;
+
+  const selectedIndex = activeId ? filtered.findIndex((s) => s.id === activeId) : -1;
+  const minVisibleCount = selectedIndex >= 0 ? Math.max(LIST_INITIAL_COUNT, selectedIndex + 10) : LIST_INITIAL_COUNT;
+  const visibleCount = Math.max(minVisibleCount, listWindow.key === filterKey ? listWindow.count : LIST_INITIAL_COUNT);
+
+  const visibleSessions = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const hasMoreSessions = visibleCount < filtered.length;
+
+  useEffect(() => {
+    const sentinel = loadMoreListRef.current;
+    if (!sentinel || !hasMoreSessions || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const scrollRoot = sentinel.closest<HTMLElement>("[data-split-scroll]");
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setListWindow((prev) => ({
+            key: filterKey,
+            count:
+              Math.max(minVisibleCount, prev.key === filterKey ? prev.count : LIST_INITIAL_COUNT) + LIST_BATCH_STEP,
+          }));
+        }
+      },
+      { root: scrollRoot, rootMargin: "240px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [filterKey, hasMoreSessions, minVisibleCount, visibleCount]);
 
   const firstPage = linesQuery.data?.pages[0];
   const totalLines = firstPage?.total ?? activeSession?.entries ?? 0;
@@ -267,10 +355,10 @@ export function RawPage() {
     </div>
   ) : (
     <ul className="flex flex-col gap-0.5 p-2">
-      {filtered.map((session) => {
+      {visibleSessions.map((session) => {
         const selected = session.id === activeId;
         return (
-          <li key={session.id}>
+          <li key={session.id} className="list-row-virtual">
             <Link
               to={{
                 pathname: rawSessionPath(session.id),
@@ -301,6 +389,11 @@ export function RawPage() {
           </li>
         );
       })}
+      {hasMoreSessions && (
+        <li aria-hidden="true">
+          <div ref={loadMoreListRef} className="h-4" />
+        </li>
+      )}
     </ul>
   );
 
@@ -361,52 +454,10 @@ export function RawPage() {
         </div>
       </header>
 
-      <ol className="flex flex-col gap-4">
-        {turns.map((turn, idx) => {
-          if (turn.role === "tool") {
-            return (
-              <li
-                key={idx}
-                className="flex items-start gap-2 rounded-md border border-border/80 bg-surface/60 px-3 py-2 font-mono text-xs text-muted-foreground"
-              >
-                <Wrench className="mt-0.5 size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  {turn.summary ?? turn.text ?? turn.rawLine}
-                </span>
-                {turn.ts && <span className="shrink-0 tabular-nums">{formatClock(turn.ts)}</span>}
-              </li>
-            );
-          }
-
-          const isUser = turn.role === "user";
-          return (
-            <li
-              key={idx}
-              className={cn(
-                "flex flex-col gap-1.5 rounded-lg px-4 py-3",
-                isUser ? "border border-border/80 bg-surface" : "bg-transparent px-1 py-1",
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant={isUser ? "secondary" : "outline"} className="h-5 px-1.5 text-[11px]">
-                  {t.roles[turn.role] ?? turn.role}
-                </Badge>
-                {turn.ts && (
-                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {formatClock(turn.ts)}
-                  </span>
-                )}
-              </div>
-              {isUser ? (
-                <p className="text-[14px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
-                  {turn.text ?? ""}
-                </p>
-              ) : (
-                <MarkdownView markdown={turn.text ?? ""} className="text-[14px]" />
-              )}
-            </li>
-          );
-        })}
+      <ol className={cn("flex flex-col gap-4 transition-opacity duration-150", isTurnsStale && "opacity-55")}>
+        {deferredTurns.map((turn, idx) => (
+          <TranscriptTurnRow key={idx} turn={turn} />
+        ))}
       </ol>
 
       {linesQuery.hasNextPage && (

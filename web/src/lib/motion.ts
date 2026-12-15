@@ -1,8 +1,13 @@
 export const NAV_PILL_SPRING = {
   type: "spring",
-  stiffness: 250,
-  damping: 24,
-  mass: 1.05,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.72,
+} as const;
+
+export const PAGE_SLIDE = {
+  duration: 0.2,
+  ease: [0.22, 1, 0.36, 1],
 } as const;
 
 export const LIQUID_SPRING = {
@@ -14,9 +19,19 @@ export const LIQUID_SPRING = {
 
 export const PANEL_SPRING = {
   type: "spring",
-  stiffness: 300,
-  damping: 27,
-  mass: 0.95,
+  stiffness: 560,
+  damping: 36,
+  mass: 0.62,
+} as const;
+
+export const PANEL_EXIT = {
+  duration: 0.085,
+  ease: [0.4, 0, 1, 1],
+} as const;
+
+export const PANEL_SWAP = {
+  duration: 0.14,
+  ease: [0.22, 1, 0.36, 1],
 } as const;
 
 export const JELLY_SPRING = {

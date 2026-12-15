@@ -286,6 +286,17 @@
   }
 }
 
+/* Native list-item virtualization for long scrollable panes (Raw / Pages) */
+.list-row-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.turn-row-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
 @keyframes float-bar-in {
   from {
     opacity: 0;

@@ -1,4 +1,4 @@
-import { LocateFixed, Minus, Orbit, Plus, Search } from "lucide-react";
+import { LocateFixed, Minus, Orbit, Plus, Search, Sparkles } from "lucide-react";
 import * as m from "motion/react-m";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -17,6 +17,7 @@ export type GraphNodeData = components["schemas"]["GraphNode"];
 type GraphEdgeData = components["schemas"]["GraphEdge"];
 
 interface KnowledgeGraphProps {
+  readonly active?: boolean;
   readonly totalNodes: number;
   readonly nodes: readonly GraphNodeData[];
   readonly edges: readonly GraphEdgeData[];
@@ -64,6 +65,24 @@ function supportsWebGL2(): boolean {
   }
 }
 
+const STARFIELD_MOTION_STORAGE_KEY = "tacit-starfield-motion";
+
+function readStarfieldMotionPreference(): boolean {
+  try {
+    return window.localStorage.getItem(STARFIELD_MOTION_STORAGE_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function saveStarfieldMotionPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STARFIELD_MOTION_STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
 function nodeDotColor(node: GraphNodeData, degree: number): string {
   if (node.kind === "workstream") {
     return node.status === "active" ? "var(--node-ws)" : "var(--node-ws-paused)";
@@ -75,6 +94,7 @@ function nodeDotColor(node: GraphNodeData, degree: number): string {
 }
 
 export function KnowledgeGraph({
+  active = true,
   totalNodes,
   nodes,
   edges,
@@ -100,8 +120,29 @@ export function KnowledgeGraph({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [layoutMode, setLayoutMode] = useState<StarfieldLayoutMode>("constellation");
-  const [autoRotate, setAutoRotate] = useState(true);
+  const [starfieldMotion, setStarfieldMotion] = useState<boolean>(() => readStarfieldMotionPreference());
+  const [autoRotate, setAutoRotate] = useState(false);
   const [viewportSize, setViewportSize] = useState({ width: 860, height: 620 });
+
+  const ambientMotion = starfieldMotion && !reducedMotion;
+
+  function toggleStarfieldMotion() {
+    const next = !starfieldMotion;
+    setStarfieldMotion(next);
+    saveStarfieldMotionPreference(next);
+    if (!next) {
+      setAutoRotate(false);
+    }
+  }
+
+  function toggleAutoRotate() {
+    const next = !autoRotate;
+    setAutoRotate(next);
+    if (next && !starfieldMotion) {
+      setStarfieldMotion(true);
+      saveStarfieldMotionPreference(true);
+    }
+  }
 
   const containerRef = useRef<HTMLDivElement>(null);
   const starfieldRef = useRef<Starfield3DHandle>(null);
@@ -117,9 +158,10 @@ export function KnowledgeGraph({
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setViewportSize({ width: rect.width, height: rect.height });
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      if (width > 0 && height > 0) {
+        setViewportSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
       }
     };
     update();
@@ -127,7 +169,7 @@ export function KnowledgeGraph({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [active]);
 
   const hoveredNode = useMemo(
     () => (hoveredId ? (nodes.find((n) => n.id === hoveredId) ?? null) : null),
@@ -169,7 +211,7 @@ export function KnowledgeGraph({
     }
   }, [hoveredNode, positionHoverTip]);
 
-  const useLiveDotGrid = hasWebGL && !dotGridFailed;
+  const useLiveDotGrid = hasWebGL && !dotGridFailed && ambientMotion;
 
   if (totalNodes === 0) {
     const shaderColors = isDark
@@ -185,7 +227,7 @@ export function KnowledgeGraph({
           <Suspense fallback={null}>
             <LazyMeshGradient
               colors={shaderColors}
-              speed={reducedMotion ? 0 : 0.24}
+              speed={reducedMotion || !active ? 0 : 0.24}
               distortion={0.45}
               swirl={0.22}
               className="pointer-events-none absolute inset-0 size-full opacity-75"
@@ -248,6 +290,7 @@ export function KnowledgeGraph({
       {useLiveDotGrid && (
         <InteractiveDotGrid
           containerRef={containerRef}
+          active={active}
           isDark={isDark}
           reducedMotion={reducedMotion}
           onFallback={handleDotFallback}
@@ -288,6 +331,8 @@ export function KnowledgeGraph({
         <Suspense fallback={null}>
           <LazyStarfield3D
             ref={starfieldRef}
+            active={active}
+            ambientMotion={ambientMotion}
             nodes={nodes}
             edges={edges}
             adjacency={adjacency}
@@ -388,22 +433,45 @@ export function KnowledgeGraph({
 
         <span aria-hidden="true" className="h-4 w-px bg-border/75" />
 
-        <TooltipHint content={autoRotate ? gCopy.autoRotateOn : gCopy.autoRotateOff} side="top">
-          <m.button
-            type="button"
-            aria-pressed={autoRotate}
-            whileTap={{ scale: 0.93 }}
-            transition={JELLY_SPRING}
-            onClick={() => setAutoRotate((v) => !v)}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
-              autoRotate ? "jade-pill-active text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Orbit className="size-3.5" aria-hidden="true" />
-            <span>{gCopy.autoRotate}</span>
-          </m.button>
-        </TooltipHint>
+        <div className="inline-flex items-center gap-0.5">
+          <TooltipHint content={ambientMotion ? gCopy.ambientMotionOn : gCopy.ambientMotionOff} side="top">
+            <m.button
+              type="button"
+              aria-pressed={ambientMotion}
+              disabled={reducedMotion}
+              whileTap={reducedMotion ? undefined : { scale: 0.93 }}
+              transition={JELLY_SPRING}
+              onClick={toggleStarfieldMotion}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors disabled:opacity-45",
+                ambientMotion ? "jade-pill-active text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              <span>{gCopy.ambientMotion}</span>
+            </m.button>
+          </TooltipHint>
+
+          <TooltipHint content={autoRotate && ambientMotion ? gCopy.autoRotateOn : gCopy.autoRotateOff} side="top">
+            <m.button
+              type="button"
+              aria-pressed={autoRotate && ambientMotion}
+              disabled={reducedMotion}
+              whileTap={reducedMotion ? undefined : { scale: 0.93 }}
+              transition={JELLY_SPRING}
+              onClick={toggleAutoRotate}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors disabled:opacity-45",
+                autoRotate && ambientMotion
+                  ? "jade-pill-active text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Orbit className="size-3.5" aria-hidden="true" />
+              <span>{gCopy.autoRotate}</span>
+            </m.button>
+          </TooltipHint>
+        </div>
 
         <span aria-hidden="true" className="h-4 w-px bg-border/75" />
 
