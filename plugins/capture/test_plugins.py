@@ -513,11 +513,26 @@ class ReferencePluginTests(unittest.TestCase):
                     events = run_plugin(script, base_payload, env=env)
                     self.assertEqual([e["id"] for e in events if e["type"] == "session"], [expected_id])
 
-            # Explicit --sessions-dir with leading '~/' is expanded by the plugin itself.
+            # Explicit --sessions-dir with leading '~/' overrides default directories (distinct paths & ids).
+            custom_claude = fake_home / "custom-claude" / "demo" / "s1-custom.jsonl"
+            custom_claude.parent.mkdir(parents=True)
+            custom_claude.write_text(claude_file.read_text(encoding="utf-8"), encoding="utf-8")
+            make_old(custom_claude)
+
+            custom_omp = fake_home / "custom-omp" / "s2-custom.jsonl"
+            custom_omp.parent.mkdir(parents=True)
+            custom_omp.write_text(omp_file.read_text(encoding="utf-8"), encoding="utf-8")
+            make_old(custom_omp)
+
+            custom_agy = fake_home / "custom-agy" / "conv-custom" / ".system_generated" / "logs" / "transcript.jsonl"
+            custom_agy.parent.mkdir(parents=True)
+            custom_agy.write_text(agy_file.read_text(encoding="utf-8"), encoding="utf-8")
+            make_old(custom_agy)
+
             tilde_cases = [
-                ("claude.py", "~/.claude/projects", "s1"),
-                ("omp.py", "~/.omp/agent/sessions", "s2"),
-                ("antigravity.py", "~/.gemini/antigravity-cli/brain", "conv-default"),
+                ("claude.py", "~/custom-claude", "s1-custom"),
+                ("omp.py", "~/custom-omp", "s2-custom"),
+                ("antigravity.py", "~/custom-agy", "conv-custom"),
             ]
             for script, tilde_path, expected_id in tilde_cases:
                 with self.subTest(case="tilde-override", script=script):

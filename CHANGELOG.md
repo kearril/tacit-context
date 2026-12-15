@@ -7,7 +7,7 @@ Format: each release has a `## <version> - <date>` heading (without the `v` pref
 ## Unreleased
 
 ### Breaking Changes
-- **Removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**: Removed `sessionsDir` from `config.yaml`, client presets, Settings HTTP API / OpenAPI contract, Web UI client form, and capture plugin `stdin` payloads, leaving source discovery entirely to each plugin. Upgraded `ProtocolVersion` in `stdin` JSON to string `"1.1"`. Reference plugins under `plugins/capture/` (`claude.py`, `omp.py`, `antigravity.py`) now default to each client's standard sessions folder and accept an optional `--sessions-dir <path>` override. When upgrading, remove `sessionsDir` entries from `config.yaml` and refresh any locally copied reference plugins.
+- **Removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**: Removed `sessionsDir` from `config.yaml`, client presets, Settings HTTP API / OpenAPI contract, Web UI client form, and capture plugin `stdin` payloads, leaving source discovery entirely to each plugin. Upgraded the `version` field in `stdin` JSON to string `"1.1"`. Reference plugins under `plugins/capture/` (`claude.py`, `omp.py`, `antigravity.py`) now default to each client's standard sessions folder and accept an optional `--sessions-dir <path>` override. When upgrading, remove `sessionsDir` entries from `config.yaml` and refresh any locally copied reference plugins.
 
 ---
 
