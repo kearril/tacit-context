@@ -694,6 +694,10 @@ describe("TacitContext Web UI", () => {
       slug: "cache-choice",
       text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
     };
+    backend.pageDocs["deploy-notes"] = {
+      slug: "deploy-notes",
+      text: "---\ntitle: Deploy Notes\nsummary: Release archive packaging checklist\nupdated: 2026-11-02\n---\n\nRun smoke checks before tagging. See [[no-such-page|Missing Doc]].\n",
+    };
     const user = userEvent.setup();
     renderAt("/pages");
 
@@ -719,9 +723,9 @@ describe("TacitContext Web UI", () => {
 
     // Navigate via wikilink in body
     await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
-    expect(await screen.findByText("Run smoke checks before tagging.")).toBeTruthy();
+    expect(await screen.findByText(/Run smoke checks before tagging/)).toBeTruthy();
 
-    // Filter pages locally and clear via search clear button
+    // Filter pages locally, clear via search clear button, and return focus to search input
     const searchInput = screen.getByLabelText("过滤标题、slug 或摘要…");
     const pageList = screen.getByRole("list", { name: "Pages 列表" });
     await user.type(searchInput, "SQLite");
@@ -730,9 +734,10 @@ describe("TacitContext Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: "清空搜索" }));
     expect(within(pageList).getByRole("link", { name: /Deploy Notes/ })).toBeTruthy();
+    expect(document.activeElement).toBe(searchInput);
 
-    // Missing page slug renders friendly missing-link empty state
-    renderAt("/pages/no-such-page");
+    // Navigating from a loaded page to a broken wikilink settles immediately into the missing-page state
+    await user.click(screen.getByRole("link", { name: "Missing Doc" }));
     expect(await screen.findByText("未找到页面 [[no-such-page]]")).toBeTruthy();
   });
 

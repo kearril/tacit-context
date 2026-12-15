@@ -137,7 +137,7 @@ describe("format utilities", () => {
   it("rewrites wikilinks outside inline and fenced code blocks", () => {
     const md = [
       "See [[cache-choice]] and [[db-pool|DB Pool]].",
-      "Keep `[[inline-ignored]]`, [[-bad-slug]] and [[Upper-Case]] intact.",
+      "Keep `[[inline-ignored]]`, ``[[double-ignored]]``, [[-bad-slug]] and [[Upper-Case]] intact.",
       "```md",
       "[[fenced-ignored]]",
       "```",
@@ -150,6 +150,7 @@ describe("format utilities", () => {
     expect(out).toContain("[cache-choice](tacit-page://cache-choice)");
     expect(out).toContain("[DB Pool](tacit-page://db-pool)");
     expect(out).toContain("`[[inline-ignored]]`");
+    expect(out).toContain("``[[double-ignored]]``");
     expect(out).toContain("[[-bad-slug]]");
     expect(out).toContain("[[Upper-Case]]");
     expect(out).toContain("[[fenced-ignored]]");

@@ -737,6 +737,9 @@ export function splitWorkstreamBody(body: string): readonly WorkstreamSection[] 
   return sections;
 }
 
+// Matches Core Markdown.InlineCode (`(`+).+?\1`) before wikilinks so multi-backtick spans stay untouched.
+const INLINE_CODE_OR_WIKILINK_RE = /(`+).+?\1|\[\[([a-z0-9][a-z0-9-]*)(?:\|([^\]]+))?\]\]/g;
+
 /** Rewrites `[[slug]]` and `[[slug|label]]` outside fenced and inline code blocks into internal page links. */
 export function rewriteWikilinks(markdown: string): string {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -746,21 +749,16 @@ export function rewriteWikilinks(markdown: string): string {
       if (inCode[i]) {
         return line;
       }
-      return line
-        .split(/(`[^`]*`)/g)
-        .map((segment, index) => {
-          if (index % 2 === 1) {
-            return segment;
+      return line.replace(
+        INLINE_CODE_OR_WIKILINK_RE,
+        (match, _backticks: string | undefined, slug: string | undefined, label: string | undefined) => {
+          if (!slug) {
+            return match;
           }
-          return segment.replace(
-            /\[\[([a-z0-9][a-z0-9-]*)(?:\|([^\]]+))?\]\]/g,
-            (_match, slug: string, label?: string) => {
-              const text = (label ?? slug).trim();
-              return `[${text}](${WIKILINK_SCHEME}${encodeURIComponent(slug)})`;
-            },
-          );
-        })
-        .join("");
+          const text = (label ?? slug).trim();
+          return `[${text}](${WIKILINK_SCHEME}${encodeURIComponent(slug)})`;
+        },
+      );
     })
     .join("\n");
 }

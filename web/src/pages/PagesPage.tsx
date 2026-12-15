@@ -38,6 +38,7 @@ export function PagesPage() {
   const [filterText, setFilterText] = useState("");
   const deferredFilter = useDeferredValue(filterText);
   const [sortBy, setSortBy] = useState<SortBy>("updated");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const sortRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const listQuery = useQuery({
@@ -85,8 +86,15 @@ export function PagesPage() {
     },
     enabled: activeSlug !== null,
     placeholderData: keepPreviousData,
+    // Skip retry on 404 so missing wikilinks settle immediately instead of lingering on placeholder data.
+    retry: (failureCount, error) => !(error instanceof ApiError && error.status === 404) && failureCount < 1,
     staleTime: 15_000,
   });
+
+  const detailMeta = useMemo(
+    () => allPages.find((p) => p.slug === detailQuery.data?.slug) ?? null,
+    [allPages, detailQuery.data?.slug],
+  );
 
   const parsed = useMemo(() => (detailQuery.data ? stripFrontMatter(detailQuery.data.text) : null), [detailQuery.data]);
 
@@ -145,6 +153,11 @@ export function PagesPage() {
     }
   }
 
+  function clearSearch() {
+    setFilterText("");
+    searchInputRef.current?.focus();
+  }
+
   const header = (
     <div className="flex flex-col gap-2.5">
       <div className="relative">
@@ -153,6 +166,7 @@ export function PagesPage() {
           aria-hidden="true"
         />
         <input
+          ref={searchInputRef}
           type="text"
           aria-label={t.filterPlaceholder}
           placeholder={t.filterPlaceholder}
@@ -170,7 +184,7 @@ export function PagesPage() {
           <button
             type="button"
             aria-label={t.clearSearch}
-            onClick={() => setFilterText("")}
+            onClick={clearSearch}
             className="pressable absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X className="size-3.5" aria-hidden="true" />
@@ -242,7 +256,7 @@ export function PagesPage() {
     <div className="flex flex-col items-center gap-2.5 px-4 py-8 text-center">
       <p className="text-xs text-muted-foreground">{allPages.length === 0 ? t.empty : t.emptyFiltered}</p>
       {hasFilter && (
-        <Button type="button" variant="outline" size="sm" onClick={() => setFilterText("")} className="rounded-full">
+        <Button type="button" variant="outline" size="sm" onClick={clearSearch} className="rounded-full">
           <RotateCcw data-icon="inline-start" />
           {t.clearFilters}
         </Button>
@@ -298,9 +312,9 @@ export function PagesPage() {
     </ul>
   );
 
-  const displayTitle = parsed?.frontMatter.title || activeMeta?.title || detailQuery.data?.slug || "";
-  const displaySummary = parsed?.frontMatter.summary || activeMeta?.summary || "";
-  const displayUpdated = parsed?.frontMatter.updated || activeMeta?.updated || "";
+  const displayTitle = parsed?.frontMatter.title || detailMeta?.title || detailQuery.data?.slug || "";
+  const displaySummary = parsed?.frontMatter.summary || detailMeta?.summary || "";
+  const displayUpdated = parsed?.frontMatter.updated || detailMeta?.updated || "";
   const hasRelated = related.workstreams.length > 0 || related.pages.length > 0;
   const isMissingPage =
     detailQuery.isError && detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
@@ -355,9 +369,9 @@ export function PagesPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{displayTitle}</h1>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {activeMeta?.path && (
+              {detailMeta?.path && (
                 <CopyButton
-                  value={activeMeta.path}
+                  value={detailMeta.path}
                   label={t.copyPath}
                   variant="outline"
                   size="sm"
@@ -388,10 +402,10 @@ export function PagesPage() {
                 </span>
               </>
             )}
-            {activeMeta && (
+            {detailMeta && (
               <>
                 <span>·</span>
-                <span>{t.lines(activeMeta.lines)}</span>
+                <span>{t.lines(detailMeta.lines)}</span>
               </>
             )}
           </div>
@@ -403,20 +417,20 @@ export function PagesPage() {
                 <Link
                   key={ws.id}
                   to={workstreamPath(ws.slug)}
-                  className="pressable inline-flex h-7 items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 font-mono text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                  className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 font-mono text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
                 >
                   <WorkstreamStatusIcon status={ws.status || "active"} className="size-3.5" />
-                  <span>{ws.slug}</span>
+                  <span className="truncate">{ws.slug}</span>
                 </Link>
               ))}
               {related.pages.map((page) => (
                 <Link
                   key={page.id}
                   to={pagePath(page.slug)}
-                  className="pressable inline-flex h-7 items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                  className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
                 >
                   <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span>{page.title || page.slug}</span>
+                  <span className="truncate">{page.title || page.slug}</span>
                 </Link>
               ))}
             </div>
