@@ -61,7 +61,6 @@ sync:
 clients:
   - name: claude
     contextFile: ~/.claude/CLAUDE.md
-    sessionsDir: ~/.claude/projects
     capture: [python3, ~/.tacit/plugins/claude.py]
 models:
   embedding:
@@ -88,7 +87,6 @@ retrieval:
 | `sync.pullMinutes` | `5` | 是 | `0–1440`；双仓共用定时拉取周期，`0` 关闭定时拉取 |
 | `clients[].name` | —（必填） | 是 | `1–32` 位 `[a-z0-9-]`，配置内唯一 |
 | `clients[].contextFile` | —（必填） | 是 | 全局上下文文件路径，**多个客户端不得共用同一文件** |
-| `clients[].sessionsDir` | 空 | 是 | 传给采集插件的源目录（支持 `~` 展开）；可选，省略时传 `null` |
 | `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集） |
 | `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 可选 |
 | `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |

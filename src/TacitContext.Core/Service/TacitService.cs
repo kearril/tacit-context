@@ -280,13 +280,13 @@ internal sealed class TacitService : IAsyncDisposable
             var match = _settings.Clients.FirstOrDefault(item => string.Equals(item.Name, trimmed, StringComparison.Ordinal));
             if (match is not { Capture.Count: > 0 })
                 throw new TacitException(TacitError.RequestInvalid, $"Client \"{trimmed}\" is not configured with a capture plugin.");
-            sources = [new TranscriptSource(match.Name, match.SessionsDir, match.Capture)];
+            sources = [new TranscriptSource(match.Name, match.Capture)];
         }
         else
         {
             sources = _settings.Clients
                 .Where(item => item.Capture is { Count: > 0 })
-                .Select(item => new TranscriptSource(item.Name, item.SessionsDir, item.Capture!))
+                .Select(item => new TranscriptSource(item.Name, item.Capture!))
                 .ToList();
         }
 

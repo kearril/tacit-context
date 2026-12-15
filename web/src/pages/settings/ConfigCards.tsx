@@ -522,7 +522,7 @@ export function BehaviorCard({
   );
 }
 
-type ClientField = "name" | "contextFile" | "sessionsDir" | "capture";
+type ClientField = "name" | "contextFile" | "capture";
 
 type ClientDialogState =
   | { readonly step: "pick" }
@@ -625,7 +625,7 @@ export function ClientsCard({
   // Place the candidate client last so duplicate-name / shared-file conflicts always attribute to the open dialog.
   const dialogProblems = (() => {
     if (!dialog || dialog.step !== "form") {
-      return { name: null, contextFile: null, sessionsDir: null, capture: null, hasAny: false };
+      return { name: null, contextFile: null, capture: null, hasAny: false };
     }
     const siblings = dialog.mode === "edit" ? form.clients.filter((item) => item.id !== dialog.clientId) : form.clients;
     const candidateClients = [...siblings, dialog.draft];
@@ -641,9 +641,8 @@ export function ClientsCard({
     };
     const name = pick("name");
     const contextFile = pick("contextFile");
-    const sessionsDir = pick("sessionsDir");
     const capture = pick("capture");
-    return { name, contextFile, sessionsDir, capture, hasAny: Boolean(name || contextFile || sessionsDir || capture) };
+    return { name, contextFile, capture, hasAny: Boolean(name || contextFile || capture) };
   })();
 
   function fieldError(field: ClientField): string | null {
@@ -656,7 +655,6 @@ export function ClientsCard({
 
   const nameError = fieldError("name");
   const contextFileError = fieldError("contextFile");
-  const sessionsDirError = fieldError("sessionsDir");
   const captureError = fieldError("capture");
 
   function handleDialogSubmit(event: FormEvent) {
@@ -837,20 +835,6 @@ export function ClientsCard({
                     {contextFileError && <FieldError>{contextFileError}</FieldError>}
                   </Field>
                 </div>
-
-                <Field data-invalid={sessionsDirError ? true : undefined}>
-                  <FieldLabel htmlFor="dialog-client-sessions">{f.sessionsDir}</FieldLabel>
-                  <Input
-                    id="dialog-client-sessions"
-                    spellCheck={false}
-                    autoComplete="off"
-                    value={dialog.draft.sessionsDir}
-                    placeholder="~/.claude/projects"
-                    aria-invalid={sessionsDirError ? true : undefined}
-                    onChange={(e) => updateDraft("sessionsDir", { sessionsDir: e.target.value })}
-                  />
-                  {sessionsDirError && <FieldError>{sessionsDirError}</FieldError>}
-                </Field>
 
                 <Field data-invalid={captureError ? true : undefined}>
                   <FieldLabel htmlFor="dialog-client-capture">{f.captureCmd}</FieldLabel>

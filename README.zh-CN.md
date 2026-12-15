@@ -85,7 +85,7 @@ Agent 随时可运行 `tacit guide` 获取完整写入指南，或 `tacit --help
 
 - [`docs/design.md`](docs/design.md) — 系统核心设计：四层模型、独立双管道检索、托管区块投影、双仓同步与安全边界
 - [`docs/operations.md`](docs/operations.md) — 数据布局、文件格式速查、`config.yaml` 参数表、多机同步、维护、排障与打包
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 语言无关的原始对话采集插件协议（v1，`stdin` JSON / `stdout` NDJSON）与零依赖 Python 3 参考插件
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 语言无关的原始对话采集插件协议（v1.1，`stdin` JSON / `stdout` NDJSON）与零依赖 Python 3 参考插件
 - [`docs/development.md`](docs/development.md) — 程序集边界、插件与前端工程约定、测试接缝
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与本地性能基准基线及复现方法
 - [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志

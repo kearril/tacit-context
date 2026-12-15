@@ -1736,14 +1736,12 @@ export interface components {
         ClientEntry: {
             name: string;
             contextFile: string;
-            sessionsDir?: null | string;
             capture?: null | string[];
         };
         ClientPreset: {
             name: string;
             label: string;
             contextFile: string;
-            sessionsDir: null | string;
         };
         ClientScanResult: {
             client: string;

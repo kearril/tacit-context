@@ -201,19 +201,17 @@ internal static class SettingsLoader
                 continue;
             }
 
-            reader.OnlyKnown(map, path, "name", "contextFile", "sessionsDir", "capture");
+            reader.OnlyKnown(map, path, "name", "contextFile", "capture");
             var name = reader.Text(map, path, "name", required: true);
             if (name is not null && !MachineName.IsValid(name))
                 reader.Error(path + ".name", $"\"{name}\" is not a client name: use 1-32 of a-z, 0-9 and '-'.");
             var contextFile = reader.Text(map, path, "contextFile", required: true);
-            var sessionsDir = reader.Text(map, path, "sessionsDir");
             var capture = ReadCapture(reader, map, path, options);
             if (name is null || contextFile is null)
                 continue;
             clients.Add(new ClientSettings(
                 name,
                 HomePaths.Expand(contextFile, options.UserHome),
-                sessionsDir is null ? null : HomePaths.Expand(sessionsDir, options.UserHome),
                 capture));
         }
 

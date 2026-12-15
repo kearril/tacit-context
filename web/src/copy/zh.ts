@@ -295,7 +295,6 @@ export const zh = {
       clientDialogConfirmEdit: "确定",
       clientName: "客户端标识",
       contextFile: "上下文文件路径",
-      sessionsDir: "会话目录",
       captureCmd: "采集插件命令",
       pullMinutes: "Git 拉取间隔（分钟）",
       scanMinutes: "Raw 扫描间隔（分钟）",

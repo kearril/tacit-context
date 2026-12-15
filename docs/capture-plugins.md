@@ -1,4 +1,4 @@
-# 原始对话采集插件协议（Capture Plugin Protocol v1）
+# 原始对话采集插件协议（Capture Plugin Protocol v1.1）
 
 TacitContext 不在核心二进制中内置客户端日志解析器，而是通过极薄的「源级单次调用 `stdin`/`stdout` 协议」把发现、过滤、噪音清洗与采集粒度交给外部插件；宿主专注安全底线（合法性校验、强制脱敏、归档路径、Git 提交、水位线持久化与索引更新）。
 
@@ -12,11 +12,10 @@ TacitContext 不在核心二进制中内置客户端日志解析器，而是通�
 clients:
   - name: claude
     contextFile: ~/.claude/CLAUDE.md
-    sessionsDir: ~/.claude/projects
     capture: [python3, ~/.tacit/plugins/claude.py]
   - name: custom-binary
     contextFile: ~/.custom/AGENTS.md
-    # sessionsDir 可省略，插件可自行读取数据库或自定义数据源；也支持直接调用任意语言编译的二进制或解释器
+    # 插件完全自主决定数据源（单目录、多目录、SQLite 或自定义接口），支持任意语言编译的二进制或解释器
     capture: [~/.tacit/plugins/custom-capture]
   - name: custom-ts
     contextFile: ~/.other/AGENTS.md
@@ -33,10 +32,9 @@ clients:
 
 ```json
 {
-  "version": 1,
+  "version": "1.1",
   "client": "claude",
   "machine": "dev-box",
-  "sessionsDir": "/home/user/.claude/projects",
   "idleMinutes": 5,
   "force": false,
   "known": {
@@ -47,10 +45,9 @@ clients:
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `version` | `integer` | 协议版本，固定为 `1` |
+| `version` | `string` | 协议版本，固定为 `"1.1"` |
 | `client` | `string` | `config.yaml` 中的客户端名 |
 | `machine` | `string` | 本机 `machine.name` |
-| `sessionsDir` | `string \| null` | 已展开家目录的绝对路径；未配置时为 `null` |
 | `idleMinutes` | `integer` | `raw.idleMinutes` 静默等待窗口（分钟） |
 | `force` | `boolean` | 为 `true` 时忽略静默窗口，立即采集活跃会话 |
 | `known` | `object` | 本客户端已记录的 `{ "<key>": "<cursor>" }` 映射；执行 `--rescan` 时为空对象 `{}` |
@@ -109,13 +106,15 @@ clients:
 
 `plugins/capture/{claude,omp,antigravity}.py` 默认采用统一推荐粒度：**`meta(title, cwd)` + `user` + `assistant` + 仅行动类 `tool`（执行命令与写/改文件）**，丢弃只读探测工具、`thinking`、工具原始输出、图片、框架噪音标签、子代理会话与极短无工具单轮探活。
 
+三份参考插件各自内置对应客户端的标准会话目录（`~/.claude/projects`、`~/.omp/agent/sessions`、`~/.gemini/antigravity-cli/brain`），并提供可选命令行参数 `--sessions-dir <路径>`（脚本内支持 `~` 展开）用于自定义目录或测试隔离；该参数属于参考脚本自身用法，而非协议约定。目标目录不存在时静默以退出码 `0` 结束，传入未知选项时向 `stderr` 报错并以非零退出码结束。
+
 ### 本地独立调试插件
 
 无需启动 `tacit serve`，直接向脚本喂一段 JSON 即可查看原始 NDJSON 输出与 `stderr`：
 
 ```bash
-printf '{"version":1,"client":"claude","machine":"dev-box","sessionsDir":"/path/to/sessions","idleMinutes":5,"force":true,"known":{}}\n' \
-  | python3 plugins/capture/claude.py
+printf '{"version":"1.1","client":"claude","machine":"dev-box","idleMinutes":5,"force":true,"known":{}}\n' \
+  | python3 plugins/capture/claude.py --sessions-dir /path/to/sessions
 ```
 
 ### 通过服务演练与重扫

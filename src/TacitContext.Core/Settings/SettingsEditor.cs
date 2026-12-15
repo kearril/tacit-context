@@ -198,7 +198,7 @@ internal static class SettingsEditor
     }
 
     private static ClientEntry Trimmed(ClientEntry client) =>
-        new(client.Name.Trim(), client.ContextFile.Trim(), Blank(client.SessionsDir),
+        new(client.Name.Trim(), client.ContextFile.Trim(),
             client.Capture is null ? null : client.Capture.Select(arg => arg.Trim()).ToList());
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

@@ -1719,12 +1719,6 @@
           "contextFile": {
             "type": "string"
           },
-          "sessionsDir": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "capture": {
             "type": [
               "null",
@@ -1734,14 +1728,14 @@
               "type": "string"
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ClientPreset": {
         "required": [
           "name",
           "label",
-          "contextFile",
-          "sessionsDir"
+          "contextFile"
         ],
         "type": "object",
         "properties": {
@@ -1753,12 +1747,6 @@
           },
           "contextFile": {
             "type": "string"
-          },
-          "sessionsDir": {
-            "type": [
-              "null",
-              "string"
-            ]
           }
         }
       },

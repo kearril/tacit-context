@@ -133,7 +133,7 @@ public sealed class SettingsEditorTests : IDisposable
         Save(new SettingsChanges(
             Description: "Box: #1 - \"main\"",
             AllowedHosts: ["dev-box", "dev-box.tailnet.ts.net"],
-            Clients: [new ClientEntry("claude", "~/My Files/CLAUDE.md", "~/.claude/projects"), new ClientEntry("my-agent", @"C:\Users\me\AGENTS.md")]));
+            Clients: [new ClientEntry("claude", "~/My Files/CLAUDE.md", ["python3", "~/plugins/claude.py"]), new ClientEntry("my-agent", @"C:\Users\me\AGENTS.md")]));
 
         var settings = SettingsEditor.Read(_home.Options(), false);
         Assert.Equal("Box: #1 - \"main\"", settings.Description.Value);
