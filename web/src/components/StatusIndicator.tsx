@@ -90,30 +90,43 @@ export function WorkstreamStatusIcon({ status, className }: { readonly status: s
     );
   }
 
+  if (status === "done") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        className={cn("size-3.5 shrink-0 text-muted-foreground/85", className)}
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          fill="currentColor"
+          fillOpacity="0.1"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeOpacity="0.6"
+        />
+        <path
+          d="M5.4 8.2 7.15 9.95 10.75 6.2"
+          stroke="currentColor"
+          strokeWidth="1.45"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
-      className={cn("size-3.5 shrink-0 text-muted-foreground/85", className)}
+      className={cn("size-3.5 shrink-0 text-muted-foreground/60", className)}
     >
-      <circle
-        cx="8"
-        cy="8"
-        r="6"
-        fill="currentColor"
-        fillOpacity="0.1"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeOpacity="0.6"
-      />
-      <path
-        d="M5.4 8.2 7.15 9.95 10.75 6.2"
-        stroke="currentColor"
-        strokeWidth="1.45"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.35" strokeOpacity="0.65" />
     </svg>
   );
 }

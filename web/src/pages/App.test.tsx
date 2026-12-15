@@ -640,28 +640,53 @@ describe("TacitContext Web UI", () => {
 
     // Multi-select status filter pills
     const filterGroup = screen.getByRole("group", { name: "状态" });
-    await user.click(within(filterGroup).getByRole("button", { name: /Paused/ }));
-    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /my-app/ })).toBeNull();
-
     await user.click(within(filterGroup).getByRole("button", { name: /Active/ }));
     expect(screen.getByRole("link", { name: /my-app/ })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /db-migration/ })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "清空" }));
-    await user.click(screen.getByRole("link", { name: /my-app/ }));
-
-    // Switch workstream status via segmented radio group (including done)
+    // Changing status under an active filter without URL :name pins the detail view instead of jumping away
     const statusSwitch = screen.getByRole("radiogroup", { name: "状态" });
-    await user.click(within(statusSwitch).getByRole("radio", { name: "Paused" }));
+    const activeRadio = within(statusSwitch).getByRole("radio", { name: "Active" });
+    const pausedRadio = within(statusSwitch).getByRole("radio", { name: "Paused" });
+    expect(activeRadio.tabIndex).toBe(0);
+    expect(pausedRadio.tabIndex).toBe(-1);
+
+    // Keyboard ArrowRight moves focus and updates status
+    activeRadio.focus();
+    await user.keyboard("{ArrowRight}");
     await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "paused" }));
+    expect(screen.getByRole("heading", { name: "my-app" })).toBeTruthy();
 
     await user.click(within(statusSwitch).getByRole("radio", { name: "Done" }));
     await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "done" }));
 
+    // Clear filter and verify db-migration is selectable
+    await user.click(screen.getAllByRole("button", { name: "清空" })[0]!);
+    expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
+
     // Referenced page pill navigates directly into Pages view
     await user.click(await screen.findByRole("link", { name: /Cache Choice/ }));
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
+  });
+
+  it("keeps ## References visible when it contains unresolved wikilinks not covered by header chips", async () => {
+    backend.workstreamDocs["my-app"] = {
+      ...backend.workstreamDocs["my-app"]!,
+      text: [
+        "---",
+        "status: active",
+        "summary: Ship clean web UI",
+        "---",
+        "",
+        "## References",
+        "- [[cache-choice]]",
+        "- [[future-plan]]",
+      ].join("\n"),
+    };
+    renderAt("/workstreams/my-app");
+
+    expect(await screen.findByRole("heading", { name: "References" })).toBeTruthy();
+    expect(screen.getByText("future-plan")).toBeTruthy();
   });
 
   it("filters pages locally, sanitizes unsafe markdown links, and navigates across wikilinks", async () => {

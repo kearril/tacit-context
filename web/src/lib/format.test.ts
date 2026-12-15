@@ -175,7 +175,7 @@ describe("format utilities", () => {
     const sections = splitWorkstreamBody(body);
     expect(sections.map((s) => s.kind)).toEqual(["default", "state", "log", "references"]);
     expect(sections[1]?.heading).toBe("State");
-    expect(sections[3]?.pureWikilinkList).toBe(true);
+    expect(sections[3]?.referenceSlugs).toEqual(["cache-choice", "deploy-notes"]);
 
     const logBlocks = sections[2]?.logBlocks ?? [];
     expect(logBlocks).toHaveLength(2);
@@ -190,7 +190,11 @@ describe("format utilities", () => {
 
     const mixedRefs = splitWorkstreamBody("## References\n- [[cache-choice]]\n- External note without wikilink");
     expect(mixedRefs[0]?.kind).toBe("references");
-    expect(mixedRefs[0]?.pureWikilinkList).toBe(false);
+    expect(mixedRefs[0]?.referenceSlugs).toBeUndefined();
+
+    // Non-Core slugs (uppercase or leading hyphen) must not be treated as auto-hideable pure references
+    const invalidSlugRefs = splitWorkstreamBody("## References\n- [[Cache-Choice]]\n- [[-bad]]");
+    expect(invalidSlugRefs[0]?.referenceSlugs).toBeUndefined();
   });
 
   it("compares semantic versions and shifts date keys", () => {

@@ -568,11 +568,12 @@ export interface WorkstreamSection {
   readonly kind: "state" | "log" | "references" | "default";
   readonly markdown: string;
   readonly logBlocks?: readonly WorkstreamLogBlock[];
-  readonly pureWikilinkList: boolean;
+  readonly referenceSlugs?: readonly string[];
 }
 
 const LOG_ENTRY_RE = /^-\s+(\d{4}-\d{2}-\d{2})(?:\s*\(([^)]+)\))?:\s*(.*)$/;
-const PURE_WIKILINK_BULLET_RE = /^\s*[-*+]\s+\[\[[a-z0-9-]+(?:\|[^\]]+)?\]\]\s*$/i;
+// Matches Core Markdown.IsSlug: lowercase alphanumerics and hyphens, starting with [a-z0-9].
+const PURE_WIKILINK_BULLET_RE = /^\s*[-*+]\s+\[\[([a-z0-9][a-z0-9-]*)(?:\|[^\]]+)?\]\]\s*$/;
 
 function parseWorkstreamLogBlocks(
   lines: readonly string[],
@@ -666,17 +667,26 @@ function parseWorkstreamLogBlocks(
   return blocks;
 }
 
-function isPureWikilinkList(lines: readonly string[], inCode: readonly boolean[], from: number, to: number): boolean {
-  let count = 0;
+function extractPureWikilinkSlugs(
+  lines: readonly string[],
+  inCode: readonly boolean[],
+  from: number,
+  to: number,
+): readonly string[] | undefined {
+  const slugs: string[] = [];
   for (let i = from; i < to; i++) {
     const line = lines[i] ?? "";
     if (line.trim().length === 0) continue;
-    if (inCode[i] || !PURE_WIKILINK_BULLET_RE.test(line)) {
-      return false;
+    if (inCode[i]) {
+      return undefined;
     }
-    count++;
+    const match = PURE_WIKILINK_BULLET_RE.exec(line);
+    if (!match?.[1]) {
+      return undefined;
+    }
+    slugs.push(match[1]);
   }
-  return count > 0;
+  return slugs.length > 0 ? slugs : undefined;
 }
 
 /** Splits a frontmatter-stripped workstream body into typed top-level `##` sections. */
@@ -702,7 +712,6 @@ export function splitWorkstreamBody(body: string): readonly WorkstreamSection[] 
       heading: "",
       kind: "default",
       markdown: preamble,
-      pureWikilinkList: false,
     });
   }
 
@@ -721,7 +730,7 @@ export function splitWorkstreamBody(body: string): readonly WorkstreamSection[] 
       kind,
       markdown,
       logBlocks: kind === "log" ? parseWorkstreamLogBlocks(lines, inCode, from, to) : undefined,
-      pureWikilinkList: kind === "references" ? isPureWikilinkList(lines, inCode, from, to) : false,
+      referenceSlugs: kind === "references" ? extractPureWikilinkSlugs(lines, inCode, from, to) : undefined,
     });
   }
 

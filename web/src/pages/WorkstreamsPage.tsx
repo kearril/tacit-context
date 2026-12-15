@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileText, Layers, Monitor, RotateCcw } from "lucide-react";
 import * as m from "motion/react-m";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { queryKeys } from "@/api/queries";
@@ -26,6 +26,10 @@ const t = copy.workstreams;
 const WORKSTREAM_STATUSES = ["active", "paused", "done"] as const;
 type WorkstreamStatus = (typeof WORKSTREAM_STATUSES)[number];
 
+function isWorkstreamStatus(value: string): value is WorkstreamStatus {
+  return value === "active" || value === "paused" || value === "done";
+}
+
 function toggleStatus(prev: ReadonlySet<WorkstreamStatus>, value: WorkstreamStatus): ReadonlySet<WorkstreamStatus> {
   const next = new Set(prev);
   if (next.has(value)) {
@@ -38,13 +42,18 @@ function toggleStatus(prev: ReadonlySet<WorkstreamStatus>, value: WorkstreamStat
 
 function WorkstreamBodyView({
   sections,
-  hasHeaderReferences,
+  referencedSlugs,
 }: {
   readonly sections: readonly WorkstreamSection[];
-  readonly hasHeaderReferences: boolean;
+  readonly referencedSlugs: ReadonlySet<string>;
 }) {
   const visible = sections.filter(
-    (section) => !(hasHeaderReferences && section.kind === "references" && section.pureWikilinkList),
+    (section) =>
+      !(
+        section.kind === "references" &&
+        section.referenceSlugs !== undefined &&
+        section.referenceSlugs.every((slug) => referencedSlugs.has(slug))
+      ),
   );
 
   if (visible.length === 0) {
@@ -63,9 +72,7 @@ function WorkstreamBodyView({
               <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 {section.heading}
               </h2>
-              {section.markdown && (
-                <MarkdownView markdown={section.markdown} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-              )}
+              {section.markdown && <MarkdownView markdown={section.markdown} />}
             </section>
           );
         }
@@ -91,17 +98,14 @@ function WorkstreamBodyView({
                             {entry.date}
                           </time>
                           {entry.machine && (
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                            <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
                               <Monitor className="size-3 shrink-0 opacity-70" aria-hidden="true" />
                               <span className="truncate">{entry.machine}</span>
                             </span>
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <MarkdownView
-                            markdown={entry.text}
-                            className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-                          />
+                          <MarkdownView markdown={entry.text} />
                         </div>
                       </li>
                     ))}
@@ -119,9 +123,7 @@ function WorkstreamBodyView({
                 {section.heading}
               </h2>
             )}
-            {section.markdown && (
-              <MarkdownView markdown={section.markdown} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-            )}
+            {section.markdown && <MarkdownView markdown={section.markdown} />}
           </section>
         );
       })}
@@ -131,8 +133,10 @@ function WorkstreamBodyView({
 
 export function WorkstreamsPage() {
   const { name } = useParams();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [selectedStatuses, setSelectedStatuses] = useState<ReadonlySet<WorkstreamStatus>>(() => new Set());
+  const statusRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useDocumentTitle(name ? `${name} · ${t.title}` : t.title);
 
@@ -147,7 +151,7 @@ export function WorkstreamsPage() {
   const statusCounts = useMemo(() => {
     const counts: Record<WorkstreamStatus, number> = { active: 0, paused: 0, done: 0 };
     for (const item of allItems) {
-      if (item.status === "active" || item.status === "paused" || item.status === "done") {
+      if (isWorkstreamStatus(item.status)) {
         counts[item.status] += 1;
       }
     }
@@ -160,7 +164,7 @@ export function WorkstreamsPage() {
     if (!hasFilters) {
       return allItems;
     }
-    return allItems.filter((item) => selectedStatuses.has(item.status as WorkstreamStatus));
+    return allItems.filter((item) => isWorkstreamStatus(item.status) && selectedStatuses.has(item.status));
   }, [allItems, hasFilters, selectedStatuses]);
 
   const activeName = name ?? filtered[0]?.name ?? null;
@@ -212,16 +216,55 @@ export function WorkstreamsPage() {
     [detailQuery.data, parsed],
   );
 
-  const currentStatus = parsed?.frontMatter.status ?? activeListItem?.status ?? "active";
+  const referencedSlugs = useMemo(
+    () => new Set((detailQuery.data?.referencedPages ?? []).map((ref) => ref.slug)),
+    [detailQuery.data],
+  );
+
+  const currentStatus = parsed?.frontMatter.status || activeListItem?.status || "active";
   const displaySummary = parsed?.frontMatter.summary || activeListItem?.summary || "";
 
   function clearFilters() {
     setSelectedStatuses(new Set());
   }
 
+  function changeStatus(nextStatus: WorkstreamStatus) {
+    if (nextStatus === currentStatus || !activeName || setStatusMutation.isPending) {
+      return;
+    }
+    // Pin the viewed workstream in the URL so changing its status under an active filter does not jump away.
+    if (!name) {
+      void navigate(workstreamPath(activeName), { replace: true });
+    }
+    setStatusMutation.mutate({ targetName: activeName, nextStatus });
+  }
+
+  function handleStatusRadioKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % WORKSTREAM_STATUSES.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + WORKSTREAM_STATUSES.length) % WORKSTREAM_STATUSES.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = WORKSTREAM_STATUSES.length - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    const nextStatus = WORKSTREAM_STATUSES[nextIndex];
+    statusRadioRefs.current[nextIndex]?.focus();
+    if (nextStatus) {
+      changeStatus(nextStatus);
+    }
+  }
+
+  const activeStatusIndex = isWorkstreamStatus(currentStatus) ? WORKSTREAM_STATUSES.indexOf(currentStatus) : 0;
+
   const list = (
     <div className="flex flex-col gap-3.5 p-3.5">
-      {/* Multi-select status filter pills (no title, no search bar) */}
       <div className="flex flex-col gap-2 border-b border-border/50 pb-3.5">
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-medium tracking-wide text-muted-foreground">{t.statusFilterLabel}</span>
@@ -270,7 +313,6 @@ export function WorkstreamsPage() {
         </div>
       </div>
 
-      {/* Workstream list */}
       {listQuery.isPending ? (
         <div className="flex flex-col gap-2">
           <Skeleton className="h-16 w-full rounded-2xl" />
@@ -387,22 +429,23 @@ export function WorkstreamsPage() {
                 aria-label={t.statusLabel}
                 className="inline-flex items-center rounded-full border border-border/60 bg-surface/65 p-0.5"
               >
-                {WORKSTREAM_STATUSES.map((st) => {
+                {WORKSTREAM_STATUSES.map((st, idx) => {
                   const active = currentStatus === st;
                   return (
                     <button
                       key={st}
+                      ref={(el) => {
+                        statusRadioRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="radio"
                       aria-checked={active}
+                      tabIndex={idx === activeStatusIndex ? 0 : -1}
                       disabled={setStatusMutation.isPending}
-                      onClick={() => {
-                        if (!active && activeName) {
-                          setStatusMutation.mutate({ targetName: activeName, nextStatus: st });
-                        }
-                      }}
+                      onClick={() => changeStatus(st)}
+                      onKeyDown={(e) => handleStatusRadioKeyDown(e, idx)}
                       className={cn(
-                        "pressable relative inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors disabled:opacity-60",
+                        "pressable relative inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
                         active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -456,7 +499,7 @@ export function WorkstreamsPage() {
           )}
         </header>
 
-        <WorkstreamBodyView sections={bodySections} hasHeaderReferences={detailQuery.data.referencedPages.length > 0} />
+        <WorkstreamBodyView sections={bodySections} referencedSlugs={referencedSlugs} />
       </m.div>
     </div>
   );
