@@ -3,6 +3,7 @@ import Markdown, { defaultUrlTransform } from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "@/components/CopyButton";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { copy } from "@/copy";
 import { rewriteWikilinks, WIKILINK_SCHEME } from "@/lib/format";
 import { pagePath } from "@/lib/routes";
@@ -54,7 +55,9 @@ function MarkdownCodeBlock({ children }: { readonly children?: ReactNode }) {
           className="size-6 rounded-lg text-muted-foreground/80 opacity-80 transition-opacity group-hover:opacity-100 hover:bg-muted/70 hover:text-foreground focus-visible:opacity-100"
         />
       </div>
-      <pre className="jade-scroll overflow-x-auto px-4 py-3 text-[13px] leading-relaxed">{children}</pre>
+      <ScrollArea orientation="horizontal">
+        <pre className="px-4 py-3 text-[13px] leading-relaxed">{children}</pre>
+      </ScrollArea>
     </div>
   );
 }
@@ -96,14 +99,15 @@ export function MarkdownView({ markdown, className }: { readonly markdown: strin
           },
           table({ children }) {
             return (
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label={copy.common.tableRegion}
-                className="prose-table-wrap jade-scroll my-3.5 overflow-x-auto rounded-xl border border-border/55"
+              <ScrollArea
+                orientation="horizontal"
+                viewportTabIndex={0}
+                viewportRole="region"
+                viewportAriaLabel={copy.common.tableRegion}
+                className="prose-table-wrap my-3.5 rounded-xl border border-border/55"
               >
                 <table>{children}</table>
-              </div>
+              </ScrollArea>
             );
           },
         }}

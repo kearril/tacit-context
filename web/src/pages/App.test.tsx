@@ -115,6 +115,8 @@ function createMockBackend(): MockBackend {
     personaText: [
       "## Must",
       "- Reply in concise Chinese.",
+      "- {claude} Prefer tool hooks in Claude sessions.",
+      "- {dev-box} Check local build cache first.",
       "",
       "## Domain: network-proxy",
       "Trigger: When configuring local proxies",
@@ -591,11 +593,19 @@ describe("TacitContext Web UI", () => {
     expect(await within(statusRegion).findByText("未配置 Embedding 模型")).toBeTruthy();
   });
 
-  it("navigates persona global and domain views", async () => {
+  it("navigates persona global and domain views and filters by client/machine toggles", async () => {
     const user = userEvent.setup();
     renderAt("/persona");
 
     expect(await screen.findByText("Reply in concise Chinese.")).toBeTruthy();
+    expect(screen.getByText("Prefer tool hooks in Claude sessions.")).toBeTruthy();
+    expect(screen.getByText("Check local build cache first.")).toBeTruthy();
+
+    // Multi-select filter toggle by machine keeps untagged + matching rules
+    const machineGroup = screen.getByRole("group", { name: "机器" });
+    await user.click(within(machineGroup).getByRole("button", { name: "dev-box" }));
+    expect(screen.getByText("Check local build cache first.")).toBeTruthy();
+
     await user.click(screen.getByRole("button", { name: /network-proxy/ }));
     expect(await screen.findByText("Verify TLS before switching traffic.")).toBeTruthy();
   });

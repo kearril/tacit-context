@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { dateKey, isNewerVersion, rewriteWikilinks, shiftDateKey, splitPersona, stripFrontMatter } from "./format";
+import {
+  dateKey,
+  filterPersonaSections,
+  isNewerVersion,
+  parseApplyTags,
+  rewriteWikilinks,
+  serializePersonaSections,
+  shiftDateKey,
+  splitPersona,
+  stripFrontMatter,
+} from "./format";
 
 describe("format utilities", () => {
   it("splits persona.md into global rules and domain entries with triggers", () => {
@@ -25,6 +35,54 @@ describe("format utilities", () => {
     expect(parsed.domains[0]?.trigger).toBe("When configuring proxy routes");
     expect(parsed.domains[1]?.name).toBe("frontend-design");
     expect(parsed.domains[1]?.markdown).toContain("Avoid nested cards.");
+  });
+
+  it("parses persona apply tags, filters by multi-select client/machine, and serializes filtered markdown", () => {
+    expect(parseApplyTags("{claude} Use concise replies.")).toEqual({
+      tags: [["claude"]],
+      text: "Use concise replies.",
+    });
+    expect(parseApplyTags("{dev-box,claude|codex} Run checks.")).toEqual({
+      tags: [["dev-box"], ["claude", "codex"]],
+      text: "Run checks.",
+    });
+    expect(parseApplyTags('{"foo": "bar"} stays untagged.')).toEqual({
+      tags: null,
+      text: '{"foo": "bar"} stays untagged.',
+    });
+
+    const md = [
+      "## Must",
+      "- Always verify tests.",
+      "- {claude} Use Claude hooks.",
+      "- {codex} Use Codex sandbox.",
+      "- {dev-box} Sync local mirror.",
+      "- {workstation,claude} Open desktop viewer.",
+    ].join("\n");
+
+    const parsed = splitPersona(md);
+    const knownClients = new Set(["claude", "codex"]);
+
+    const claudeOnly = filterPersonaSections(parsed.globalSections, new Set(["claude"]), new Set(), knownClients);
+    const claudeMd = serializePersonaSections(claudeOnly);
+    expect(claudeMd).toContain("Always verify tests.");
+    expect(claudeMd).toContain("Use Claude hooks.");
+    expect(claudeMd).toContain("Sync local mirror.");
+    expect(claudeMd).toContain("Open desktop viewer.");
+    expect(claudeMd).not.toContain("Use Codex sandbox.");
+
+    const devBoxAndClaude = filterPersonaSections(
+      parsed.globalSections,
+      new Set(["claude"]),
+      new Set(["dev-box"]),
+      knownClients,
+    );
+    const combinedMd = serializePersonaSections(devBoxAndClaude);
+    expect(combinedMd).toContain("Always verify tests.");
+    expect(combinedMd).toContain("Use Claude hooks.");
+    expect(combinedMd).toContain("Sync local mirror.");
+    expect(combinedMd).not.toContain("Open desktop viewer.");
+    expect(combinedMd).not.toContain("Use Codex sandbox.");
   });
 
   it("strips YAML frontmatter cleanly including empty headers and header-only files", () => {

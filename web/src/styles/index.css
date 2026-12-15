@@ -251,9 +251,12 @@
   box-shadow: var(--pill-active-shadow);
 }
 
-.jade-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+.hide-native-scrollbar {
+  scrollbar-width: none;
+}
+
+.hide-native-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Tactile jelly button feedback */

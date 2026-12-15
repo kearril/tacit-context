@@ -8,6 +8,7 @@ import { queryKeys, useServiceRestart, useStatus, useTodayWarnings } from "@/api
 import { useDocumentTitle } from "@/app/use-document-title";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -152,7 +153,7 @@ export function SettingsPage() {
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      <div className="flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-7">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl font-semibold tracking-[-0.02em]">{t.title}</h1>
@@ -268,7 +269,7 @@ export function SettingsPage() {
             </TabsContent>
           </Tabs>
         </div>
-      </div>
+      </ScrollArea>
 
       {/* Floating save bar when config has unsaved changes */}
       {tab === "config" && dirtyCount > 0 && (
