@@ -1,7 +1,7 @@
 export const NAV_PILL_SPRING = {
   type: "spring",
   stiffness: 420,
-  damping: 32,
+  damping: 27,
   mass: 0.72,
 } as const;
 
