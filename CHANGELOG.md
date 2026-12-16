@@ -8,7 +8,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 ### Added
 - **Read-only context graph API**: added `GET /api/graph`, returning pages, workstreams, and indexed raw sessions for the overview graph.
-- **Web UI** : rebuilt the light/dark console with a GPU-batched 3D particle starfield overview (with a motion toggle, off by default), redesigned `Persona`, `Workstreams`, `Pages`, and `Raw` views with multi-select filters, grouped tool calls, and single-session deletion, a unified Bento `Settings` page, and refreshed brand, PWA, and full-color client icons.
+- **Web UI 2.0**: rebuilt the light/dark console with a GPU-batched 3D particle starfield overview (with a motion toggle, off by default), redesigned `Persona`, `Workstreams`, `Pages`, and `Raw` views with multi-select filters, grouped tool calls, and single-session deletion, a unified Bento `Settings` page, and refreshed brand, PWA, and full-color client icons.
 - **`tacit page show <slug>`**: prints a page's Markdown body without frontmatter and accepts `slug`, `slug.md`, or `pages/slug.md`; `--json` returns the original page document.
 
 ### Changed
@@ -31,7 +31,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 ### 新增
 - **只读上下文图 API**：新增 `GET /api/graph`，为概览图返回页面、主线与已索引的原始会话数据。
-- **Web UI** ：重建浅色 / 深色控制台，新增 GPU 合批 3D 粒子星海概览（带动效开关，默认关闭）、重新设计的 `Persona` / `Workstreams` / `Pages` / `Raw` 视图（多选筛选、连续工具调用折叠、单会话删除）、统一的 Bento `Settings` 页，以及新版品牌、PWA 与全彩客户端图标。
+- **Web UI 2.0**：重建浅色 / 深色控制台，新增 GPU 合批 3D 粒子星海概览（带动效开关，默认关闭）、重新设计的 `Persona` / `Workstreams` / `Pages` / `Raw` 视图（多选筛选、连续工具调用折叠、单会话删除）、统一的 Bento `Settings` 页，以及新版品牌、PWA 与全彩客户端图标。
 - **新增 `tacit page show <slug>`**：打印页面 Markdown 正文（不含 frontmatter），接受 `slug`、`slug.md` 或 `pages/slug.md`；`--json` 返回原始页面文档。
 
 ### 变更
