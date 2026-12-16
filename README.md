@@ -22,6 +22,16 @@ TacitContext stays silent by default. A thin static managed block keeps only you
 
 Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw/`) in two private Git repositories you own, served by a single private-network process with an embedded SQLite FTS5 + SIMD vector index and a lightweight light/dark Web console.
 
+<details>
+<summary>Screenshots (light / dark)</summary>
+
+| | Light | Dark |
+| :---: | :---: | :---: |
+| **Overview** | ![Overview — light theme](docs/images/screenshots/overview-light.png) | ![Overview — dark theme](docs/images/screenshots/overview-dark.png) |
+| **Pages** | ![Pages — light theme](docs/images/screenshots/pages-light.png) | ![Pages — dark theme](docs/images/screenshots/pages-dark.png) |
+
+</details>
+
 ## How It Works Day-to-Day
 
 TacitContext is not a black-box memory daemon that rewrites your context behind the scenes; it is a lightweight context layer maintained jointly by you and your primary agents:

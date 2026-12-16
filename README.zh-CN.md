@@ -22,6 +22,16 @@ TacitContext 默认保持静默。它仅通过极薄的静态托管区块，把�
 
 全部内容以标准 Markdown（`context/`）与脱敏 JSONL（`raw/`）存于你自己的本地双私有 Git 仓库，由单进程私网服务承载，内置嵌入式 SQLite FTS5 + SIMD 向量索引与清爽的浅/深双主题 Web 控制台。
 
+<details>
+<summary>界面截图（浅色 / 深色）</summary>
+
+| | 浅色 | 深色 |
+| :---: | :---: | :---: |
+| **概览** | ![概览 — 浅色主题](docs/images/screenshots/overview-light.png) | ![概览 — 深色主题](docs/images/screenshots/overview-dark.png) |
+| **Pages** | ![Pages — 浅色主题](docs/images/screenshots/pages-light.png) | ![Pages — 深色主题](docs/images/screenshots/pages-dark.png) |
+
+</details>
+
 ## 日常如何使用
 
 TacitContext 不是在后台默默接管对话的黑盒记忆，而是一套由你与主力 Agent 共同维护的轻量上下文底座：
