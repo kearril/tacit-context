@@ -1,13 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router";
+import { useBlocker, useLocation } from "react-router";
 import { toast } from "sonner";
 import { ApiError, api, call } from "@/api/client";
 import { queryKeys, useServiceRestart, useStatus, useTodayWarnings } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { StatusDot } from "@/components/StatusIndicator";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -95,6 +105,11 @@ export function SettingsPage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirtyCount]);
+
+  // beforeunload only covers reloads and leaving the site; in-app links unmount the page without it.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => dirtyCount > 0 && currentLocation.pathname !== nextLocation.pathname,
+  );
 
   const saveMutation = useMutation({
     mutationFn: (payload: {
@@ -339,6 +354,32 @@ export function SettingsPage() {
           </div>
         </div>
       )}
+
+      <AlertDialog
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") {
+            blocker.reset();
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.saveBar.leaveTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{t.saveBar.leaveBody(dirtyCount)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-full">{t.saveBar.stay}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="pressable rounded-full"
+              onClick={() => blocker.proceed?.()}
+            >
+              {t.saveBar.leave}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

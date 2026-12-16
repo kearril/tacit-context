@@ -446,6 +446,14 @@ export function WorkstreamsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!isWorkstreamStatus(currentStatus) && (
+                <span
+                  title={t.unknownStatusHint}
+                  className="inline-flex h-7 items-center rounded-full border border-status-warn/40 bg-status-warn/10 px-2.5 font-mono text-xs text-status-warn"
+                >
+                  {t.unknownStatus(currentStatus)}
+                </span>
+              )}
               <div
                 role="radiogroup"
                 aria-label={t.statusLabel}

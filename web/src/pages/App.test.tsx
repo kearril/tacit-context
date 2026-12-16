@@ -956,6 +956,39 @@ describe("TacitContext Web UI", () => {
     expect(backend.clearRawCalled).toBe(1);
   });
 
+  it("asks before in-app navigation drops unsaved settings edits", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings");
+
+    const descInput = await screen.findByLabelText("本机说明");
+    await user.type(descInput, " edited");
+    expect(await screen.findByText("1 项未保存更改")).toBeTruthy();
+
+    await user.click(screen.getByRole("link", { name: /Persona/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("还有 1 项更改未保存，离开后这些更改会丢失。")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect((screen.getByLabelText("本机说明") as HTMLInputElement).value).toMatch(/ edited$/);
+
+    await user.click(screen.getByRole("link", { name: /Persona/ }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃并离开" }));
+    await waitFor(() => expect(screen.queryByLabelText("本机说明")).toBeNull());
+  });
+
+  it("flags a workstream whose front matter status is not a known value", async () => {
+    backend.workstreams = [{ name: "my-app", status: "blocked", summary: "Ship clean web UI" }];
+    backend.workstreamDocs["my-app"] = {
+      ...backend.workstreamDocs["my-app"]!,
+      text: "---\nstatus: blocked\nsummary: Ship clean web UI\n---\n\n## State\nStuck.\n",
+    };
+    renderAt("/workstreams/my-app");
+
+    expect(await screen.findByText("未知状态：blocked")).toBeTruthy();
+    const group = screen.getByRole("radiogroup", { name: "状态" });
+    expect(within(group).queryByRole("radio", { checked: true })).toBeNull();
+  });
+
   it("removes legacy /about and /settings/* sub-routes and persists light/dark theme toggle", async () => {
     const user = userEvent.setup();
     for (const legacyPath of ["/about", "/settings/logs", "/settings/about"]) {

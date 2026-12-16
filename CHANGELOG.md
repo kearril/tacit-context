@@ -9,10 +9,18 @@ Format: each release has a `## <version> - <date>` heading (without the `v` pref
 ### Breaking Changes
 - **Removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**: Removed `sessionsDir` from `config.yaml`, client presets, Settings HTTP API / OpenAPI contract, Web UI client form, and capture plugin `stdin` payloads, leaving source discovery entirely to each plugin. Upgraded the `version` field in `stdin` JSON to string `"1.1"`. Reference plugins under `plugins/capture/` (`claude.py`, `omp.py`, `antigravity.py`) now default to each client's standard sessions folder and accept an optional `--sessions-dir <path>` override. When upgrading, remove `sessionsDir` entries from `config.yaml` and refresh any locally copied reference plugins.
 
+### Fixes
+- **Settings asks before in-app navigation drops unsaved edits**: Leaving the Settings page through the top navigation with unsaved changes now opens a confirmation dialog instead of discarding them silently.
+- **Unknown workstream status is shown**: A workstream whose front matter `status` is not `active`, `paused` or `done` now shows an "unknown status" badge in the Web UI; picking a status fixes the file.
+
 ---
 
 ### 破坏性变更
 - **移除 `clients[].sessionsDir` 并将采集插件协议升级至 v1.1**：从 `config.yaml`、内置客户端预设、设置 HTTP 接口 / OpenAPI 契约、Web 客户端表单及插件 `stdin` 请求体中彻底移除 `sessionsDir`，将数据源发现与路径管理完全交由插件自行决定；`stdin` 中的 `version` 字段升级为字符串 `"1.1"`。仓库 `plugins/capture/` 下的三份参考插件（`claude.py`、`omp.py`、`antigravity.py`）改为内置各自标准默认目录并提供可选 `--sessions-dir <路径>` 覆盖参数。升级现有环境时请删除 `config.yaml` 中的 `sessionsDir` 键并同步更新本地复制的参考插件。
+
+### 修复
+- **设置页站内跳转前提示未保存更改**：设置页存在未保存更改时，通过顶部导航离开会弹出确认框，不再静默丢弃修改。
+- **显示未知的 Workstream 状态**：frontmatter 中 `status` 不是 `active`、`paused`、`done` 的主线，在 Web 界面显示“未知状态”徽标，选择任一状态即可修正文件。
 
 ## 2.1.1 - 2026-12-14
 
