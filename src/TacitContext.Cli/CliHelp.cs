@@ -44,7 +44,7 @@ internal static class CliHelp
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Name, string Summary)> Entries)> RootSections { get; } =
     [
         ("Context", [
-            ("page", "List and search knowledge pages (list, search)"),
+            ("page", "List, show and search knowledge pages (list, show, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
             ("raw", "Search and manage transcripts (search, list, show, scan, clear)"),
@@ -69,8 +69,8 @@ internal static class CliHelp
     {
         new(
             "page",
-            "List and search knowledge pages in context/pages/.",
-            ["list", "search"]),
+            "List, show and search knowledge pages in context/pages/.",
+            ["list", "show", "search"]),
         new(
             "ws",
             "List, inspect, create and update workstream handoffs in context/workstreams/.",
@@ -86,17 +86,32 @@ internal static class CliHelp
         new(
             "page list",
             "List knowledge pages",
-            "List pages ordered by updated date descending (undated pages last, ties by slug), showing relative path, updated date, line count, title and summary.",
+            "List pages ordered by updated date descending (undated pages last, ties by slug), showing relative path, updated date and title.",
             "tacit page list [options]",
             [],
             [
                 new("--limit", "<n>", "Maximum number of pages to list"),
+                new("--verbose", null, "Also show line count and summary"),
                 JsonOption,
             ],
             [
                 "tacit page list",
                 "tacit page list --limit 20",
+                "tacit page list --verbose",
             ]),
+
+        new(
+            "page show",
+            "Print a knowledge page",
+            "Print a knowledge page for reading.",
+            "tacit page show <slug> [options]",
+            [new("<slug>", "Page slug or pages/<slug>.md path")],
+            [JsonOption],
+            [
+                "tacit page show my-app",
+                "tacit page show pages/my-app.md",
+            ],
+            RequiresArguments: true),
 
         new(
             "page search",
@@ -131,7 +146,7 @@ internal static class CliHelp
         new(
             "ws show",
             "Print a workstream handoff",
-            "Print the full Markdown handoff of a workstream along with summaries of any referenced pages.",
+            "Print a workstream handoff for continuing the work, followed by the pages it references and their summaries.",
             "tacit ws show <name> [options]",
             [new("<name>", "Workstream slug")],
             [JsonOption],

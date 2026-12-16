@@ -181,7 +181,8 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
             Assert.Contains(section, plain.Stdout, StringComparison.Ordinal);
         foreach (var offline in new[] { "`guide`", "`init`", "`check`", "`probe`" })
             Assert.Contains(offline, plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page list", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page list [--limit <n>] [--verbose]", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page show <slug>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit page search", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit raw search", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit persona <domain>", plain.Stdout, StringComparison.Ordinal);
@@ -273,6 +274,15 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Equal(0, check.ExitCode);
         Assert.DoesNotContain("v2 formats", check.Stdout, StringComparison.Ordinal);
         Assert.Contains("Print machine-readable JSON", check.Stdout, StringComparison.Ordinal);
+
+        var pageList = await _cli.RunAsync("page", "list", "--help");
+        Assert.Equal(0, pageList.ExitCode);
+        Assert.Contains("--verbose", pageList.Stdout, StringComparison.Ordinal);
+
+        var pageShow = await _cli.RunAsync("page", "show", "--help");
+        Assert.Equal(0, pageShow.ExitCode);
+        Assert.Contains("tacit page show <slug>", pageShow.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Page slug or pages/<slug>.md path", pageShow.Stdout, StringComparison.Ordinal);
 
         var pageSearch = await _cli.RunAsync("page", "search", "--help");
         Assert.Equal(0, pageSearch.ExitCode);
