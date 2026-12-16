@@ -11,7 +11,7 @@
 | **`regress` · `longmemeval`** | LongMemEval-S 全量长对话单层（Transcripts）检索与弃答，共 487 题（458 正 / 29 负） | 同上（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
 | **`regress` · `locomo`** | LoCoMo 10 段超长对话检索与排序，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
 
-> **口径说明**：`regress` 评测的是**检索召回与弃答质量**，而非论文或榜单中常见的「LLM 端到端问答得分」，两者不可直接横向对比。关于采用单次 17 选 1 概率决策门控的检索设计见 [`design.md`](design.md)。
+> **口径说明**：`regress` 评测的是**单轮静态检索的召回与弃答质量**，而非论文或榜单中常见的「LLM 端到端问答得分」，两者不可直接横向对比。在真实 Agentic 工作流中，主力 Agent 可根据首轮返回的精简命中进行多轮换词补搜、沿 `[[slug]]` 跳链或使用 `--fast` 精确查词。关于采用单次 17 选 1 概率决策门控的检索设计见 [`design.md`](design.md)。
 
 ## 2. 参考基线
 
@@ -36,7 +36,7 @@
 ### 核心观察
 
 - **零漏检与高首条精度**：LongMemEval-S 全量 458 道正例中，返回结果但未命中目标的漏检数为 **0（0.0%）**，只要未弃答即 100% 命中目标会话；内置 `own` 全 73 道正例达到 `100.0%` 召回与 `1.000` MRR，19 道负例弃答 `94.7%`；借助精确会话日期与时序优先决策指令，`knowledge-update` 首条命中率达 `98.6%`，单会话类目 `Recall@5` 达 `93.1%–98.2%`，LoCoMo `single-hop` 达 `96.8%`、`temporal` 达 `93.5%`。
-- **主要失分边界**：① 多目标题要求所有目标会话齐聚前 5，决策模型倾向只返回最相关的若干条（`multi-session`、`temporal-reasoning` 与 LoCoMo `multi-hop` 至少命中一个目标会话的比例达 `92.4%–95.0%`）；② LoCoMo `open-domain` 依赖对话外常识推理；`adversarial` 把一人经历安到另一人头上，原数据集仍为其标注了原始证据会话，本基准按统一证据检索口径计入正例，决策模型对其中 `19.1%` 判为「无相关上下文」弃答（在汇总 `Recall@5` 中计为未命中，但在检索防误导上属合理拒答）；③ `temporal-reasoning` 存在 `7.2%` 保守弃答。
+- **主要失分边界**：① 在单轮静态评测下，多目标题要求所有目标会话齐聚前 5，而决策模型优先返回高纯度相关条目、不为凑满 5 条而引入低相关噪音（`multi-session`、`temporal-reasoning` 与 LoCoMo `multi-hop` 至少命中一个目标会话的比例达 `92.4%–95.0%`；实际使用中主力 Agent 阅读首轮命中后可多轮补搜其余线索）；② LoCoMo `open-domain` 依赖对话外常识推理；`adversarial` 把一人经历安到另一人头上，原数据集仍为其标注了原始证据会话，本基准按统一证据检索口径计入正例，决策模型对其中 `19.1%` 判为「无相关上下文」弃答（在汇总 `Recall@5` 中计为未命中，但在检索防误导上属合理拒答）；③ `temporal-reasoning` 存在 `7.2%` 保守弃答。
 - **阈值权衡（默认 `0.85`）**：默认 `0.85` 侧重压低正例误拒（LongMemEval-S 与 LoCoMo 均为 `5.5%`），把灰色地带交给主力 Agent 阅读切块裁决；若场景更强调对长对话无关查询严格拒答，可调低至 `0.75`（LongMemEval-S 负例弃答升至 `69.0%`，同时 `Recall@5` 维持 `88.0%`、`MRR` `0.914`）。
 
 <details>

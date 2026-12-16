@@ -34,14 +34,14 @@ Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw
 
 ## How It Works Day-to-Day
 
-TacitContext is not a black-box memory daemon that rewrites your context behind the scenes; it is a lightweight context layer maintained jointly by you and your primary agents:
+TacitContext is a lightweight context layer **co-governed by you and your primary agents**—**you set the rules and review long-term boundaries, your agents curate notes and pull details on demand, and capture plugins archive raw transcripts as a safety net**:
 
 - **Silent at session start**: Each client shares core rules, domain triggers, and active workstream summaries through a thin static managed block—no repeated introductions and no speculative per-turn injection.
 - **Pulled on demand**: When a task enters a specific domain, continues a cross-device workstream, or needs a past debugging trace, the agent calls the `tacit` CLI to fetch the exact domain rules, evergreen page (`context/`), or archived transcript (`raw/`).
 - **Curated with you, not guessed in the background**: At milestones or after solving a problem, the agent writes lasting notes to `pages/` or updates the active workstream; durable preference changes go into `persona.md` only after you agree.
 - **Captured as a safety net, trimmed occasionally**: Capture plugins quietly redact and archive client transcripts into `raw/` so nothing is lost even when you forget to take notes; every now and then, archive finished workstreams or prune stale pages in the Web console or chat to keep the context crisp.
 
-> **Is this for you?** TacitContext fits developers who care about clean context windows and prefer curating their rules and notes like code alongside their agents. If you are looking for a zero-touch, fully automated memory layer that extracts facts in the background and injects them into every turn, this is probably not the right tool.
+> **Who it's for**: People who care about clean context windows and want transparent co-ownership over their rules and notes alongside their agents—treating personal context like plain-text notes or code. If you prefer a hands-off, fully automated background memory daemon, that is a different design trade-off.
 
 ## Quick Start
 
@@ -89,7 +89,7 @@ Measured on the production search pipeline (`harrier-oss-v1-0.6b` + `jev-latest`
 | LongMemEval-S | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** |
 | LoCoMo | 1,982 | **86.6%** | **78.8%** | **0.839** |
 
-On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
+On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. These numbers reflect **single-shot static retrieval**; in real workflows, your primary agent can follow up across multiple tool calls, traverse `[[slug]]` links, or run `tacit raw search --fast` for exact lexical lookups. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Documentation
 
