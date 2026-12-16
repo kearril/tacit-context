@@ -6,8 +6,10 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 ## 2.2.0 - 2026-12-16
 
-### Breaking Changes
-- **Removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**: Removed `sessionsDir` from `config.yaml`, client presets, Settings HTTP API / OpenAPI contract, Web UI client form, and capture plugin `stdin` payloads, leaving source discovery entirely to each plugin. Upgraded the `version` field in `stdin` JSON to string `"1.1"`. Reference plugins under `plugins/capture/` (`claude.py`, `omp.py`, `antigravity.py`) now default to each client's standard sessions folder and accept an optional `--sessions-dir <path>` override. When upgrading, remove `sessionsDir` entries from `config.yaml` and refresh any locally copied reference plugins.
+### Added
+- **Read-only context graph API**: added `GET /api/graph`, returning pages, workstreams, and indexed raw sessions for the overview graph.
+- **Web UI** : rebuilt the light/dark console with a GPU-batched 3D particle starfield overview (with a motion toggle, off by default), redesigned `Persona`, `Workstreams`, `Pages`, and `Raw` views with multi-select filters, grouped tool calls, and single-session deletion, a unified Bento `Settings` page, and refreshed brand, PWA, and full-color client icons.
+- **`tacit page show <slug>`**: prints a page's Markdown body without frontmatter and accepts `slug`, `slug.md`, or `pages/slug.md`; `--json` returns the original page document.
 
 ### Changed
 - **Leaner `tacit page list` and `tacit ws show`**: `page list` prints compact `path  date  title` rows by default and accepts `--verbose` for line counts and summaries; `ws show` strips frontmatter and omits a `## References` section that only repeats wikilinks while keeping the resolved referenced-pages list.
@@ -27,9 +29,13 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 <details>
 <summary>中文说明</summary>
 
-### 命令行
-- **新增 `tacit page show <slug>`**：打印页面 Markdown 正文（不含 frontmatter），接受 `slug`、`slug.md` 或 `pages/slug.md`，`--json` 返回原始页面文档；`tacit page list` 默认改为紧凑的 `路径  日期  标题` 输出，新增 `--verbose` 恢复行数与摘要。
-- **精简 `tacit ws show` 输出**：去掉 frontmatter，并省略只重复 wikilink 的 `## References` 小节，同时保留末尾展开的引用页摘要列表。
+### 新增
+- **只读上下文图 API**：新增 `GET /api/graph`，为概览图返回页面、主线与已索引的原始会话数据。
+- **Web UI** ：重建浅色 / 深色控制台，新增 GPU 合批 3D 粒子星海概览（带动效开关，默认关闭）、重新设计的 `Persona` / `Workstreams` / `Pages` / `Raw` 视图（多选筛选、连续工具调用折叠、单会话删除）、统一的 Bento `Settings` 页，以及新版品牌、PWA 与全彩客户端图标。
+- **新增 `tacit page show <slug>`**：打印页面 Markdown 正文（不含 frontmatter），接受 `slug`、`slug.md` 或 `pages/slug.md`；`--json` 返回原始页面文档。
+
+### 变更
+- **精简 `tacit page list` 与 `tacit ws show`**：`page list` 默认输出紧凑的 `路径  日期  标题` 行，并新增 `--verbose` 恢复行数与摘要；`ws show` 去掉 frontmatter，并省略只重复 wikilink 的 `## References` 小节，同时保留末尾展开的引用页摘要列表。
 - **同步 Agent 提示与帮助**：客户端托管区块补上 `tacit page show <slug>` 与 `tacit raw show <id>[#Lfrom-to]`，`tacit guide` 与 `tacit help` 同步新命令与选项。
 
 ### 移除
