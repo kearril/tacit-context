@@ -529,6 +529,21 @@ public sealed class TacitApiTests : TacitApiTestBase
     }
 
     [Fact]
+    public async Task Forwarded_headers_do_not_make_another_device_count_as_this_machine()
+    {
+        // Only a local request may name localhost; trusting X-Forwarded-For would let another device claim to be one.
+        using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
+        request.Headers.Host = "localhost:" + _host.Endpoint.Port;
+        request.Headers.TryAddWithoutValidation("X-Forwarded-For", "127.0.0.1");
+        request.Headers.TryAddWithoutValidation("X-Forwarded-Host", "127.0.0.1");
+        request.Headers.TryAddWithoutValidation("X-Real-IP", "127.0.0.1");
+        using var response = await _remote.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("ApiHostRefused", (await Node(response))["error"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Allowed_hosts_accept_configured_names_from_another_device_and_still_refuse_others()
     {
         await using var host = await TacitHost.TryStartAsync(
@@ -684,6 +699,12 @@ public sealed class PrivateNetworksTests
     [InlineData("fd00::1")]
     [InlineData("fe80::1")]
     [InlineData("::ffff:192.168.1.2")]
+    [InlineData("10.255.255.255")]
+    [InlineData("192.168.255.255")]
+    [InlineData("fdff:ffff::1")]
+    [InlineData("febf:ffff::1")]
+    [InlineData("::ffff:100.64.0.1")]
+    [InlineData("::ffff:127.0.0.1")]
     public void Private_sources_are_served(string address)
     {
         Assert.Null(PrivateNetworks.Refusal(IPAddress.Parse(address)));
@@ -696,6 +717,16 @@ public sealed class PrivateNetworksTests
     [InlineData("192.169.0.1")]
     [InlineData("2001:db8::1")]
     [InlineData("::ffff:8.8.8.8")]
+    [InlineData("9.255.255.255")]
+    [InlineData("11.0.0.0")]
+    [InlineData("172.15.255.255")]
+    [InlineData("100.63.255.255")]
+    [InlineData("fbff:ffff::1")]
+    [InlineData("fe00::1")]
+    [InlineData("fec0::1")]
+    [InlineData("::ffff:172.32.0.1")]
+    [InlineData("0.0.0.0")]
+    [InlineData("::")]
     public void Public_sources_are_refused_with_the_reason(string address)
     {
         var refusal = PrivateNetworks.Refusal(IPAddress.Parse(address));
