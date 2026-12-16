@@ -27,6 +27,7 @@ interface MockBackend {
   markersBrokenOnce: boolean;
   updateLatest: string;
   lastPutWorkstream: { name: string; status: string } | null;
+  workstreamGetHold: { name: string; promise: Promise<void> } | null;
   lastClearRawBody: { id?: string | null; client?: string | null } | null;
   clearRawCalled: number;
 }
@@ -297,6 +298,7 @@ function createMockBackend(): MockBackend {
     markersBrokenOnce: false,
     updateLatest: "2.2.0",
     lastPutWorkstream: null,
+    workstreamGetHold: null,
     lastClearRawBody: null,
     clearRawCalled: 0,
   };
@@ -340,6 +342,9 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "GET" && pathname.startsWith("/api/workstreams/")) {
       const name = decodeURIComponent(pathname.slice("/api/workstreams/".length));
+      if (backend.workstreamGetHold?.name === name) {
+        await backend.workstreamGetHold.promise;
+      }
       const doc = backend.workstreamDocs[name];
       return doc ? jsonResponse(doc) : jsonResponse({ error: "not_found", message: "missing" }, 404);
     }
@@ -684,6 +689,37 @@ describe("TacitContext Web UI", () => {
     // Referenced page pill navigates directly into Pages view
     await user.click(await screen.findByRole("link", { name: /Cache Choice/ }));
     expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
+  });
+
+  it("blocks workstream status writes while the next detail is still loading", async () => {
+    const user = userEvent.setup();
+    renderAt("/workstreams/my-app");
+    expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
+
+    let releaseDetail!: () => void;
+    backend.workstreamGetHold = {
+      name: "db-migration",
+      promise: new Promise<void>((resolve) => {
+        releaseDetail = resolve;
+      }),
+    };
+
+    await user.click(screen.getByRole("link", { name: /db-migration/ }));
+    // Placeholder detail still shows my-app while db-migration loads; status edits must stay blocked.
+    expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
+    const pausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole("radio", {
+      name: "Paused",
+    }) as HTMLButtonElement;
+    expect(pausedRadio.disabled).toBe(true);
+    await user.click(pausedRadio);
+    expect(backend.lastPutWorkstream).toBeNull();
+
+    releaseDetail();
+    expect(await screen.findByRole("heading", { name: "db-migration" })).toBeTruthy();
+    const nextPausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole("radio", {
+      name: "Paused",
+    }) as HTMLButtonElement;
+    expect(nextPausedRadio.disabled).toBe(false);
   });
 
   it("keeps ## References visible when it contains unresolved wikilinks not covered by header chips", async () => {

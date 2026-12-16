@@ -61,9 +61,9 @@ export function AppShell() {
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const outlet = useOutlet();
   const isOverview = location.pathname === paths.overview;
+  const [enterOverviewOnMount] = useState(() => !isOverview);
   const [overviewMounted, setOverviewMounted] = useState(isOverview);
-  const overviewJustMounted = isOverview && !overviewMounted;
-  if (overviewJustMounted) {
+  if (isOverview && !overviewMounted) {
     setOverviewMounted(true);
   }
   const topRouteKey = routeGroupKey(location.pathname);
@@ -200,7 +200,7 @@ export function AppShell() {
                 <m.div
                   aria-hidden={!isOverview}
                   inert={!isOverview}
-                  initial={overviewJustMounted ? VIEW_SWAP_FROM : false}
+                  initial={enterOverviewOnMount ? VIEW_SWAP_FROM : false}
                   animate={
                     isOverview
                       ? {

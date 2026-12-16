@@ -211,7 +211,13 @@ export function WorkstreamsPage() {
     resetMutation();
   }, [activeName, resetMutation]);
 
-  const activeListItem = useMemo(() => allItems.find((w) => w.name === activeName) ?? null, [allItems, activeName]);
+  const isStaleDetail =
+    detailQuery.isPlaceholderData ||
+    (activeName !== null && detailQuery.data !== undefined && detailQuery.data.name !== activeName);
+  const activeListItem = useMemo(
+    () => allItems.find((w) => w.name === (detailQuery.data?.name ?? activeName)) ?? null,
+    [allItems, activeName, detailQuery.data?.name],
+  );
   const parsed = useMemo(() => (detailQuery.data ? stripFrontMatter(detailQuery.data.text) : null), [detailQuery.data]);
   const bodySections = useMemo(
     () => (detailQuery.data ? splitWorkstreamBody(parsed?.body ?? detailQuery.data.text) : []),
@@ -231,7 +237,7 @@ export function WorkstreamsPage() {
   }
 
   function changeStatus(nextStatus: WorkstreamStatus) {
-    if (nextStatus === currentStatus || !activeName || setStatusMutation.isPending) {
+    if (nextStatus === currentStatus || !activeName || setStatusMutation.isPending || isStaleDetail) {
       return;
     }
     // Pin the viewed workstream in the URL so changing its status under an active filter does not jump away.
@@ -467,7 +473,7 @@ export function WorkstreamsPage() {
                       role="radio"
                       aria-checked={active}
                       tabIndex={idx === activeStatusIndex ? 0 : -1}
-                      disabled={setStatusMutation.isPending}
+                      disabled={setStatusMutation.isPending || isStaleDetail}
                       onClick={() => changeStatus(st)}
                       onKeyDown={(e) => handleStatusRadioKeyDown(e, idx)}
                       className={cn(

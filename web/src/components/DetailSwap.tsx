@@ -20,7 +20,7 @@ function DetailSwapLayer({ children }: { readonly children: ReactNode }) {
   );
 }
 
-/** Cross-fades swapped panel content in place: outgoing fades out while incoming rises 8px. */
+/** Cross-fades swapped panel content in place: outgoing fades out while incoming rises 16px. */
 export function DetailSwap({ swapKey, children }: { readonly swapKey: string; readonly children: ReactNode }) {
   return (
     <div className="grid w-full">
