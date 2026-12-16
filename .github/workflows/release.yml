@@ -104,7 +104,7 @@ jobs:
         run: |
           tag=$GITHUB_REF_NAME
           version=${tag#v}
-          arguments=("$tag" packages/* --title "$version" --verify-tag)
+          arguments=("$tag" packages/* --title "$tag" --verify-tag)
           # The notes are the version's section of CHANGELOG.md, headed "## <version> - <date>"; a version without one gets none.
           notes=$RUNNER_TEMP/notes.md
           awk -v version="$version" '/^## / { if (found) exit; found = ($2 == version); next } found' CHANGELOG.md > "$notes"
