@@ -28,7 +28,7 @@
 | 文件 | 格式要点 |
 | :--- | :--- |
 | `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
-| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要。 |
+| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要，纯 wikilink 的 `## References` 小节不重复展示。 |
 | `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
 | `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间。宿主落盘前强制脱敏 PEM 私钥、Authorization、URL 账密、JWT、API Key 等为 `[REDACTED]`。片段引用格式为 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
 

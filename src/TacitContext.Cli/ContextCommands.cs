@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ConsoleAppFramework;
+using TacitContext.Core.Documents;
 using TacitContext.Core.Service;
 using TacitContext.Core.Transcripts;
 using TacitContext.Host.Api;
@@ -9,20 +11,31 @@ using TacitContext.Host.Api;
 namespace TacitContext.Cli;
 
 /// <summary>Reading and writing context through the running service: pages, workstreams, persona and transcripts.</summary>
-internal sealed class ContextCommands(CommandRunner run)
+internal sealed partial class ContextCommands(CommandRunner run)
 {
-    /// <summary>List pages ordered by updated date descending: path, updated date, line count, title and summary.</summary>
+    /// <summary>List pages ordered by updated date descending: path, updated date and title, with line count and summary.</summary>
     /// <param name="limit">Maximum number of pages to print.</param>
+    /// <param name="verbose">Include line count and summary.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("page list")]
-    public Task<int> PageList(int? limit = null, bool json = false, CancellationToken cancellationToken = default) =>
+    public Task<int> PageList(int? limit = null, bool verbose = false, bool json = false, CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<PagesReply>(
             await api.GetAsync("pages" + Query(("limit", Number(limit))), cancellationToken), json,
             reply => reply.Pages.Count == 0
                 ? "No pages."
                 : string.Join('\n', reply.Pages.Select(page =>
-                    $"{page.Path}  {page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}  {page.Lines}L  {page.Title}"
-                    + (page.Summary.Length > 0 ? $" — {page.Summary}" : "")))));
+                    $"{page.Path}  {page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}  "
+                    + (verbose
+                        ? $"{page.Lines}L  {page.Title}" + (page.Summary.Length > 0 ? $" — {page.Summary}" : "")
+                        : page.Title)))));
+
+    /// <summary>Print a page's Markdown body without frontmatter.</summary>
+    /// <param name="slug">Page slug or pages/&lt;slug&gt;.md path.</param>
+    /// <param name="json">Print the service's JSON.</param>
+    [Command("page show")]
+    public Task<int> PageShow([Argument] string slug, bool json = false, CancellationToken cancellationToken = default) =>
+        run.WithService(async api => run.Print<PageDocument>(
+            await api.GetAsync($"pages/{Segment(PageSlug(slug))}", cancellationToken), json, page => PageBody(page.Text)));
 
     /// <summary>Search knowledge pages.</summary>
     /// <param name="query">What to look for.</param>
@@ -51,10 +64,13 @@ internal sealed class ContextCommands(CommandRunner run)
 
     private static string WorkstreamText(WorkstreamDocument ws)
     {
+        var body = WorkstreamContent(ws.Text);
         if (ws.ReferencedPages.Count == 0)
-            return ws.Text;
-        var text = new StringBuilder(ws.Text.TrimEnd());
-        text.Append("\n\n--- Referenced pages ---\n");
+            return body;
+        var text = new StringBuilder(body);
+        if (text.Length > 0)
+            text.Append("\n\n");
+        text.Append("--- Referenced pages ---\n");
         foreach (var page in ws.ReferencedPages)
         {
             text.Append("- ").Append(page.Path).Append(": ").Append(page.Title);
@@ -336,6 +352,63 @@ internal sealed class ContextCommands(CommandRunner run)
             return new ParsedShowLine(lineNumber, raw, null, null, null);
         }
     }
+
+    private static string PageSlug(string value)
+    {
+        var slug = value.StartsWith("pages/", StringComparison.Ordinal) ? value["pages/".Length..] : value;
+        if (slug.EndsWith(".md", StringComparison.Ordinal))
+            slug = slug[..^3];
+        return Markdown.IsSlug(slug) ? slug : throw new UsageException($"'{value}' is not a page slug or pages/<slug>.md path.");
+    }
+
+    private static string PageBody(string text)
+    {
+        var lines = Markdown.Lines(text);
+        var header = Markdown.ReadFrontMatter(lines);
+        return Markdown.Join(lines, header.BodyStart, Markdown.LineCount(lines));
+    }
+
+    private static string WorkstreamContent(string text)
+    {
+        var lines = Markdown.Lines(text);
+        var header = Markdown.ReadFrontMatter(lines);
+        var lineCount = Markdown.LineCount(lines);
+        var skipped = new bool[lines.Length];
+        foreach (var section in Markdown.Sections(lines, header.BodyStart, lineCount, level: 2))
+        {
+            if (!string.Equals(section.Name, "References", StringComparison.OrdinalIgnoreCase)
+                || !IsPureWikilinkList(lines, section.From, section.To))
+                continue;
+            for (var i = section.Line; i < section.To; i++)
+                skipped[i] = true;
+        }
+
+        var kept = new List<string>(lineCount);
+        for (var i = header.BodyStart; i < lineCount; i++)
+        {
+            if (!skipped[i])
+                kept.Add(lines[i]);
+        }
+        return Markdown.Join(kept, 0, kept.Count);
+    }
+
+    private static bool IsPureWikilinkList(string[] lines, int from, int to)
+    {
+        var any = false;
+        for (var i = from; i < to; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.Length == 0)
+                continue;
+            if (!PureWikilinkItem().IsMatch(line))
+                return false;
+            any = true;
+        }
+        return any;
+    }
+
+    [GeneratedRegex(@"^(?:[-*+]|\d+[.)])\s+\[\[[^\[\]|]+\]\]$")]
+    private static partial Regex PureWikilinkItem();
 
     private static void Require(params (string Option, string? Value)[] options)
     {
