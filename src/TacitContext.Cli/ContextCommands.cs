@@ -64,7 +64,8 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
     private static string WorkstreamText(WorkstreamDocument ws)
     {
-        var body = WorkstreamContent(ws.Text);
+        var resolved = ws.ReferencedPages.Select(page => page.Slug).ToHashSet(StringComparer.Ordinal);
+        var body = WorkstreamContent(ws.Text, resolved);
         if (ws.ReferencedPages.Count == 0)
             return body;
         var text = new StringBuilder(body);
@@ -365,10 +366,10 @@ internal sealed partial class ContextCommands(CommandRunner run)
     {
         var lines = Markdown.Lines(text);
         var header = Markdown.ReadFrontMatter(lines);
-        return Markdown.Join(lines, header.BodyStart, Markdown.LineCount(lines));
+        return JoinBody(lines, header.BodyStart, Markdown.LineCount(lines));
     }
 
-    private static string WorkstreamContent(string text)
+    private static string WorkstreamContent(string text, IReadOnlySet<string> resolved)
     {
         var lines = Markdown.Lines(text);
         var header = Markdown.ReadFrontMatter(lines);
@@ -376,8 +377,9 @@ internal sealed partial class ContextCommands(CommandRunner run)
         var skipped = new bool[lines.Length];
         foreach (var section in Markdown.Sections(lines, header.BodyStart, lineCount, level: 2))
         {
-            if (!string.Equals(section.Name, "References", StringComparison.OrdinalIgnoreCase)
-                || !IsPureWikilinkList(lines, section.From, section.To))
+            if (!string.Equals(section.Name, "References", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (PureWikilinkSlugs(lines, section.From, section.To) is not { } slugs || !slugs.All(resolved.Contains))
                 continue;
             for (var i = section.Line; i < section.To; i++)
                 skipped[i] = true;
@@ -389,25 +391,38 @@ internal sealed partial class ContextCommands(CommandRunner run)
             if (!skipped[i])
                 kept.Add(lines[i]);
         }
-        return Markdown.Join(kept, 0, kept.Count);
+        return JoinBody(kept, 0, kept.Count);
     }
 
-    private static bool IsPureWikilinkList(string[] lines, int from, int to)
+    private static List<string>? PureWikilinkSlugs(string[] lines, int from, int to)
     {
-        var any = false;
-        for (var i = from; i < to; i++)
+        var slugs = new List<string>();
+        foreach (var (index, inCode) in Markdown.CodeFlags(lines, from, to))
         {
-            var line = lines[i].Trim();
+            var line = lines[index].Trim();
             if (line.Length == 0)
                 continue;
-            if (!PureWikilinkItem().IsMatch(line))
-                return false;
-            any = true;
+            var match = PureWikilinkItem().Match(line);
+            if (inCode || !match.Success)
+                return null;
+            slugs.Add(match.Groups[1].Value);
         }
-        return any;
+        return slugs.Count > 0 ? slugs : null;
     }
 
-    [GeneratedRegex(@"^(?:[-*+]|\d+[.)])\s+\[\[[^\[\]|]+\]\]$")]
+    private static string JoinBody(IReadOnlyList<string> lines, int from, int to)
+    {
+        while (from < to && string.IsNullOrWhiteSpace(lines[from]))
+            from++;
+        while (to > from && string.IsNullOrWhiteSpace(lines[to - 1]))
+            to--;
+        var kept = new List<string>(to - from);
+        for (var i = from; i < to; i++)
+            kept.Add(lines[i]);
+        return string.Join('\n', kept);
+    }
+
+    [GeneratedRegex(@"^[-*+]\s+\[\[([a-z0-9][a-z0-9-]*)(?:\|[^\]]+)?\]\]$")]
     private static partial Regex PureWikilinkItem();
 
     private static void Require(params (string Option, string? Value)[] options)

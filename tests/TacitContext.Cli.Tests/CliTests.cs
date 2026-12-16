@@ -234,6 +234,8 @@ public sealed class CliTests : IAsyncLifetime
         CliHarness.Commit(_cli.Context, "pages/plain.md", "No frontmatter here.\n");
         CliHarness.Commit(_cli.Context, "pages/broken.md", "---\ntitle: [unclosed\n---\n\nBroken header body.\n");
         CliHarness.Commit(_cli.Context, "pages/empty.md", "---\ntitle: Empty\nsummary: Empty page\nupdated: 2026-10-15\n---\n\n");
+        CliHarness.Commit(_cli.Context, "pages/spaced.md",
+            "---\ntitle: Spaced\nsummary: Spaced lines\nupdated: 2026-10-15\n---\n\nLine one  \nLine two.\n");
         await _cli.StartServiceAsync();
 
         var expected = "Use Valkey for the session cache.\nSecond line.";
@@ -260,6 +262,10 @@ public sealed class CliTests : IAsyncLifetime
         var empty = await _cli.RunAsync("page", "show", "empty");
         Assert.Equal(0, empty.ExitCode);
         Assert.Equal("", empty.Stdout.Trim());
+
+        var spaced = await _cli.RunAsync("page", "show", "spaced");
+        Assert.Equal(0, spaced.ExitCode);
+        Assert.Equal("Line one  \nLine two.", spaced.Stdout.TrimEnd('\r', '\n'));
 
         var json = await _cli.RunAsync("page", "show", "newer", "--json");
         Assert.Equal(0, json.ExitCode);
@@ -289,6 +295,10 @@ public sealed class CliTests : IAsyncLifetime
             "---\nstatus: active\nsummary: App work\n---\n\n## Background\nApp background.\n\n## State\nUse [[cache]] here.\n\n## References\n- [[cache]]\n");
         CliHarness.Commit(_cli.Context, "workstreams/annotated.md",
             "---\nstatus: paused\nsummary: Annotated\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache]] — preferred guide\n");
+        CliHarness.Commit(_cli.Context, "workstreams/aliased.md",
+            "---\nstatus: active\nsummary: Aliased\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache|Cache Guide]]\n");
+        CliHarness.Commit(_cli.Context, "workstreams/unresolved.md",
+            "---\nstatus: active\nsummary: Unresolved\n---\n\n## State\nSee [[missing]].\n\n## References\n- [[missing]]\n- [[Cache-Choice]]\n");
         await _cli.StartServiceAsync();
 
         var shown = await _cli.RunAsync("ws", "show", "app");
@@ -305,6 +315,16 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, annotated.ExitCode);
         Assert.Contains("## References\n- [[cache]] — preferred guide", annotated.Stdout, StringComparison.Ordinal);
         Assert.Contains("--- Referenced pages ---", annotated.Stdout, StringComparison.Ordinal);
+
+        var aliased = await _cli.RunAsync("ws", "show", "aliased");
+        Assert.Equal(0, aliased.ExitCode);
+        Assert.DoesNotContain("## References", aliased.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup", aliased.Stdout, StringComparison.Ordinal);
+
+        var unresolved = await _cli.RunAsync("ws", "show", "unresolved");
+        Assert.Equal(0, unresolved.ExitCode);
+        Assert.Contains("## References\n- [[missing]]\n- [[Cache-Choice]]", unresolved.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--- Referenced pages ---", unresolved.Stdout, StringComparison.Ordinal);
 
         var json = await _cli.RunAsync("ws", "show", "app", "--json");
         Assert.Equal(0, json.ExitCode);
