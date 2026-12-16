@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""TacitContext reference capture plugin for Oh My Pi / omp (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Oh My Pi / omp (Capture Plugin Protocol v1.1).
 
-Reads omp JSONL sessions under sessionsDir, skips subagent directories (folders with
-a sibling <folder>.jsonl), keeps meta(title, cwd) + user + assistant + action-only
-tool summaries (shell commands and file edits), and emits NDJSON events on stdout.
+Reads omp JSONL sessions (default ~/.omp/agent/sessions, overridable via
+--sessions-dir), skips subagent directories (folders with a sibling
+<folder>.jsonl), keeps meta(title, cwd) + user + assistant + action-only tool
+summaries (shell commands and file edits), and emits NDJSON events on stdout.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -149,9 +151,11 @@ def is_substantive(entries: list[dict[str, str]]) -> bool:
     users = [e["text"] for e in entries if e["role"] == "user"]
     assistants = [e["text"] for e in entries if e["role"] == "assistant"]
     tools = sum(1 for e in entries if e["role"] == "tool")
+    if tools > 0 and (users or assistants):
+        return True
     if not users or not assistants:
         return False
-    if tools > 0 or len(users) > 1 or len(assistants) > 1:
+    if len(users) > 1 or len(assistants) > 1:
         return True
     return len(users[0]) + len(assistants[0]) > MIN_SINGLE_TURN_CHARS
 
@@ -250,16 +254,25 @@ def discover(sessions_dir: Path) -> list[Path]:
     return found
 
 
+def parse_sessions_dir(argv: list[str] | None = None) -> Path:
+    parser = argparse.ArgumentParser(description="TacitContext reference capture plugin for Oh My Pi (omp).")
+    parser.add_argument("--sessions-dir", help="Override default sessions directory (~/.omp/agent/sessions).")
+    args = parser.parse_args(argv)
+    if args.sessions_dir is not None:
+        raw = args.sessions_dir.strip()
+        if not raw:
+            parser.error("--sessions-dir must not be empty.")
+        return Path(raw).expanduser()
+    return Path.home() / ".omp" / "agent" / "sessions"
+
+
 def main() -> int:
     configure_stdio()
+    sessions_dir = parse_sessions_dir()
     raw_in = sys.stdin.read()
     if not raw_in.strip():
         return 0
     req = json.loads(raw_in)
-    sessions_dir_str = req.get("sessionsDir")
-    if not sessions_dir_str:
-        return 0
-    sessions_dir = Path(sessions_dir_str)
     if not sessions_dir.is_dir():
         return 0
 

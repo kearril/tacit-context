@@ -100,7 +100,6 @@ public sealed class SettingsLoaderTests
             clients:
               - name: claude
                 contextFile: ~/.claude/CLAUDE.md
-                sessionsDir: ~/.claude/projects
                 capture: [python3, --flag, ~/plugins/claude.py]
               - name: custom-db
                 contextFile: ~/.custom/AGENTS.md
@@ -112,17 +111,14 @@ public sealed class SettingsLoaderTests
         Assert.Equal(3, settings.Clients.Count);
         Assert.Equal("claude", settings.Clients[0].Name);
         Assert.Equal(At(".claude/CLAUDE.md"), settings.Clients[0].ContextFile);
-        Assert.Equal(At(".claude/projects"), settings.Clients[0].SessionsDir);
         // Only leading ~ arguments expand home; bare command names and flags stay verbatim (no Path.GetFullPath).
         Assert.Equal(["python3", "--flag", Path.Combine(Home, "plugins/claude.py")], settings.Clients[0].Capture);
 
-        // sessionsDir is optional and capture is syntax-checked only (no disk/PATH existence check).
+        // capture is syntax-checked only (no disk/PATH existence check).
         Assert.Equal("custom-db", settings.Clients[1].Name);
-        Assert.Null(settings.Clients[1].SessionsDir);
         Assert.Equal(["nonexistent-bin-xyz", Path.Combine(Home, "scripts/export.py")], settings.Clients[1].Capture);
 
         Assert.Equal("my-agent", settings.Clients[2].Name);
-        Assert.Null(settings.Clients[2].SessionsDir);
         Assert.Null(settings.Clients[2].Capture);
 
         var shared = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/AGENTS.md\n  - name: omp\n    contextFile: ~/AGENTS.md\n");
@@ -130,6 +126,9 @@ public sealed class SettingsLoaderTests
 
         var retiredFormat = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    format: claude\n");
         Assert.Contains("clients[0].format: Unknown key.", retiredFormat, StringComparison.Ordinal);
+
+        var retiredSessionsDir = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    sessionsDir: ~/.claude/projects\n");
+        Assert.Contains("clients[0].sessionsDir: Unknown key.", retiredSessionsDir, StringComparison.Ordinal);
 
         var emptyCapture = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    capture: []\n");
         Assert.Contains("clients[0].capture:", emptyCapture, StringComparison.Ordinal);
@@ -185,5 +184,13 @@ public sealed class SettingsLoaderTests
     public void A_second_document_is_refused()
     {
         Assert.Contains("one YAML document", Problems(Models + "\n---\nserver:\n  port: 1\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Context_and_raw_paths_cannot_overlap()
+    {
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared\nraw:\n  path: ~/shared\n"), StringComparison.Ordinal);
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared\nraw:\n  path: ~/shared/raw\n"), StringComparison.Ordinal);
+        Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared/context\nraw:\n  path: ~/shared\n"), StringComparison.Ordinal);
     }
 }

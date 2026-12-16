@@ -33,8 +33,8 @@ flowchart LR
 | 层级 | 所属仓库 | 职责定位 | 写入路径 | 进入 Agent 上下文的方式 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Persona** | `context/` | 个人长期红线、默认偏好、背景、本机工具与按场景触发的领域规则 | 用户或 Agent 原生文件编辑 + `tacit check` | 按当前机器与客户端过滤后常驻托管区块；`Domain` 仅注入触发器，正文按需经 `tacit persona` 加载 |
-| **Workstreams** | `context/` | 持续推进事务的背景、约定、当前状态与滚动 4 条交接日志 | `tacit ws` 原子写入事务（支持原生精修） | `active` 主线的一行摘要常驻托管区块；进入事务时经 `tacit ws show` 读取全文及关联 Page 摘要 |
-| **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经独立 Pages 管道检索（`tacit page search` / `list`），就地修改或删除 |
+| **Workstreams** | `context/` | 持续推进事务的背景、约定、当前状态与滚动 4 条交接日志 | `tacit ws` 原子写入事务（支持原生精修） | `active` 主线的一行摘要常驻托管区块；进入事务时经 `tacit ws show` 读取主线交接与关联 Page 摘要 |
+| **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经独立 Pages 管道检索（`tacit page search` / `list`）与整页阅读（`tacit page show`），就地修改或删除 |
 | **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经独立 Raw 管道检索（`tacit raw search`）与可读对话渲染（`tacit raw show`） |
 
 **两条写入路径的设计分工与权限边界**：

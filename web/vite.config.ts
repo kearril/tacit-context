@@ -97,6 +97,12 @@ export default defineConfig(({ command }) => {
       },
     },
     plugins: [react(), tailwindcss(), thirdParty],
+    build: {
+      // The interface is served to desktop browsers on the same machine or private network, and the largest chunk is the
+      // lazily loaded 3D starfield (three + 3d-force-graph, about 1.55 MB). The limit sits just above it, so the warning
+      // still fires when a chunk outgrows that baseline.
+      chunkSizeWarningLimit: 1700,
+    },
     server: {
       allowedHosts: devHosts,
       proxy: {

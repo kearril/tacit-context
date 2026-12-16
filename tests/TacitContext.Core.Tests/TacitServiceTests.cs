@@ -57,7 +57,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
             ScanMinutes = 60,
             IdleMinutes = 5,
             PullMinutes = 30,
-            Clients = [new ClientSettings("claude", Path.Combine(home, "CLAUDE.md"), Sessions, [TestHome.PythonExecutable, TestHome.RepoPlugin("claude.py")])],
+            Clients = [new ClientSettings("claude", Path.Combine(home, "CLAUDE.md"), [TestHome.PythonExecutable, TestHome.RepoPlugin("claude.py"), "--sessions-dir", Sessions])],
             Embedding = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
             Decision = new ModelConfig(new Uri("http://localhost:9/v1"), "stub", null, ModelProvider.Generic),
             TopK = 5,

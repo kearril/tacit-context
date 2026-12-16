@@ -75,7 +75,6 @@ internal sealed class TacitService : IAsyncDisposable
             new WriteHooks((write, ct) => Context.WriteAsync(write, ct), OnCommitted));
         Search = new ContextSearch(Index, embed, decide, settings.AbstainThreshold, time);
         Reads = new ContextReads(settings.ContextPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList(), Index, time);
-        Activity = new ActivityReads(settings.ContextPath, settings.RawPath);
 
         _vectors = new Background("Embedding", logger,
             () => settings.Embedding is null ? Task.CompletedTask : Index.FillVectorsAsync(embed.Invoke, _stopping.Token));
@@ -99,8 +98,6 @@ internal sealed class TacitService : IAsyncDisposable
     public RepoSync Raw { get; }
 
     public ContextReads Reads { get; }
-
-    public ActivityReads Activity { get; }
 
     /// <summary>Why only 127.0.0.1 is listened on, when the other addresses could not be; the host sets it.</summary>
     public string? ListenerProblem { get; set; }
@@ -283,13 +280,13 @@ internal sealed class TacitService : IAsyncDisposable
             var match = _settings.Clients.FirstOrDefault(item => string.Equals(item.Name, trimmed, StringComparison.Ordinal));
             if (match is not { Capture.Count: > 0 })
                 throw new TacitException(TacitError.RequestInvalid, $"Client \"{trimmed}\" is not configured with a capture plugin.");
-            sources = [new TranscriptSource(match.Name, match.SessionsDir, match.Capture)];
+            sources = [new TranscriptSource(match.Name, match.Capture)];
         }
         else
         {
             sources = _settings.Clients
                 .Where(item => item.Capture is { Count: > 0 })
-                .Select(item => new TranscriptSource(item.Name, item.SessionsDir, item.Capture!))
+                .Select(item => new TranscriptSource(item.Name, item.Capture!))
                 .ToList();
         }
 
@@ -335,9 +332,15 @@ internal sealed class TacitService : IAsyncDisposable
                     throw new TacitException(TacitError.ContextNotFound, $"No transcript raw:{bare}.");
                 File.Delete(fullPath);
                 PruneEmptyDirectories(Path.GetDirectoryName(fullPath), _settings.RawPath);
-                await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
-                _collector.Marks.ClearOutput(relPath);
-                Index.SyncLayer(Layers.Raw);
+                try
+                {
+                    await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
+                }
+                finally
+                {
+                    _collector.Marks.ClearOutput(relPath);
+                    Index.SyncLayer(Layers.Raw);
+                }
                 return 0;
             }, cancellationToken);
             _pushRaw.Request();
@@ -354,9 +357,15 @@ internal sealed class TacitService : IAsyncDisposable
             var removed = await Raw.WriteAsync(async () =>
             {
                 var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name, trimmedClient));
-                await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
-                _collector.Marks.DeleteClient(trimmedClient);
-                Index.SyncLayer(Layers.Raw);
+                try
+                {
+                    await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
+                }
+                finally
+                {
+                    _collector.Marks.DeleteClient(trimmedClient);
+                    Index.SyncLayer(Layers.Raw);
+                }
                 return count;
             }, cancellationToken);
             if (removed > 0)
@@ -367,9 +376,15 @@ internal sealed class TacitService : IAsyncDisposable
         var machineRemoved = await Raw.WriteAsync(async () =>
         {
             var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name));
-            await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
-            _collector.Marks.ClearAll();
-            Index.SyncLayer(Layers.Raw);
+            try
+            {
+                await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
+            }
+            finally
+            {
+                _collector.Marks.ClearAll();
+                Index.SyncLayer(Layers.Raw);
+            }
             return count;
         }, cancellationToken);
         if (machineRemoved > 0)

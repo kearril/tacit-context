@@ -22,7 +22,15 @@ const origin =
 
 export const api = createClient<paths>({
   baseUrl: origin,
-  fetch: (request) => globalThis.fetch(request),
+  fetch: (request) => {
+    // Server enforces application/json on all POST/PUT writes as CSRF defense, even for bodyless endpoints.
+    if ((request.method === "POST" || request.method === "PUT") && !request.headers.has("content-type")) {
+      const headers = new Headers(request.headers);
+      headers.set("Content-Type", "application/json");
+      return globalThis.fetch(new Request(request, { headers }));
+    }
+    return globalThis.fetch(request);
+  },
 });
 
 export async function call<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {

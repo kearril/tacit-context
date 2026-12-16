@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""TacitContext reference capture plugin for Antigravity (Capture Plugin Protocol v1).
+"""TacitContext reference capture plugin for Antigravity (Capture Plugin Protocol v1.1).
 
-Reads Antigravity conversation transcripts under sessionsDir (typically
-~/.gemini/antigravity-cli/brain), enriches title/cwd and subagent status from the
+Reads Antigravity conversation transcripts (default ~/.gemini/antigravity-cli/brain,
+overridable via --sessions-dir), enriches title/cwd and subagent status from the
 sibling conversation_summaries.db when present, keeps meta(title, cwd) + user +
 assistant + action-only tool summaries, and emits NDJSON events on stdout.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sqlite3
@@ -75,6 +76,11 @@ def file_uri_to_path(uri: str) -> str | None:
     if parsed.scheme != "file":
         return None
     path = unquote(parsed.path)
+    netloc = unquote(parsed.netloc)
+    if netloc and netloc.lower() != "localhost":
+        if len(netloc) == 2 and netloc[1] == ":":
+            return f"{netloc}{path}".strip() or None
+        return f"//{netloc}{path}".strip() or None
     # Windows file:///C:/Users/... has a leading slash before the drive letter.
     if len(path) >= 3 and path[0] == "/" and path[2] == ":":
         path = path[1:]
@@ -192,9 +198,11 @@ def is_substantive(entries: list[dict[str, str]]) -> bool:
     users = [e["text"] for e in entries if e["role"] == "user"]
     assistants = [e["text"] for e in entries if e["role"] == "assistant"]
     tools = sum(1 for e in entries if e["role"] == "tool")
+    if tools > 0 and (users or assistants):
+        return True
     if not users or not assistants:
         return False
-    if tools > 0 or len(users) > 1 or len(assistants) > 1:
+    if len(users) > 1 or len(assistants) > 1:
         return True
     return len(users[0]) + len(assistants[0]) > MIN_SINGLE_TURN_CHARS
 
@@ -244,27 +252,46 @@ def parse_session(path: Path, fallback_ts: str) -> list[dict[str, str]]:
 
 def discover(sessions_dir: Path) -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
-    for entry in sorted(sessions_dir.iterdir(), key=lambda p: p.name):
-        if not entry.is_dir():
+    try:
+        entries = sorted(sessions_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if not entry.is_dir():
+                continue
+            logs = entry / ".system_generated" / "logs"
+            full = logs / "transcript_full.jsonl"
+            target = full if full.is_file() else logs / "transcript.jsonl"
+            if target.is_file():
+                found.append((entry.name, target))
+        except OSError:
             continue
-        logs = entry / ".system_generated" / "logs"
-        full = logs / "transcript_full.jsonl"
-        target = full if full.is_file() else logs / "transcript.jsonl"
-        if target.is_file():
-            found.append((entry.name, target))
     return found
+
+
+def parse_sessions_dir(argv: list[str] | None = None) -> Path:
+    parser = argparse.ArgumentParser(description="TacitContext reference capture plugin for Antigravity.")
+    parser.add_argument(
+        "--sessions-dir",
+        help="Override default sessions directory (~/.gemini/antigravity-cli/brain).",
+    )
+    args = parser.parse_args(argv)
+    if args.sessions_dir is not None:
+        raw = args.sessions_dir.strip()
+        if not raw:
+            parser.error("--sessions-dir must not be empty.")
+        return Path(raw).expanduser()
+    return Path.home() / ".gemini" / "antigravity-cli" / "brain"
 
 
 def main() -> int:
     configure_stdio()
+    sessions_dir = parse_sessions_dir()
     raw_in = sys.stdin.read()
     if not raw_in.strip():
         return 0
     req = json.loads(raw_in)
-    sessions_dir_str = req.get("sessionsDir")
-    if not sessions_dir_str:
-        return 0
-    sessions_dir = Path(sessions_dir_str)
     if not sessions_dir.is_dir():
         return 0
 

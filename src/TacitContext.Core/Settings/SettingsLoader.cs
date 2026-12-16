@@ -123,6 +123,8 @@ internal static class SettingsLoader
         var raw = reader.Mapping(root, "", "raw");
         reader.OnlyKnown(raw, "raw", "path", "scanMinutes", "idleMinutes");
         var rawPath = Expand(reader.Text(raw, "raw", "path"), options, "raw");
+        if (PathsOverlap(contextPath, rawPath))
+            reader.Error("raw.path", "Must not be the same folder as or nested with context.path.");
         var scanMinutes = reader.Integer(raw, "raw", "scanMinutes", DefaultScanMinutes, 0, 1440);
         var idleMinutes = reader.Integer(raw, "raw", "idleMinutes", DefaultIdleMinutes, 1, 1440);
 
@@ -167,6 +169,18 @@ internal static class SettingsLoader
     public static string Expand(string? configured, TacitOptions options, string fallback) =>
         configured is null ? Path.Combine(options.TacitHome, fallback) : HomePaths.Expand(configured, options.UserHome);
 
+    private static bool PathsOverlap(string first, string second)
+    {
+        var a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first));
+        var b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second));
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(a, b, comparison))
+            return true;
+        var aPrefix = a.EndsWith(Path.DirectorySeparatorChar) ? a : a + Path.DirectorySeparatorChar;
+        var bPrefix = b.EndsWith(Path.DirectorySeparatorChar) ? b : b + Path.DirectorySeparatorChar;
+        return a.StartsWith(bPrefix, comparison) || b.StartsWith(aPrefix, comparison);
+    }
+
     private static IReadOnlyList<ClientSettings> ReadClients(Reader reader, YamlMappingNode root, TacitOptions options)
     {
         if (!root.Children.TryGetValue(new YamlScalarNode("clients"), out var node) || node is YamlScalarNode { Value: null or "" })
@@ -187,19 +201,17 @@ internal static class SettingsLoader
                 continue;
             }
 
-            reader.OnlyKnown(map, path, "name", "contextFile", "sessionsDir", "capture");
+            reader.OnlyKnown(map, path, "name", "contextFile", "capture");
             var name = reader.Text(map, path, "name", required: true);
             if (name is not null && !MachineName.IsValid(name))
                 reader.Error(path + ".name", $"\"{name}\" is not a client name: use 1-32 of a-z, 0-9 and '-'.");
             var contextFile = reader.Text(map, path, "contextFile", required: true);
-            var sessionsDir = reader.Text(map, path, "sessionsDir");
             var capture = ReadCapture(reader, map, path, options);
             if (name is null || contextFile is null)
                 continue;
             clients.Add(new ClientSettings(
                 name,
                 HomePaths.Expand(contextFile, options.UserHome),
-                sessionsDir is null ? null : HomePaths.Expand(sessionsDir, options.UserHome),
                 capture));
         }
 

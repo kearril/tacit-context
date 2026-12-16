@@ -22,6 +22,16 @@ TacitContext stays silent by default. A thin static managed block keeps only you
 
 Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw/`) in two private Git repositories you own, served by a single private-network process with an embedded SQLite FTS5 + SIMD vector index and a lightweight light/dark Web console.
 
+<details>
+<summary>Screenshots (light / dark)</summary>
+
+| | Light | Dark |
+| :---: | :---: | :---: |
+| **Overview** | ![Overview — light theme](docs/images/screenshots/overview-light.png) | ![Overview — dark theme](docs/images/screenshots/overview-dark.png) |
+| **Pages** | ![Pages — light theme](docs/images/screenshots/pages-light.png) | ![Pages — dark theme](docs/images/screenshots/pages-dark.png) |
+
+</details>
+
 ## How It Works Day-to-Day
 
 TacitContext is not a black-box memory daemon that rewrites your context behind the scenes; it is a lightweight context layer maintained jointly by you and your primary agents:
@@ -63,7 +73,7 @@ tacit init     # Initialize dual repos and config (pass --context-remote / --raw
 tacit serve    # Start the local service, then open http://127.0.0.1:18888/
 ```
 
-Open **Settings** (`/ui/settings`) in your browser to configure the two lightweight auxiliary models (with live probing), add your clients, and click **Restart**:
+Once the service is running, the Web UI is served at `http://127.0.0.1:18888` by default (configurable in `config.yaml`). Open **Settings** (`http://127.0.0.1:18888/ui/settings`) to configure the two lightweight auxiliary models (with live probing), add your clients, and click **Restart**:
 - **Embedding**: OpenAI Embeddings API for semantic recall (e.g. `harrier-oss-v1-0.6b`, `Qwen3-Embedding`, `BGE-M3`).
 - **Decision**: System One protocol or `provider: cloudflare` for single-shot ranking and abstention (e.g. `jev-latest`, `clef`).
 
@@ -87,7 +97,7 @@ On a 2,000-chunk, 1024-dim local index, FTS5 runs at **0.44 ms** P50, hybrid rec
 
 - [`docs/design.md`](docs/design.md) — Core system design: four-layer model, independent Pages/Raw retrieval, managed blocks, dual-repo sync, and security boundaries
 - [`docs/operations.md`](docs/operations.md) — Data layout, file formats, environment variables, `config.yaml` reference, multi-machine sync, maintenance, troubleshooting, and packaging
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1 specification (`stdin` JSON / `stdout` NDJSON) and zero-dependency Python 3 reference plugins
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1.1 specification (`stdin` JSON / `stdout` NDJSON) and zero-dependency Python 3 reference plugins
 - [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin and Web conventions, and testing seams
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval and local index performance baselines and reproduction
 - [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history

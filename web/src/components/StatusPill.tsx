@@ -1,0 +1,425 @@
+import { Database, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { toast } from "sonner";
+import {
+  useRawScanMutation,
+  useReindexMutation,
+  useServiceRestart,
+  useStatus,
+  useSyncMutation,
+  useTodayWarnings,
+} from "@/api/queries";
+import { StatusDot } from "@/components/StatusIndicator";
+import { TooltipHint } from "@/components/ui/tooltip";
+import { copy } from "@/copy";
+import { resolveHealth } from "@/lib/health";
+import { JELLY_SPRING, LIQUID_SPRING } from "@/lib/motion";
+import { paths } from "@/lib/routes";
+import { cn } from "@/lib/utils";
+
+const t = copy.overview;
+const sp = t.statusPill;
+
+export function StatusPill() {
+  const navigate = useNavigate();
+  const status = useStatus();
+  const warnings = useTodayWarnings();
+  const syncMutation = useSyncMutation();
+  const scanMutation = useRawScanMutation();
+  const reindexMutation = useReindexMutation();
+  const { restarting, restart } = useServiceRestart();
+
+  const [expanded, setExpanded] = useState(false);
+  const [pinned, setPinned] = useState(false);
+
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHoverTimers, [clearHoverTimers]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        clearHoverTimers();
+        setPinned(false);
+        setExpanded(false);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [expanded, clearHoverTimers]);
+
+  useEffect(() => {
+    if (!pinned) return;
+    function onPointerDown(event: PointerEvent) {
+      if (anchorRef.current && !anchorRef.current.contains(event.target as Node)) {
+        clearHoverTimers();
+        setPinned(false);
+        setExpanded(false);
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [pinned, clearHoverTimers]);
+
+  const warningCount = warnings.data?.count ?? 0;
+  const health = status.data ? resolveHealth(status.data, warningCount) : null;
+
+  const busyLabel = syncMutation.isPending
+    ? t.syncing
+    : scanMutation.isPending
+      ? sp.scanningShort
+      : reindexMutation.isPending
+        ? sp.reindexingShort
+        : restarting
+          ? sp.restartingShort
+          : null;
+  const anyBusy = busyLabel !== null;
+
+  const dotTone = anyBusy ? "busy" : status.isError ? "error" : (health?.tone ?? "ok");
+  const pillLabel = busyLabel ?? (status.isError ? copy.common.empty : (health?.shortLabel ?? copy.common.loading));
+  const showAlert = Boolean(health && health.tone !== "ok");
+  const needsRestart = Boolean(status.data?.restartNeeded);
+
+  function handleMouseEnter() {
+    clearHoverTimers();
+    if (expanded) return;
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = null;
+      setExpanded(true);
+    }, 110);
+  }
+
+  function handleMouseLeave() {
+    clearHoverTimers();
+    if (pinned) return;
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setExpanded(false);
+    }, 200);
+  }
+
+  function handleHeaderClick() {
+    clearHoverTimers();
+    if (!expanded) {
+      setExpanded(true);
+      setPinned(true);
+      return;
+    }
+    const nextPinned = !pinned;
+    setPinned(nextPinned);
+    if (!nextPinned) {
+      setExpanded(false);
+    }
+  }
+
+  function closeAndGo(to: string) {
+    clearHoverTimers();
+    setPinned(false);
+    setExpanded(false);
+    void navigate(to);
+  }
+
+  function handleSync() {
+    syncMutation.mutate("all", {
+      onSuccess: () => toast.success(t.syncDone),
+      onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
+    });
+  }
+
+  function handleScan() {
+    scanMutation.mutate(undefined, {
+      onSuccess: (res) => {
+        const added = res.clients.reduce((sum, c) => sum + c.added, 0);
+        toast.success(copy.raw.scanDone(added));
+      },
+      onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
+    });
+  }
+
+  function handleReindex() {
+    reindexMutation.mutate(undefined, {
+      onSuccess: (result) => toast.success(copy.about.reindexDone(result.pages, result.transcripts)),
+      onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
+    });
+  }
+
+  async function handleRestart() {
+    if (!status.data || restarting) return;
+    const result = await restart(status.data.generation);
+    if (result.aborted) return;
+    if (result.ok) {
+      toast.success(result.message);
+    } else {
+      toast.error(result.message);
+    }
+  }
+
+  const contextRepo = status.data?.repos.find((r) => r.repo === "context");
+  const rawRepo = status.data?.repos.find((r) => r.repo === "raw");
+  const repoOk = (state?: string) => state === "synced" || state === "local";
+
+  return (
+    <div
+      ref={anchorRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="relative flex h-9 min-w-[104px] items-center justify-end"
+    >
+      <m.section
+        layout
+        transition={LIQUID_SPRING}
+        aria-label={sp.regionLabel}
+        style={{ borderRadius: expanded ? 22 : 18 }}
+        className={cn(
+          "jade-glass-strong absolute top-0 right-0 z-50 origin-top-right overflow-hidden",
+          expanded ? "w-[308px]" : "w-auto",
+        )}
+      >
+        <m.div layout="position" className="flex h-9 items-center justify-between gap-2 px-3">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={handleHeaderClick}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left whitespace-nowrap select-none"
+          >
+            {dotTone === "busy" ? (
+              <span
+                aria-hidden="true"
+                className="size-3 shrink-0 animate-spin rounded-full border-2 border-primary/25 border-t-primary"
+              />
+            ) : (
+              <StatusDot tone={dotTone} size="md" pulse />
+            )}
+            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">{pillLabel}</span>
+          </button>
+
+          {expanded && (
+            <button
+              type="button"
+              onClick={handleHeaderClick}
+              className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              {pinned ? sp.pinned : sp.pin}
+            </button>
+          )}
+        </m.div>
+
+        <AnimatePresence mode="popLayout" initial={false}>
+          {expanded && (
+            <m.div
+              key="status-panel-body"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } }}
+              exit={{ opacity: 0, y: -4, transition: { duration: 0.1, ease: "easeOut" } }}
+              className="flex w-[308px] flex-col gap-2.5 px-3 pt-0.5 pb-3"
+            >
+              {/* Realtime pulse rows: repos + models */}
+              <div className="flex flex-col gap-2 px-1 py-0.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-muted-foreground">{sp.reposLabel}</span>
+                  <div className="flex items-center gap-1.5">
+                    <StatusBean
+                      label="Context"
+                      ok={repoOk(contextRepo?.state)}
+                      title={
+                        contextRepo
+                          ? `${t.side.repoNames.context} ${t.side.repoStates[contextRepo.state] ?? contextRepo.state}`
+                          : undefined
+                      }
+                    />
+                    <StatusBean
+                      label="Raw"
+                      ok={repoOk(rawRepo?.state)}
+                      title={
+                        rawRepo
+                          ? `${t.side.repoNames.raw} ${t.side.repoStates[rawRepo.state] ?? rawRepo.state}`
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-muted-foreground">{sp.modelsLabel}</span>
+                  <div className="flex items-center gap-1.5">
+                    <StatusBean
+                      label="Embed"
+                      ok={Boolean(status.data?.embedding)}
+                      title={status.data?.embedding?.model ?? sp.modelMissingShort}
+                      onClick={!status.data?.embedding ? () => closeAndGo(paths.settings) : undefined}
+                    />
+                    <StatusBean
+                      label="Decision"
+                      ok={Boolean(status.data?.decision)}
+                      title={status.data?.decision?.model ?? sp.modelMissingShort}
+                      onClick={!status.data?.decision ? () => closeAndGo(paths.settings) : undefined}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* On-demand alert strip (hidden when healthy) */}
+              {showAlert && health && (
+                <div
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium",
+                    health.tone === "error"
+                      ? "bg-status-error/14 text-foreground"
+                      : "bg-status-warn/16 text-foreground",
+                  )}
+                >
+                  <span className="min-w-0 truncate">{health.title}</span>
+                  {health.action === "logs" && (
+                    <button
+                      type="button"
+                      onClick={() => closeAndGo(`${paths.settings}#logs`)}
+                      className="shrink-0 font-semibold text-primary transition-opacity hover:opacity-75"
+                    >
+                      {t.goLogs}
+                    </button>
+                  )}
+                  {health.action === "settings" && (
+                    <button
+                      type="button"
+                      onClick={() => closeAndGo(paths.settings)}
+                      className="shrink-0 font-semibold text-primary transition-opacity hover:opacity-75"
+                    >
+                      {t.goSettings}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 2x2 non-destructive quick action buttons */}
+              <div className="grid grid-cols-2 gap-2">
+                <QuickActionBtn
+                  icon={RefreshCw}
+                  title={sp.syncTitle}
+                  spinning={syncMutation.isPending}
+                  disabled={anyBusy}
+                  onClick={handleSync}
+                />
+                <QuickActionBtn
+                  icon={ScanSearch}
+                  title={sp.scanTitle}
+                  spinning={scanMutation.isPending}
+                  disabled={anyBusy}
+                  onClick={handleScan}
+                />
+                <QuickActionBtn
+                  icon={Database}
+                  title={sp.reindexTitle}
+                  spinning={reindexMutation.isPending}
+                  disabled={anyBusy}
+                  onClick={handleReindex}
+                />
+                <QuickActionBtn
+                  icon={RotateCw}
+                  title={sp.restartTitle}
+                  spinning={restarting}
+                  highlighted={needsRestart}
+                  disabled={anyBusy || !status.data}
+                  onClick={() => void handleRestart()}
+                />
+              </div>
+            </m.div>
+          )}
+        </AnimatePresence>
+      </m.section>
+    </div>
+  );
+}
+
+function StatusBean({
+  label,
+  ok,
+  title,
+  onClick,
+}: {
+  readonly label: string;
+  readonly ok: boolean;
+  readonly title?: string;
+  readonly onClick?: () => void;
+}) {
+  const content = (
+    <>
+      <StatusDot tone={ok ? "ok" : "warn"} size="sm" />
+      <span>{label}</span>
+    </>
+  );
+  const className = cn(
+    "inline-flex items-center gap-1.5 rounded-full bg-muted/75 px-2 py-0.5 text-[11px] font-medium text-foreground",
+    onClick && "transition-colors hover:bg-muted",
+  );
+  const trigger = onClick ? (
+    <button type="button" onClick={onClick} className={className}>
+      {content}
+    </button>
+  ) : (
+    <span className={className}>{content}</span>
+  );
+
+  return (
+    <TooltipHint content={title} side="top">
+      {trigger}
+    </TooltipHint>
+  );
+}
+
+function QuickActionBtn({
+  icon: Icon,
+  title,
+  spinning,
+  highlighted = false,
+  disabled,
+  onClick,
+}: {
+  readonly icon: typeof RefreshCw;
+  readonly title: string;
+  readonly spinning: boolean;
+  readonly highlighted?: boolean;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <m.button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      whileHover={disabled ? undefined : { y: -1, scale: 1.015 }}
+      whileTap={disabled ? undefined : { scale: 0.95 }}
+      transition={JELLY_SPRING}
+      className={cn(
+        "flex h-9.5 items-center justify-center gap-2 rounded-2xl px-3 disabled:opacity-55",
+        highlighted ? "jade-liquid-btn-warn" : "jade-liquid-btn",
+      )}
+    >
+      <Icon
+        className={cn(
+          "size-3.5 shrink-0",
+          highlighted ? "text-status-warn" : "text-primary",
+          spinning && "animate-spin",
+        )}
+        aria-hidden="true"
+      />
+      <span className="truncate text-[12.5px] font-medium text-foreground">{title}</span>
+    </m.button>
+  );
+}

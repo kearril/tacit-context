@@ -385,11 +385,12 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.False(settings["port"]!["editable"]!.GetValue<bool>());
         Assert.Equal(2, settings["clients"]!["value"]!.AsArray().Count);
         Assert.Equal("~/CLAUDE.md", settings["clients"]!["value"]![0]!["contextFile"]!.GetValue<string>());
+        Assert.All(settings["clients"]!["value"]!.AsArray(), client => Assert.False(client!.AsObject().ContainsKey("sessionsDir")));
 
         var presets = settings["presets"]!.AsArray();
         Assert.Equal(["claude", "codex", "opencode", "pi", "omp", "agy", "dsh", "hermes"], presets.Select(preset => preset!["name"]!.GetValue<string>()));
         Assert.Equal(Path.Combine(_home.UserHome, ".claude", "CLAUDE.md"), presets[0]!["contextFile"]!.GetValue<string>());
-        Assert.Equal(["claude", "omp", "agy"], presets.Where(preset => preset!["sessionsDir"] is not null).Select(preset => preset!["name"]!.GetValue<string>()));
+        Assert.All(presets, preset => Assert.False(preset!.AsObject().ContainsKey("sessionsDir")));
     }
 
     [Fact]
@@ -457,8 +458,10 @@ public sealed class TacitApiTests : TacitApiTestBase
 
         var port = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { port = 1 } });
         var contextPath = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { contextPath = "/elsewhere" } });
+        var retiredSessionsDir = await SendAsync(HttpMethod.Put, "/api/settings", new { hash, changes = new { clients = new[] { new { name = "claude", contextFile = "~/CLAUDE.md", sessionsDir = "~/.claude/projects" } } } });
         Assert.Equal(HttpStatusCode.BadRequest, port.Status);
         Assert.Equal(HttpStatusCode.BadRequest, contextPath.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, retiredSessionsDir.Status);
         Assert.Equal(before, File.ReadAllText(Path.Combine(_home.TacitHome, "config.yaml")));
 
         var clients = settings["clients"]!["value"]!.AsArray().Select(client => client!.DeepClone()).Append(omp.DeepClone()).ToList();
@@ -523,6 +526,21 @@ public sealed class TacitApiTests : TacitApiTestBase
         using var response = await _remote.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Forwarded_headers_do_not_make_another_device_count_as_this_machine()
+    {
+        // Only a local request may name localhost; trusting X-Forwarded-For would let another device claim to be one.
+        using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
+        request.Headers.Host = "localhost:" + _host.Endpoint.Port;
+        request.Headers.TryAddWithoutValidation("X-Forwarded-For", "127.0.0.1");
+        request.Headers.TryAddWithoutValidation("X-Forwarded-Host", "127.0.0.1");
+        request.Headers.TryAddWithoutValidation("X-Real-IP", "127.0.0.1");
+        using var response = await _remote.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("ApiHostRefused", (await Node(response))["error"]!.GetValue<string>());
     }
 
     [Fact]
@@ -655,7 +673,13 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         Assert.Null(service["decision"]);
         Assert.NotNull(service["context"]);
         Assert.Equal(0, service["generation"]!.GetValue<int>());
-        await GetAsync("/api/activity/days?from=2026-11-01&to=2026-11-02");
+        var graph = await GetAsync("/api/graph");
+        var graphNodes = graph["nodes"]!.AsArray();
+        Assert.Contains(graphNodes, node => node!["id"]!.GetValue<string>() == "ws:app");
+        Assert.Contains(graphNodes, node => node!["kind"]!.GetValue<string>() == "raw");
+        Assert.Empty(graph["edges"]!.AsArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/days?from=2026-11-01&to=2026-11-02"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/2026-11-01"))).StatusCode);
         await GetAsync("/api/persona");
         await GetAsync("/api/settings");
     }
@@ -675,6 +699,12 @@ public sealed class PrivateNetworksTests
     [InlineData("fd00::1")]
     [InlineData("fe80::1")]
     [InlineData("::ffff:192.168.1.2")]
+    [InlineData("10.255.255.255")]
+    [InlineData("192.168.255.255")]
+    [InlineData("fdff:ffff::1")]
+    [InlineData("febf:ffff::1")]
+    [InlineData("::ffff:100.64.0.1")]
+    [InlineData("::ffff:127.0.0.1")]
     public void Private_sources_are_served(string address)
     {
         Assert.Null(PrivateNetworks.Refusal(IPAddress.Parse(address)));
@@ -687,6 +717,16 @@ public sealed class PrivateNetworksTests
     [InlineData("192.169.0.1")]
     [InlineData("2001:db8::1")]
     [InlineData("::ffff:8.8.8.8")]
+    [InlineData("9.255.255.255")]
+    [InlineData("11.0.0.0")]
+    [InlineData("172.15.255.255")]
+    [InlineData("100.63.255.255")]
+    [InlineData("fbff:ffff::1")]
+    [InlineData("fe00::1")]
+    [InlineData("fec0::1")]
+    [InlineData("::ffff:172.32.0.1")]
+    [InlineData("0.0.0.0")]
+    [InlineData("::")]
     public void Public_sources_are_refused_with_the_reason(string address)
     {
         var refusal = PrivateNetworks.Refusal(IPAddress.Parse(address));

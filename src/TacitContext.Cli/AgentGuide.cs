@@ -76,7 +76,8 @@ internal static class AgentGuide
         Needs `tacit serve` running, except offline commands (`guide`, `help`, `init`, `check`, `probe`).
 
         Pages:
-          tacit page list [--limit <n>]
+          tacit page list [--limit <n>] [--verbose]
+          tacit page show <slug>
           tacit page search "<query>" [--limit <n>]
 
         Workstreams:

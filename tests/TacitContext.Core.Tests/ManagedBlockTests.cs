@@ -85,7 +85,7 @@ public sealed class ManagedBlockTests : IDisposable
             - Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, search with `tacit page search <query>` (or `tacit raw search <query>` for unextracted session details): use a specific question or phrase with key identifiers rather than a single broad word; narrow `raw search` with `--since`/`--cwd`/`--client`, or add `--fast` for exact-term lookup.
             - Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when the user asks to save something.
             - Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.
-            - Browse: `tacit page list`, `tacit raw list`, `tacit raw show <id>`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
+            - Browse: `tacit page list`, `tacit page show <slug>`, `tacit raw list`, `tacit raw show <id>[#Lfrom-to]`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
             <!-- tacit:end -->
 
             """.ReplaceLineEndings("\n"),

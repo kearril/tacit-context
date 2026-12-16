@@ -53,10 +53,12 @@ internal static class ServiceLogReader
         {
             var line = raw.TrimEnd('\r');
             var start = ServiceLogFiles.EventLine().Match(line);
-            if (start.Success)
+            if (start.Success
+                && DateTimeOffset.TryParseExact(
+                    start.Groups[1].Value, ServiceLogFiles.TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
             {
                 Flush();
-                time = DateTimeOffset.ParseExact(start.Groups[1].Value, ServiceLogFiles.TimeFormat, CultureInfo.InvariantCulture);
+                time = parsedTime;
                 level = LevelOf(start.Groups[2].Value);
                 message = new StringBuilder(start.Groups[3].Value);
             }

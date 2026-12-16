@@ -67,8 +67,8 @@ internal static class WebInterface
                 await Serve(context, file, entry ? NoStore : IsHashed(segments) ? LongLived : NoCache);
                 return;
             }
-            // A missing file with an extension is a 404, so a missing script is not answered with the page.
-            if (segments.Length > 0 && Path.HasExtension(segments[^1]))
+            // A missing file with an extension outside known SPA route prefixes is a 404, so a missing script is not answered with the page.
+            if (segments.Length > 0 && !IsSpaRoute(segments) && Path.HasExtension(segments[^1]))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -76,6 +76,9 @@ internal static class WebInterface
             await Serve(context, Path.Combine(root, EntryFile), NoStore);
         });
     }
+
+    private static bool IsSpaRoute(string[] segments) =>
+        segments[0].ToLowerInvariant() is "raw" or "pages" or "workstreams" or "persona" or "settings";
 
     private static bool IsPlainSegment(string segment) =>
         segment is not ("." or "..") && !segment.Contains('\\') && !segment.Contains('/') && !segment.Contains(':') && !segment.Contains('\0');

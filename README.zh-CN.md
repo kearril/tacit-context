@@ -22,6 +22,16 @@ TacitContext 默认保持静默。它仅通过极薄的静态托管区块，把�
 
 全部内容以标准 Markdown（`context/`）与脱敏 JSONL（`raw/`）存于你自己的本地双私有 Git 仓库，由单进程私网服务承载，内置嵌入式 SQLite FTS5 + SIMD 向量索引与清爽的浅/深双主题 Web 控制台。
 
+<details>
+<summary>界面截图（浅色 / 深色）</summary>
+
+| | 浅色 | 深色 |
+| :---: | :---: | :---: |
+| **概览** | ![概览 — 浅色主题](docs/images/screenshots/overview-light.png) | ![概览 — 深色主题](docs/images/screenshots/overview-dark.png) |
+| **Pages** | ![Pages — 浅色主题](docs/images/screenshots/pages-light.png) | ![Pages — 深色主题](docs/images/screenshots/pages-dark.png) |
+
+</details>
+
 ## 日常如何使用
 
 TacitContext 不是在后台默默接管对话的黑盒记忆，而是一套由你与主力 Agent 共同维护的轻量上下文底座：
@@ -63,7 +73,7 @@ tacit init     # 初始化双仓库与配置（多机接入可加 --context-remo
 tacit serve    # 启动本地服务，浏览器打开 http://127.0.0.1:18888/
 ```
 
-打开网页 **设置**（`/ui/settings`）填入两个轻量辅助模型（支持直测连通性）、添加客户端并点击 **重启** 即可生效：
+服务启动后，Web 控制台默认运行在 `http://127.0.0.1:18888`（可在 `config.yaml` 中修改端口）。进入 **设置**（`http://127.0.0.1:18888/ui/settings`）填入两个轻量辅助模型（支持直测连通性）、添加客户端并点击 **重启** 即可生效：
 - **嵌入模型（Embedding）**：OpenAI Embeddings 协议，用于语义召回（如 `harrier-oss-v1-0.6b`、`Qwen3-Embedding`、`BGE-M3`）。
 - **决策模型（Decision）**：System One 协议或 `provider: cloudflare`，用于单次概率精排与弃答（如 `jev-latest`、`clef`）。
 
@@ -85,7 +95,7 @@ Agent 随时可运行 `tacit guide` 获取完整写入指南，或 `tacit --help
 
 - [`docs/design.md`](docs/design.md) — 系统核心设计：四层模型、独立双管道检索、托管区块投影、双仓同步与安全边界
 - [`docs/operations.md`](docs/operations.md) — 数据布局、文件格式速查、`config.yaml` 参数表、多机同步、维护、排障与打包
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 语言无关的原始对话采集插件协议（v1，`stdin` JSON / `stdout` NDJSON）与零依赖 Python 3 参考插件
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 语言无关的原始对话采集插件协议（v1.1，`stdin` JSON / `stdout` NDJSON）与零依赖 Python 3 参考插件
 - [`docs/development.md`](docs/development.md) — 程序集边界、插件与前端工程约定、测试接缝
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与本地性能基准基线及复现方法
 - [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志

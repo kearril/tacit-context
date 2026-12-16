@@ -9,7 +9,7 @@ export type ModelRole = components["schemas"]["ModelRole"];
 type ModelChange = components["schemas"]["ModelChange"];
 type ModelSetting = components["schemas"]["ModelSetting"];
 
-export type KeyEdit =
+type KeyEdit =
   { readonly kind: "keep" } | { readonly kind: "replace"; readonly value: string } | { readonly kind: "clear" };
 
 export interface ModelForm {
@@ -24,7 +24,6 @@ export interface ClientForm {
   readonly nameFixed: boolean;
   readonly name: string;
   readonly contextFile: string;
-  readonly sessionsDir: string;
   readonly capture: string;
 }
 
@@ -55,7 +54,7 @@ const MINUTES = {
   pullMinutes: { min: 0, max: 1440 },
 } as const;
 
-export type MinutesKey = keyof typeof MINUTES;
+type MinutesKey = keyof typeof MINUTES;
 const TOP_K = { min: 1, max: 16 } as const;
 
 function modelForm(model: ModelSetting): ModelForm {
@@ -70,7 +69,6 @@ function clientForm(client: ClientEntry, id: string): ClientForm {
     nameFixed: true,
     name: client.name,
     contextFile: client.contextFile,
-    sessionsDir: client.sessionsDir ?? "",
     capture: (client.capture ?? []).join("\n"),
   };
 }
@@ -100,18 +98,15 @@ function sameClient(a: ClientForm, b: ClientForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
     a.contextFile.trim() === b.contextFile.trim() &&
-    a.sessionsDir.trim() === b.sessionsDir.trim() &&
     ((aCap === null && bCap === null) || (aCap !== null && bCap !== null && sameList(aCap, bCap)))
   );
 }
 
 function entryOf(client: ClientForm): ClientEntry {
-  const sessionsDir = client.sessionsDir.trim();
   const capture = parseCapture(client.capture);
   return {
     name: client.name.trim(),
     contextFile: client.contextFile.trim(),
-    sessionsDir: sessionsDir === "" ? null : sessionsDir,
     capture: capture === null ? null : [...capture],
   };
 }
@@ -311,8 +306,21 @@ export function problemsOf(form: SettingsForm): Problems {
   return problems;
 }
 
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
 export function isHostName(text: string): boolean {
-  return /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(text) && !text.endsWith("-");
+  if (text.length === 0 || text.length > 253) {
+    return false;
+  }
+  const labels = text.split(".");
+  // Match backend Uri.CheckHostName(...) == Dns: valid DNS labels only, and reject numeric IPv4 literals.
+  if (!labels.every((label) => DNS_LABEL.test(label))) {
+    return false;
+  }
+  if (labels.every((label) => /^\d+$/.test(label))) {
+    return false;
+  }
+  return true;
 }
 
 const FILE_PATHS: readonly (readonly [RegExp, string])[] = [
@@ -347,9 +355,6 @@ export function newClient(preset?: ClientPreset): ClientForm {
   addedCounter += 1;
   const id = `added-${addedCounter}`;
   return preset
-    ? clientForm(
-        { name: preset.name, contextFile: preset.contextFile, sessionsDir: preset.sessionsDir, capture: null },
-        id,
-      )
-    : { id, nameFixed: false, name: "", contextFile: "", sessionsDir: "", capture: "" };
+    ? clientForm({ name: preset.name, contextFile: preset.contextFile, capture: null }, id)
+    : { id, nameFixed: false, name: "", contextFile: "", capture: "" };
 }

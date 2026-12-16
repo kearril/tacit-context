@@ -12,7 +12,7 @@ using TacitContext.Core.Injection;
 namespace TacitContext.Core.Transcripts;
 
 /// <summary>A client whose sessions are captured via an external plugin command.</summary>
-internal sealed record TranscriptSource(string Client, string? SessionsDir, IReadOnlyList<string> Capture);
+internal sealed record TranscriptSource(string Client, IReadOnlyList<string> Capture);
 
 /// <summary>One normalized transcript record written to raw/*.jsonl.</summary>
 internal sealed record TranscriptEntry(string Ts, string Role, string Text);
@@ -27,7 +27,7 @@ internal sealed record TranscriptScan(
 
 /// <summary>
 /// Captures client sessions into raw/&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;id&gt;.jsonl by invoking each configured
-/// client's capture plugin once per scan (Capture Plugin Protocol v1). Tracks watermarks in state/capture.db, applies
+/// client's capture plugin once per scan (Capture Plugin Protocol v1.1). Tracks watermarks in state/capture.db, applies
 /// mandatory redaction and validation in the host, commits git first, and persists watermarks atomically per client.
 /// </summary>
 internal sealed partial class TranscriptCollector(
@@ -39,7 +39,7 @@ internal sealed partial class TranscriptCollector(
     ILogger logger,
     TimeSpan? pluginTimeout = null)
 {
-    public const int ProtocolVersion = 1;
+    public const string ProtocolVersion = "1.1";
     public static readonly TimeSpan DefaultPluginTimeout = TimeSpan.FromSeconds(60);
 
     private const int MaxErrorTailChars = 500;
@@ -292,10 +292,10 @@ internal sealed partial class TranscriptCollector(
         markUpdates.Add(new CaptureMarkUpdate(key, cursor, output, PreserveExistingOutput: false));
         existingMarks[key] = (cursor, output);
 
+        redactions += hits;
         if (existingSha == sha)
             return;
 
-        redactions += hits;
         if (existingSha is null)
             added++;
         else
@@ -449,13 +449,9 @@ internal sealed partial class TranscriptCollector(
         using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
         {
             writer.WriteStartObject();
-            writer.WriteNumber("version", ProtocolVersion);
+            writer.WriteString("version", ProtocolVersion);
             writer.WriteString("client", source.Client);
             writer.WriteString("machine", machine);
-            if (source.SessionsDir is null)
-                writer.WriteNull("sessionsDir");
-            else
-                writer.WriteString("sessionsDir", source.SessionsDir);
             writer.WriteNumber("idleMinutes", (int)Math.Max(1, Math.Round(idle.TotalMinutes)));
             writer.WriteBoolean("force", force);
             writer.WriteStartObject("known");

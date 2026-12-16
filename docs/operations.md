@@ -28,8 +28,8 @@
 | 文件 | 格式要点 |
 | :--- | :--- |
 | `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
-| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要。 |
-| `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，推荐），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
+| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要，已全部解析的纯 wikilink `## References` 小节不重复展示。 |
+| `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
 | `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间。宿主落盘前强制脱敏 PEM 私钥、Authorization、URL 账密、JWT、API Key 等为 `[REDACTED]`。片段引用格式为 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
 
 ## 2. 环境变量与 `config.yaml`
@@ -61,7 +61,6 @@ sync:
 clients:
   - name: claude
     contextFile: ~/.claude/CLAUDE.md
-    sessionsDir: ~/.claude/projects
     capture: [python3, ~/.tacit/plugins/claude.py]
 models:
   embedding:
@@ -88,7 +87,6 @@ retrieval:
 | `sync.pullMinutes` | `5` | 是 | `0–1440`；双仓共用定时拉取周期，`0` 关闭定时拉取 |
 | `clients[].name` | —（必填） | 是 | `1–32` 位 `[a-z0-9-]`，配置内唯一 |
 | `clients[].contextFile` | —（必填） | 是 | 全局上下文文件路径，**多个客户端不得共用同一文件** |
-| `clients[].sessionsDir` | 空 | 是 | 传给采集插件的源目录（支持 `~` 展开）；可选，省略时传 `null` |
 | `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集） |
 | `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 可选 |
 | `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |

@@ -34,7 +34,7 @@ flowchart LR
 ### 前端工程（`web/`）
 - **契约与请求**：`web/openapi.json` 是 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`；所有接口调用统一经 `src/api/client.ts` 与 `src/api/queries.ts`。
 - **文案与结构词**：全部界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写硬编码中文；上下文结构词（`Persona`、`Workstreams`、`Pages`、`Raw`、`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`Conventions`、`State`、`Log` 等）保持英文原文。
-- **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react`（客户端单色小图标静态收纳于 `src/assets/clients/`，并在 `web/vite.config.ts` 中保留其第三方 MIT 声明），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，使用系统字体栈（不引入本地字体包），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
+- **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react` + `motion` / `sonner` / `@number-flow/react` / `3d-force-graph` / `three` / `@paper-design/shaders-react`（客户端图标静态收纳于 `src/assets/clients/`，并在 `web/vite.config.ts` 中保留其第三方 MIT 声明），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，使用系统字体栈（不引入本地字体包），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
 - **本地开发隔离**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文；日常使用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 重置，额外主机名配置在根目录 `.env` 的 `TACIT_DEV_HOSTS`）。
 
 ## 3. 测试接缝与内置措辞
@@ -57,7 +57,7 @@ flowchart LR
 | 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
 | :--- | :--- | :--- | :--- |
 | **派生索引 Schema** | `src/TacitContext.Core/Search/SearchIndex.cs` (`SchemaVersion`) | `"1"` | 变更 `cache/index.db` 表结构、切块/三路索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
-| **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `1` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
+| **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 
 `state/capture.db`（`capture_marks` 表）、`state/journal-context.json`、`config.yaml` 与仓库正文文件均不设独立版本号。

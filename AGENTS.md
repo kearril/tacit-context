@@ -8,7 +8,7 @@
 | :--- | :--- | :--- |
 | `docs/design.md` | 系统核心设计：四层模型、独立双管道检索、托管区块投影、双仓同步与安全边界 | 改动上下文行为、规则、检索或安全边界 |
 | `docs/operations.md` | 数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机同步、采集维护、排障与打包 | 改动配置项、文件读写格式、运维行为或发布脚本 |
-| `docs/capture-plugins.md` | Capture Plugin Protocol v1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
+| `docs/capture-plugins.md` | Capture Plugin Protocol v1.1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
 | `docs/development.md` | 程序集边界、采集插件与前端工程约定、测试接缝与内置措辞约束 | 改动模块、测试、Web 界面或公开文案 |
 | `docs/benchmarks.md` | 检索召回与索引性能基准用法、语料口径与实测基线 | 改动基准工具、内置语料或更新基线 |
 
