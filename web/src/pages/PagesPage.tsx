@@ -8,6 +8,7 @@ import { queryKeys, useGraph } from "@/api/queries";
 import type { components } from "@/api/schema";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { CopyButton } from "@/components/CopyButton";
+import { DetailSwap } from "@/components/DetailSwap";
 import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
 import { WorkstreamStatusIcon } from "@/components/StatusIndicator";
@@ -17,7 +18,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/copy";
 import { stripFrontMatter } from "@/lib/format";
-import { NAV_PILL_SPRING, PANEL_SWAP } from "@/lib/motion";
+import { NAV_PILL_SPRING } from "@/lib/motion";
 import { pagePath, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -380,13 +381,7 @@ export function PagesPage() {
     </div>
   ) : (
     <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
-      <m.div
-        key={detailQuery.data.slug}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={PANEL_SWAP}
-        className="flex flex-col gap-6"
-      >
+      <DetailSwap swapKey={detailQuery.data.slug}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{displayTitle}</h1>
@@ -460,7 +455,7 @@ export function PagesPage() {
         </header>
 
         <MarkdownView markdown={parsed?.body ?? detailQuery.data.text} />
-      </m.div>
+      </DetailSwap>
     </div>
   );
 

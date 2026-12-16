@@ -7,6 +7,7 @@ import { queryKeys, useStatus } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { ClientIcon } from "@/components/ClientIcon";
 import { CopyButton } from "@/components/CopyButton";
+import { DetailSwap } from "@/components/DetailSwap";
 import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
 import { Alert, AlertTitle } from "@/components/ui/alert";
@@ -22,7 +23,7 @@ import {
   type PersonaApplyTags,
   type PersonaSectionBlock,
 } from "@/lib/format";
-import { NAV_PILL_SPRING, PANEL_SWAP } from "@/lib/motion";
+import { NAV_PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 const t = copy.persona;
@@ -444,13 +445,7 @@ export function PersonaPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <m.div
-          key={selectionKey}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={PANEL_SWAP}
-          className="flex flex-col gap-6"
-        >
+        <DetailSwap swapKey={selectionKey}>
           {activeDomain && (
             <header className="flex items-start justify-between gap-4 border-b border-border/55 pb-4">
               <div className="min-w-0">
@@ -492,7 +487,7 @@ export function PersonaPage() {
               topRightAction={activeDomain ? undefined : copyButton}
             />
           )}
-        </m.div>
+        </DetailSwap>
       )}
     </div>
   );

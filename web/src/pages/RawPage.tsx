@@ -20,6 +20,7 @@ import { queryKeys, useClearRawMutation, useStatus } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { ClientIcon } from "@/components/ClientIcon";
 import { CopyButton } from "@/components/CopyButton";
+import { DetailSwap } from "@/components/DetailSwap";
 import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
 import { Alert, AlertTitle } from "@/components/ui/alert";
@@ -41,7 +42,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
 import { formatClock, formatDateTime, formatShortDate } from "@/lib/format";
-import { NAV_PILL_SPRING, PANEL_SWAP } from "@/lib/motion";
+import { NAV_PILL_SPRING } from "@/lib/motion";
 import { paths, rawSessionPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -886,13 +887,7 @@ export function RawPage() {
     </div>
   ) : (
     <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
-      <m.div
-        key={loadedId ?? activeId}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={PANEL_SWAP}
-        className="flex flex-col gap-6"
-      >
+      <DetailSwap swapKey={loadedId ?? activeId}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{detailTitle}</h1>
@@ -990,7 +985,7 @@ export function RawPage() {
             </Button>
           </div>
         )}
-      </m.div>
+      </DetailSwap>
     </div>
   );
 

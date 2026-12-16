@@ -1,7 +1,7 @@
-import { LazyMotion, MotionConfig, domMax } from "motion/react";
+import { AnimatePresence, LazyMotion, MotionConfig, domMax, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
-import { useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { type ReactNode, useState } from "react";
+import { NavLink, useLocation, useOutlet } from "react-router";
 import { Toaster } from "sonner";
 import { useTodayWarnings } from "@/api/queries";
 import {
@@ -16,28 +16,15 @@ import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
-import { JELLY_SPRING, NAV_PILL_SPRING, PAGE_SLIDE } from "@/lib/motion";
+import { JELLY_SPRING, NAV_PILL_SPRING, VIEW_SWAP_ENTER, VIEW_SWAP_EXIT, VIEW_SWAP_FROM } from "@/lib/motion";
 import { PROJECT_URL, paths } from "@/lib/routes";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { OverviewPage } from "@/pages/OverviewPage";
 
-const ROUTE_ORDER: Readonly<Record<string, number>> = {
-  overview: 0,
-  persona: 1,
-  workstreams: 2,
-  pages: 3,
-  raw: 4,
-  settings: 5,
-};
-
 function routeGroupKey(pathname: string): string {
   const first = pathname.split("/").filter(Boolean)[0];
   return first ?? "overview";
-}
-
-function routeOrderIndex(key: string): number {
-  return ROUTE_ORDER[key] ?? 6;
 }
 
 const MAIN_NAV = [
@@ -49,24 +36,37 @@ const MAIN_NAV = [
   { to: paths.settings, label: copy.nav.settings, icon: SettingsCogIcon, end: true },
 ] as const;
 
+function RouteSwapLayer({ children }: { readonly children: ReactNode }) {
+  const isPresent = useIsPresent();
+  return (
+    <m.div
+      initial={VIEW_SWAP_FROM}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, transition: VIEW_SWAP_EXIT }}
+      transition={VIEW_SWAP_ENTER}
+      aria-hidden={!isPresent}
+      inert={!isPresent}
+      className="col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden"
+    >
+      {children}
+    </m.div>
+  );
+}
+
 export function AppShell() {
   const location = useLocation();
   const warnings = useTodayWarnings();
   const { resolved } = useTheme();
   const warningCount = warnings.data?.count ?? 0;
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const outlet = useOutlet();
   const isOverview = location.pathname === paths.overview;
   const [overviewMounted, setOverviewMounted] = useState(isOverview);
-  if (isOverview && !overviewMounted) {
+  const overviewJustMounted = isOverview && !overviewMounted;
+  if (overviewJustMounted) {
     setOverviewMounted(true);
   }
   const topRouteKey = routeGroupKey(location.pathname);
-  const currentIdx = routeOrderIndex(topRouteKey);
-  const [navTrack, setNavTrack] = useState({ idx: currentIdx, dir: 1 as 1 | -1 });
-  if (currentIdx !== navTrack.idx) {
-    setNavTrack({ idx: currentIdx, dir: currentIdx > navTrack.idx ? 1 : -1 });
-  }
-  const slideOffset = navTrack.dir * 24;
 
   return (
     <LazyMotion features={domMax}>
@@ -192,33 +192,35 @@ export function AppShell() {
               </div>
             </header>
 
-            <main id="content" className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-16">
+            <main
+              id="content"
+              className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden pt-16"
+            >
               {overviewMounted && (
                 <m.div
-                  hidden={!isOverview}
                   aria-hidden={!isOverview}
-                  initial={false}
+                  inert={!isOverview}
+                  initial={overviewJustMounted ? VIEW_SWAP_FROM : false}
                   animate={
                     isOverview
-                      ? { opacity: 1, x: 0, transition: PAGE_SLIDE }
-                      : { opacity: 0, x: -24, transition: { duration: 0 } }
+                      ? {
+                          opacity: [VIEW_SWAP_FROM.opacity, 1],
+                          y: [VIEW_SWAP_FROM.y, 0],
+                          transition: VIEW_SWAP_ENTER,
+                        }
+                      : { opacity: 0, transition: VIEW_SWAP_EXIT }
                   }
-                  className={cn("min-h-0 flex-1 flex-col overflow-hidden", isOverview ? "flex" : "hidden")}
+                  className={cn(
+                    "col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden",
+                    !isOverview && "pointer-events-none",
+                  )}
                 >
                   <OverviewPage active={isOverview} />
                 </m.div>
               )}
-              {!isOverview && (
-                <m.div
-                  key={topRouteKey}
-                  initial={{ opacity: 0, x: slideOffset }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={PAGE_SLIDE}
-                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
-                >
-                  <Outlet />
-                </m.div>
-              )}
+              <AnimatePresence initial={false} mode="sync">
+                {!isOverview && <RouteSwapLayer key={topRouteKey}>{outlet}</RouteSwapLayer>}
+              </AnimatePresence>
             </main>
 
             <Toaster

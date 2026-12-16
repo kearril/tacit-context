@@ -5,8 +5,18 @@ export const NAV_PILL_SPRING = {
   mass: 0.72,
 } as const;
 
-export const PAGE_SLIDE = {
-  duration: 0.2,
+export const VIEW_SWAP_FROM = {
+  opacity: 0.35,
+  y: 16,
+} as const;
+
+export const VIEW_SWAP_ENTER = {
+  duration: 0.25,
+  ease: [0.22, 1, 0.36, 1],
+} as const;
+
+export const VIEW_SWAP_EXIT = {
+  duration: 0.15,
   ease: [0.22, 1, 0.36, 1],
 } as const;
 

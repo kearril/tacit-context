@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileText, Layers, Monitor, RotateCcw } from "lucide-react";
 import * as m from "motion/react-m";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -8,6 +8,7 @@ import { api, call } from "@/api/client";
 import { queryKeys } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { CopyButton } from "@/components/CopyButton";
+import { DetailSwap } from "@/components/DetailSwap";
 import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
 import { WorkstreamStatusIcon } from "@/components/StatusIndicator";
@@ -17,7 +18,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/copy";
 import { splitWorkstreamBody, stripFrontMatter, type WorkstreamSection } from "@/lib/format";
-import { NAV_PILL_SPRING, PANEL_SWAP } from "@/lib/motion";
+import { NAV_PILL_SPRING } from "@/lib/motion";
 import { pagePath, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -182,6 +183,7 @@ export function WorkstreamsPage() {
       return call(api.GET("/api/workstreams/{name}", { params: { path: { name: activeName } } }));
     },
     enabled: activeName !== null,
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
   });
 
@@ -429,13 +431,7 @@ export function WorkstreamsPage() {
     </div>
   ) : (
     <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
-      <m.div
-        key={detailQuery.data.name}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={PANEL_SWAP}
-        className="flex flex-col gap-6"
-      >
+      <DetailSwap swapKey={detailQuery.data.name}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -530,7 +526,7 @@ export function WorkstreamsPage() {
         </header>
 
         <WorkstreamBodyView sections={bodySections} referencedSlugs={referencedSlugs} />
-      </m.div>
+      </DetailSwap>
     </div>
   );
 
