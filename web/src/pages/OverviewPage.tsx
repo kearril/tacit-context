@@ -48,7 +48,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
   const inspectorScrollRef = useRef<HTMLDivElement>(null);
   const [showOrphans, setShowOrphans] = useState(true);
   const [showPaused, setShowPaused] = useState(true);
-  const [showRaw, setShowRaw] = useState(true);
+  const [showRaw, setShowRaw] = useState(false);
 
   const nodes = useMemo(() => graph.data?.nodes ?? [], [graph.data]);
   const edges = useMemo(() => graph.data?.edges ?? [], [graph.data]);

@@ -527,6 +527,13 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByRole("group", { name: "个人知识星海" })).toBeTruthy();
     expect(await screen.findByText("workstation")).toBeTruthy();
     expect(screen.getByText("Claude Code")).toBeTruthy();
+    // Raw stars are hidden by default and can be revealed with the filter chip.
+    expect(screen.queryByRole("button", { name: "Raw 会话: Build new web interface" })).toBeNull();
+    const rawToggle = screen.getByRole("button", { name: "含 Raw 星尘" });
+    expect(rawToggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(rawToggle);
+    expect(rawToggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Raw 会话: Build new web interface" })).toBeTruthy();
 
     const metrics = screen.getByLabelText("上下文统计");
     expect(within(metrics).getByText("共 3 条")).toBeTruthy();
