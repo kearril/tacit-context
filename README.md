@@ -47,6 +47,8 @@ TacitContext is a **semi-automated, human-agent co-governed** context layer: cap
 
 Collaboration usually works like this: you say "pick up the deployment issue from last time" in any client, and your primary agent first reads the active workstream index in the managed block, then fetches the corresponding handoff state. After the issue is solved, you tell it to "save what we concluded this time"; it writes the result to `pages/` and updates the workstream if needed. If you want every client to follow a new rule from now on, it asks for your approval before editing `persona.md`.
 
+This collaboration does not depend on any particular client or model: the managed block lives in each client's own instruction file, reads and writes go through the `tacit` CLI and plain file operations, and rules, workstreams, and knowledge are stored as Markdown in your own Git repositories. Whichever agent client or model provider you switch to, your long-term context follows you unchanged and is never locked into a single client or model vendor.
+
 > **Who it's for**: People who care about clean context windows and want **transparent co-governance** with their agents—treating personal rules and knowledge like plain-text notes or code. If you prefer a hands-off, fully automated background memory daemon, that is a different design trade-off.
 
 ## Quick Start
