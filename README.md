@@ -51,15 +51,15 @@ Collaboration usually works like this: you say "pick up the deployment issue fro
 
 ## Quick Start
 
-Prebuilt releases are self-contained binaries (`osx-arm64`, `win-x64`, `linux-x64`, `linux-arm64`). Single-machine deployment takes the four steps below; multi-machine sync, running as a system service, and the full configuration reference are in [`docs/operations.md`](docs/operations.md).
+Prebuilt releases are self-contained binaries (`osx-arm64`, `win-x64`, `linux-x64`, `linux-arm64`); the core service needs only `git` on `PATH` at runtime. Multi-machine sync, running in the background as a service, and the full configuration reference are in [`docs/operations.md`](docs/operations.md).
 
-> **Prefer to let an AI Agent do it?** Send it the prompt below and it will follow the same four steps.
+> **Prefer to let an AI Agent do it?** Send it this prompt:
 
 ```text
-Please read the README, docs/design.md, docs/operations.md, and docs/capture-plugins.md at https://github.com/kearril/tacit-context, and deploy TacitContext on this machine following the four steps (Install -> Configure -> Verify -> Start), including running `tacit serve` in the background. Ask me to confirm auxiliary model endpoints, multi-machine Git remote URLs, and the list of clients before writing config. Afterward, run the verification checks, confirm managed blocks appear in each client's context file, and report the results.
+Please read the README at https://github.com/kearril/tacit-context and the documents it references, then deploy TacitContext on this machine and configure `tacit serve` to run in the background. Ask me to confirm before writing model endpoints, remote URLs, or client configuration.
 ```
 
-1. **Install**: Install the `tacit` binary; the binary itself needs only `git` on `PATH` at runtime:
+1. **Install**: Install `tacit` with a package manager, or download the archive for your architecture from [Releases](https://github.com/kearril/tacit-context/releases):
 
    ```bash
    # Homebrew (macOS Apple Silicon / Linux x64 / Linux ARM64)
@@ -70,38 +70,18 @@ Please read the README, docs/design.md, docs/operations.md, and docs/capture-plu
    scoop install tacit
    ```
 
-   Prebuilt packages and archives do not include capture plugins. To automatically archive conversations from your clients, download the matching script from [`plugins/capture/`](plugins/capture/) into `~/.tacit/plugins/`; the built-in reference plugins target the CLI versions of their clients (`claude.py`, `omp.py`, `antigravity.py`, requiring `python3`). For Desktop apps or other clients, write or adapt a plugin per [`docs/capture-plugins.md`](docs/capture-plugins.md); manual downloads and building from source are covered in [`docs/operations.md`](docs/operations.md).
+   Prebuilt packages and archives do not include capture plugins. To automatically archive conversations from your clients, download the reference script for your client's CLI from [`plugins/capture/`](plugins/capture/) (`claude.py`, `omp.py`, `antigravity.py`) into `~/.tacit/plugins/`. For Desktop apps or other clients, write or adapt a plugin per [`docs/capture-plugins.md`](docs/capture-plugins.md).
 
-2. **Configure**: Run `tacit init` to initialize the dual repositories and config skeleton (pass `--context-remote` / `--raw-remote` for multi-machine setups; complete the first `tacit sync` push on the primary machine before adding other machines):
+2. **Initialize and Start**: Initialize the dual repositories, then start the service:
 
    ```bash
    tacit init
-   ```
-
-   Edit `~/.tacit/config.yaml` to give each client its own unique global `contextFile`, configure its `capture` plugin, and fill in the two auxiliary models (full field reference in [`docs/operations.md`](docs/operations.md)):
-
-   - **Embedding**: Full OpenAI Embeddings endpoint URL (e.g. `https://embedding.example.com/v1/embeddings`, not just the base host) for semantic recall (e.g. `harrier-oss-v1-0.6b`, `Qwen3-Embedding`, `BGE-M3`).
-   - **Decision**: System One protocol or `provider: cloudflare` for single-shot ranking and abstention (e.g. `jev-latest`, `clef`).
-
-   Alternatively, leave models and clients empty for now and fill them in from the Web Settings page (`http://127.0.0.1:18888/ui/settings`) after Step 4; the page includes live model probing, and the service still starts without models—full retrieval is just unavailable.
-
-3. **Verify (Before Starting)**: None of these commands require the service to be running:
-
-   ```bash
-   tacit check   # Offline validation of config.yaml, repository format, [[slug]] links, and high-confidence secrets
-   tacit probe   # Sends live requests to the configured model endpoints to verify connectivity and response format
-   ```
-
-4. **Start & Verify**: Run `tacit serve`, then confirm the service and client managed blocks are ready:
-
-   ```bash
    tacit serve
-   # In another terminal:
-   tacit status
-   tacit raw scan --dry-run
    ```
 
-   Open `http://127.0.0.1:18888/` locally to enter the Web console (the service accepts loopback and private-network sources only); `tacit status` lists dual-repo sync, model configuration, managed-block injection, and capture status for each client. Open each client's `contextFile` and confirm a `<!-- tacit:begin ... -->` managed block has appeared to finish deployment. Agents can run `tacit guide` anytime for the writing manual, or `tacit --help` for all commands.
+3. **Open and Configure**: Open `http://127.0.0.1:18888/` in a local browser (the service accepts loopback and private-network sources only). In the Settings page, add each client (with its own `contextFile`) and the two auxiliary models (with live probing), or edit `~/.tacit/config.yaml` directly (fields and examples in [`docs/operations.md`](docs/operations.md)). The service still starts without models; full retrieval is just unavailable.
+
+   Open each client's `contextFile` and confirm a `<!-- tacit:begin ... -->` managed block has appeared to finish deployment. Optional checks: `tacit check` validates config and the `context/` repository, and `tacit probe` sends live requests to the configured model endpoints. Agents can run `tacit guide` anytime for the writing manual, or `tacit --help` for all commands.
 
 ## Benchmarks
 

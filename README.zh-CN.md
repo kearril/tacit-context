@@ -51,15 +51,15 @@ TacitContext 是一套**半自动、人机共治**的上下文底座：采集、
 
 ## 快速开始
 
-预编译发行包为自包含二进制（`osx-arm64`、`win-x64`、`linux-x64`、`linux-arm64`）。单机部署按以下四步完成；多机同步、系统服务后台常驻与完整配置说明见 [`docs/operations.md`](docs/operations.md)。
+预编译发行包为自包含二进制（`osx-arm64`、`win-x64`、`linux-x64`、`linux-arm64`），核心服务运行期只需 `PATH` 中有 `git`；多机同步、后台常驻与完整配置见 [`docs/operations.md`](docs/operations.md)。
 
-> **也可以让 AI Agent 代劳**：把下面这段提示词发给它，它会按同样的四步完成部署。
+> **也可以让 AI Agent 代劳**，把下面这段发给它：
 
 ```text
-请完整阅读 https://github.com/kearril/tacit-context 的 README、docs/design.md、docs/operations.md 与 docs/capture-plugins.md，按「安装 → 配置 → 校验 → 启动」四步在当前机器上部署 TacitContext 并配置 `tacit serve` 后台常驻。涉及辅助模型端点、多机 Git 远端地址与要接入的客户端清单时，先向我确认再写入；部署完后运行校验与验收命令并核对客户端托管区块已生成，再向我汇报结果。
+请阅读 https://github.com/kearril/tacit-context 的 README 及其中提到的文档，在本机部署 TacitContext 并配置 `tacit serve` 后台常驻；写入模型端点、远端地址或客户端配置前先与我确认。
 ```
 
-1. **安装**：安装 `tacit` 主程序，程序自身运行只需要 `PATH` 中有 `git`：
+1. **安装**：用包管理器安装 `tacit`，或从 [Releases](https://github.com/kearril/tacit-context/releases) 下载对应架构的压缩包：
 
    ```bash
    # Homebrew (macOS Apple Silicon / Linux x64 / Linux ARM64)
@@ -70,38 +70,18 @@ TacitContext 是一套**半自动、人机共治**的上下文底座：采集、
    scoop install tacit
    ```
 
-   包管理器与发行包不含采集插件。如需自动归档各客户端的历史对话，从 [`plugins/capture/`](plugins/capture/) 下载对应脚本放到 `~/.tacit/plugins/`；仓库内置的参考插件面向各客户端的 CLI 版本（`claude.py`、`omp.py`、`antigravity.py`，需要 `python3`），Desktop 版或其他客户端可依据 [`docs/capture-plugins.md`](docs/capture-plugins.md) 自行编写或调整；手动下载与源码构建见 [`docs/operations.md`](docs/operations.md)。
+   包管理器与发行包不含采集插件。如需自动归档历史对话，可从 [`plugins/capture/`](plugins/capture/) 下载面向对应客户端 CLI 版本的参考脚本（`claude.py`、`omp.py`、`antigravity.py`）放到 `~/.tacit/plugins/`；Desktop 版或其他客户端可按 [`docs/capture-plugins.md`](docs/capture-plugins.md) 自行编写或适配插件。
 
-2. **配置**：运行 `tacit init` 初始化双仓库与配置骨架（多机接入时附加 `--context-remote` / `--raw-remote`，首台机器完成首次 `tacit sync` 推送后再接入其余机器）：
+2. **初始化并启动**：初始化双仓库后启动服务：
 
    ```bash
    tacit init
-   ```
-
-   编辑 `~/.tacit/config.yaml`，为各客户端配置独立的全局 `contextFile`（不得共用）与 `capture` 插件，并填写两个辅助模型（完整字段见 [`docs/operations.md`](docs/operations.md)）：
-
-   - **嵌入模型（Embedding）**：OpenAI Embeddings 协议完整端点 URL（如 `https://embedding.example.com/v1/embeddings`，不可只写根地址），用于语义召回（如 `harrier-oss-v1-0.6b`、`Qwen3-Embedding`、`BGE-M3`）。
-   - **决策模型（Decision）**：System One 协议或 `provider: cloudflare`，用于单次概率精排与弃答（如 `jev-latest`、`clef`）。
-
-   也可以先留空模型与客户端，第 4 步启动后到 Web 设置页（`http://127.0.0.1:18888/ui/settings`）填写；设置页内置模型探活，未配齐模型时服务仍可启动，完整检索暂不可用。
-
-3. **校验（启动前）**：以下命令都无需启动服务：
-
-   ```bash
-   tacit check   # 离线校验 config.yaml、仓库格式、[[slug]] 死链与高置信度秘钥
-   tacit probe   # 实际请求已配置的模型端点，验证连通性与响应格式
-   ```
-
-4. **启动与验收**：运行 `tacit serve`，然后确认服务与客户端托管区块都就绪：
-
-   ```bash
    tacit serve
-   # 另开终端验收：
-   tacit status
-   tacit raw scan --dry-run
    ```
 
-   本地打开 `http://127.0.0.1:18888/` 即可进入 Web 控制台（服务仅接受回环与私网来源访问）；`tacit status` 会列出双仓同步、模型配置、各客户端托管区块注入与采集状态。打开各客户端 `contextFile`，确认已出现 `<!-- tacit:begin ... -->` 托管区块即完成部署。Agent 随时可运行 `tacit guide` 获取写入指南，或 `tacit --help` 查看全部命令。
+3. **打开并配置**：本机浏览器打开 `http://127.0.0.1:18888/`（仅接受回环与私网来源访问），在设置页添加各客户端（独立 `contextFile`）与两个辅助模型（可现场探活）；也可以直接编辑 `~/.tacit/config.yaml`（字段与示例见 [`docs/operations.md`](docs/operations.md)）。未配齐模型时服务仍可启动，完整检索暂不可用。
+
+   打开各客户端 `contextFile`，确认已出现 `<!-- tacit:begin ... -->` 托管区块即完成部署。可选检查：`tacit check` 校验配置与 `context/` 仓库，`tacit probe` 实际请求已配置的模型端点。Agent 随时可运行 `tacit guide` 获取写入指南，或 `tacit --help` 查看全部命令。
 
 ## 基准表现
 
