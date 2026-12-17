@@ -149,13 +149,15 @@ public sealed class TacitServiceTests : IAsyncDisposable
     {
         var a = Start("box-a");
         var b = Start("box-b");
+        // Both services pull once on start; let those pulls finish so box-b cannot see the page before it is published.
+        await a.IdleAsync();
+        await b.IdleAsync();
         var pagePath = Path.Combine(_home.PathFor("box-a"), "context", "pages", "cache.md");
         Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
         File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for the cache.\n");
         a.OnFileChanged(pagePath);
         _home.Clock.Elapse(TacitService.HandEditDelay);
         await a.IdleAsync();
-        await b.IdleAsync();
         Assert.Empty(b.Index.Pages(["cache"]));
 
         _home.Clock.Elapse(TimeSpan.FromMinutes(30));
