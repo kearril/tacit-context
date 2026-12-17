@@ -70,7 +70,7 @@ TacitContext 是一套**半自动、人机共治**的上下文底座：采集、
    scoop install tacit
    ```
 
-   包管理器与发行包不含采集插件。如需自动归档历史对话，可从 [`plugins/capture/`](plugins/capture/) 下载面向对应客户端 CLI 版本的参考脚本（`claude.py`、`omp.py`、`antigravity.py`）放到 `~/.tacit/plugins/`；Desktop 版或其他客户端可按 [`docs/capture-plugins.md`](docs/capture-plugins.md) 自行编写或适配插件。
+   包管理器与发行包不含采集插件。采集完全由外部插件驱动：插件自行决定数据源、过滤规则与采集粒度；客户端日志格式变化时，修改本地插件即可，不必等待 TacitContext 发版。仓库附带三份作者日常自用的参考脚本（`claude.py`、`omp.py`、`antigravity.py`，分别对应 Claude Code、Oh My Pi、Antigravity CLI），放到 `~/.tacit/plugins/` 即可使用或按需修改；Desktop 版或其他客户端可按 [`docs/capture-plugins.md`](docs/capture-plugins.md) 自行编写。**推荐为常用客户端部署**：在配置或 Web 设置页填入对应 `capture` 命令后，服务会自动采集并在落盘前统一脱敏归档到 `raw/`；无需配齐辅助模型即可在 Web 的 Raw 页浏览。
 
 2. **初始化并启动**：初始化双仓库后启动服务：
 

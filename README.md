@@ -70,7 +70,7 @@ Please read the README at https://github.com/kearril/tacit-context and the docum
    scoop install tacit
    ```
 
-   Prebuilt packages and archives do not include capture plugins. To automatically archive conversations from your clients, download the reference script for your client's CLI from [`plugins/capture/`](plugins/capture/) (`claude.py`, `omp.py`, `antigravity.py`) into `~/.tacit/plugins/`. For Desktop apps or other clients, write or adapt a plugin per [`docs/capture-plugins.md`](docs/capture-plugins.md).
+  Prebuilt packages and archives do not include capture plugins. Capture is driven entirely by external plugins: each plugin decides its own data sources, filtering rules, and capture granularity, so when a client's log format changes you can update your local plugin without waiting for a TacitContext release. The repository ships three reference scripts the author uses daily (`claude.py`, `omp.py`, `antigravity.py`, for Claude Code, Oh My Pi, and Antigravity CLI), ready to copy into `~/.tacit/plugins/` or adapt as needed; for Desktop apps or other clients, write your own plugin per [`docs/capture-plugins.md`](docs/capture-plugins.md). **Recommended for your regular clients**: once a client's `capture` command is set in `config.yaml` or the Web Settings page, the service collects automatically and redacts before archiving to `raw/`; you can browse the Web Raw page without configuring auxiliary models.
 
 2. **Initialize and Start**: Initialize the dual repositories, then start the service:
 
