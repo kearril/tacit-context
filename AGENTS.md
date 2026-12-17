@@ -32,7 +32,7 @@ just web-dev                                              # 看 Web 界面效果
 
 ## 3. 开发与提交规范
 
-- **模块边界**：`Core` 承载全部行为，类型保持 `internal`，经 `InternalsVisibleTo` 只对 `Host`、`Cli`（程序集 `tacit`）、`Benchmarks` 与测试开放；`Host` 只做 HTTP 端点与 API 契约（`TacitHost`、`TacitApi`），同样只对 `Cli` 与测试开放；`Cli` 除离线命令（`init`、`check`、`guide`、`probe`、`help`）与 `serve` 外只经 HTTP 调用服务。不为这些程序集之间的调用另建公开门面。
+- **模块边界**：程序集职责、可见性与依赖方向见 [`docs/development.md`](docs/development.md) §1；不为内部程序集之间另建公开门面。
 - **语言与文风**：代码注释、CLI 输出、内置引导与决策指令统一用英文；`README.md` 用英文，`README.zh-CN.md` 与 `docs/` 用简体中文，`CHANGELOG.md` 中英双语。公开文档使用客观克制的书面技术语言。
 - **示例去个人化**：公开文档、源码注释、内置示例与测试夹具不得出现个人主机名、内网地址、私人路径或个人项目名，统一用通用虚构示例（如 `my-app`、`db-migration`、`dev-box`、`workstation`）。
 - **前端目标**：Web 界面面向现代桌面浏览器（Baseline Newly Available），不引入重量级 polyfill。
