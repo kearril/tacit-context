@@ -34,7 +34,7 @@ Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw
 
 ## How You and Your Agent Work Together
 
-TacitContext is a **semi-automated, human-agent co-governed** context layer: capture, sync, and retrieval run automatically in the background, while you and your primary agents maintain the rules and knowledge across four context layers. In everyday use you do not need to memorize commands—just tell your agent in natural language what you need, and it decides which layer to read from and where to write new conclusions:
+TacitContext is a **semi-automated, human-agent co-governed** context layer: capture, indexing, and sync run automatically in the background, while you and your primary agents collaborate on rule maintenance, knowledge preservation, and on-demand retrieval across four context layers. In everyday use you do not need to memorize commands—just tell your agent in natural language what you need, and it decides which layer to read from and where to write new conclusions:
 
 - **Persona** — *Who you are and how to work with you*
   Holds your durable boundaries, working habits, machine environment, and rules for specific situations. At the start of each new conversation, the core subset is loaded automatically through the managed block; when a task enters a specific domain, the agent loads the detailed rules on demand. **Changes to these rules require your explicit approval**; agents never rewrite them silently.
