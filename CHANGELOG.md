@@ -4,6 +4,21 @@ All notable user-visible changes are recorded here starting from `1.0.0`. Each r
 
 When a `v*` tag is pushed, the release workflow extracts the matching version section as the GitHub Release notes.
 
+## Unreleased
+
+<details>
+<summary>中文说明（点击展开）</summary>
+
+### 修复
+- **常驻服务子进程句柄泄露**：`tacit serve` 执行后台 Git 同步与采集插件扫描后立即释放标准输入/输出/错误管道句柄，修复长期运行后进程句柄数（Windows）与孤立管道文件描述符（macOS/Linux）持续堆积的问题，并避免采集插件卡死在大量 `stdin` 写入时跳过超时中止。
+
+</details>
+
+---
+
+### Fixed
+- **Subprocess handle leak in `tacit serve`**: background Git syncs and capture plugin scans now release their redirected standard stream pipe handles immediately on exit, error, timeout, or cancellation, stopping open handle counts (Windows) and orphan pipe descriptors (macOS/Linux) from growing during long-running sessions, and ensuring plugin timeouts still trigger when a stalled plugin stops reading large `stdin` payloads.
+
 ## 2.2.0 - 2026-12-16
 
 <details>
