@@ -1,9 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text;
-using SimpleExec;
 
 namespace TacitContext.Core.Git;
 
-internal sealed class GitCli(string repository)
+internal sealed class GitCli(string repository, string executable = "git")
 {
     private static readonly string[] FixedSettings =
     [
@@ -14,7 +15,6 @@ internal sealed class GitCli(string repository)
         "-c", "user.email=tacit@localhost",
     ];
 
-    // No BOM: this encoding is also git's stdin, and writing a BOM can cause EPIPE off Windows if git exits early.
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     internal static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(60);
@@ -31,36 +31,21 @@ internal sealed class GitCli(string repository)
 
     public async Task<string> RunAsync(CancellationToken cancellationToken, params string[] args)
     {
-        try
-        {
-            var (output, _) = await Command.ReadAsync(
-                "git", [.. FixedSettings, .. args], workingDirectory: repository, encoding: Utf8,
-                ct: cancellationToken);
-            return output;
-        }
-        catch (Exception e) when (e is ExitCodeReadException or System.ComponentModel.Win32Exception)
-        {
-            var detail = e is ExitCodeReadException read ? read.StandardError.Trim() : e.Message;
-            throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {detail}", e);
-        }
+        var (exitCode, output, error) = await TryRunAsync(cancellationToken, args);
+        if (exitCode != 0)
+            throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {error.Trim()}");
+        return output;
     }
 
     public async Task<(int ExitCode, string Output, string Error)> TryRunAsync(CancellationToken cancellationToken, params string[] args)
     {
-        var exitCode = 0;
+        var startInfo = CreateStartInfo(args);
         try
         {
-            var (output, error) = await Command.ReadAsync(
-                "git", [.. FixedSettings, .. args], workingDirectory: repository, encoding: Utf8,
-                handleExitCode: code =>
-                {
-                    exitCode = code;
-                    return true;
-                },
-                ct: cancellationToken);
-            return (exitCode, output, error);
+            var result = await Subprocess.RunAsync(startInfo, stdin: null, timeout: null, cancellationToken);
+            return (result.ExitCode, result.Stdout, result.Stderr);
         }
-        catch (System.ComponentModel.Win32Exception e)
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
         {
             throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {e.Message}", e);
         }
@@ -74,31 +59,43 @@ internal sealed class GitCli(string repository)
         var ownSsh = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND") is { Length: > 0 }
             || Environment.GetEnvironmentVariable("GIT_SSH") is { Length: > 0 }
             || (await TryRunAsync(cancellationToken, "config", "--get", "core.sshCommand")).Output.Trim().Length > 0;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(limit);
+        var startInfo = CreateStartInfo(args);
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        startInfo.Environment["GCM_INTERACTIVE"] = "never";
+        if (!ownSsh)
+            startInfo.Environment["GIT_SSH_COMMAND"] = BatchSsh;
+
+        SubprocessResult result;
         try
         {
-            var (output, _) = await Command.ReadAsync(
-                "git", [.. FixedSettings, .. args], workingDirectory: repository, encoding: Utf8,
-                configureEnvironment: environment =>
-                {
-                    environment["GIT_TERMINAL_PROMPT"] = "0";
-                    environment["GCM_INTERACTIVE"] = "never";
-                    if (!ownSsh)
-                        environment["GIT_SSH_COMMAND"] = BatchSsh;
-                },
-                ct: timeout.Token);
-            return output;
+            result = await Subprocess.RunAsync(startInfo, stdin: null, timeout: limit, cancellationToken);
         }
-        catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
         {
+            throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {e.Message}", e);
+        }
+
+        if (result.TimedOut)
             throw new TacitException(
-                TacitError.GitFailed, $"git {args[0]} did not finish within {(int)limit.TotalSeconds} s and was stopped", e);
-        }
-        catch (Exception e) when (e is ExitCodeReadException or System.ComponentModel.Win32Exception)
+                TacitError.GitFailed, $"git {args[0]} did not finish within {(int)limit.TotalSeconds} s and was stopped");
+        if (result.ExitCode != 0)
+            throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {result.Stderr.Trim()}");
+        return result.Stdout;
+    }
+
+    private ProcessStartInfo CreateStartInfo(string[] args)
+    {
+        var startInfo = new ProcessStartInfo
         {
-            var detail = e is ExitCodeReadException read ? read.StandardError.Trim() : e.Message;
-            throw new TacitException(TacitError.GitFailed, $"git {args[0]} failed: {detail}", e);
-        }
+            FileName = executable,
+            WorkingDirectory = repository,
+            StandardOutputEncoding = Utf8,
+            StandardErrorEncoding = Utf8,
+        };
+        foreach (var setting in FixedSettings)
+            startInfo.ArgumentList.Add(setting);
+        foreach (var arg in args)
+            startInfo.ArgumentList.Add(arg);
+        return startInfo;
     }
 }
