@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using TacitContext.Core.Git;
 using TacitContext.Core.Transcripts;
 
@@ -31,6 +34,19 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             return Directory.EnumerateFileSystemEntries("/proc/self/fd").Count();
 
         throw new PlatformNotSupportedException("Unsupported platform for handle count measurement.");
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     private string InitRepo(string name)
@@ -106,21 +122,21 @@ public sealed class SubprocessHandleLeakTests : IDisposable
     public async Task GitCli_remote_timeout_kills_process_tree_and_does_not_leak_handles_or_unobserved_exceptions()
     {
         var repo = InitRepo("git-timeout");
-        var slowScript = WriteScript("slow_ssh.py", """
+        var pidFile = _home.PathFor("grandchild.pid");
+        var slowScript = WriteScript("slow_ssh.py", $$"""
             import subprocess, sys, time
             sys.stderr.write("ssh hanging\n")
             sys.stderr.flush()
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-            try:
-                time.sleep(30)
-            finally:
-                child.kill()
+            with open({{JsonSerializer.Serialize(pidFile)}}, "w", encoding="utf-8") as f:
+                f.write(str(child.pid))
+            time.sleep(30)
             """);
         var sshCommand = $"{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(slowScript)}";
         TestHome.Git(repo, "config", "core.sshCommand", sshCommand);
 
         var git = new GitCli(repo);
-        var limit = TimeSpan.FromMilliseconds(200);
+        var limit = TimeSpan.FromMilliseconds(350);
         var unobserved = new ConcurrentQueue<Exception>();
         void OnUnobserved(object? _, UnobservedTaskExceptionEventArgs e)
         {
@@ -131,11 +147,15 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
-            // Warm up timeout path once.
+            // Warm up timeout path and verify the grandchild process was actually killed.
             var warmup = await Assert.ThrowsAsync<TacitException>(() =>
                 git.RunRemoteAsync(limit, CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
             Assert.Equal(TacitError.GitFailed, warmup.Error);
             Assert.Contains("did not finish within", warmup.Message, StringComparison.Ordinal);
+
+            Assert.True(File.Exists(pidFile), "Expected slow_ssh.py to spawn and record its grandchild PID before timing out.");
+            var grandchildPid = int.Parse(File.ReadAllText(pidFile).Trim(), CultureInfo.InvariantCulture);
+            Assert.False(IsProcessAlive(grandchildPid), $"Expected grandchild process {grandchildPid} to be killed with the process tree.");
 
             var before = OpenHandleCount();
             for (var i = 0; i < 5; i++)
@@ -170,13 +190,10 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             sys.stdin.read()
             sys.stderr.write("still scanning\n")
             sys.stderr.flush()
-            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-            try:
-                time.sleep(30)
-            finally:
-                child.kill()
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            time.sleep(30)
             """);
-        var collector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromMilliseconds(200));
+        var collector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromMilliseconds(250));
         var sources = new[] { new TranscriptSource("slow", [TestHome.PythonExecutable, slowScript]) };
 
         var unobserved = new ConcurrentQueue<Exception>();
@@ -214,6 +231,89 @@ public sealed class SubprocessHandleLeakTests : IDisposable
 
             Assert.True(afterCancel - beforeCancel <= 4, $"Expected handle delta <= 4 on cancelled plugin scan without GC, got {afterCancel - beforeCancel} (before={beforeCancel}, after={afterCancel}).");
 
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [Fact]
+    public async Task Subprocess_timeout_breaks_blocked_large_stdin_and_observes_expired_drain_faults()
+    {
+        var unobserved = new ConcurrentQueue<Exception>();
+        void OnUnobserved(object? _, UnobservedTaskExceptionEventArgs e)
+        {
+            unobserved.Enqueue(e.Exception);
+            e.SetObserved();
+        }
+
+        // Script never reads stdin and sleeps: a payload larger than the OS pipe buffer (256 KB) blocks synchronous
+        // pipe writes until timeout kills the process.
+        var stalledStdinScript = WriteScript("stalled_stdin.py", """
+            import time
+            time.sleep(30)
+            """);
+
+        // Detached grandchild holds stdout open for 0.6s after the parent is killed so DrainTimeout (50ms) expires
+        // while ReadToEndAsync is still pending, exercising reader disposal + aggregate/stream task fault observation.
+        var lingerPipeScript = WriteScript("linger_pipe.py", """
+            import os, subprocess, sys, time
+            kwargs = {"close_fds": False}
+            if os.name == "nt":
+                kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.6)"], **kwargs)
+            time.sleep(30)
+            """);
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var largeStdin = new string('a', 256 * 1024);
+            var sw = Stopwatch.StartNew();
+            var stalledPsi = new ProcessStartInfo
+            {
+                FileName = TestHome.PythonExecutable,
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            stalledPsi.ArgumentList.Add(stalledStdinScript);
+
+            var stalled = await Subprocess.RunAsync(
+                stalledPsi,
+                stdin: largeStdin,
+                timeout: TimeSpan.FromMilliseconds(250),
+                CancellationToken.None);
+            sw.Stop();
+
+            Assert.True(stalled.TimedOut);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Blocked large stdin write ignored timeout (elapsed={sw.Elapsed}).");
+
+            var lingerPsi = new ProcessStartInfo
+            {
+                FileName = TestHome.PythonExecutable,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            lingerPsi.ArgumentList.Add(lingerPipeScript);
+
+            var lingered = await Subprocess.RunAsync(
+                lingerPsi,
+                stdin: null,
+                timeout: TimeSpan.FromMilliseconds(250),
+                CancellationToken.None,
+                drainTimeout: TimeSpan.FromMilliseconds(50));
+            Assert.True(lingered.TimedOut);
+
+            // Wait past the detached grandchild's 0.6s lifetime so any pending read faults settle before GC checks.
+            await Task.Delay(TimeSpan.FromMilliseconds(800));
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();

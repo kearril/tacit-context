@@ -824,6 +824,11 @@ internal sealed class SearchIndex : IDisposable
         {
             // Corrupt or not a database: rebuilt below.
         }
+        catch
+        {
+            existing?.Dispose();
+            throw;
+        }
 
         existing?.Dispose();
         return CreateFresh();

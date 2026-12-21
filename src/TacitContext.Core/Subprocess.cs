@@ -12,15 +12,24 @@ internal sealed record SubprocessResult(int ExitCode, string Stdout, string Stde
 /// </summary>
 internal static class Subprocess
 {
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DefaultDrainTimeout = TimeSpan.FromSeconds(2);
 
     public static async Task<SubprocessResult> RunAsync(
         ProcessStartInfo startInfo,
         string? stdin,
         TimeSpan? timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? drainTimeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        // Construct timeout tokens before starting the process so an invalid timeout cannot orphan a child process.
+        using var timeoutCts = timeout is { } limit ? new CancellationTokenSource(limit) : null;
+        using var linkedCts = timeoutCts is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
+            : null;
+        var runToken = linkedCts?.Token ?? cancellationToken;
+        var drainLimit = drainTimeout ?? DefaultDrainTimeout;
 
         startInfo.UseShellExecute = false;
         startInfo.CreateNoWindow = true;
@@ -39,28 +48,16 @@ internal static class Subprocess
         // Drain stdout and stderr before writing stdin or waiting so full OS pipe buffers cannot deadlock either side.
         var stdoutTask = stdoutReader.ReadToEndAsync(CancellationToken.None);
         var stderrTask = stderrReader.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = timeout is { } limit ? new CancellationTokenSource(limit) : null;
-        using var linkedCts = timeoutCts is not null
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
-            : null;
-        var runToken = linkedCts?.Token ?? cancellationToken;
+        Task? stdinTask = null;
 
         try
         {
             if (stdinWriter is not null)
             {
-                try
-                {
-                    await stdinWriter.WriteAsync(stdin.AsMemory(), runToken);
-                    await stdinWriter.FlushAsync(runToken);
-                }
-                catch (IOException)
-                {
-                    // The process exited before consuming stdin; its exit code and stderr carry the real error.
-                }
-
-                CloseQuietly(stdinWriter);
+                // Process.StandardInput wraps a synchronous pipe FileStream; offload the write so WaitAsync(runToken)
+                // still honors timeout and cancellation even if the child stalls with a full OS pipe buffer.
+                stdinTask = Task.Run(() => WriteStdin(stdinWriter, stdin!), CancellationToken.None);
+                await stdinTask.WaitAsync(runToken);
             }
 
             await process.WaitForExitAsync(runToken);
@@ -71,19 +68,44 @@ internal static class Subprocess
         catch (OperationCanceledException)
         {
             KillTree(process);
+            var stderr = await DrainErrorAsync(process, stdoutTask, stderrTask, stdinTask, drainLimit);
             CloseQuietly(stdinWriter);
-            var stderr = await DrainErrorAsync(process, stdoutTask, stderrTask);
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(cancellationToken);
 
             return new SubprocessResult(-1, "", stderr, TimedOut: true);
         }
+        catch
+        {
+            KillTree(process);
+            CloseQuietly(stdinWriter);
+            throw;
+        }
         finally
         {
-            // If a grandchild kept a pipe open past DrainTimeout, disposing the readers above aborts the pending reads;
+            // If a grandchild kept a pipe open past drainLimit, disposing the readers above aborts the pending reads;
             // observe their faults so finalization never raises UnobservedTaskException.
+            if (stdinTask is not null)
+                Observe(stdinTask);
             Observe(stdoutTask);
             Observe(stderrTask);
+        }
+    }
+
+    private static void WriteStdin(StreamWriter writer, string content)
+    {
+        try
+        {
+            writer.Write(content);
+            writer.Flush();
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // The process exited or was killed before consuming stdin; its exit code and stderr carry the real outcome.
+        }
+        finally
+        {
+            CloseQuietly(writer);
         }
     }
 
@@ -95,10 +117,7 @@ internal static class Subprocess
         {
             writer.Close();
         }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {
         }
     }
@@ -116,17 +135,25 @@ internal static class Subprocess
         }
     }
 
-    private static async Task<string> DrainErrorAsync(Process process, Task<string> stdoutTask, Task<string> stderrTask)
+    private static async Task<string> DrainErrorAsync(
+        Process process, Task<string> stdoutTask, Task<string> stderrTask, Task? stdinTask, TimeSpan drainLimit)
     {
+        var exitTask = process.WaitForExitAsync(CancellationToken.None);
+        var drain = stdinTask is not null
+            ? Task.WhenAll(exitTask, stdoutTask, stderrTask, stdinTask)
+            : Task.WhenAll(exitTask, stdoutTask, stderrTask);
+        // Observe the aggregate task itself so a timeout followed by reader disposal never triggers UnobservedTaskException.
+        Observe(drain);
         try
         {
-            await Task.WhenAll(process.WaitForExitAsync(CancellationToken.None), stdoutTask, stderrTask).WaitAsync(DrainTimeout);
-            return stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";
+            await drain.WaitAsync(drainLimit);
         }
         catch
         {
-            return stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";
+            // Timeout or stream abort; return whatever stderr finished draining.
         }
+
+        return stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";
     }
 
     private static void Observe(Task task)
