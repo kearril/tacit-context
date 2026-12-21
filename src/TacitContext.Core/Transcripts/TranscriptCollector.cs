@@ -325,11 +325,6 @@ internal sealed partial class TranscriptCollector(
         var psi = new ProcessStartInfo
         {
             FileName = source.Capture[0],
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
             StandardInputEncoding = Utf8NoBom,
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
@@ -339,100 +334,40 @@ internal sealed partial class TranscriptCollector(
         if (!psi.Environment.ContainsKey("PYTHONUTF8"))
             psi.Environment["PYTHONUTF8"] = "1";
 
-        using var process = new Process { StartInfo = psi };
+        SubprocessResult result;
         try
         {
-            if (!process.Start())
-                return new PluginRun("", "", $"Failed to start plugin command \"{source.Capture[0]}\".");
+            result = await Subprocess.RunAsync(psi, stdinJson, _pluginTimeout, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             return new PluginRun("", "", $"Failed to start plugin \"{source.Capture[0]}\": {exception.Message}");
         }
 
-        // Start draining stdout and stderr before writing stdin so full pipe buffers cannot deadlock either side.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = new CancellationTokenSource(_pluginTimeout);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-        try
+        var stderr = result.Stderr.Trim();
+        if (result.TimedOut)
         {
-            try
-            {
-                await process.StandardInput.WriteAsync(stdinJson.AsMemory(), linkedCts.Token);
-                await process.StandardInput.FlushAsync(linkedCts.Token);
-            }
-            catch (IOException)
-            {
-                // The plugin exited before consuming stdin; exit code and stderr carry the real error.
-            }
-            finally
-            {
-                try
-                {
-                    process.StandardInput.Close();
-                }
-                catch (IOException)
-                {
-                }
-            }
-
-            await process.WaitForExitAsync(linkedCts.Token);
-            var stdout = await stdoutTask.WaitAsync(linkedCts.Token);
-            var stderr = (await stderrTask.WaitAsync(linkedCts.Token)).Trim();
-
-            if (process.ExitCode != 0)
-            {
-                var tail = ErrorTail(stderr);
-                var message = tail.Length > 0
-                    ? $"Plugin exited with code {process.ExitCode}: {tail}"
-                    : $"Plugin exited with code {process.ExitCode}.";
-                return new PluginRun("", stderr, message);
-            }
-
-            return new PluginRun(stdout, stderr, null);
-        }
-        catch (OperationCanceledException)
-        {
-            KillTree(process);
-            var stderr = await DrainErrorAsync(stdoutTask, stderrTask);
-            if (cancellationToken.IsCancellationRequested)
-                throw new OperationCanceledException(cancellationToken);
-
             var tail = ErrorTail(stderr);
             var message = tail.Length > 0
                 ? $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s: {tail}"
                 : $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s.";
             return new PluginRun("", stderr, message);
         }
-    }
 
-    private static void KillTree(Process process)
-    {
-        try
+        if (result.ExitCode != 0)
         {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
+            var tail = ErrorTail(stderr);
+            var message = tail.Length > 0
+                ? $"Plugin exited with code {result.ExitCode}: {tail}"
+                : $"Plugin exited with code {result.ExitCode}.";
+            return new PluginRun("", stderr, message);
         }
-        catch
-        {
-            // Best-effort cleanup on timeout/cancellation.
-        }
-    }
 
-    private static async Task<string> DrainErrorAsync(Task<string> stdoutTask, Task<string> stderrTask)
-    {
-        try
-        {
-            await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2));
-            return stderrTask.IsCompletedSuccessfully ? stderrTask.Result.Trim() : "";
-        }
-        catch
-        {
-            return "";
-        }
+        return new PluginRun(result.Stdout, stderr, null);
     }
 
     private static string ErrorTail(string stderr)

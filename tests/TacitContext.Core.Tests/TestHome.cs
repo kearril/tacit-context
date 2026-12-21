@@ -65,9 +65,14 @@ internal sealed partial class TestHome : IDisposable
         foreach (var arg in (string[])["-c", "core.quotepath=off", "-c", "user.name=tacit", "-c", "user.email=tacit@localhost", .. args])
             start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
+        using var stdout = process.StandardOutput;
+        using var stderr = process.StandardError;
+        var stdoutTask = stdout.ReadToEndAsync();
+        var stderrTask = stderr.ReadToEndAsync();
         process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)} failed: {process.StandardError.ReadToEnd()}");
+        var output = stdoutTask.GetAwaiter().GetResult();
+        var error = stderrTask.GetAwaiter().GetResult();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)} failed: {error}");
         return output;
     }
 

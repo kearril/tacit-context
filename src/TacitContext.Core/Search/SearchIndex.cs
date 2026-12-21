@@ -74,11 +74,19 @@ internal sealed class SearchIndex : IDisposable
         _embeddingModel = embeddingModel;
         Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
         _connection = OpenCurrent();
-        // Vectors of another model are not comparable to the query's. With no model configured they are kept for its return.
-        if (embeddingModel is not null && Meta("embedding_model") != embeddingModel)
+        try
         {
-            _connection.Execute("DELETE FROM vectors");
-            SetMeta("embedding_model", embeddingModel);
+            // Vectors of another model are not comparable to the query's. With no model configured they are kept for its return.
+            if (embeddingModel is not null && Meta("embedding_model") != embeddingModel)
+            {
+                _connection.Execute("DELETE FROM vectors");
+                SetMeta("embedding_model", embeddingModel);
+            }
+        }
+        catch
+        {
+            _connection.Dispose();
+            throw;
         }
     }
 
@@ -826,21 +834,29 @@ internal sealed class SearchIndex : IDisposable
         foreach (var suffix in (string[])["", "-wal", "-shm", "-journal"])
             File.Delete(_databasePath + suffix);
         var fresh = Connect();
-        fresh.Execute($"""
-            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
-            CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
-            CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
-            CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
-            CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER);
-            CREATE INDEX chunks_source ON chunks (source);
-            CREATE INDEX chunks_embed ON chunks (embed_hash);
-            CREATE VIRTUAL TABLE chunks_fts USING fts5 (content, tokenize = 'unicode61');
-            CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
-            CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (source, target));
-            INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
-            """);
-        return fresh;
+        try
+        {
+            fresh.Execute($"""
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
+                CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
+                CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
+                CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
+                CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER);
+                CREATE INDEX chunks_source ON chunks (source);
+                CREATE INDEX chunks_embed ON chunks (embed_hash);
+                CREATE VIRTUAL TABLE chunks_fts USING fts5 (content, tokenize = 'unicode61');
+                CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
+                CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (source, target));
+                INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
+                """);
+            return fresh;
+        }
+        catch
+        {
+            fresh.Dispose();
+            throw;
+        }
     }
 
     private SqliteConnection Connect()

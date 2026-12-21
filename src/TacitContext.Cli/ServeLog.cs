@@ -32,5 +32,10 @@ internal sealed class ServeLog : IDisposable
 
     public Microsoft.Extensions.Logging.ILogger Output { get; }
 
-    public void Dispose() => _logger.Dispose();
+    public void Dispose()
+    {
+        Factory.Dispose();
+        Provider.Dispose();
+        _logger.Dispose();
+    }
 }
