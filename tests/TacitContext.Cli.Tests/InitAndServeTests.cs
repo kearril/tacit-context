@@ -275,7 +275,7 @@ public sealed class InitAndServeTests : IAsyncLifetime
     // Polls the status until the service answers and the condition holds; null after about fifteen seconds.
     private static async Task<JsonNode?> StatusAsync(int port, Func<JsonNode, bool>? until = null)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(2) };
         http.DefaultRequestHeaders.ConnectionClose = true;
         var deadline = Stopwatch.StartNew();
         while (deadline.Elapsed < TimeSpan.FromSeconds(15))

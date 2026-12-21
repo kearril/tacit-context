@@ -20,6 +20,7 @@ namespace TacitContext.Cli;
 internal sealed class Commands(CommandRunner run)
 {
     private static readonly TimeSpan RestartTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RestartAttemptTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RestartPollInterval = TimeSpan.FromMilliseconds(100);
 
     private CliConsole Console => run.Console;
@@ -298,7 +299,7 @@ internal sealed class Commands(CommandRunner run)
             try
             {
                 using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                pollCts.CancelAfter(remaining);
+                pollCts.CancelAfter(remaining < RestartAttemptTimeout ? remaining : RestartAttemptTimeout);
                 status = (await api.GetAsync("status", pollCts.Token)).Read<TacitStatus>();
             }
             catch (ServiceException) when (!cancellationToken.IsCancellationRequested)
@@ -307,7 +308,7 @@ internal sealed class Commands(CommandRunner run)
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                break;
+                // A single poll stalled on a closing listener; retry until the overall RestartTimeout elapses.
             }
 
             if (status is not null && status.Generation > before)

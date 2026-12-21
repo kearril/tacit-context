@@ -481,6 +481,7 @@ public sealed class TacitApiTests : TacitApiTestBase
         using var response = await _local.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.True(response.Headers.ConnectionClose);
         for (var i = 0; i < 100 && Volatile.Read(ref _restarts) == 0; i++)
             await Task.Delay(20);
         Assert.Equal(1, Volatile.Read(ref _restarts));

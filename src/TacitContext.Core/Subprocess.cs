@@ -41,7 +41,6 @@ internal static class Subprocess
         if (!process.Start())
             throw new InvalidOperationException($"Failed to start process \"{startInfo.FileName}\".");
 
-        var stdinWriter = stdin is not null ? process.StandardInput : null;
         using var stdoutReader = process.StandardOutput;
         using var stderrReader = process.StandardError;
 
@@ -52,14 +51,12 @@ internal static class Subprocess
 
         try
         {
-            if (stdinWriter is not null)
+            if (stdin is not null)
             {
                 // Process.StandardInput wraps a synchronous pipe FileStream; offload the write so WaitAsync(runToken)
                 // still honors timeout and cancellation even if the child stalls with a full OS pipe buffer.
-                // Transfer closing ownership to WriteStdin so the main thread never races on the non-thread-safe writer.
-                var writer = stdinWriter;
-                stdinWriter = null;
-                stdinTask = Task.Run(() => WriteStdin(writer, stdin!), CancellationToken.None);
+                var writer = process.StandardInput;
+                stdinTask = Task.Run(() => WriteStdin(writer, stdin), CancellationToken.None);
                 await stdinTask.WaitAsync(runToken);
             }
 
@@ -84,8 +81,6 @@ internal static class Subprocess
         }
         finally
         {
-            // Close stdinWriter only if ownership was never handed off to WriteStdin.
-            CloseQuietly(stdinWriter);
             // If a grandchild kept a pipe open past drainLimit, disposing the readers above aborts the pending reads;
             // observe their faults so finalization never raises UnobservedTaskException.
             if (stdinTask is not null)
@@ -102,26 +97,19 @@ internal static class Subprocess
             writer.Write(content);
             writer.Flush();
         }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        catch (IOException)
         {
             // The process exited or was killed before consuming stdin; its exit code and stderr carry the real outcome.
         }
         finally
         {
-            CloseQuietly(writer);
-        }
-    }
-
-    private static void CloseQuietly(StreamWriter? writer)
-    {
-        if (writer is null)
-            return;
-        try
-        {
-            writer.Close();
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
-        {
+            try
+            {
+                writer.Close();
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 
@@ -167,6 +155,7 @@ internal static class Subprocess
     {
         using var drainCts = new CancellationTokenSource(drainLimit);
         var exitTask = WaitForProcessExitAsync(process, drainCts.Token);
+        Observe(exitTask);
         var drain = stdinTask is not null
             ? Task.WhenAll(exitTask, stdoutTask, stderrTask, stdinTask)
             : Task.WhenAll(exitTask, stdoutTask, stderrTask);

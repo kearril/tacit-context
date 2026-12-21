@@ -211,6 +211,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
             time.sleep(30)
             """);
+        var warmupCollector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromSeconds(2));
         var collector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromMilliseconds(250));
         var sources = new[] { new TranscriptSource("slow", [TestHome.PythonExecutable, slowScript]) };
 
@@ -224,10 +225,11 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
-            // Warm up timeout path once.
-            var first = await collector.ScanAsync(sources, dryRun: true, CancellationToken.None);
+            // Warm up with enough budget for cold Python startup and verify stderr diagnostics survive timeout.
+            var first = await warmupCollector.ScanAsync(sources, dryRun: true, CancellationToken.None);
             Assert.Single(first.Clients);
             Assert.Contains("timed out", first.Clients[0].Error, StringComparison.Ordinal);
+            Assert.Contains("still scanning", first.Clients[0].Error, StringComparison.Ordinal);
 
             var before = OpenHandleCount();
             for (var i = 0; i < 5; i++)
@@ -277,10 +279,12 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             time.sleep(30)
             """);
 
-        // Script closes stdout/stderr immediately while staying alive, verifying exit wait still honors timeout
-        // after both output pipes reach EOF.
+        // Script writes a sentinel and closes stdout/stderr while staying alive, verifying exit wait still honors
+        // timeout after both output pipes reach EOF and preserves the flushed stderr sentinel.
         var closedStdioScript = WriteScript("closed_stdio.py", """
             import os, sys, time
+            sys.stderr.write("stdio-closed\n")
+            sys.stderr.flush()
             sys.stdout.close()
             sys.stderr.close()
             os.close(1)
@@ -288,13 +292,27 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             time.sleep(30)
             """);
 
-        // An intermediate child spawns a 1.2s sleeper inheriting stdout/stderr and exits immediately, severing the
+        // Script closes stdout/stderr early and exits after a brief pause with a non-zero exit code, verifying exit
+        // polling waits for true termination and reads the exact ExitCode.
+        var closedStdioExitScript = WriteScript("closed_stdio_exit.py", """
+            import os, sys, time
+            sys.stdout.write("done-output\n")
+            sys.stdout.flush()
+            sys.stdout.close()
+            sys.stderr.close()
+            os.close(1)
+            os.close(2)
+            time.sleep(0.08)
+            sys.exit(7)
+            """);
+
+        // An intermediate child spawns a 2.5s sleeper inheriting stdout/stderr and exits immediately, severing the
         // PPID chain so Kill(entireProcessTree: true) leaves the detached sleeper holding the pipe open past
         // DrainTimeout (50ms), genuinely exercising reader disposal + aggregate/stream task fault observation.
         var lingerPidFile = _home.PathFor("linger.pid");
         var spawnerScript = WriteScript("spawn_detached.py", $$"""
             import os, subprocess, sys
-            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.2)"], close_fds=False)
+            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2.5)"], close_fds=False)
             pid_path = {{JsonSerializer.Serialize(lingerPidFile)}}
             tmp_path = pid_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
@@ -343,12 +361,33 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             var closedStdio = await Subprocess.RunAsync(
                 closedStdioPsi,
                 stdin: null,
-                timeout: TimeSpan.FromMilliseconds(250),
+                timeout: TimeSpan.FromMilliseconds(500),
                 CancellationToken.None);
             closedSw.Stop();
 
             Assert.True(closedStdio.TimedOut);
+            Assert.Contains("stdio-closed", closedStdio.Stderr, StringComparison.Ordinal);
             Assert.True(closedSw.Elapsed < TimeSpan.FromSeconds(5), $"Early-closed stdio process ignored timeout (elapsed={closedSw.Elapsed}).");
+
+            var closedExitPsi = new ProcessStartInfo
+            {
+                FileName = TestHome.PythonExecutable,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            closedExitPsi.ArgumentList.Add(closedStdioExitScript);
+            var closedExitSw = Stopwatch.StartNew();
+            var closedExit = await Subprocess.RunAsync(
+                closedExitPsi,
+                stdin: null,
+                timeout: TimeSpan.FromSeconds(5),
+                CancellationToken.None);
+            closedExitSw.Stop();
+
+            Assert.False(closedExit.TimedOut);
+            Assert.Equal(7, closedExit.ExitCode);
+            Assert.Equal("done-output", closedExit.Stdout.Trim());
+            Assert.True(closedExitSw.Elapsed >= TimeSpan.FromMilliseconds(60), $"Expected exit wait to cover the post-close sleep (elapsed={closedExitSw.Elapsed}).");
 
             var lingerPsi = new ProcessStartInfo
             {
@@ -362,7 +401,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             var lingered = await Subprocess.RunAsync(
                 lingerPsi,
                 stdin: null,
-                timeout: TimeSpan.FromMilliseconds(400),
+                timeout: TimeSpan.FromMilliseconds(800),
                 CancellationToken.None,
                 drainTimeout: TimeSpan.FromMilliseconds(50));
             lingerSw.Stop();
@@ -371,11 +410,11 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             Assert.True(File.Exists(lingerPidFile), "Expected detached sleeper PID to be recorded before timeout.");
             var lingerPid = int.Parse(File.ReadAllText(lingerPidFile).Trim(), CultureInfo.InvariantCulture);
             Assert.True(IsProcessAlive(lingerPid), "Expected detached sleeper to survive KillTree so DrainTimeout genuinely expires.");
-            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(430) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(1100),
-                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 1.2s sleeper (elapsed={lingerSw.Elapsed}).");
+            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(830) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(2200),
+                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 2.5s sleeper (elapsed={lingerSw.Elapsed}).");
 
             // Wait for the detached sleeper to exit naturally so any pending read faults settle before GC checks.
-            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(3)));
+            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(5)));
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
@@ -422,7 +461,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             sys.stdout.flush()
             sys.stderr.flush()
             """);
-        var aliasCmd = $"!{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(loudScript)}";
+        var aliasCmd = $"!{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(loudScript.Replace('\\', '/'))}";
         var (loudCode, loudOut, loudErr) = await git.TryRunAsync(CancellationToken.None, "-c", $"alias.loud={aliasCmd}", "loud");
         Assert.Equal(0, loudCode);
         Assert.True(loudOut.Length >= 80 * 4096, $"Expected >= 320 KB stdout, got {loudOut.Length}.");

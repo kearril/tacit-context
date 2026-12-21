@@ -247,6 +247,8 @@ internal static class TacitApi
                 throw new TacitException(TacitError.RequestInvalid, "This service cannot restart itself.");
             // An earlier failure no longer stands: clear it and drop any rolled-back generation back to the last applied one.
             service.BeginRestart();
+            // Prevent keep-alive reuse against the listener that OnCompleted is about to stop.
+            context.Response.Headers.Connection = "close";
             // After the answer has gone out: the restart stops the listener this request came in on.
             context.Response.OnCompleted(() =>
             {
