@@ -169,13 +169,13 @@ export function useTheme(): {
   readonly setMode: (mode: ThemeMode) => void;
 } {
   ensureGlobalListeners();
-  const mode = useSyncExternalStore(
+  const mode = useSyncExternalStore<ThemeMode>(
     (onStoreChange) => {
       listeners.add(onStoreChange);
       return () => listeners.delete(onStoreChange);
     },
     () => currentMode,
-    () => "system" as ThemeMode,
+    () => "system",
   );
   return {
     mode,

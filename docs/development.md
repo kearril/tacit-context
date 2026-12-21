@@ -44,7 +44,7 @@ flowchart LR
 - **`Core.Tests`**：独立临时 `TestHome` + 真实 `git`，通过 `TacitService.IdleAsync()` 与手动 `OnFileChanged` 确定性断言后台任务。
 - **`Host.Tests`**：真实 `TacitHost` + `PeerClients`（`127.0.0.2`）验证私网来源、DNS 重绑定、设置契约、`503` 拒收与 `OpenApiTests` 快照。
 - **`Cli.Tests`**：经 `CommandLine.RunAsync` + `CliConsole` 验证命令解析、帮助目录对齐与读写检索闭环。
-- **`web/`（Vitest）**：Node 环境测纯逻辑，jsdom + Testing Library 在 `fetch` 边界模拟响应测端到端页面交互。
+- **`web/`（`bun test`）**：Node 环境测纯逻辑，jsdom + Testing Library 在 `fetch` 边界模拟响应测端到端页面交互。
 
 > **平台注意事项**：macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（`sudo ifconfig lo0 alias 127.0.0.2 up`）；修改 `build/*.sh` 须兼容 macOS 自带 bash 3.2。
 

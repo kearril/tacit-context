@@ -19,7 +19,6 @@ import {
   type ClientForm,
   isHostName,
   type ModelForm,
-  type ModelProvider,
   type ModelRole,
   newClient,
   parseCapture,
@@ -159,7 +158,7 @@ function ModelBlock({
                 value={value.provider}
                 onValueChange={(next) => {
                   if (next) {
-                    onChange({ ...value, provider: next as ModelProvider });
+                    onChange({ ...value, provider: next });
                   }
                 }}
               >

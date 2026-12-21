@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
+import "../test-dom-setup";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { components } from "@/api/schema";
 import { routes } from "@/app/router";
 import { dateKey, shiftDateKey } from "@/lib/format";
@@ -312,7 +314,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function installFetchMock(backend: MockBackend) {
-  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  const handler = async (input: URL | RequestInfo, init?: RequestInit) => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const url = new URL(rawUrl, "http://localhost");
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -350,7 +352,8 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "PUT" && pathname.startsWith("/api/workstreams/")) {
       const name = decodeURIComponent(pathname.slice("/api/workstreams/".length));
-      const rawBody = init?.body ? String(init.body) : input instanceof Request ? await input.clone().text() : "{}";
+      const rawBody =
+        typeof init?.body === "string" ? init.body : input instanceof Request ? await input.clone().text() : "{}";
       const parsed = JSON.parse(rawBody) as { status?: string };
       if (parsed.status) {
         backend.lastPutWorkstream = { name, status: parsed.status };
@@ -401,7 +404,8 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "POST" && pathname === "/api/raw/clear") {
       backend.clearRawCalled += 1;
-      const rawBody = init?.body ? String(init.body) : input instanceof Request ? await input.clone().text() : "{}";
+      const rawBody =
+        typeof init?.body === "string" ? init.body : input instanceof Request ? await input.clone().text() : "{}";
       const body = JSON.parse(rawBody || "{}") as { id?: string | null; client?: string | null };
       backend.lastClearRawBody = body;
       if (body.id) {
@@ -479,8 +483,10 @@ function installFetchMock(backend: MockBackend) {
       return jsonResponse({ restarted: true });
     }
     return jsonResponse({ error: "not_found", message: `Unhandled ${method} ${pathname}` }, 404);
-  });
-  return fetchSpy;
+  };
+  return vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(Object.assign(handler, { preconnect: globalThis.fetch.preconnect }));
 }
 
 function renderAt(initialPath: string) {
@@ -690,7 +696,7 @@ describe("TacitContext Web UI", () => {
     await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "my-app", status: "done" }));
 
     // Clear filter and verify db-migration is selectable
-    await user.click(screen.getAllByRole("button", { name: "清空" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: "清空" })[0]);
     expect(screen.getByRole("link", { name: /db-migration/ })).toBeTruthy();
 
     // Referenced page pill navigates directly into Pages view
@@ -714,24 +720,27 @@ describe("TacitContext Web UI", () => {
     await user.click(screen.getByRole("link", { name: /db-migration/ }));
     // Placeholder detail still shows my-app while db-migration loads; status edits must stay blocked.
     expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
-    const pausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole("radio", {
+    const pausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole<HTMLButtonElement>("radio", {
       name: "Paused",
-    }) as HTMLButtonElement;
+    });
     expect(pausedRadio.disabled).toBe(true);
     await user.click(pausedRadio);
     expect(backend.lastPutWorkstream).toBeNull();
 
     releaseDetail();
     expect(await screen.findByRole("heading", { name: "db-migration" })).toBeTruthy();
-    const nextPausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole("radio", {
-      name: "Paused",
-    }) as HTMLButtonElement;
+    const nextPausedRadio = within(screen.getByRole("radiogroup", { name: "状态" })).getByRole<HTMLButtonElement>(
+      "radio",
+      {
+        name: "Paused",
+      },
+    );
     expect(nextPausedRadio.disabled).toBe(false);
   });
 
   it("keeps ## References visible when it contains unresolved wikilinks not covered by header chips", async () => {
     backend.workstreamDocs["my-app"] = {
-      ...backend.workstreamDocs["my-app"]!,
+      ...backend.workstreamDocs["my-app"],
       text: [
         "---",
         "status: active",
@@ -840,7 +849,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByRole("button", { name: "收起工具 (2)" }).getAttribute("aria-expanded")).toBe("true");
 
     // Remote-machine session cannot be deleted on this machine
-    expect((screen.getByRole("button", { name: "删除会话" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "删除会话" }).disabled).toBe(true);
 
     // Clear client filter and filter by text, then clear search with focus return
     await user.click(within(clientGroup).getByRole("button", { name: "Codex" }));
@@ -898,9 +907,7 @@ describe("TacitContext Web UI", () => {
 
     // Add Codex preset so we have 2 clients, then ensure editing the earlier client detects shared-file conflict with later client
     await user.click(within(pickerDialog).getByRole("button", { name: "Codex" }));
-    expect((within(pickerDialog).getByLabelText("上下文文件路径") as HTMLInputElement).value).toBe(
-      "~/.codex/AGENTS.md",
-    );
+    expect(within(pickerDialog).getByLabelText<HTMLInputElement>("上下文文件路径").value).toBe("~/.codex/AGENTS.md");
     await user.click(within(pickerDialog).getByRole("button", { name: "添加" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("3 项未保存更改")).toBeTruthy();
@@ -926,9 +933,9 @@ describe("TacitContext Web UI", () => {
 
     // Probe embedding model, verify output, and confirm editing URL clears stale probe output
     const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
-    await user.click(probeButtons[0]!);
+    await user.click(probeButtons[0]);
     expect(await screen.findByText("连通正常（bge-m3，42 ms）")).toBeTruthy();
-    const embedUrl = screen.getAllByLabelText("接口 URL")[0]!;
+    const embedUrl = screen.getAllByLabelText("接口 URL")[0];
     await user.type(embedUrl, " ");
     await user.type(embedUrl, "/extra");
     expect(screen.queryByText("连通正常（bge-m3，42 ms）")).toBeNull();
@@ -1012,7 +1019,7 @@ describe("TacitContext Web UI", () => {
     expect(within(dialog).getByText("还有 1 项更改未保存，离开后这些更改会丢失。")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "继续编辑" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect((screen.getByLabelText("本机说明") as HTMLInputElement).value).toMatch(/ edited$/);
+    expect(screen.getByLabelText<HTMLInputElement>("本机说明").value).toMatch(/ edited$/);
 
     await user.click(screen.getByRole("link", { name: /Persona/ }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃并离开" }));
@@ -1022,7 +1029,7 @@ describe("TacitContext Web UI", () => {
   it("flags a workstream whose front matter status is not a known value", async () => {
     backend.workstreams = [{ name: "my-app", status: "blocked", summary: "Ship clean web UI" }];
     backend.workstreamDocs["my-app"] = {
-      ...backend.workstreamDocs["my-app"]!,
+      ...backend.workstreamDocs["my-app"],
       text: "---\nstatus: blocked\nsummary: Ship clean web UI\n---\n\n## State\nStuck.\n",
     };
     renderAt("/workstreams/my-app");

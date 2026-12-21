@@ -1,0 +1,20 @@
+[fmt]
+printWidth = 120
+# Generated files kept as produced by their own generators.
+ignorePatterns = ["openapi.json", "src/api/schema.ts", "bun.lock", "dist", "licenses"]
+
+[fmt.sortTailwindcss]
+stylesheet = "./src/styles/index.css"
+functions = ["cn", "cva"]
+
+[lint]
+typeAware = true
+maxWarnings = 0
+ignorePatterns = ["src/api/schema.ts"]
+
+[lint.rules]
+"react/only-export-components" = ["error", { allowConstantExport = true }]
+
+[[lint.overrides]]
+files = ["src/components/ui/**/*.{ts,tsx}"]
+rules = { "react/only-export-components" = "off" }

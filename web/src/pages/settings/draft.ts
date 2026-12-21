@@ -89,7 +89,7 @@ export function formOf(doc: SettingsDocument): SettingsForm {
 }
 
 function sameList<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean = Object.is): boolean {
-  return a.length === b.length && a.every((item, i) => eq(item, b[i] as T));
+  return a.length === b.length && a.every((item, i) => eq(item, b[i]));
 }
 
 function sameClient(a: ClientForm, b: ClientForm): boolean {

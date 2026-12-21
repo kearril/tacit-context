@@ -22,7 +22,7 @@ HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用�
 dotnet test tests/TacitContext.Core.Tests                 # 按需替换为 Host.Tests / Cli.Tests / Benchmarks.Tests
 dotnet format --verify-no-changes TacitContext.slnx       # .NET 格式检查
 python3 -m unittest discover -s plugins/capture -v        # 参考采集插件测试
-cd web && bun run check                                   # 前端类型、ESLint、Prettier、Vitest 与构建
+cd web && bun run check                                   # 前端类型、Lint、格式、单测与构建
 just web-dev                                              # 看 Web 界面效果：独立数据的开发实例（18990）+ Vite（5199），不触碰真实上下文
 ```
 

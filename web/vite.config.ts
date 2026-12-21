@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import license from "rollup-plugin-license";
-import { defineConfig } from "vitest/config";
+import { defineConfig } from "vite";
 
 const UI_BASE = "/ui";
 
@@ -83,7 +83,7 @@ const thirdParty = license({
 });
 
 export default defineConfig(({ command }) => {
-  if (command === "serve" && !process.env.VITEST && !servicePort) {
+  if (command === "serve" && !servicePort) {
     throw new Error(
       "Set TACIT_SERVICE_PORT to the port of a development TacitContext instance, for example " +
         "`TACIT_SERVICE_PORT=18990 bun run dev`. See docs/development.md for starting one with its own TACIT_HOME.",
@@ -118,23 +118,6 @@ export default defineConfig(({ command }) => {
           },
         },
       },
-    },
-    test: {
-      projects: [
-        {
-          extends: true,
-          test: { name: "unit", environment: "node", include: ["src/**/*.test.ts"], setupFiles: ["src/test-setup.ts"] },
-        },
-        {
-          extends: true,
-          test: {
-            name: "dom",
-            environment: "jsdom",
-            include: ["src/**/*.test.tsx"],
-            setupFiles: ["src/test-dom-setup.ts"],
-          },
-        },
-      ],
     },
   };
 });
