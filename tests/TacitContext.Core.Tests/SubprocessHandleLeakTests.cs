@@ -148,7 +148,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             os.replace(tmp_path, pid_path)
             time.sleep(30)
             """);
-        var sshCommand = $"{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(slowScript)}";
+        var sshCommand = $"{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(slowScript.Replace('\\', '/'))}";
         TestHome.Git(repo, "config", "core.sshCommand", sshCommand);
 
         var git = new GitCli(repo);
@@ -163,16 +163,16 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
-            // Warm up timeout path with enough room for cold process-chain startup, then verify the grandchild died.
+            // Warm up timeout path with enough room for cold git -> sh -> python -> grandchild startup on Windows CI.
             var warmup = await Assert.ThrowsAsync<TacitException>(() =>
-                git.RunRemoteAsync(TimeSpan.FromMilliseconds(1000), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
+                git.RunRemoteAsync(TimeSpan.FromSeconds(3), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
             Assert.Equal(TacitError.GitFailed, warmup.Error);
             Assert.Contains("did not finish within", warmup.Message, StringComparison.Ordinal);
 
-            Assert.True(File.Exists(pidFile), "Expected slow_ssh.py to spawn and record its grandchild PID before timing out.");
+            Assert.True(File.Exists(pidFile), $"Expected slow_ssh.py to spawn and record its grandchild PID before timing out (message={warmup.Message}).");
             var grandchildPid = int.Parse(File.ReadAllText(pidFile).Trim(), CultureInfo.InvariantCulture);
             Assert.True(
-                await WaitUntilProcessExitsAsync(grandchildPid, TimeSpan.FromMilliseconds(300)),
+                await WaitUntilProcessExitsAsync(grandchildPid, TimeSpan.FromSeconds(2)),
                 $"Expected grandchild process {grandchildPid} to be killed with the process tree.");
 
             var before = OpenHandleCount();
@@ -277,6 +277,17 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             time.sleep(30)
             """);
 
+        // Script closes stdout/stderr immediately while staying alive, verifying exit wait still honors timeout
+        // after both output pipes reach EOF.
+        var closedStdioScript = WriteScript("closed_stdio.py", """
+            import os, sys, time
+            sys.stdout.close()
+            sys.stderr.close()
+            os.close(1)
+            os.close(2)
+            time.sleep(30)
+            """);
+
         // An intermediate child spawns a 1.2s sleeper inheriting stdout/stderr and exits immediately, severing the
         // PPID chain so Kill(entireProcessTree: true) leaves the detached sleeper holding the pipe open past
         // DrainTimeout (50ms), genuinely exercising reader disposal + aggregate/stream task fault observation.
@@ -320,6 +331,24 @@ public sealed class SubprocessHandleLeakTests : IDisposable
 
             Assert.True(stalled.TimedOut);
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Blocked large stdin write ignored timeout (elapsed={sw.Elapsed}).");
+
+            var closedStdioPsi = new ProcessStartInfo
+            {
+                FileName = TestHome.PythonExecutable,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            closedStdioPsi.ArgumentList.Add(closedStdioScript);
+            var closedSw = Stopwatch.StartNew();
+            var closedStdio = await Subprocess.RunAsync(
+                closedStdioPsi,
+                stdin: null,
+                timeout: TimeSpan.FromMilliseconds(250),
+                CancellationToken.None);
+            closedSw.Stop();
+
+            Assert.True(closedStdio.TimedOut);
+            Assert.True(closedSw.Elapsed < TimeSpan.FromSeconds(5), $"Early-closed stdio process ignored timeout (elapsed={closedSw.Elapsed}).");
 
             var lingerPsi = new ProcessStartInfo
             {

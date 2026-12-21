@@ -63,9 +63,9 @@ internal static class Subprocess
                 await stdinTask.WaitAsync(runToken);
             }
 
-            await process.WaitForExitAsync(runToken);
             var stdout = await stdoutTask.WaitAsync(runToken);
             var stderr = await stderrTask.WaitAsync(runToken);
+            await WaitForProcessExitAsync(process, runToken);
             return new SubprocessResult(process.ExitCode, stdout, stderr, TimedOut: false);
         }
         catch (OperationCanceledException)
@@ -138,10 +138,35 @@ internal static class Subprocess
         }
     }
 
+    private static async Task WaitForProcessExitAsync(Process process, CancellationToken cancellationToken)
+    {
+        if (process.WaitForExit(0))
+            return;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            await process.WaitForExitAsync(cancellationToken);
+            return;
+        }
+
+        // On Windows, Process.WaitForExitAsync registers a one-shot PortableThreadPool wait whose CompletionCallback
+        // calls Unregister(null) after WaitThread already removed the entry, renting an AutoResetEvent handle that is
+        // never returned until GC (1 leaked Win32 Event handle per process). Reading stdout/stderr to EOF first means
+        // most exited processes are caught by WaitForExit(0) above; polling covers teardown and early-closed stdio.
+        var delayMs = 1;
+        while (!process.WaitForExit(0))
+        {
+            await Task.Delay(delayMs, cancellationToken);
+            if (delayMs < 25)
+                delayMs = Math.Min(delayMs * 2, 25);
+        }
+    }
+
     private static async Task<string> DrainErrorAsync(
         Process process, Task<string> stdoutTask, Task<string> stderrTask, Task? stdinTask, TimeSpan drainLimit)
     {
-        var exitTask = process.WaitForExitAsync(CancellationToken.None);
+        using var drainCts = new CancellationTokenSource(drainLimit);
+        var exitTask = WaitForProcessExitAsync(process, drainCts.Token);
         var drain = stdinTask is not null
             ? Task.WhenAll(exitTask, stdoutTask, stderrTask, stdinTask)
             : Task.WhenAll(exitTask, stdoutTask, stderrTask);
@@ -149,11 +174,19 @@ internal static class Subprocess
         Observe(drain);
         try
         {
-            await drain.WaitAsync(drainLimit);
+            await drain.WaitAsync(drainCts.Token);
         }
         catch
         {
             // Timeout or stream abort; return whatever stderr finished draining.
+        }
+        finally
+        {
+            if (!exitTask.IsCompleted)
+            {
+                drainCts.Cancel();
+                await exitTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
 
         return stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";

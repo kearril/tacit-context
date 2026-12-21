@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
@@ -271,11 +272,13 @@ public sealed class InitAndServeTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
     }
 
-    // Polls the status until the service answers and the condition holds; null after about ten seconds.
+    // Polls the status until the service answers and the condition holds; null after about fifteen seconds.
     private static async Task<JsonNode?> StatusAsync(int port, Func<JsonNode, bool>? until = null)
     {
-        using var http = new HttpClient();
-        for (var i = 0; i < 200; i++)
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        http.DefaultRequestHeaders.ConnectionClose = true;
+        var deadline = Stopwatch.StartNew();
+        while (deadline.Elapsed < TimeSpan.FromSeconds(15))
         {
             try
             {
@@ -283,7 +286,7 @@ public sealed class InitAndServeTests : IAsyncLifetime
                 if (until is null || until(status))
                     return status;
             }
-            catch (HttpRequestException)
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
             {
             }
             await Task.Delay(50);
