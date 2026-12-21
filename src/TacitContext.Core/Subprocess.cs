@@ -41,7 +41,7 @@ internal static class Subprocess
         if (!process.Start())
             throw new InvalidOperationException($"Failed to start process \"{startInfo.FileName}\".");
 
-        using var stdinWriter = stdin is not null ? process.StandardInput : null;
+        var stdinWriter = stdin is not null ? process.StandardInput : null;
         using var stdoutReader = process.StandardOutput;
         using var stderrReader = process.StandardError;
 
@@ -56,7 +56,10 @@ internal static class Subprocess
             {
                 // Process.StandardInput wraps a synchronous pipe FileStream; offload the write so WaitAsync(runToken)
                 // still honors timeout and cancellation even if the child stalls with a full OS pipe buffer.
-                stdinTask = Task.Run(() => WriteStdin(stdinWriter, stdin!), CancellationToken.None);
+                // Transfer closing ownership to WriteStdin so the main thread never races on the non-thread-safe writer.
+                var writer = stdinWriter;
+                stdinWriter = null;
+                stdinTask = Task.Run(() => WriteStdin(writer, stdin!), CancellationToken.None);
                 await stdinTask.WaitAsync(runToken);
             }
 
@@ -69,7 +72,6 @@ internal static class Subprocess
         {
             KillTree(process);
             var stderr = await DrainErrorAsync(process, stdoutTask, stderrTask, stdinTask, drainLimit);
-            CloseQuietly(stdinWriter);
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(cancellationToken);
 
@@ -78,11 +80,12 @@ internal static class Subprocess
         catch
         {
             KillTree(process);
-            CloseQuietly(stdinWriter);
             throw;
         }
         finally
         {
+            // Close stdinWriter only if ownership was never handed off to WriteStdin.
+            CloseQuietly(stdinWriter);
             // If a grandchild kept a pipe open past drainLimit, disposing the readers above aborts the pending reads;
             // observe their faults so finalization never raises UnobservedTaskException.
             if (stdinTask is not null)
