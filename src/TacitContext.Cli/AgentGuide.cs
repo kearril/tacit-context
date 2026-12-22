@@ -22,7 +22,7 @@ internal static class AgentGuide
           sections, edit `workstreams/<name>.md` directly and run `tacit check`.
         - Pages (`pages/<slug>.md`): evergreen handbook notes — design decisions, troubleshooting lessons and reference facts
           useful in future sessions. Create, edit and delete files under `pages/` directly with your file tools.
-        - Transcripts (`raw/`): your sessions as captured. Never edited; search them with `tacit raw search` or read by id.
+        - Transcripts (`raw/`): your sessions as captured. Never edited; search semantically with `tacit raw search`, look up keywords with `tacit raw find`, or read by id.
 
         ## Editing pages (`pages/<slug>.md`)
 
@@ -65,11 +65,14 @@ internal static class AgentGuide
 
         - Default hybrid search (`page search`, `raw search`): write a specific question or phrase with key identifiers rather
           than a single broad word — the decision model judges each candidate excerpt against your query as a question.
-        - Boolean operators (`AND`, `OR`, `NOT`) and quoted phrases are not supported; query terms are tokenized and matched
-          automatically. When searching transcripts with `raw search`, narrow sessions first with `--since`, `--until`, `--cwd`,
-          `--machine` or `--client`.
-        - Fast lexical search (`raw search --fast`): skips models and runs pure FTS5, so use short precise identifiers, error
-          codes or filenames.
+          Boolean operators (`AND`, `OR`, `NOT`) and quoted phrases are not supported; narrow transcripts with `--since`,
+          `--until`, `--cwd`, `--machine` or `--client`.
+        - Lexical lookup (`raw find`): skips models and runs pure FTS5, newest sessions first (`--sort relevance` for BM25).
+          Separate distinct keywords with spaces (not commas or punctuation); all terms must appear in the same dialogue chunk
+          (including session title, project and bounded tool summaries) unless `--any` is set. Closed `"quoted phrases"` match
+          adjacent terms; regex and boolean operators (`AND`, `OR`, `NOT`) are not supported and punctuation acts as a token
+          separator. If a matching excerpt does not show the keyword, inspect folded tool calls with
+          `tacit raw show <id>#L<from>-<to> --tools`.
 
         ## Commands
 
@@ -90,7 +93,8 @@ internal static class AgentGuide
           tacit persona <domain> [--client <name>]
 
         Transcripts:
-          tacit raw search "<query>" [--machine <name>] [--client <name>] [--cwd <text>] [--since <time>] [--until <time>] [--limit <n>] [--fast]
+          tacit raw search "<query>" [--machine <name>] [--client <name>] [--cwd <text>] [--since <time>] [--until <time>] [--limit <n>]
+          tacit raw find "<keywords>" [--machine <name>] [--client <name>] [--cwd <text>] [--since <time>] [--until <time>] [--limit <n>] [--any] [--sort recent|relevance]
           tacit raw list [--machine <name>] [--client <name>] [--month YYYY-MM] [--cwd <text>] [--since <time>] [--limit <n>]
           tacit raw show <id>[#L<from>-<to>] [--from <line>] [--to <line>] [--limit <n>] [--tail <n>] [--tools]
 

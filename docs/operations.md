@@ -95,7 +95,7 @@ retrieval:
 | `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
 | `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-latest` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
 
-- **模型留空与探测**：模型未配齐时服务可正常启动，主线读写、只读命令与 `tacit raw search --fast` 均可用，完整检索返回 `503 ModelsNotConfigured`；`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
+- **模型留空与探测**：模型未配齐时服务可正常启动，主线读写、只读命令与 `tacit raw find` 均可用，语义检索（`page search` / `raw search`）返回 `503 ModelsNotConfigured`；`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
 
 ## 3. 多机 Git 同步与后台常驻
 
@@ -133,7 +133,7 @@ CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法
 | 现象 | 根因与处置 |
 | :--- | :--- |
 | 启动失败 / 配置报错 | `config.yaml` 含未知键、`clients[].capture` 为空或含空白项、模型只写 `url`/`model` 之一，或多个客户端共用同一 `contextFile` |
-| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；补齐配置后运行 `tacit restart`（查原始对话可先用 `tacit raw search --fast`） |
+| 检索返回 `503 ModelsNotConfigured` | 至少一个模型未配置；补齐配置后运行 `tacit restart`（查原始对话可先用 `tacit raw find`） |
 | 采集插件失败或无输出 | 运行 `tacit raw scan --client <name> --dry-run --rescan` 看退出码与 `stderr` 摘要，或按 [`capture-plugins.md`](capture-plugins.md) 喂 JSON 独立调试 |
 | `tacit restart` / 设置页重启未生效 | 新配置校验或启动失败已自动回退旧配置；查看 `tacit restart` 报错、`tacit status` 与服务日志（改 `server.port` 请重启 `tacit serve` 进程） |
 | 模型连通性异常 | 运行 `tacit probe [embedding\|decision] [--json]` 核对端点、模型名与密钥；改环境变量后须重启终端与服务 |

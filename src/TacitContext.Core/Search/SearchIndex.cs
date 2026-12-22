@@ -467,19 +467,23 @@ internal sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
-    /// Fast pure-lexical FTS5 search over raw transcripts, grouped per session in SQL via window functions so long
-    /// sessions cannot crowd out other matches and <paramref name="limit"/> is never capped at 30 chunks.
+    /// Pure-lexical FTS5 lookup over raw transcripts, grouped per session in SQL via window functions.
+    /// Within each session, chunks whose dialogue body matches query terms take precedence over chunks matching only via
+    /// injected title/project prefixes or folded tool summaries, breaking ties by best BM25 then newer ordinal.
     /// </summary>
-    public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) SearchRawFast(string query, RawFilter filter, int limit)
+    public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRaw(
+        FindQuery parsed, RawFilter filter, int limit, bool matchAny, RawFindSort sort)
     {
-        if (IndexText.ForQuery(query) is not { } match)
-            return ([], 0);
-
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
-            args.Add("match", match);
+            args.Add("match", parsed.FtsMatch);
+            args.Add("limit", limit);
             var filterClause = where.Length == 0 ? "" : " AND " + where;
+            var bodyRankExpr = BuildBodyRankSql(parsed.Clauses, matchAny, args);
+            var outerOrder = sort == RawFindSort.Relevance
+                ? "score ASC, CASE WHEN ended = '' THEN 1 ELSE 0 END ASC, ended DESC, source ASC"
+                : "CASE WHEN ended = '' THEN 1 ELSE 0 END ASC, ended DESC, source ASC";
             var sql = $"""
                 WITH hits AS (
                     SELECT
@@ -488,7 +492,9 @@ internal sealed class SearchIndex : IDisposable
                         c.text,
                         c.line_from,
                         c.line_to,
-                        bm25(chunks_fts) AS score
+                        r.ended,
+                        bm25(chunks_fts) AS score,
+                        {bodyRankExpr} AS body_rank
                     FROM chunks_fts f
                     JOIN chunks c ON c.id = f.rowid
                     JOIN raw_sessions r ON r.id = c.source
@@ -501,19 +507,36 @@ internal sealed class SearchIndex : IDisposable
                         text,
                         line_from,
                         line_to,
+                        ended,
                         score,
-                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY score, ordinal) AS rn
+                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY body_rank DESC, score ASC, ordinal DESC) AS rn
                     FROM hits
+                ),
+                deduped AS (
+                    SELECT
+                        source,
+                        ordinal,
+                        text,
+                        line_from,
+                        line_to,
+                        ended,
+                        score,
+                        COUNT(*) OVER () AS total_matches
+                    FROM ranked
+                    WHERE rn = 1
                 )
-                SELECT source, ordinal, text, line_from, line_to, score
-                FROM ranked
-                WHERE rn = 1
-                ORDER BY score, source, ordinal
+                SELECT source, ordinal, text, line_from, line_to, score, total_matches
+                FROM deduped
+                ORDER BY {outerOrder}
+                LIMIT @limit
                 """;
             var rows = new List<ChunkHit>();
+            var total = 0;
             using var reader = _connection.ExecuteReader(sql, args);
             while (reader.Read())
             {
+                if (rows.Count == 0)
+                    total = reader.GetInt32(6);
                 rows.Add(new ChunkHit(
                     reader.GetString(0),
                     reader.GetInt32(1),
@@ -522,8 +545,42 @@ internal sealed class SearchIndex : IDisposable
                     reader.IsDBNull(4) ? null : reader.GetInt32(4),
                     -reader.GetDouble(5)));
             }
-            return (rows.Take(limit).ToList(), rows.Count);
+            return (rows, total);
         }
+    }
+
+    private static string BuildBodyRankSql(IReadOnlyList<FindClause> clauses, bool matchAny, DynamicParameters args)
+    {
+        const int maxClauses = 16;
+        var clauseExprs = new List<string>();
+        var termIndex = 0;
+
+        foreach (var clause in clauses.Take(maxClauses))
+        {
+            var termExprs = new List<string>();
+            foreach (var term in clause.BodyTerms)
+            {
+                var param = $"bt{termIndex++}";
+                args.Add(param, term);
+                var expr = term.Any(c => c <= 0x7F && char.IsLetter(c))
+                    ? $"instr(lower(c.text), @{param}) > 0"
+                    : $"instr(c.text, @{param}) > 0";
+                termExprs.Add(expr);
+            }
+
+            if (termExprs.Count > 0)
+                clauseExprs.Add(termExprs.Count == 1 ? termExprs[0] : $"({string.Join(" AND ", termExprs)})");
+        }
+
+        if (clauseExprs.Count == 0)
+            return "0";
+
+        if (matchAny || clauseExprs.Count == 1)
+            return $"CASE WHEN {string.Join(" OR ", clauseExprs)} THEN 1 ELSE 0 END";
+
+        var allExpr = string.Join(" AND ", clauseExprs);
+        var anyExpr = string.Join(" OR ", clauseExprs);
+        return $"CASE WHEN ({allExpr}) THEN 2 WHEN ({anyExpr}) THEN 1 ELSE 0 END";
     }
 
     /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month.</summary>

@@ -95,7 +95,7 @@ Measured on the production search pipeline (`harrier-oss-v1-0.6b` + `jev-latest`
 | LongMemEval-S | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** |
 | LoCoMo | 1,982 (all positive) | **86.6%** | **78.8%** | **0.839** |
 
-On a 2,000-chunk, 1024-dim local index in an Apple Silicon reference environment, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. These numbers reflect **single-shot static retrieval**; in real workflows, your primary agent can follow up across multiple tool calls, traverse `[[slug]]` links, or run `tacit raw search --fast` for exact lexical lookups. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
+On a 2,000-chunk, 1024-dim local index in an Apple Silicon reference environment, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. These numbers reflect **single-shot static retrieval**; in real workflows, your primary agent can follow up across multiple tool calls, traverse `[[slug]]` links, or run `tacit raw find` for zero-model lexical lookups. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Documentation
 

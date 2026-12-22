@@ -47,7 +47,7 @@ internal static class CliHelp
             ("page", "List, show and search knowledge pages (list, show, search)"),
             ("ws", "Manage workstream handoffs (list, show, new, update)"),
             ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Search and manage transcripts (search, list, show, scan, clear)"),
+            ("raw", "Transcripts (search, find, list, show, scan, clear)"),
         ]),
         ("Service & Setup", [
             ("serve", "Run the background HTTP API, watcher, sync and capture"),
@@ -77,8 +77,8 @@ internal static class CliHelp
             ["list", "show", "new", "update"]),
         new(
             "raw",
-            "Search captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
-            ["search", "list", "show", "scan", "clear"]),
+            "Search or lexically find captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
+            ["search", "find", "list", "show", "scan", "clear"]),
     }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
@@ -212,10 +212,10 @@ internal static class CliHelp
 
         new(
             "raw search",
-            "Search captured transcripts",
-            "Search captured transcripts in raw/ with optional SQL pre-filters, or use --fast for pure full-text FTS5 search without calling models.",
+            "Search captured transcripts semantically",
+            "Search captured transcripts in raw/ with hybrid recall, decision gating and optional SQL metadata pre-filters.",
             "tacit raw search <query> [options]",
-            [new("<query>", "Search query text")],
+            [new("<query>", "Search question or descriptive phrase")],
             [
                 new("--machine", "<name>", "Filter by machine name"),
                 new("--client", "<name>", "Filter by client name"),
@@ -223,18 +223,46 @@ internal static class CliHelp
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--limit", "<n>", "Maximum number of results to return"),
-                new("--fast", null, "Pure full-text FTS5 search (skips embedding and decision models)"),
                 JsonOption,
             ],
             [
-                "tacit raw search \"sqlite lock\" --cwd my-app --since 7d",
-                "tacit raw search \"systemd oom\" --fast --limit 10",
+                "tacit raw search \"why did sqlite lock fail\" --cwd my-app --since 7d",
             ],
             Notes:
             [
                 "Write a specific question or phrase with key identifiers rather than a single broad word; boolean operators (AND, OR, NOT) are not supported.",
                 "Prefer --since, --until, --cwd, --machine and --client to narrow sessions before ranking.",
-                "With --fast (pure FTS5 without models), use short precise identifiers or error codes.",
+                "For zero-model keyword lookup or recent-first filtering, use `tacit raw find`.",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw find",
+            "Lexical zero-model lookup over captured transcripts",
+            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default.",
+            "tacit raw find <query> [options]",
+            [new("<query>", "Space-separated keywords or double-quoted phrases")],
+            [
+                new("--machine", "<name>", "Filter by machine name"),
+                new("--client", "<name>", "Filter by client name"),
+                new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
+                new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--limit", "<n>", "Maximum number of results to return", Default: "10"),
+                new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
+                new("--sort", "<mode>", "Sort matching sessions: recent or relevance", Default: "recent"),
+                JsonOption,
+            ],
+            [
+                "tacit raw find \"systemd oom\" --since 14d",
+                "tacit raw find '\"connection refused\" port' --cwd my-app",
+                "tacit raw find \"timeout timedout\" --any --sort relevance --limit 20",
+            ],
+            Notes:
+            [
+                "Separate distinct keywords with spaces (not commas or punctuation); punctuation-joined English/digits and closed double-quoted phrases match as adjacent phrases.",
+                "Regex and boolean operators (AND, OR, NOT) are not supported; punctuation acts as a token separator.",
+                "Terms must appear within the same dialogue chunk (which includes session title, project and bounded tool summaries). If the excerpt does not show the term, run `tacit raw show <id>#L<from>-<to> --tools` to inspect folded tool calls.",
             ],
             RequiresArguments: true),
 

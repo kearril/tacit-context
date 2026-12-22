@@ -9,12 +9,24 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 <details>
 <summary>中文说明（点击展开）</summary>
 
+### 新增
+- **独立词法查找命令 `tacit raw find`（`POST /api/raw/find`）**：新增零模型纯 FTS5 原始对话查找入口，默认按单切块多词 `AND` 匹配（支持成对双引号短语、3 字以上中文相邻短语与 `--any` 切 `OR`）、按最近活跃时间倒序返回（默认 10 条，`--sort relevance` 切换 BM25 相关性排序），同会话优先选取对话正文实际命中的切块，并在多词场景下聚焦最佳覆盖摘录窗口及折叠工具占位符。
+
+### 移除
+- **移除 `tacit raw search --fast` 与 `POST /api/raw/search` 的 `fast` 字段**：零模型词法查找改由 `tacit raw find`（`POST /api/raw/find`）承担，托管区块与内置引导已同步切换，无需手动修改配置。
+
 ### 修复
 - **常驻服务子进程句柄泄露**：`tacit serve` 执行后台 Git 同步与采集插件扫描后立即释放标准输入/输出/错误管道句柄，修复长期运行后进程句柄数（Windows）与孤立管道文件描述符（macOS/Linux）持续堆积的问题，并避免采集插件卡死在大量 `stdin` 写入时跳过超时中止。
 
 </details>
 
 ---
+
+### Added
+- **Dedicated lexical lookup `tacit raw find` (`POST /api/raw/find`)**: added a zero-model FTS5 lookup for captured transcripts that defaults to single-chunk `AND` across space-separated terms (with closed double-quoted phrases, adjacent matching for 3+ character CJK runs, and `--any` for `OR`), sorts newest sessions first (`--sort relevance` for BM25, default limit 10), prefers dialogue-body matches over title-only chunks within a session, and focuses excerpts on multi-term overlap windows or folded tool placeholders.
+
+### Removed
+- **Removed `tacit raw search --fast` and the `fast` field on `POST /api/raw/search`**: zero-model lexical lookups now use `tacit raw find` (`POST /api/raw/find`); client managed blocks and built-in guidance update automatically with no manual config changes required.
 
 ### Fixed
 - **Subprocess handle leak in `tacit serve`**: background Git syncs and capture plugin scans now release their redirected standard stream pipe handles immediately on exit, error, timeout, or cancellation, stopping open handle counts (Windows) and orphan pipe descriptors (macOS/Linux) from growing during long-running sessions, and ensuring plugin timeouts still trigger when a stalled plugin stops reading large `stdin` payloads.

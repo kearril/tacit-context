@@ -3,6 +3,18 @@ using System.Text;
 
 namespace TacitContext.Core.Index;
 
+/// <summary>One normalized clause of a lexical `raw find` query.</summary>
+internal sealed record FindClause(
+    string FtsExpression,
+    bool NeedsParensInOr,
+    IReadOnlyList<string> BodyTerms,
+    IReadOnlyList<string> ExcerptTerms);
+
+/// <summary>Parsed `raw find` lexical query driving FTS5 matching, body-hit ranking and excerpt selection.</summary>
+internal sealed record FindQuery(
+    string FtsMatch,
+    IReadOnlyList<FindClause> Clauses);
+
 // FTS5 unicode61 treats a CJK run as one token; split into overlapping bigrams plus trailing char so single-char prefix queries match.
 internal static class IndexText
 {
@@ -22,15 +34,292 @@ internal static class IndexText
     public static string? ForQuery(string query)
     {
         var terms = new List<string>();
-        foreach (var (run, isCjk) in Runs(query))
+        foreach (var (run, isCjk) in Runs(SanitizeControls(query)))
         {
             if (isCjk)
                 terms.AddRange(run.Length > 1 ? Bigrams(run).Select(Phrase) : [Phrase(run) + "*"]);
             else
-                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => word.Any(char.IsLetterOrDigit)).Select(Phrase));
+                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(ExtractUnicode61Tokens)
+                    .Where(tokens => tokens.Count > 0)
+                    .Select(tokens => Phrase(string.Join(' ', tokens))));
         }
 
-        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.Ordinal));
+        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Parses a `raw find` query into an FTS5 MATCH expression plus normalized body/excerpt terms.
+    /// Closed double-quoted segments become adjacent phrase clauses; remaining whitespace-separated segments default to
+    /// AND (or OR with <paramref name="matchAny"/>). Returns null when no indexable tokens exist.
+    /// </summary>
+    public static FindQuery? ForFind(string query, bool matchAny = false)
+    {
+        var cleaned = SanitizeControls(query);
+        var clauses = new List<FindClause>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (segment, quoted) in SplitFindSegments(cleaned))
+        {
+            var clause = quoted ? BuildQuotedClause(segment) : BuildUnquotedClause(segment);
+            if (clause is null)
+                continue;
+            if (seen.Add(clause.FtsExpression))
+                clauses.Add(clause);
+        }
+
+        if (clauses.Count == 0)
+            return null;
+
+        var fts = matchAny
+            ? string.Join(" OR ", clauses.Select(clause => clause.NeedsParensInOr ? $"({clause.FtsExpression})" : clause.FtsExpression))
+            : string.Join(" AND ", clauses.Select(clause => clause.FtsExpression));
+
+        return new FindQuery(fts, clauses);
+    }
+
+    private static string SanitizeControls(string text)
+    {
+        var hasControl = false;
+        foreach (var c in text)
+        {
+            if (char.IsControl(c))
+            {
+                hasControl = true;
+                break;
+            }
+        }
+        if (!hasControl)
+            return text;
+
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        return builder.ToString();
+    }
+
+    private static IEnumerable<(string Segment, bool Quoted)> SplitFindSegments(string text)
+    {
+        var i = 0;
+        var length = text.Length;
+        while (i < length)
+        {
+            while (i < length && char.IsWhiteSpace(text[i]))
+                i++;
+            if (i >= length)
+                break;
+
+            if (text[i] == '"')
+            {
+                var close = text.IndexOf('"', i + 1);
+                if (close > i)
+                {
+                    var inner = text[(i + 1)..close];
+                    if (!string.IsNullOrWhiteSpace(inner))
+                        yield return (inner, true);
+                    i = close + 1;
+                    continue;
+                }
+
+                // Unmatched quote: treat as a separator and keep scanning.
+                i++;
+                continue;
+            }
+
+            var start = i;
+            while (i < length && !char.IsWhiteSpace(text[i]))
+                i++;
+            yield return (text[start..i], false);
+        }
+    }
+
+    private static FindClause? BuildQuotedClause(string segment)
+    {
+        var phraseTokens = new List<string>();
+        var extraExprs = new List<string>();
+        var bodyTerms = new List<string>();
+        var excerptTerms = new List<string>();
+
+        var trimmed = CollapseWhitespace(segment);
+        if (trimmed.Length > 0)
+            excerptTerms.Add(trimmed);
+
+        var runs = Runs(segment);
+        for (var r = 0; r < runs.Count; r++)
+        {
+            var (run, isCjk) = runs[r];
+            if (isCjk)
+            {
+                AddDistinctIgnoreCase(bodyTerms, run);
+                AddDistinctIgnoreCase(excerptTerms, run);
+                if (run.Length == 1)
+                {
+                    if (phraseTokens.Count == 0 && r == runs.Count - 1)
+                    {
+                        return new FindClause(Phrase(run) + "*", false, bodyTerms, excerptTerms);
+                    }
+                    extraExprs.Add(Phrase(run) + "*");
+                }
+                else
+                {
+                    foreach (var bigram in Bigrams(run))
+                    {
+                        phraseTokens.Add(bigram);
+                        AddDistinctIgnoreCase(excerptTerms, bigram);
+                    }
+                }
+            }
+            else
+            {
+                var tokens = ExtractUnicode61Tokens(run);
+                foreach (var token in tokens)
+                {
+                    phraseTokens.Add(token);
+                    AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
+                    AddDistinctIgnoreCase(excerptTerms, token);
+                }
+            }
+        }
+
+        var parts = new List<string>();
+        if (phraseTokens.Count > 0)
+            parts.Add(Phrase(string.Join(' ', phraseTokens)));
+        parts.AddRange(extraExprs);
+        if (parts.Count == 0)
+            return null;
+
+        return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
+    }
+
+    private static FindClause? BuildUnquotedClause(string segment)
+    {
+        var parts = new List<string>();
+        var bodyTerms = new List<string>();
+        var excerptTerms = new List<string>();
+
+        var trimmed = segment.Trim();
+        var runs = Runs(trimmed);
+        if (runs.Count > 1 && trimmed.Length > 0)
+            AddDistinctIgnoreCase(excerptTerms, trimmed);
+
+        foreach (var (run, isCjk) in runs)
+        {
+            if (isCjk)
+            {
+                AddDistinctIgnoreCase(bodyTerms, run);
+                AddDistinctIgnoreCase(excerptTerms, run);
+                if (run.Length == 1)
+                {
+                    parts.Add(Phrase(run) + "*");
+                }
+                else
+                {
+                    var bigrams = Bigrams(run).ToList();
+                    parts.Add(Phrase(string.Join(' ', bigrams)));
+                    if (run.Length > 2)
+                        foreach (var bigram in bigrams)
+                            AddDistinctIgnoreCase(excerptTerms, bigram);
+                }
+            }
+            else
+            {
+                var tokens = ExtractUnicode61Tokens(run);
+                if (tokens.Count == 0)
+                    continue;
+                parts.Add(Phrase(string.Join(' ', tokens)));
+                var cleanRun = run.Trim();
+                if (cleanRun.Length > 0 && cleanRun.IndexOf('"') < 0)
+                    AddDistinctIgnoreCase(excerptTerms, cleanRun);
+                foreach (var token in tokens)
+                {
+                    AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
+                    AddDistinctIgnoreCase(excerptTerms, token);
+                }
+            }
+        }
+
+        if (parts.Count == 0)
+            return null;
+
+        return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
+    }
+
+    /// <summary>
+    /// Extracts contiguous runs of SQLite FTS5 unicode61 token characters from a non-CJK slice, skipping characters
+    /// such as ModifierLetter (`Lm`, e.g. `々`) that .NET marks as letters but unicode61 treats as separators.
+    /// </summary>
+    internal static List<string> ExtractUnicode61Tokens(string text)
+    {
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (IsUnicode61TokenRune(rune))
+            {
+                current.Append(rune);
+            }
+            else if (current.Length > 0 && Rune.GetUnicodeCategory(rune) == UnicodeCategory.NonSpacingMark)
+            {
+                // Combining diacritics attach to the preceding letter in unicode61 rather than splitting the token.
+                current.Append(rune);
+            }
+            else if (current.Length > 0)
+            {
+                tokens.Add(current.ToString());
+                current.Clear();
+            }
+        }
+
+        if (current.Length > 0)
+            tokens.Add(current.ToString());
+        return tokens;
+    }
+
+    private static bool IsUnicode61TokenRune(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is
+            UnicodeCategory.UppercaseLetter
+            or UnicodeCategory.LowercaseLetter
+            or UnicodeCategory.TitlecaseLetter
+            or UnicodeCategory.OtherLetter
+            or UnicodeCategory.DecimalDigitNumber
+            or UnicodeCategory.LetterNumber
+            or UnicodeCategory.OtherNumber
+            or UnicodeCategory.PrivateUse;
+
+    internal static string CollapseWhitespace(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        var inSpace = true;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (!inSpace)
+                {
+                    builder.Append(' ');
+                    inSpace = true;
+                }
+            }
+            else
+            {
+                builder.Append(c);
+                inSpace = false;
+            }
+        }
+
+        if (builder.Length > 0 && builder[^1] == ' ')
+            builder.Length--;
+        return builder.ToString();
+    }
+
+    private static void AddDistinctIgnoreCase(List<string> list, string value)
+    {
+        if (value.Length == 0)
+            return;
+        foreach (var existing in list)
+            if (string.Equals(existing, value, StringComparison.OrdinalIgnoreCase))
+                return;
+        list.Add(value);
     }
 
     private static string Phrase(string term) => $"\"{term.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";

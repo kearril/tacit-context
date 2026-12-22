@@ -652,7 +652,8 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, status.ExitCode);
         Assert.DoesNotContain("set on the settings page", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("config.yaml", status.Stdout, StringComparison.Ordinal);
-        Assert.Contains("raw search --fast", status.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw find", status.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("raw search --fast", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("0/1 chunks embedded", status.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("pending", status.Stdout, StringComparison.Ordinal);
     }
@@ -727,10 +728,14 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("[my-app]", listed.Stdout, StringComparison.Ordinal);
         Assert.Contains("Fresh active session", listed.Stdout, StringComparison.Ordinal);
 
-        // Fast search works via CLI.
-        var fast = await _cli.RunAsync("raw", "search", "forced scan", "--fast");
-        Assert.Equal(0, fast.ExitCode);
-        Assert.Contains("raw:workstation/omp/2026-12/recent#L", fast.Stdout, StringComparison.Ordinal);
+        // Lexical find works via CLI; legacy --fast, missing query and invalid --sort exit with usage error 2.
+        var found = await _cli.RunAsync("raw", "find", "forced scan");
+        Assert.Equal(0, found.ExitCode);
+        Assert.Contains("raw:workstation/omp/2026-12/recent#L", found.Stdout, StringComparison.Ordinal);
+        Assert.Equal(2, (await _cli.RunAsync("raw", "search", "forced scan", "--fast")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("raw", "find")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "bar")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "")).ExitCode);
 
         // raw clear requires --yes and rejects conflicting id + --client with exit 2.
         Assert.Equal(2, (await _cli.RunAsync("raw", "clear")).ExitCode);
