@@ -508,17 +508,26 @@ public sealed class ContextSearchTests : IDisposable
     {
         Transcript("workstation/claude/2026-11/cjk-exact", ("user", "今天把我的账号封掉了，太突然了。"));
         Transcript("workstation/claude/2026-11/cjk-split", ("user", "先说封掉的原因，后面又说掉了链子。"));
-        Transcript("workstation/claude/2026-11/mixed-both", ("user", "排查 oMLX 显存占用问题。"));
+        Transcript("workstation/claude/2026-11/mixed-both", ("user", "排查 oMLX 显存占用问题，定位 oMLX 的 显存 泄漏。"));
         Transcript("workstation/claude/2026-11/mixed-only-omlx", ("user", "单纯讨论 oMLX 启动参数。"));
-        Transcript("workstation/claude/2026-11/only-proxy", ("user", "配置本地 proxy 端口。"));
+        Transcript("workstation/claude/2026-11/only-proxy", ("user", "配置本地 proxy 端口，测试 中 文 空格，以及 a 锁定了。"));
+        Transcript("workstation/claude/2026-11/only-wen", ("user", "这里只有 文 没有前面的字。"));
         Transcript("workstation/claude/2026-11/non-bmp", ("user", "测试扩展汉字 𠮷 检索。"));
         _index.SyncAll();
 
         // 3+ char CJK matches as adjacent bigram phrase, rejecting separated occurrences.
         Assert.Equal(["workstation/claude/2026-11/cjk-exact"], Search.FindRaw("封掉了").Items.Select(i => i.Source));
 
-        // Single CJK char prefix still matches.
+        // Single CJK char prefix still matches (unquoted and quoted).
         Assert.Contains("workstation/claude/2026-11/cjk-exact", Search.FindRaw("封").Items.Select(i => i.Source));
+        Assert.Contains("workstation/claude/2026-11/cjk-exact", Search.FindRaw("\"封\"").Items.Select(i => i.Source));
+
+        // Quoted phrases containing CJK runs align with ForIndex trailing chars and single-char CJK tokens.
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"排查 oMLX\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"显存 泄漏\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"oMLX 的 显存\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/only-proxy"], Search.FindRaw("\"中 文\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/only-proxy"], Search.FindRaw("\"a 锁\"").Items.Select(i => i.Source));
 
         // Non-BMP Han character matches cleanly.
         Assert.Equal(["workstation/claude/2026-11/non-bmp"], Search.FindRaw("𠮷").Items.Select(i => i.Source));
@@ -566,6 +575,12 @@ public sealed class ContextSearchTests : IDisposable
         var prefilterZero = Search.FindRaw("omlx", options: new RawFindOptions(Machine: "nonexistent"));
         Assert.Empty(prefilterZero.Items);
         Assert.Equal("No matching transcripts.\n", prefilterZero.Render());
+
+        // Huge single-clause phrase (>1000 distinct terms) stays within SQLite's expression depth limit.
+        var hugePhrase = "\"" + string.Join(' ', Enumerable.Range(0, 1100).Select(i => $"tok{i}")) + "\"";
+        var hugeAnswer = Search.FindRaw(hugePhrase);
+        Assert.Empty(hugeAnswer.Items);
+        Assert.Equal("No matching transcripts.\n", hugeAnswer.Render());
     }
 
     [Fact]
@@ -644,26 +659,59 @@ public sealed class ContextSearchTests : IDisposable
     }
 
     [Fact]
-    public void Raw_find_excerpts_pick_multi_term_overlap_separator_subwords_and_tool_placeholders()
+    public void Raw_find_excerpts_pick_multi_term_overlap_quoted_phrases_separator_subwords_and_tool_placeholders()
     {
+        void WriteRaw(string id, string jsonl)
+        {
+            var path = Path.Combine(Raw, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, jsonl);
+        }
+
         // Multi-term overlap: "alpha" appears alone at the start, while "alpha" + "beta" co-occur near the end.
-        var multiBody = "alpha at start " + new string('x', 500) + " later alpha meets beta right here " + new string('y', 100);
-        var multiParsed = IndexText.ForFind("alpha beta")!;
-        var multiExcerpt = ContextSearch.MatchExcerpt(multiBody, "alpha beta", maxLength: 320, lead: 100, findClauses: multiParsed.Clauses);
-        Assert.Contains("alpha meets beta", multiExcerpt, StringComparison.Ordinal);
+        Transcript("workstation/claude/2026-11/multi-overlap",
+            ("user", "alpha at start " + new string('x', 500) + " later alpha meets beta right here " + new string('y', 100)));
+
+        // Single quoted phrase: "connection" appears alone at the start, while "connection refused" appears near the end.
+        Transcript("workstation/claude/2026-11/single-quoted",
+            ("user", "connection opened early " + new string('x', 500) + " then hit connection refused on socket " + new string('y', 100)));
+
+        // Separator subword fallback with a leading 1-char prefix: "a-record dns" must anchor on "a_record" + "dns", not early "a"s.
+        Transcript("workstation/claude/2026-11/short-prefix-subword",
+            ("user", string.Concat(Enumerable.Repeat("a filler word ", 40)) + " updated a_record for dns lookup " + new string('y', 100)));
 
         // Separator subword fallback: "--sort" matches "sort" near the end; "foo-bar" matches "foo_bar" near the end.
-        var tailSort = new string('x', 500) + " configure the sort behavior here";
-        var sortExcerpt = ContextSearch.MatchExcerpt(tailSort, "--sort", maxLength: 320, lead: 100);
-        Assert.Contains("sort behavior", sortExcerpt, StringComparison.Ordinal);
-
-        var tailUnderscore = new string('x', 500) + " updated foo_bar module cleanly";
-        var underscoreExcerpt = ContextSearch.MatchExcerpt(tailUnderscore, "foo-bar", maxLength: 320, lead: 100);
-        Assert.Contains("foo_bar", underscoreExcerpt, StringComparison.Ordinal);
+        Transcript("workstation/claude/2026-11/tail-sort",
+            ("user", new string('x', 500) + " configure the sort behavior here"));
+        Transcript("workstation/claude/2026-11/tail-underscore",
+            ("user", new string('x', 500) + " updated foo_bar module cleanly"));
 
         // Tool-only match anchors to [N tools] placeholder near the end when dialogue body lacks the query term.
-        var toolChunk = new string('x', 500) + "\n[3 tools]\nfinal reply";
-        var toolExcerpt = ContextSearch.MatchExcerpt(toolChunk, "systemctl", maxLength: 320, lead: 100);
-        Assert.Contains("[3 tools]", toolExcerpt, StringComparison.Ordinal);
+        WriteRaw("workstation/claude/2026-11/tool-only-tail", $$"""
+            {"ts":"2026-11-15T10:00:00Z","role":"user","text":"{{new string('x', 500)}}"}
+            {"ts":"2026-11-15T10:00:01Z","role":"tool","summary":"bash: systemctl status app"}
+            {"ts":"2026-11-15T10:00:02Z","role":"tool","summary":"read: /etc/systemd/system/app.service"}
+            {"ts":"2026-11-15T10:00:03Z","role":"tool","summary":"bash: journalctl -u app"}
+            {"ts":"2026-11-15T10:00:04Z","role":"assistant","text":"Checked service status."}
+            """ + "\n");
+        _index.SyncAll();
+
+        var multiHit = Assert.Single(Search.FindRaw("alpha beta").Items);
+        Assert.Contains("alpha meets beta", multiHit.Match, StringComparison.Ordinal);
+
+        var quotedHit = Assert.Single(Search.FindRaw("\"connection refused\"").Items);
+        Assert.Contains("connection refused", quotedHit.Match, StringComparison.Ordinal);
+
+        var prefixHit = Assert.Single(Search.FindRaw("a-record dns").Items);
+        Assert.Contains("a_record for dns", prefixHit.Match, StringComparison.Ordinal);
+
+        var sortHit = Assert.Single(Search.FindRaw("--sort").Items);
+        Assert.Contains("sort behavior", sortHit.Match, StringComparison.Ordinal);
+
+        var underscoreHit = Assert.Single(Search.FindRaw("foo-bar").Items);
+        Assert.Contains("foo_bar", underscoreHit.Match, StringComparison.Ordinal);
+
+        var toolHit = Assert.Single(Search.FindRaw("systemctl").Items);
+        Assert.Contains("[3 tools]", toolHit.Match, StringComparison.Ordinal);
     }
 }

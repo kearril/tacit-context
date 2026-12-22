@@ -551,15 +551,22 @@ internal sealed class SearchIndex : IDisposable
 
     private static string BuildBodyRankSql(IReadOnlyList<FindClause> clauses, bool matchAny, DynamicParameters args)
     {
+        // Cap both clause count and total term predicates so huge single-clause inputs stay well below SQLite's expression depth limit (1000).
         const int maxClauses = 16;
+        const int maxTerms = 32;
         var clauseExprs = new List<string>();
         var termIndex = 0;
 
         foreach (var clause in clauses.Take(maxClauses))
         {
+            if (termIndex >= maxTerms)
+                break;
+
             var termExprs = new List<string>();
             foreach (var term in clause.BodyTerms)
             {
+                if (termIndex >= maxTerms)
+                    break;
                 var param = $"bt{termIndex++}";
                 args.Add(param, term);
                 var expr = term.Any(c => c <= 0x7F && char.IsLetter(c))

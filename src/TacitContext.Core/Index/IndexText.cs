@@ -34,18 +34,15 @@ internal static class IndexText
     public static string? ForQuery(string query)
     {
         var terms = new List<string>();
-        foreach (var (run, isCjk) in Runs(SanitizeControls(query)))
+        foreach (var (run, isCjk) in Runs(query))
         {
             if (isCjk)
                 terms.AddRange(run.Length > 1 ? Bigrams(run).Select(Phrase) : [Phrase(run) + "*"]);
             else
-                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(ExtractUnicode61Tokens)
-                    .Where(tokens => tokens.Count > 0)
-                    .Select(tokens => Phrase(string.Join(' ', tokens))));
+                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => word.Any(char.IsLetterOrDigit)).Select(Phrase));
         }
 
-        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.OrdinalIgnoreCase));
+        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -136,59 +133,77 @@ internal static class IndexText
     private static FindClause? BuildQuotedClause(string segment)
     {
         var phraseTokens = new List<string>();
-        var extraExprs = new List<string>();
         var bodyTerms = new List<string>();
         var excerptTerms = new List<string>();
+        var subwordExcerpts = new List<string>();
 
         var trimmed = CollapseWhitespace(segment);
         if (trimmed.Length > 0)
             excerptTerms.Add(trimmed);
 
-        var runs = Runs(segment);
-        for (var r = 0; r < runs.Count; r++)
+        // Mirror ForIndex token emission: a CJK run of length > 1 emits its bigrams plus trailing single char.
+        // Only emit that trailing char when another token follows so end-of-phrase CJK runs still match inside longer words.
+        string? pendingCjkTail = null;
+        var trailingSingleCjk = false;
+
+        foreach (var (run, isCjk) in Runs(segment))
         {
-            var (run, isCjk) = runs[r];
             if (isCjk)
             {
+                if (pendingCjkTail is not null)
+                {
+                    phraseTokens.Add(pendingCjkTail);
+                    pendingCjkTail = null;
+                }
+
                 AddDistinctIgnoreCase(bodyTerms, run);
                 AddDistinctIgnoreCase(excerptTerms, run);
                 if (run.Length == 1)
                 {
-                    if (phraseTokens.Count == 0 && r == runs.Count - 1)
-                    {
-                        return new FindClause(Phrase(run) + "*", false, bodyTerms, excerptTerms);
-                    }
-                    extraExprs.Add(Phrase(run) + "*");
+                    phraseTokens.Add(run);
+                    trailingSingleCjk = true;
                 }
                 else
                 {
                     foreach (var bigram in Bigrams(run))
                     {
                         phraseTokens.Add(bigram);
-                        AddDistinctIgnoreCase(excerptTerms, bigram);
+                        AddDistinctIgnoreCase(subwordExcerpts, bigram);
                     }
+                    pendingCjkTail = run[^1].ToString();
+                    trailingSingleCjk = false;
                 }
             }
             else
             {
                 var tokens = ExtractUnicode61Tokens(run);
+                if (tokens.Count == 0)
+                    continue;
+                if (pendingCjkTail is not null)
+                {
+                    phraseTokens.Add(pendingCjkTail);
+                    pendingCjkTail = null;
+                }
+
                 foreach (var token in tokens)
                 {
                     phraseTokens.Add(token);
                     AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
-                    AddDistinctIgnoreCase(excerptTerms, token);
+                    AddDistinctIgnoreCase(subwordExcerpts, token);
                 }
+                trailingSingleCjk = false;
             }
         }
 
-        var parts = new List<string>();
-        if (phraseTokens.Count > 0)
-            parts.Add(Phrase(string.Join(' ', phraseTokens)));
-        parts.AddRange(extraExprs);
-        if (parts.Count == 0)
+        if (phraseTokens.Count == 0)
             return null;
 
-        return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
+        // Longer subwords must precede 1-char subwords (e.g. "record" before "a") so excerpt lookup does not latch onto noise.
+        foreach (var sub in subwordExcerpts.OrderByDescending(term => term.Length))
+            AddDistinctIgnoreCase(excerptTerms, sub);
+
+        var expression = Phrase(string.Join(' ', phraseTokens)) + (trailingSingleCjk ? "*" : "");
+        return new FindClause(expression, false, bodyTerms, excerptTerms);
     }
 
     private static FindClause? BuildUnquotedClause(string segment)
@@ -196,6 +211,7 @@ internal static class IndexText
         var parts = new List<string>();
         var bodyTerms = new List<string>();
         var excerptTerms = new List<string>();
+        var subwordExcerpts = new List<string>();
 
         var trimmed = segment.Trim();
         var runs = Runs(trimmed);
@@ -218,7 +234,7 @@ internal static class IndexText
                     parts.Add(Phrase(string.Join(' ', bigrams)));
                     if (run.Length > 2)
                         foreach (var bigram in bigrams)
-                            AddDistinctIgnoreCase(excerptTerms, bigram);
+                            AddDistinctIgnoreCase(subwordExcerpts, bigram);
                 }
             }
             else
@@ -233,13 +249,16 @@ internal static class IndexText
                 foreach (var token in tokens)
                 {
                     AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
-                    AddDistinctIgnoreCase(excerptTerms, token);
+                    AddDistinctIgnoreCase(subwordExcerpts, token);
                 }
             }
         }
 
         if (parts.Count == 0)
             return null;
+
+        foreach (var sub in subwordExcerpts.OrderByDescending(term => term.Length))
+            AddDistinctIgnoreCase(excerptTerms, sub);
 
         return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
     }

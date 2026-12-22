@@ -448,7 +448,7 @@ internal sealed partial class ContextSearch(
         int lead,
         IReadOnlyList<FindClause>? findClauses)
     {
-        if (findClauses is { Count: >= 2 })
+        if (findClauses is { Count: >= 1 })
         {
             if (FindMultiClauseWindow(folded, findClauses, maxLength, lead) is { } multi)
                 return multi;
