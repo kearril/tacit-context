@@ -49,7 +49,7 @@ internal static class ManagedBlock
         Section(block, "Context", null, [
             "- Verify what files, commands or tools can show before acting on it.",
             "- Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, search with `tacit page search <query>` or `tacit raw search <query>` (write a specific question or phrase with key identifiers; narrow `raw` with `--since`/`--cwd`/`--client`), or use `tacit raw find <keywords>` for zero-model lexical lookup (all space-separated terms in one chunk by default, newest first; supports `\"quoted phrases\"`, `--any`, `--sort relevance`).",
-            "- Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/`; write right away when the user asks to save something.",
+            "- Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/` and link them with `[[slug]]` from related workstreams and pages; write right away when the user asks to save something.",
             "- Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.",
             "- Browse: `tacit page list`, `tacit page show <slug>`, `tacit raw list`, `tacit raw show <id>[#Lfrom-to]`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.",
         ]);
