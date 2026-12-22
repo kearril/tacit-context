@@ -4,6 +4,24 @@ All notable user-visible changes are recorded here starting from `1.0.0`. Each r
 
 When a `v*` tag is pushed, the release workflow extracts the matching version section as the GitHub Release notes.
 
+## 2.3.1 - 2026-12-23
+
+> [中文说明 ↓](#zh-231)
+
+### Fixed
+- **3D overview starfield crash on load**: pinned the 3D graph dependency away from an upstream regression (`e.resetCountdown is not a function`) that caused the Web UI overview page to crash whenever nodes were rendered or switched back to the constellation layout.
+
+---
+
+<a id="zh-231"></a>
+<details>
+<summary><strong>中文说明（点击展开）</strong></summary>
+
+### 修复
+- **3D 概览星图加载崩溃**：锁定 3D 图谱依赖至稳定版本，修复上游回归错误（`e.resetCountdown is not a function`）导致 Web 界面概览页在渲染节点或切回星图布局时崩溃的问题。
+
+</details>
+
 ## 2.3.0 - 2026-12-23
 
 > [中文说明 ↓](#zh-230)
