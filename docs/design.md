@@ -35,7 +35,7 @@ flowchart LR
 | **Persona** | `context/` | 个人长期红线、默认偏好、背景、本机工具与按场景触发的领域规则 | 用户或 Agent 原生文件编辑 + `tacit check` | 按当前机器与客户端过滤后常驻托管区块；`Domain` 仅注入触发器，正文按需经 `tacit persona` 加载 |
 | **Workstreams** | `context/` | 持续推进事务的背景、约定、当前状态与滚动 4 条交接日志 | `tacit ws` 原子写入事务（支持原生精修） | `active` 主线的一行摘要常驻托管区块；进入事务时经 `tacit ws show` 读取主线交接与关联 Page 摘要 |
 | **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经独立 Pages 管道检索（`tacit page search` / `list`）与整页阅读（`tacit page show`），就地修改或删除 |
-| **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经独立 Raw 管道检索（`tacit raw search`）与可读对话渲染（`tacit raw show`） |
+| **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经独立 Raw 语义检索（`tacit raw search`）、零模型词法查找（`tacit raw find`）与可读对话渲染（`tacit raw show`） |
 
 **两条写入路径的设计分工与权限边界**：
 - **文档型上下文（Persona / Pages）回归原生文件编辑**：现代 Agent 的文件读写比 CLI 参数拼接更可靠且无转义损耗。文件改完由 `tacit check` 做格式、双目录 `[[slug]]` 死链与高置信度秘钥校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交、刷新索引、补算向量、热更新托管区块并推送。
@@ -54,13 +54,13 @@ flowchart LR
     PoolP --> GateP["单次 17 选 1 决策门控"]
     GateP --> OutP["精简卡片 + 行号与 Links"]
 
-    QR["Raw Query + SQL 元数据预过滤"] --> Fast{"--fast ?"}
-    Fast -->|是（零模型）| FTSFast["SQL 窗口按会话取最佳 BM25"]
-    Fast -->|否| FTSR["Raw FTS5<br>(对话 + ≤250字去重工具)"]
-    Fast -->|否| VecR["Raw SIMD 向量<br>(纯对话)"]
+    QR["Raw Query + SQL 元数据预过滤"] --> Mode{"raw search / raw find"}
+    Mode -->|raw find（零模型）| FTSFind["单块 AND / 双引号短语 + 窗口去重<br>(正文命中优先，默认按最新排序)"]
+    Mode -->|raw search| FTSR["Raw FTS5<br>(对话 + ≤250字去重工具)"]
+    Mode -->|raw search| VecR["Raw SIMD 向量<br>(纯对话)"]
     FTSR & VecR --> PoolR["RRF Top-30 → 按会话去重 ≤16"]
     PoolR --> GateR["单次 17 选 1 决策门控<br>(附真实本地日期与时序指令)"]
-    GateR & FTSFast --> OutR["精简卡片 + raw:id#L起-止"]
+    GateR & FTSFind --> OutR["精简卡片 + raw:id#L起-止"]
 ```
 
 - **切块与索引分层**：
@@ -71,9 +71,9 @@ flowchart LR
   - 两侧各自融合前 30 条词法与向量结果（RRF `k = 60`），按来源去重取至多 16 条候选，与 `none` 拼成一次概率多选请求。
   - Raw 候选头部附服务本地真实日期并给出时序偏好指令，由决策模型在语义层面判断新旧结论更替。
   - `P(none) >= retrieval.abstainThreshold`（默认 `0.85`）时整体弃答；否则保留 `P >= 0.01` 的命中按概率降序截断返回精简卡片。
-- **离线快搜与正交降级**：
-  - `tacit raw search --fast` 跳过模型门控，在 SQL 层用窗口函数按会话取最佳 BM25，零模型延迟即可排查精确词法。
-  - 完整模式在配置层要求配齐双模型（缺配返 `503`）；配齐后运行时若嵌入模型失败则自动退化为纯 FTS5，若决策模型失败则按 RRF 排序直接返回，并附明确降级提示。
+- **零模型词法查找与正交降级**：
+  - `tacit raw find`（`POST /api/raw/find`）跳过嵌入与决策模型，在 SQL 层按单切块默认 `AND`（支持成对双引号短语、3 字以上中文相邻短语与 `--any` 切 `OR`）检索 `chunks_fts`，同会话选块优先对话正文命中、次选最佳 BM25，会话间默认按最近活跃时间倒序（`--sort relevance` 切 BM25），零模型延迟即可排查精确关键词、边角料或近期操作。
+  - `tacit raw search` 与 `tacit page search` 在配置层要求配齐双模型（缺配返 `503`）；配齐后运行时若嵌入模型失败则自动退化为纯 FTS5，若决策模型失败则按 RRF 排序直接返回，并附明确降级提示。
 
 ## 4. 托管区块多端投影与按需展开
 

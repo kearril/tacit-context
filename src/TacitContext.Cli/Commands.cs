@@ -414,7 +414,7 @@ internal sealed class Commands(CommandRunner run)
     }
 
     private static string ModelLine(Core.Service.ModelStatus? model, TerminalStyle style) => model is null
-        ? style.Yellow("not configured; set in config.yaml (raw search --fast still works)")
+        ? style.Yellow("not configured; set in config.yaml (raw find still works)")
         : $"{model.Model} at {model.Url} " + style.Dim("(" + model.Key switch
         {
             null => "no API key",

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ConsoleAppFramework;
 using TacitContext.Core.Documents;
+using TacitContext.Core.Search;
 using TacitContext.Core.Service;
 using TacitContext.Core.Transcripts;
 using TacitContext.Host.Api;
@@ -147,7 +148,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         return text.ToString();
     }
 
-    /// <summary>Search captured transcripts with optional metadata pre-filters or fast lexical mode.</summary>
+    /// <summary>Search captured transcripts with semantic recall, decision gating and optional metadata pre-filters.</summary>
     /// <param name="query">What to look for.</param>
     /// <param name="machine">Only transcripts from this machine.</param>
     /// <param name="client">Only transcripts from this client.</param>
@@ -155,7 +156,6 @@ internal sealed partial class ContextCommands(CommandRunner run)
     /// <param name="since">Only transcripts active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="until">Only transcripts active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="limit">How many results, at most.</param>
-    /// <param name="fast">Use pure full-text FTS5 search without calling embedding or decision models.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw search")]
     public Task<int> RawSearch(
@@ -166,13 +166,46 @@ internal sealed partial class ContextCommands(CommandRunner run)
         string? since = null,
         string? until = null,
         int? limit = null,
-        bool fast = false,
         bool json = false,
         CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawSearchReply>(
-            await api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit, machine, client, cwd, since, until, fast), cancellationToken),
+            await api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit, machine, client, cwd, since, until), cancellationToken),
             json,
             reply => reply.Text));
+
+    /// <summary>Zero-model lexical lookup over captured transcripts (all terms in one chunk by default, newest first).</summary>
+    /// <param name="query">Space-separated terms or double-quoted phrases to match.</param>
+    /// <param name="machine">Only transcripts from this machine.</param>
+    /// <param name="client">Only transcripts from this client.</param>
+    /// <param name="cwd">Only transcripts whose working directory contains this text (case-insensitive).</param>
+    /// <param name="since">Only transcripts active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
+    /// <param name="until">Only transcripts active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
+    /// <param name="limit">How many results, at most (default 10).</param>
+    /// <param name="any">Match chunks containing any term (OR) instead of all terms (AND).</param>
+    /// <param name="sort">Sort matching sessions by recent (default) or relevance.</param>
+    /// <param name="json">Print the service's JSON.</param>
+    [Command("raw find")]
+    public Task<int> RawFind(
+        [Argument] string query,
+        string? machine = null,
+        string? client = null,
+        string? cwd = null,
+        string? since = null,
+        string? until = null,
+        int? limit = null,
+        bool any = false,
+        string? sort = null,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
+        run.WithService(async api =>
+        {
+            if (sort is not null && !ContextSearch.TryParseFindSort(sort, out _, out _))
+                throw new UsageException($"Invalid --sort '{sort}'. Valid values: recent, relevance.");
+            return run.Print<RawSearchReply>(
+                await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort), cancellationToken),
+                json,
+                reply => reply.Text);
+        });
 
     /// <summary>List captured sessions: id, local active time, line count, project and title.</summary>
     /// <param name="machine">Only this machine's.</param>

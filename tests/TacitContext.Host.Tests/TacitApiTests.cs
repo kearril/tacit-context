@@ -333,16 +333,21 @@ public sealed class TacitApiTests : TacitApiTestBase
         using var fullResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical"}""", Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, fullResp.StatusCode);
 
-        using var fastResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical","fast":true}""", Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.OK, fastResp.StatusCode);
-        var json = JsonNode.Parse(await fastResp.Content.ReadAsStringAsync())!;
+        // Passing legacy "fast": true to /api/raw/search no longer bypasses model checks.
+        using var legacyFastResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical","fast":true}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, legacyFastResp.StatusCode);
+
+        using var findResp = await client.PostAsync("/api/raw/find", new StringContent("""{"query":"lexical"}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, findResp.StatusCode);
+        var json = JsonNode.Parse(await findResp.Content.ReadAsStringAsync())!;
         Assert.Equal(1, json["totalMatches"]!.GetValue<int>());
         Assert.Empty(json["notes"]!.AsArray());
         Assert.Equal("workstation/claude/2026-11/fast1", json["items"]![0]!["source"]!.GetValue<string>());
+        Assert.Null(json["items"]![0]!["probability"]);
     }
 
     [Fact]
-    public async Task Page_and_raw_search_answer_separately_and_validate_inputs()
+    public async Task Page_and_raw_search_and_find_answer_separately_and_validate_inputs()
     {
         var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
         Directory.CreateDirectory(pagesDir);
@@ -360,10 +365,38 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.Equal(HttpStatusCode.OK, rawStatus);
         Assert.Equal("workstation/claude/2026-10/s1", rawAnswer["items"]![0]!["source"]!.GetValue<string>());
 
+        var (findStatus, findAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = "RECENT" });
+        Assert.Equal(HttpStatusCode.OK, findStatus);
+        Assert.Equal("workstation/claude/2026-10/s1", findAnswer["items"]![0]!["source"]!.GetValue<string>());
+        Assert.Null(findAnswer["items"]![0]!["probability"]);
+        Assert.Empty(findAnswer["notes"]!.AsArray());
+
+        var (nullSortStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, nullSortStatus);
+
+        foreach (var tricky in new[] { "---", "line\u0000", "\"", "foo\"bar", "*", "foo*", "AND", "OR", "NOT", "NEAR" })
+        {
+            var (trickyStatus, trickyBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = tricky });
+            Assert.Equal(HttpStatusCode.OK, trickyStatus);
+            if (tricky == "---")
+                Assert.Equal("No matching transcripts.\n", trickyBody["text"]!.GetValue<string>());
+        }
+
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = " " })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey", limit = 0 })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = " " })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line", limit = -1 })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = " " })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line", limit = 0 })).Status);
+
+        foreach (var badSort in new[] { "", "   ", "foo" })
+        {
+            var (badSortStatus, badSortBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "---", sort = badSort });
+            Assert.Equal(HttpStatusCode.BadRequest, badSortStatus);
+            var message = badSortBody["message"]!.GetValue<string>();
+            Assert.Contains("recent", message, StringComparison.Ordinal);
+            Assert.Contains("relevance", message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -751,6 +784,9 @@ public sealed class OpenApiTests : TacitApiTestBase
         Assert.Contains("/api/update-check", paths);
         Assert.Contains("/api/pages/search", paths);
         Assert.Contains("/api/raw/search", paths);
+        Assert.Contains("/api/raw/find", paths);
+        Assert.Null(document["paths"]!["/api/raw/find"]!["post"]!["responses"]!["503"]);
+        Assert.Null(document["components"]!["schemas"]!["RawSearchBody"]!["properties"]!["fast"]);
         Assert.Contains("/api/persona", paths);
         Assert.Contains("/api/persona/{domain}", paths);
         foreach (var removed in new[] { "/api/session", "/api/access-password", "/api/backup", "/api/restore", "/api/consolidation", "/api/prompts", "/api/recall/trace", "/api/bindings", "/api/sync/preview", "/api/sync/side", "/api/rules", "/api/candidates", "/api/search", "/api/pages/{slug}/history", "/api/pages/{slug}/corroborate", "/api/pages/{slug}/supersede" })

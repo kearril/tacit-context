@@ -1,9 +1,16 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using TacitContext.Core.Index;
 using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Search;
+
+internal enum RawFindSort
+{
+    Recent,
+    Relevance,
+}
 
 internal sealed record PageSearchItem(
     string Slug,
@@ -52,14 +59,23 @@ internal sealed record PageSearchAnswer(IReadOnlyList<PageSearchItem> Items, int
     }
 }
 
-/// <summary>Optional pre-filters and mode flags for searching raw transcripts.</summary>
+/// <summary>Optional metadata pre-filters for semantic raw transcript search.</summary>
 internal sealed record RawSearchOptions(
     string? Machine = null,
     string? Client = null,
     string? Cwd = null,
     string? Since = null,
+    string? Until = null);
+
+/// <summary>Optional pre-filters, match mode and sort order for lexical raw transcript lookup.</summary>
+internal sealed record RawFindOptions(
+    string? Machine = null,
+    string? Client = null,
+    string? Cwd = null,
+    string? Since = null,
     string? Until = null,
-    bool Fast = false);
+    bool Any = false,
+    string? Sort = null);
 
 internal sealed record RawSearchItem(
     string Source,
@@ -74,13 +90,17 @@ internal sealed record RawSearchItem(
     string Machine,
     string Client);
 
-internal sealed record RawSearchAnswer(IReadOnlyList<RawSearchItem> Items, int TotalMatches, IReadOnlyList<string> Notes)
+internal sealed record RawSearchAnswer(
+    IReadOnlyList<RawSearchItem> Items,
+    int TotalMatches,
+    IReadOnlyList<string> Notes,
+    string EmptyMessage = ContextSearch.NoContext)
 {
     public string Render()
     {
         var text = new StringBuilder();
         if (Items.Count == 0)
-            text.Append(ContextSearch.NoContext).Append('\n');
+            text.Append(EmptyMessage).Append('\n');
         for (var i = 0; i < Items.Count; i++)
         {
             if (i > 0)
@@ -112,10 +132,10 @@ internal sealed record RawSearchAnswer(IReadOnlyList<RawSearchItem> Items, int T
 
 /// <summary>
 /// Independent search pipelines for pages and raw transcripts. Pages run FTS5 + embedding RRF recall and Decision
-/// reranking. Raw transcripts support SQL pre-filtering, a pure-lexical --fast mode (zero model calls), and the full
-/// pipeline with dated transcript excerpts and temporal-preference Decision instructions.
+/// reranking. Raw transcripts support SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>) and
+/// zero-model lexical lookup (<see cref="FindRaw"/>).
 /// </summary>
-internal sealed class ContextSearch(
+internal sealed partial class ContextSearch(
     SearchIndex index,
     Embed embed,
     Decide decide,
@@ -123,6 +143,7 @@ internal sealed class ContextSearch(
     TimeProvider? time = null)
 {
     public const double DefaultAbstain = 0.85;
+    public const int DefaultFindLimit = 10;
     private const double MinOption = 0.01;
     private const int PoolSize = 16;
     private const int Candidates = 30;
@@ -132,6 +153,7 @@ internal sealed class ContextSearch(
     private const int RawMatchLead = 100;
 
     public const string NoContext = "No relevant context.";
+    public const string NoMatchingTranscripts = "No matching transcripts.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
 
@@ -152,6 +174,32 @@ internal sealed class ContextSearch(
         query.Trim().Length == 0 ? "The query is empty."
         : limit < 1 ? "The limit must be at least 1."
         : null;
+
+    public static bool TryParseFindSort(string? value, out RawFindSort sort, out string? error)
+    {
+        if (value is null)
+        {
+            sort = RawFindSort.Recent;
+            error = null;
+            return true;
+        }
+
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "recent":
+                sort = RawFindSort.Recent;
+                error = null;
+                return true;
+            case "relevance":
+                sort = RawFindSort.Relevance;
+                error = null;
+                return true;
+            default:
+                sort = RawFindSort.Recent;
+                error = $"Invalid sort '{value}'. Valid values: recent, relevance.";
+                return false;
+        }
+    }
 
     public async Task<PageSearchAnswer> SearchPagesAsync(string query, int limit, CancellationToken cancellationToken)
     {
@@ -198,21 +246,13 @@ internal sealed class ContextSearch(
         if (!index.HasRawSessions(filter))
             return new RawSearchAnswer([], 0, []);
 
-        if (options?.Fast == true)
-        {
-            var (fastHits, fastTotal) = index.SearchRawFast(query, filter, limit);
-            if (fastHits.Count == 0)
-                return new RawSearchAnswer([], 0, []);
-            return new RawSearchAnswer(DescribeRaw(fastHits, query), fastTotal, []);
-        }
-
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
         var pool = BestPerSource(index.SearchRaw(query, vector, filter, Candidates)).Take(PoolSize).ToList();
         if (pool.Count == 0)
             return new RawSearchAnswer([], 0, notes);
 
-        var items = DescribeRaw(pool, query);
+        var items = DescribeRaw(pool, query, findClauses: null);
         var choiceOptions = BuildOptions(items, RawOption);
         if (await decide(query, RawInstructions, choiceOptions, cancellationToken) is not { } probabilities)
         {
@@ -229,6 +269,27 @@ internal sealed class ContextSearch(
             .OrderByDescending(item => item.Probability)
             .ToList();
         return new RawSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
+    }
+
+    /// <summary>Zero-model lexical lookup over raw transcripts with SQL pre-filtering, AND/OR matching and sort control.</summary>
+    public RawSearchAnswer FindRaw(string query, int limit = DefaultFindLimit, RawFindOptions? options = null)
+    {
+        if (ValidateQuery(query, limit) is { } problem)
+            throw new ArgumentException(problem, nameof(query));
+        if (!TryParseFindSort(options?.Sort, out var sort, out var sortError))
+            throw new TacitException(TacitError.RequestInvalid, sortError!);
+
+        var filter = RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time);
+        var any = options?.Any == true;
+        var parsed = IndexText.ForFind(query, any);
+        if (parsed is null)
+            return new RawSearchAnswer([], 0, [], NoMatchingTranscripts);
+
+        var (hits, total) = index.FindRaw(parsed, filter, limit, any, sort);
+        if (hits.Count == 0)
+            return new RawSearchAnswer([], 0, [], NoMatchingTranscripts);
+
+        return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingTranscripts);
     }
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
@@ -312,7 +373,7 @@ internal sealed class ContextSearch(
         }).ToList();
     }
 
-    private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query)
+    private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query, IReadOnlyList<FindClause>? findClauses)
     {
         var sessions = index.RawSessionsById(pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
         var zone = _time.LocalTimeZone;
@@ -333,7 +394,7 @@ internal sealed class ContextSearch(
                 date,
                 project,
                 title,
-                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead),
+                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead, findClauses),
                 null,
                 hit.Text,
                 machine,
@@ -341,25 +402,30 @@ internal sealed class ContextSearch(
         }).ToList();
     }
 
-    internal static string MatchExcerpt(string chunkText, string query, int maxLength = PageMatchLength, int lead = PageMatchLead)
+    internal static string MatchExcerpt(
+        string chunkText,
+        string query,
+        int maxLength = PageMatchLength,
+        int lead = PageMatchLead,
+        IReadOnlyList<FindClause>? findClauses = null)
     {
-        var folded = CollapseWhitespace(chunkText);
+        var folded = IndexText.CollapseWhitespace(chunkText);
         if (folded.Length <= maxLength)
             return folded;
 
-        var hit = FindQueryHit(folded, query);
+        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses);
         int start;
         int end;
-        if (hit >= 0)
+        if (anchor is { } hit)
         {
-            start = Math.Max(0, hit - lead);
+            start = Math.Max(0, hit.Start);
             end = Math.Min(folded.Length, start + maxLength);
             if (end == folded.Length)
                 start = Math.Max(0, end - maxLength);
             if (start > 0)
-                start = SnapStart(folded, start, hit);
+                start = SnapStart(folded, start, hit.MustKeepStart);
             if (end < folded.Length)
-                end = SnapEnd(folded, end, hit + 1);
+                end = SnapEnd(folded, end, hit.MustKeepEnd);
         }
         else
         {
@@ -373,35 +439,114 @@ internal sealed class ContextSearch(
         return prefix + snippet + suffix;
     }
 
-    private static string CollapseWhitespace(string text)
+    private readonly record struct ExcerptAnchor(int Start, int MustKeepStart, int MustKeepEnd);
+
+    private static ExcerptAnchor? FindBestAnchor(
+        string folded,
+        string query,
+        int maxLength,
+        int lead,
+        IReadOnlyList<FindClause>? findClauses)
     {
-        var output = new StringBuilder(text.Length);
-        var inSpace = true;
-        foreach (var c in text)
+        if (findClauses is { Count: >= 1 })
         {
-            if (char.IsWhiteSpace(c))
+            if (FindMultiClauseWindow(folded, findClauses, maxLength, lead) is { } multi)
+                return multi;
+        }
+
+        var hit = FindQueryHit(folded, query);
+        if (hit >= 0)
+            return new ExcerptAnchor(hit - lead, hit, hit + 1);
+
+        // When a transcript chunk matched only via folded tool summaries, anchor to the first `[N tools]` placeholder.
+        var toolPlaceholder = ToolPlaceholder().Match(folded);
+        if (toolPlaceholder.Success)
+            return new ExcerptAnchor(toolPlaceholder.Index - lead, toolPlaceholder.Index, toolPlaceholder.Index + toolPlaceholder.Length);
+
+        return null;
+    }
+
+    private static ExcerptAnchor? FindMultiClauseWindow(
+        string folded,
+        IReadOnlyList<FindClause> clauses,
+        int maxLength,
+        int lead)
+    {
+        // Collect occurrences per clause (preferring its highest-specificity matching term), then pick the window
+        // covering the most distinct clauses with the tightest span.
+        var events = new List<(int Pos, int End, int ClauseIndex)>();
+        for (var c = 0; c < clauses.Count; c++)
+        {
+            var foundAny = false;
+            foreach (var term in clauses[c].ExcerptTerms)
             {
-                if (!inSpace)
+                var pos = 0;
+                var count = 0;
+                while (count < 32 && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
-                    output.Append(' ');
-                    inSpace = true;
+                    events.Add((pos, pos + term.Length, c));
+                    pos += Math.Max(1, term.Length);
+                    count++;
+                    foundAny = true;
                 }
-            }
-            else
-            {
-                output.Append(c);
-                inSpace = false;
+
+                if (foundAny)
+                    break;
             }
         }
 
-        if (output.Length > 0 && output[^1] == ' ')
-            output.Length--;
-        return output.ToString();
+        if (events.Count == 0)
+            return null;
+
+        events.Sort((a, b) => a.Pos != b.Pos ? a.Pos.CompareTo(b.Pos) : a.ClauseIndex.CompareTo(b.ClauseIndex));
+
+        var counts = new int[clauses.Count];
+        var distinct = 0;
+        var bestDistinct = 0;
+        var bestSpan = int.MaxValue;
+        var bestFirstPos = 0;
+        var bestLastEnd = 0;
+
+        var left = 0;
+        for (var right = 0; right < events.Count; right++)
+        {
+            if (counts[events[right].ClauseIndex]++ == 0)
+                distinct++;
+
+            while (left < right && events[right].End - events[left].Pos > maxLength)
+            {
+                if (--counts[events[left].ClauseIndex] == 0)
+                    distinct--;
+                left++;
+            }
+
+            // Trim redundant duplicate clause hits from the left to tighten the span inside the window.
+            while (left < right && counts[events[left].ClauseIndex] > 1)
+            {
+                counts[events[left].ClauseIndex]--;
+                left++;
+            }
+
+            var span = events[right].End - events[left].Pos;
+            if (distinct > bestDistinct || (distinct == bestDistinct && span < bestSpan))
+            {
+                bestDistinct = distinct;
+                bestSpan = span;
+                bestFirstPos = events[left].Pos;
+                bestLastEnd = events[right].End;
+            }
+        }
+
+        var margin = Math.Max(0, (maxLength - bestSpan) / 2);
+        var windowStart = bestDistinct >= 2
+            ? bestFirstPos - Math.Min(lead, margin)
+            : bestFirstPos - lead;
+        return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(folded.Length, bestLastEnd));
     }
 
     private static int FindQueryHit(string folded, string query)
     {
-        var trimmed = CollapseWhitespace(query);
+        var trimmed = IndexText.CollapseWhitespace(query);
         if (trimmed.Length >= 2)
         {
             var direct = folded.IndexOf(trimmed, StringComparison.OrdinalIgnoreCase);
@@ -417,9 +562,20 @@ internal sealed class ContextSearch(
         void FlushToken()
         {
             if (token.Length >= 2)
-                primary.Add(token.ToString());
+            {
+                var full = token.ToString();
+                primary.Add(full);
+                if (full.IndexOfAny(['-', '_', '.', '/']) >= 0)
+                {
+                    foreach (var sub in IndexText.ExtractUnicode61Tokens(full))
+                        if (sub.Length >= 2)
+                            secondary.Add(sub);
+                }
+            }
             else if (token.Length == 1)
+            {
                 secondary.Add(token.ToString());
+            }
             token.Clear();
         }
 
@@ -469,7 +625,7 @@ internal sealed class ContextSearch(
                 return index;
         }
 
-        foreach (var term in secondary.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var term in secondary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
         {
             var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
             if (index >= 0)
@@ -510,4 +666,7 @@ internal sealed class ContextSearch(
     }
 
     private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
+
+    [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
+    private static partial Regex ToolPlaceholder();
 }

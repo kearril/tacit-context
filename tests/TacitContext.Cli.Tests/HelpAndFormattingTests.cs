@@ -185,6 +185,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Contains("tacit page show <slug>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit page search", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit raw search", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw find", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit persona <domain>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws new <name>", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit ws update <name>", plain.Stdout, StringComparison.Ordinal);
@@ -192,7 +193,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Contains("All editable files below", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("## Search tips", plain.Stdout, StringComparison.Ordinal);
         Assert.Contains("Boolean operators (`AND`, `OR`, `NOT`)", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("raw search --fast", plain.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--fast", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit search", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tacit page supersede", plain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--file", plain.Stdout, StringComparison.Ordinal);
@@ -293,7 +294,19 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Equal(0, rawSearch.ExitCode);
         Assert.Contains("Notes:", rawSearch.Stdout, StringComparison.Ordinal);
         Assert.Contains("--since", rawSearch.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--fast", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--fast", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw find", rawSearch.Stdout, StringComparison.Ordinal);
+
+        var rawFind = await _cli.RunAsync("raw", "find", "--help");
+        Assert.Equal(0, rawFind.ExitCode);
+        Assert.Contains("Notes:", rawFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--any", rawFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--sort", rawFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--tools", rawFind.Stdout, StringComparison.Ordinal);
+
+        var rawGroup = await _cli.RunAsync("raw", "--help");
+        Assert.Equal(0, rawGroup.ExitCode);
+        Assert.Contains("find", rawGroup.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

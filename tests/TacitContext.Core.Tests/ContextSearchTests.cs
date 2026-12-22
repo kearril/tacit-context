@@ -1,3 +1,4 @@
+using TacitContext.Core.Index;
 using TacitContext.Core.Search;
 
 namespace TacitContext.Core.Tests;
@@ -380,7 +381,7 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Equal(0, decideCalls);
 
         // --until excludes undated sessions (ended = '') and supports since=D&until=D full-day range.
-        var singleDay = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "2026-11-05", Until: "2026-11-05", Fast: true), CancellationToken.None);
+        var singleDay = search.FindRaw("cache_key", 5, new RawFindOptions(Since: "2026-11-05", Until: "2026-11-05"));
         Assert.Equal(["box-a/claude/2026-11/old"], singleDay.Items.Select(item => item.Source));
         Assert.Equal(0, embedCalls);
         Assert.Equal(0, decideCalls);
@@ -388,10 +389,11 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Null(singleDay.Items[0].Probability);
 
         // --cwd handles backslash normalization and literal underscore (does NOT treat '_' as SQL LIKE wildcard).
-        var byCwd = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Cwd: @"WORK\my_app", Fast: true), CancellationToken.None);
+        var byCwd = search.FindRaw("cache_key", 5, new RawFindOptions(Cwd: @"WORK\my_app"));
         Assert.Equal(2, byCwd.TotalMatches);
-        var noWildcard = await search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Cwd: "myXapp", Fast: true), CancellationToken.None);
+        var noWildcard = search.FindRaw("cache_key", 5, new RawFindOptions(Cwd: "myXapp"));
         Assert.Empty(noWildcard.Items);
+        Assert.Equal("No matching transcripts.\n", noWildcard.Render());
 
         // Full pipeline sends cross-day date range and Raw-specific temporal instructions to Decision model.
         _answer = Answer(0.05, ("deterministic", 0.92));
@@ -406,24 +408,310 @@ public sealed class ContextSearchTests : IDisposable
         await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "5m"), CancellationToken.None));
         await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "2026-11-10", Until: "2026-11-09"), CancellationToken.None));
         await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "99999999999999999d"), CancellationToken.None));
+        Assert.Throws<TacitException>(() => search.FindRaw("cache_key", 5, new RawFindOptions(Since: "5m")));
+        Assert.Throws<TacitException>(() => search.FindRaw("cache_key", 5, new RawFindOptions(Since: "2026-11-10", Until: "2026-11-09")));
     }
 
     [Fact]
-    public async Task Fast_search_groups_per_session_in_sql_without_30_chunk_truncation()
+    public void Raw_find_groups_per_session_in_sql_and_defaults_limit_to_ten()
     {
-        // One huge session with 35 matching chunks + 3 distinct sessions: fast search must return all 4 distinct sessions.
+        // One huge session with 35 matching chunks + 11 distinct sessions = 12 sessions total.
         var bigTurns = Enumerable.Range(1, 35)
-            .Select(n => ("user", $"unique_fast_token chunk {n} " + new string('z', 1100)))
+            .Select(n => ("user", $"unique_find_token chunk {n} " + new string('z', 1100)))
             .ToArray();
         Transcript("workstation/claude/2026-11/big", bigTurns);
-        for (var i = 1; i <= 3; i++)
-            Transcript($"workstation/claude/2026-11/s{i}", ("user", $"unique_fast_token small session {i}"));
+        for (var i = 1; i <= 11; i++)
+            Transcript($"workstation/claude/2026-11/s{i:D2}", ("user", $"unique_find_token small session {i}"));
         _index.SyncAll();
 
-        var answer = await Search.SearchRawAsync("unique_fast_token", 2, new RawSearchOptions(Fast: true), CancellationToken.None);
+        var defaultLimit = Search.FindRaw("unique_find_token");
+        Assert.Equal(10, defaultLimit.Items.Count);
+        Assert.Equal(12, defaultLimit.TotalMatches);
+        Assert.Contains("Showing 10 of 12 matches (use --limit to see more).", defaultLimit.Render(), StringComparison.Ordinal);
 
-        Assert.Equal(2, answer.Items.Count);
-        Assert.Equal(4, answer.TotalMatches);
-        Assert.Contains("Showing 2 of 4 matches (use --limit to see more).", answer.Render(), StringComparison.Ordinal);
+        var limited = Search.FindRaw("unique_find_token", limit: 2);
+        Assert.Equal(2, limited.Items.Count);
+        Assert.Equal(12, limited.TotalMatches);
+    }
+
+    [Fact]
+    public void Raw_find_supports_and_or_quoted_phrases_dedup_and_tool_summaries()
+    {
+        void WriteRaw(string id, string jsonl)
+        {
+            var path = Path.Combine(Raw, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, jsonl);
+        }
+
+        WriteRaw("workstation/claude/2026-11/only-a", """
+            {"ts":"2026-11-01T10:00:00Z","role":"user","text":"alpha appears alone here."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/only-b", """
+            {"ts":"2026-11-02T10:00:00Z","role":"user","text":"beta appears alone here."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/both-body", """
+            {"ts":"2026-11-03T10:00:00Z","role":"user","text":"alpha and beta appear together in dialogue."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/title-and-tool", """
+            {"ts":"2026-11-04T10:00:00Z","role":"meta","title":"alpha investigation"}
+            {"ts":"2026-11-04T10:00:00Z","role":"user","text":"Inspect service state."}
+            {"ts":"2026-11-04T10:00:05Z","role":"tool","summary":"bash: systemctl status beta-daemon"}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/phrase-adjacent", """
+            {"ts":"2026-11-05T10:00:00Z","role":"user","text":"Got connection refused on port 8080."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/phrase-split", """
+            {"ts":"2026-11-06T10:00:00Z","role":"user","text":"The connection was unexpectedly refused on port 8080."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/alpha-heavy", """
+            {"ts":"2026-11-01T08:00:00Z","role":"user","text":"alpha alpha alpha alpha beta."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/beta-heavy", """
+            {"ts":"2026-11-01T09:00:00Z","role":"user","text":"alpha beta beta beta beta beta."}
+            """ + "\n");
+        _index.SyncAll();
+
+        // Default AND matches chunks containing both terms (including title + tool summary).
+        var andHits = Search.FindRaw("alpha beta");
+        Assert.Equal(
+            [
+                "workstation/claude/2026-11/title-and-tool",
+                "workstation/claude/2026-11/both-body",
+                "workstation/claude/2026-11/beta-heavy",
+                "workstation/claude/2026-11/alpha-heavy",
+            ],
+            andHits.Items.Select(item => item.Source));
+
+        // --any switches to OR across clauses.
+        var anyHits = Search.FindRaw("alpha beta", options: new RawFindOptions(Any: true));
+        Assert.Equal(6, anyHits.TotalMatches);
+        Assert.Contains("workstation/claude/2026-11/only-a", anyHits.Items.Select(item => item.Source));
+        Assert.Contains("workstation/claude/2026-11/only-b", anyHits.Items.Select(item => item.Source));
+
+        // Tool-only keyword matches even though body folds tools to [1 tool].
+        var toolHit = Search.FindRaw("systemctl");
+        Assert.Equal(["workstation/claude/2026-11/title-and-tool"], toolHit.Items.Select(item => item.Source));
+
+        // Closed double-quoted phrases require adjacent tokens.
+        var phraseHit = Search.FindRaw("\"connection refused\" port");
+        Assert.Equal(["workstation/claude/2026-11/phrase-adjacent"], phraseHit.Items.Select(item => item.Source));
+
+        // Duplicate clauses are deduplicated so relevance ranking matches the single-occurrence query.
+        var deduped = Search.FindRaw("alpha alpha beta", options: new RawFindOptions(Sort: "relevance"));
+        var baseline = Search.FindRaw("alpha beta", options: new RawFindOptions(Sort: "relevance"));
+        Assert.Equal(baseline.Items.Select(item => item.Source), deduped.Items.Select(item => item.Source));
+    }
+
+    [Fact]
+    public void Raw_find_handles_cjk_phrases_mixed_clauses_non_bmp_and_unicode61_edge_chars()
+    {
+        Transcript("workstation/claude/2026-11/cjk-exact", ("user", "今天把我的账号封掉了，太突然了。"));
+        Transcript("workstation/claude/2026-11/cjk-split", ("user", "先说封掉的原因，后面又说掉了链子。"));
+        Transcript("workstation/claude/2026-11/mixed-both", ("user", "排查 oMLX 显存占用问题，定位 oMLX 的 显存 泄漏。"));
+        Transcript("workstation/claude/2026-11/mixed-only-omlx", ("user", "单纯讨论 oMLX 启动参数。"));
+        Transcript("workstation/claude/2026-11/only-proxy", ("user", "配置本地 proxy 端口，测试 中 文 空格，以及 a 锁定了。"));
+        Transcript("workstation/claude/2026-11/only-wen", ("user", "这里只有 文 没有前面的字。"));
+        Transcript("workstation/claude/2026-11/non-bmp", ("user", "测试扩展汉字 𠮷 检索。"));
+        _index.SyncAll();
+
+        // 3+ char CJK matches as adjacent bigram phrase, rejecting separated occurrences.
+        Assert.Equal(["workstation/claude/2026-11/cjk-exact"], Search.FindRaw("封掉了").Items.Select(i => i.Source));
+
+        // Single CJK char prefix still matches (unquoted and quoted).
+        Assert.Contains("workstation/claude/2026-11/cjk-exact", Search.FindRaw("封").Items.Select(i => i.Source));
+        Assert.Contains("workstation/claude/2026-11/cjk-exact", Search.FindRaw("\"封\"").Items.Select(i => i.Source));
+
+        // Quoted phrases containing CJK runs align with ForIndex trailing chars and single-char CJK tokens.
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"排查 oMLX\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"显存 泄漏\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("\"oMLX 的 显存\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/only-proxy"], Search.FindRaw("\"中 文\"").Items.Select(i => i.Source));
+        Assert.Equal(["workstation/claude/2026-11/only-proxy"], Search.FindRaw("\"a 锁\"").Items.Select(i => i.Source));
+
+        // Non-BMP Han character matches cleanly.
+        Assert.Equal(["workstation/claude/2026-11/non-bmp"], Search.FindRaw("𠮷").Items.Select(i => i.Source));
+
+        // Adjacent Latin+CJK keeps internal AND even under --any.
+        Assert.Equal(["workstation/claude/2026-11/mixed-both"], Search.FindRaw("oMLX显存").Items.Select(i => i.Source));
+        var anyMixed = Search.FindRaw("oMLX显存 proxy", options: new RawFindOptions(Any: true));
+        Assert.Equal(
+            ["workstation/claude/2026-11/mixed-both", "workstation/claude/2026-11/only-proxy"],
+            anyMixed.Items.Select(i => i.Source).OrderBy(s => s, StringComparer.Ordinal));
+
+        // Lm modifier characters (e.g. 々) skipped by unicode61 must not poison AND queries.
+        var withModifier = Search.FindRaw("oMLX 々");
+        Assert.Equal(2, withModifier.TotalMatches);
+        Assert.Contains("workstation/claude/2026-11/mixed-both", withModifier.Items.Select(i => i.Source));
+    }
+
+    [Fact]
+    public void Raw_find_handles_special_chars_and_unifies_empty_messages_across_all_zero_hit_paths()
+    {
+        // Empty index returns No matching transcripts.
+        var emptyIndex = Search.FindRaw("anything");
+        Assert.Empty(emptyIndex.Items);
+        Assert.Equal(0, emptyIndex.TotalMatches);
+        Assert.Empty(emptyIndex.Notes);
+        Assert.Equal("No matching transcripts.\n", emptyIndex.Render());
+
+        Transcript("workstation/claude/2026-11/s1", ("user", "omlx daemon running cleanly."));
+        _index.SyncAll();
+
+        // Control chars (including NUL), unmatched quotes, stars and FTS5 reserved keywords never throw.
+        var withNul = Search.FindRaw("omlx\u0000");
+        Assert.Equal(["workstation/claude/2026-11/s1"], withNul.Items.Select(i => i.Source));
+
+        foreach (var tricky in new[] { "---", "!@#", "\"", "foo\"bar", "*", "foo*", "AND", "OR", "NOT", "NEAR", "unmatchedterm" })
+        {
+            var answer = Search.FindRaw(tricky);
+            Assert.Empty(answer.Items);
+            Assert.Equal(0, answer.TotalMatches);
+            Assert.Empty(answer.Notes);
+            Assert.Equal("No matching transcripts.\n", answer.Render());
+        }
+
+        // Prefilter zero match also uses No matching transcripts.
+        var prefilterZero = Search.FindRaw("omlx", options: new RawFindOptions(Machine: "nonexistent"));
+        Assert.Empty(prefilterZero.Items);
+        Assert.Equal("No matching transcripts.\n", prefilterZero.Render());
+
+        // Huge single-clause phrase (>1000 distinct terms) stays within SQLite's expression depth limit.
+        var hugePhrase = "\"" + string.Join(' ', Enumerable.Range(0, 1100).Select(i => $"tok{i}")) + "\"";
+        var hugeAnswer = Search.FindRaw(hugePhrase);
+        Assert.Empty(hugeAnswer.Items);
+        Assert.Equal("No matching transcripts.\n", hugeAnswer.Render());
+    }
+
+    [Fact]
+    public void Raw_find_prefers_body_hits_over_title_only_tail_chunks_and_honors_sort_and_validation_order()
+    {
+        void WriteRaw(string id, string jsonl)
+        {
+            var path = Path.Combine(Raw, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, jsonl);
+        }
+
+        // Long session whose title has "oMLX 显存": chunk 0 discusses it in a long body, while tail chunk is a tiny
+        // non-matching sign-off that would otherwise win BM25 length normalization via the injected title.
+        var filler = new string('x', 1100);
+        WriteRaw("workstation/claude/2026-11/long-title", $$"""
+            {"ts":"2026-11-10T10:00:00Z","role":"meta","title":"排查 oMLX 显存泄漏"}
+            {"ts":"2026-11-10T10:00:00Z","role":"user","text":"帮我看看 oMLX 显存为什么一直涨 {{filler}}"}
+            {"ts":"2026-11-10T10:05:00Z","role":"assistant","text":"好的，已提交"}
+            """ + "\n");
+
+        // Older high-frequency session vs newer single-mention session vs undated session.
+        WriteRaw("workstation/claude/2026-11/old-frequent", """
+            {"ts":"2026-11-01T10:00:00Z","role":"user","text":"rankprobe rankprobe rankprobe rankprobe rankprobe."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/new-once", """
+            {"ts":"2026-11-20T10:00:00Z","role":"user","text":"Single rankprobe mention in latest session."}
+            """ + "\n");
+        WriteRaw("workstation/claude/2026-11/undated", """
+            {"role":"user","text":"rankprobe in undated transcript."}
+            """ + "\n");
+
+        // Session with two identical-length chunks mentioning the same term so BM25 ties: both sort modes pick newer ordinal.
+        var pad = new string('a', 1150);
+        WriteRaw("workstation/claude/2026-11/tie-chunks", $$"""
+            {"ts":"2026-11-12T10:00:00Z","role":"user","text":"tieprobe first {{pad}}"}
+            {"ts":"2026-11-12T10:05:00Z","role":"user","text":"tieprobe later {{pad}}"}
+            """ + "\n");
+        _index.SyncAll();
+
+        var bodyFirst = Search.FindRaw("oMLX 显存");
+        var chosen = Assert.Single(bodyFirst.Items);
+        Assert.Equal(2, chosen.LineFrom);
+        Assert.Contains("一直涨", chosen.Match, StringComparison.Ordinal);
+
+        var recent = Search.FindRaw("rankprobe");
+        Assert.Equal(
+            [
+                "workstation/claude/2026-11/new-once",
+                "workstation/claude/2026-11/old-frequent",
+                "workstation/claude/2026-11/undated",
+            ],
+            recent.Items.Select(i => i.Source));
+
+        var recentUpper = Search.FindRaw("rankprobe", options: new RawFindOptions(Sort: "RECENT"));
+        Assert.Equal(recent.Items.Select(i => i.Source), recentUpper.Items.Select(i => i.Source));
+
+        var relevance = Search.FindRaw("rankprobe", options: new RawFindOptions(Sort: "relevance"));
+        Assert.Equal("workstation/claude/2026-11/old-frequent", relevance.Items[0].Source);
+
+        var tieRecent = Assert.Single(Search.FindRaw("tieprobe", options: new RawFindOptions(Sort: "recent")).Items);
+        var tieRelevance = Assert.Single(Search.FindRaw("tieprobe", options: new RawFindOptions(Sort: "relevance")).Items);
+        Assert.Equal(2, tieRecent.LineFrom);
+        Assert.Equal(tieRecent.LineFrom, tieRelevance.LineFrom);
+
+        // Invalid sort fails even on punctuation-only queries (validation runs before short-circuits).
+        foreach (var badSort in new[] { "", "   ", "foo" })
+        {
+            var ex = Assert.Throws<TacitException>(() => Search.FindRaw("---", options: new RawFindOptions(Sort: badSort)));
+            Assert.Equal(TacitError.RequestInvalid, ex.Error);
+            Assert.Contains("recent", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("relevance", ex.Message, StringComparison.Ordinal);
+        }
+        Assert.Throws<ArgumentException>(() => Search.FindRaw("---", limit: 0));
+        Assert.Throws<TacitException>(() => Search.FindRaw("---", options: new RawFindOptions(Since: "bad")));
+    }
+
+    [Fact]
+    public void Raw_find_excerpts_pick_multi_term_overlap_quoted_phrases_separator_subwords_and_tool_placeholders()
+    {
+        void WriteRaw(string id, string jsonl)
+        {
+            var path = Path.Combine(Raw, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, jsonl);
+        }
+
+        // Multi-term overlap: "alpha" appears alone at the start, while "alpha" + "beta" co-occur near the end.
+        Transcript("workstation/claude/2026-11/multi-overlap",
+            ("user", "alpha at start " + new string('x', 500) + " later alpha meets beta right here " + new string('y', 100)));
+
+        // Single quoted phrase: "connection" appears alone at the start, while "connection refused" appears near the end.
+        Transcript("workstation/claude/2026-11/single-quoted",
+            ("user", "connection opened early " + new string('x', 500) + " then hit connection refused on socket " + new string('y', 100)));
+
+        // Separator subword fallback with a leading 1-char prefix: "a-record dns" must anchor on "a_record" + "dns", not early "a"s.
+        Transcript("workstation/claude/2026-11/short-prefix-subword",
+            ("user", string.Concat(Enumerable.Repeat("a filler word ", 40)) + " updated a_record for dns lookup " + new string('y', 100)));
+
+        // Separator subword fallback: "--sort" matches "sort" near the end; "foo-bar" matches "foo_bar" near the end.
+        Transcript("workstation/claude/2026-11/tail-sort",
+            ("user", new string('x', 500) + " configure the sort behavior here"));
+        Transcript("workstation/claude/2026-11/tail-underscore",
+            ("user", new string('x', 500) + " updated foo_bar module cleanly"));
+
+        // Tool-only match anchors to [N tools] placeholder near the end when dialogue body lacks the query term.
+        WriteRaw("workstation/claude/2026-11/tool-only-tail", $$"""
+            {"ts":"2026-11-15T10:00:00Z","role":"user","text":"{{new string('x', 500)}}"}
+            {"ts":"2026-11-15T10:00:01Z","role":"tool","summary":"bash: systemctl status app"}
+            {"ts":"2026-11-15T10:00:02Z","role":"tool","summary":"read: /etc/systemd/system/app.service"}
+            {"ts":"2026-11-15T10:00:03Z","role":"tool","summary":"bash: journalctl -u app"}
+            {"ts":"2026-11-15T10:00:04Z","role":"assistant","text":"Checked service status."}
+            """ + "\n");
+        _index.SyncAll();
+
+        var multiHit = Assert.Single(Search.FindRaw("alpha beta").Items);
+        Assert.Contains("alpha meets beta", multiHit.Match, StringComparison.Ordinal);
+
+        var quotedHit = Assert.Single(Search.FindRaw("\"connection refused\"").Items);
+        Assert.Contains("connection refused", quotedHit.Match, StringComparison.Ordinal);
+
+        var prefixHit = Assert.Single(Search.FindRaw("a-record dns").Items);
+        Assert.Contains("a_record for dns", prefixHit.Match, StringComparison.Ordinal);
+
+        var sortHit = Assert.Single(Search.FindRaw("--sort").Items);
+        Assert.Contains("sort behavior", sortHit.Match, StringComparison.Ordinal);
+
+        var underscoreHit = Assert.Single(Search.FindRaw("foo-bar").Items);
+        Assert.Contains("foo_bar", underscoreHit.Match, StringComparison.Ordinal);
+
+        var toolHit = Assert.Single(Search.FindRaw("systemctl").Items);
+        Assert.Contains("[3 tools]", toolHit.Match, StringComparison.Ordinal);
     }
 }

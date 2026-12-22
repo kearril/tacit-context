@@ -278,10 +278,11 @@ case $(cli raw list --cwd smoke-app) in
     *"raw:smoke-box/smoke-client/2026-12/smoke-s1"*"[smoke-app]"*) ;;
     *) fail "tacit raw list did not return the captured session" ;;
 esac
-case $(cli raw search "plugin capture" --fast) in
+case $(cli raw find "plugin capture") in
     *"raw:smoke-box/smoke-client/2026-12/smoke-s1#L"*) ;;
-    *) fail "tacit raw search --fast did not find the captured session" ;;
+    *) fail "tacit raw find did not find the captured session" ;;
 esac
+cli raw find "plugin capture" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw find --json did not return matches"
 cli raw search "plugin capture" --json > /dev/null
 case $(cli raw show raw:smoke-box/smoke-client/2026-12/smoke-s1) in
     *'Verify trimmed plugin capture pipeline.'*"[L3: 1 tool"*) ;;

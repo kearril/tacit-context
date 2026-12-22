@@ -44,8 +44,18 @@ internal sealed record RawSearchBody(
     string? Client = null,
     string? Cwd = null,
     string? Since = null,
+    string? Until = null);
+
+internal sealed record RawFindBody(
+    string Query,
+    int? Limit = null,
+    string? Machine = null,
+    string? Client = null,
+    string? Cwd = null,
+    string? Since = null,
     string? Until = null,
-    bool Fast = false);
+    bool Any = false,
+    string? Sort = null);
 
 internal sealed record RawSearchHit(
     string Source,
@@ -315,13 +325,23 @@ internal static class TacitApi
             var limit = body.Limit ?? service.TopK;
             if (ContextSearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
-            if (!body.Fast)
-                service.RequireModels();
-            var searchOptions = new RawSearchOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until, body.Fast);
+            service.RequireModels();
+            var searchOptions = new RawSearchOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until);
             var answer = await service.Search.SearchRawAsync(body.Query, limit, searchOptions, context.RequestAborted);
             return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
         }).Accepts<RawSearchBody>("application/json").Produces<RawSearchReply>()
             .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
+        api.MapPost("/raw/find", async Task<IResult> (HttpContext context) =>
+        {
+            var body = await Body<RawFindBody>(context);
+            var limit = body.Limit ?? ContextSearch.DefaultFindLimit;
+            if (ContextSearch.ValidateQuery(body.Query, limit) is { } problem)
+                throw new TacitException(TacitError.RequestInvalid, problem);
+            var findOptions = new RawFindOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until, body.Any, body.Sort);
+            var answer = service.Search.FindRaw(body.Query, limit, findOptions);
+            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
+        }).Accepts<RawFindBody>("application/json").Produces<RawSearchReply>()
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
         api.MapGet("/raw/lines", (string id, int? from, int? to, int? limit, int? tail) =>
             Reply(reads.Raw(id, from, limit, to, tail) ?? throw NotFound($"There is no transcript {id}.")))
             .Produces<RawLines>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
