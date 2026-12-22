@@ -14,10 +14,29 @@ namespace TacitContext.Core.Tests;
 
 public sealed class SubprocessHandleLeakTests : IDisposable
 {
+    private static bool _pythonWarmedUp;
     private readonly TestHome _home = new();
     private readonly CapturingLoggerFactory _logs = new();
 
     public void Dispose() => _home.Dispose();
+
+    private static async Task WarmUpPythonAsync()
+    {
+        if (_pythonWarmedUp)
+            return;
+
+        // Warm up Python startup and stdlib imports outside timed assertions so test order cannot cause cold-start flakes.
+        var psi = new ProcessStartInfo
+        {
+            FileName = TestHome.PythonExecutable,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("import os, subprocess, sys, time");
+        _ = await Subprocess.RunAsync(psi, stdin: null, timeout: null, CancellationToken.None);
+        _pythonWarmedUp = true;
+    }
 
     private static int OpenHandleCount()
     {
@@ -148,10 +167,19 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             os.replace(tmp_path, pid_path)
             time.sleep(30)
             """);
+        var warmupScript = WriteScript("warmup_ssh.py", """
+            import os, subprocess, sys, time
+            sys.exit(1)
+            """);
+        var warmupSshCommand = $"{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(warmupScript.Replace('\\', '/'))}";
         var sshCommand = $"{QuoteForShell(TestHome.PythonExecutable)} {QuoteForShell(slowScript.Replace('\\', '/'))}";
         TestHome.Git(repo, "config", "core.sshCommand", sshCommand);
 
         var git = new GitCli(repo);
+        // Warm up the git -> sh -> python process chain without a timeout so cold MSYS2/Python startup on Windows CI
+        // does not consume the timeout window below before slow_ssh.py writes grandchild.pid.
+        _ = await git.TryRunAsync(CancellationToken.None, "-c", $"core.sshCommand={warmupSshCommand}", "fetch", "ssh://example.invalid/repo.git");
+
         var limit = TimeSpan.FromMilliseconds(250);
         var unobserved = new ConcurrentQueue<Exception>();
         void OnUnobserved(object? _, UnobservedTaskExceptionEventArgs e)
@@ -163,9 +191,9 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
-            // Warm up timeout path with enough room for cold git -> sh -> python -> grandchild startup on Windows CI.
+            // Verify the timeout path kills the grandchild process tree, leaving headroom for Windows CI scheduling jitter.
             var warmup = await Assert.ThrowsAsync<TacitException>(() =>
-                git.RunRemoteAsync(TimeSpan.FromSeconds(3), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
+                git.RunRemoteAsync(TimeSpan.FromSeconds(5), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
             Assert.Equal(TacitError.GitFailed, warmup.Error);
             Assert.Contains("did not finish within", warmup.Message, StringComparison.Ordinal);
 
@@ -201,6 +229,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
     [Fact]
     public async Task TranscriptCollector_timeout_and_cancellation_do_not_leak_handles_or_unobserved_exceptions()
     {
+        await WarmUpPythonAsync();
         var raw = InitRepo("raw-timeout");
         var state = _home.PathFor("state-timeout");
         var slowScript = WriteScript("slow_plugin.py", """
@@ -265,6 +294,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
     [Fact]
     public async Task Subprocess_timeout_breaks_blocked_large_stdin_and_observes_expired_drain_faults()
     {
+        await WarmUpPythonAsync();
         var unobserved = new ConcurrentQueue<Exception>();
         void OnUnobserved(object? _, UnobservedTaskExceptionEventArgs e)
         {
@@ -306,13 +336,13 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             sys.exit(7)
             """);
 
-        // An intermediate child spawns a 2.5s sleeper inheriting stdout/stderr and exits immediately, severing the
+        // An intermediate child spawns a 4s sleeper inheriting stdout/stderr and exits immediately, severing the
         // PPID chain so Kill(entireProcessTree: true) leaves the detached sleeper holding the pipe open past
         // DrainTimeout (50ms), genuinely exercising reader disposal + aggregate/stream task fault observation.
         var lingerPidFile = _home.PathFor("linger.pid");
         var spawnerScript = WriteScript("spawn_detached.py", $$"""
             import os, subprocess, sys
-            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2.5)"], close_fds=False)
+            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4.0)"], close_fds=False)
             pid_path = {{JsonSerializer.Serialize(lingerPidFile)}}
             tmp_path = pid_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
@@ -401,7 +431,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             var lingered = await Subprocess.RunAsync(
                 lingerPsi,
                 stdin: null,
-                timeout: TimeSpan.FromMilliseconds(800),
+                timeout: TimeSpan.FromMilliseconds(1500),
                 CancellationToken.None,
                 drainTimeout: TimeSpan.FromMilliseconds(50));
             lingerSw.Stop();
@@ -410,11 +440,11 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             Assert.True(File.Exists(lingerPidFile), "Expected detached sleeper PID to be recorded before timeout.");
             var lingerPid = int.Parse(File.ReadAllText(lingerPidFile).Trim(), CultureInfo.InvariantCulture);
             Assert.True(IsProcessAlive(lingerPid), "Expected detached sleeper to survive KillTree so DrainTimeout genuinely expires.");
-            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(830) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(2200),
-                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 2.5s sleeper (elapsed={lingerSw.Elapsed}).");
+            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(1530) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(3500),
+                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 4s sleeper (elapsed={lingerSw.Elapsed}).");
 
             // Wait for the detached sleeper to exit naturally so any pending read faults settle before GC checks.
-            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(5)));
+            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(6)));
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
