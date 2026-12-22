@@ -15,7 +15,7 @@
     "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run build"
   },
   "dependencies": {
-    "3d-force-graph": "^1.81.5",
+    "3d-force-graph": "1.80.3",
     "@base-ui/react": "^1.10.0",
     "@number-flow/react": "^0.6.2",
     "@paper-design/shaders-react": "^0.0.84",
@@ -52,5 +52,8 @@
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "vite": "8.4.5"
+  },
+  "overrides": {
+    "three-forcegraph": "1.43.7"
   }
 }
