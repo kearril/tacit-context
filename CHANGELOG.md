@@ -1,40 +1,72 @@
 # Changelog
 
-All notable user-visible changes are recorded here starting from `1.0.0`. Each released version uses a `## <version> - <date>` heading (without the `v` prefix); upcoming changes live under `## Unreleased`. Entries are grouped under `Added`, `Changed`, `Removed`, `Fixed`, and `Security`, with breaking changes marked **Breaking:** and migration steps marked **Upgrade:**. Keep each entry to one user-visible change, led by a short bold title; implementation details stay out. Each version opens with its Chinese translation in a collapsed block, followed by the English entries.
+All notable user-visible changes are recorded here starting from `1.0.0`. Each released version uses a `## <version> - <date>` heading (without the `v` prefix); upcoming changes live under `## Unreleased`. Entries are grouped under `Added`, `Changed`, `Removed`, `Fixed`, and `Security`, with breaking changes marked **Breaking:** and migration steps marked **Upgrade:**. Keep each entry to one user-visible change, led by a short bold title; implementation details stay out. Each version opens with a one-line jump link to its Chinese translation, followed by the English entries and the collapsed Chinese block at the end.
 
 When a `v*` tag is pushed, the release workflow extracts the matching version section as the GitHub Release notes.
 
-## Unreleased
+## 2.3.0 - 2026-12-23
 
-<details>
-<summary>中文说明（点击展开）</summary>
-
-### 新增
-- **独立词法查找命令 `tacit raw find`（`POST /api/raw/find`）**：新增零模型纯 FTS5 原始对话查找入口，默认按单切块多词 `AND` 匹配（支持成对双引号短语、3 字以上中文相邻短语与 `--any` 切 `OR`）、按最近活跃时间倒序返回（默认 10 条，`--sort relevance` 切换 BM25 相关性排序），同会话优先选取对话正文实际命中的切块，并在多词场景下聚焦最佳覆盖摘录窗口及折叠工具占位符。
-
-### 移除
-- **移除 `tacit raw search --fast` 与 `POST /api/raw/search` 的 `fast` 字段**：零模型词法查找改由 `tacit raw find`（`POST /api/raw/find`）承担，托管区块与内置引导已同步切换，无需手动修改配置。
-
-### 修复
-- **常驻服务子进程句柄泄露**：`tacit serve` 执行后台 Git 同步与采集插件扫描后立即释放标准输入/输出/错误管道句柄，修复长期运行后进程句柄数（Windows）与孤立管道文件描述符（macOS/Linux）持续堆积的问题，并避免采集插件卡死在大量 `stdin` 写入时跳过超时中止。
-
-</details>
-
----
+> [中文说明 ↓](#zh-230)
 
 ### Added
-- **Dedicated lexical lookup `tacit raw find` (`POST /api/raw/find`)**: added a zero-model FTS5 lookup for captured transcripts that defaults to single-chunk `AND` across space-separated terms (with closed double-quoted phrases, adjacent matching for 3+ character CJK runs, and `--any` for `OR`), sorts newest sessions first (`--sort relevance` for BM25, default limit 10), prefers dialogue-body matches over title-only chunks within a session, and focuses excerpts on multi-term overlap windows or folded tool placeholders.
+- **Dedicated lexical lookup `tacit raw find` (`POST /api/raw/find`)**: added a zero-model full-text lookup for captured transcripts that matches all space-separated terms in the same chunk by default (with closed `"quoted phrases"`, adjacent matching for 3+ character CJK runs, and `--any` for OR), sorts newest sessions first (`--sort relevance` for BM25, default limit 10), prefers dialogue-body matches over title-only chunks within a session, and focuses excerpts on multi-term overlap windows or folded tool placeholders.
+
+### Changed
+- **Stronger page-to-workstream linking guidance**: updated the client managed block and `tacit guide` to prompt agents to link newly created or updated pages via `[[slug]]` from related pages and persistent sections of related workstreams (`Background`, `State`, or `## References`).
 
 ### Removed
 - **Removed `tacit raw search --fast` and the `fast` field on `POST /api/raw/search`**: zero-model lexical lookups now use `tacit raw find` (`POST /api/raw/find`); client managed blocks and built-in guidance update automatically with no manual config changes required.
 
 ### Fixed
-- **Subprocess handle leak in `tacit serve`**: background Git syncs and capture plugin scans now release their redirected standard stream pipe handles immediately on exit, error, timeout, or cancellation, stopping open handle counts (Windows) and orphan pipe descriptors (macOS/Linux) from growing during long-running sessions, and ensuring plugin timeouts still trigger when a stalled plugin stops reading large `stdin` payloads.
+- **Subprocess handle leak in `tacit serve`**: background Git syncs and capture plugin scans now release their standard stream handles immediately on exit, error, timeout, or cancellation, preventing handle growth on Windows and orphan pipe descriptors on macOS/Linux during long-running sessions, and ensuring plugin timeouts still trigger when a stalled plugin stops reading large `stdin` payloads.
+
+---
+
+<a id="zh-230"></a>
+<details>
+<summary><strong>中文说明（点击展开）</strong></summary>
+
+### 新增
+- **独立词法查找命令 `tacit raw find`（`POST /api/raw/find`）**：新增零模型全文检索入口，默认要求空白分隔的多个词在同一切块内同时命中（支持成对 `"双引号短语"`、3 字以上中文相邻短语及 `--any` 切换任一词命中），默认按最近活跃时间倒序返回 10 条（`--sort relevance` 切换 BM25 相关性排序），同会话优先选取对话正文实际命中的切块，并在多词或仅命中工具摘要时自动聚焦最佳覆盖窗口或折叠工具占位符。
+
+### 变更
+- **强化页面与主线关联引导**：更新客户端托管区块与 `tacit guide`，引导 Agent 在新建或更新页面后顺手将 `[[slug]]` 链接到相关页面与对应主线的持久小节（`Background`、`State` 或 `## References`）。
+
+### 移除
+- **移除 `tacit raw search --fast` 与 `POST /api/raw/search` 的 `fast` 字段**：零模型词法查找改由 `tacit raw find`（`POST /api/raw/find`）承担，托管区块与内置引导会自动切换，无需手动修改配置。
+
+### 修复
+- **常驻服务子进程句柄泄露**：`tacit serve` 执行后台 Git 同步与采集插件扫描后立即释放标准流句柄，修复长期运行后 Windows 进程句柄数与 macOS/Linux 孤立管道描述符持续堆积的问题，并避免插件卡死在大量 `stdin` 写入时跳过超时中止。
+
+</details>
 
 ## 2.2.0 - 2026-12-16
 
+> [中文说明 ↓](#zh-220)
+
+### Added
+- **Read-only context graph API**: added `GET /api/graph`, returning pages, workstreams, and indexed raw sessions for the overview graph.
+- **Web UI 2.0**: rebuilt the light/dark console with a GPU-batched 3D particle starfield overview (with a motion toggle, off by default), redesigned `Persona`, `Workstreams`, `Pages`, and `Raw` views with multi-select filters, grouped tool calls, and single-session deletion, a unified Bento `Settings` page, and refreshed brand, PWA, and full-color client icons.
+- **`tacit page show <slug>`**: prints a page's Markdown body without frontmatter and accepts `slug`, `slug.md`, or `pages/slug.md`; `--json` returns the original page document.
+
+### Changed
+- **Leaner `tacit page list` and `tacit ws show`**: `page list` prints compact `path  date  title` rows by default and accepts `--verbose` for line counts and summaries; `ws show` strips frontmatter and omits a `## References` section that only repeats wikilinks while keeping the resolved referenced-pages list.
+- **Updated agent guidance**: the managed block now names `tacit page show <slug>` and `tacit raw show <id>[#Lfrom-to]`; `tacit guide` and `tacit help` cover the new and updated commands.
+
+### Removed
+- **Breaking: removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**. `sessionsDir` is gone from `config.yaml`, client presets, the Settings HTTP API / OpenAPI contract, the Web UI client form, and capture plugin `stdin` payloads; source discovery belongs to each plugin, and the `stdin` `version` field is now the string `"1.1"`. Reference plugins (`claude.py`, `omp.py`, `antigravity.py`) default to each client's standard sessions folder and accept `--sessions-dir <path>`. **Upgrade:** remove `sessionsDir` entries from `config.yaml` and refresh locally copied reference plugins; unknown config keys fail validation.
+- **Breaking: removed `/api/activity` endpoints**: `GET /api/activity/days` and `GET /api/activity/{date}` are replaced by `GET /api/graph`.
+- **Breaking: legacy Web routes**: `/about` and `/settings/logs` were removed; both areas now live in the unified `/settings` page.
+
+### Fixed
+- **Settings unsaved-changes guard**: leaving Settings through the top navigation now opens a confirmation dialog instead of discarding edits.
+- **Unknown workstream status**: workstreams with a `status` outside `active`, `paused`, or `done` now show an "unknown status" badge in the Web UI; choosing a status fixes the file.
+
+---
+
+<a id="zh-220"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 新增
 - **只读上下文图 API**：新增 `GET /api/graph`，为概览图返回页面、主线与已索引的原始会话数据。
@@ -56,30 +88,19 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 </details>
 
----
-
-### Added
-- **Read-only context graph API**: added `GET /api/graph`, returning pages, workstreams, and indexed raw sessions for the overview graph.
-- **Web UI 2.0**: rebuilt the light/dark console with a GPU-batched 3D particle starfield overview (with a motion toggle, off by default), redesigned `Persona`, `Workstreams`, `Pages`, and `Raw` views with multi-select filters, grouped tool calls, and single-session deletion, a unified Bento `Settings` page, and refreshed brand, PWA, and full-color client icons.
-- **`tacit page show <slug>`**: prints a page's Markdown body without frontmatter and accepts `slug`, `slug.md`, or `pages/slug.md`; `--json` returns the original page document.
-
-### Changed
-- **Leaner `tacit page list` and `tacit ws show`**: `page list` prints compact `path  date  title` rows by default and accepts `--verbose` for line counts and summaries; `ws show` strips frontmatter and omits a `## References` section that only repeats wikilinks while keeping the resolved referenced-pages list.
-- **Updated agent guidance**: the managed block now names `tacit page show <slug>` and `tacit raw show <id>[#Lfrom-to]`; `tacit guide` and `tacit help` cover the new and updated commands.
-
-### Removed
-- **Breaking: removed `clients[].sessionsDir` and upgraded Capture Plugin Protocol to v1.1**. `sessionsDir` is gone from `config.yaml`, client presets, the Settings HTTP API / OpenAPI contract, the Web UI client form, and capture plugin `stdin` payloads; source discovery belongs to each plugin, and the `stdin` `version` field is now the string `"1.1"`. Reference plugins (`claude.py`, `omp.py`, `antigravity.py`) default to each client's standard sessions folder and accept `--sessions-dir <path>`. **Upgrade:** remove `sessionsDir` entries from `config.yaml` and refresh locally copied reference plugins; unknown config keys fail validation.
-- **Breaking: removed `/api/activity` endpoints**: `GET /api/activity/days` and `GET /api/activity/{date}` are replaced by `GET /api/graph`.
-- **Breaking: legacy Web routes**: `/about` and `/settings/logs` were removed; both areas now live in the unified `/settings` page.
-
-### Fixed
-- **Settings unsaved-changes guard**: leaving Settings through the top navigation now opens a confirmation dialog instead of discarding edits.
-- **Unknown workstream status**: workstreams with a `status` outside `active`, `paused`, or `done` now show an "unknown status" badge in the Web UI; choosing a status fixes the file.
-
 ## 2.1.1 - 2026-12-14
 
+> [中文说明 ↓](#zh-211)
+
+### Changed
+- **Faster CLI cold start**: release binaries ship ReadyToRun-precompiled without single-file decompression overhead, cutting typical CLI invocation latency by ~5x on macOS (`tacit status` and `tacit ws list` drop from ~180–190 ms to ~35–37 ms) with similar reductions on Windows and Linux.
+- **No proxy lookup for loopback CLI requests**: `tacit` calls to `127.0.0.1` now bypass system proxy detection, removing extra Windows registry/WinINet startup latency when a system proxy is configured.
+
+---
+
+<a id="zh-211"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 变更
 - **大幅缩短 CLI 冷启动耗时**：发行版二进制默认启用 ReadyToRun 预编译并关闭单文件启动期解压，macOS 上 `tacit status` 与 `tacit ws list` 等典型调用由 ~180–190 ms 降至 ~35–37 ms（约 5 倍），Windows 与 Linux 同步受益。
@@ -87,16 +108,31 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 </details>
 
----
-
-### Changed
-- **Faster CLI cold start**: release binaries ship ReadyToRun-precompiled without single-file decompression overhead, cutting typical CLI invocation latency by ~5x on macOS (`tacit status` and `tacit ws list` drop from ~180–190 ms to ~35–37 ms) with similar reductions on Windows and Linux.
-- **No proxy lookup for loopback CLI requests**: `tacit` calls to `127.0.0.1` now bypass system proxy detection, removing extra Windows registry/WinINet startup latency when a system proxy is configured.
-
 ## 2.1.0 - 2026-12-14
 
+> [中文说明 ↓](#zh-210)
+
+### Added
+- **Upgraded `tacit raw search`, `list`, and `show`**: added metadata pre-filters (`--machine`, `--client`, `--cwd`, `--since`, `--until`), zero-model `--fast` full-text search, and local-date temporal-preference ranking to `raw search`, backed by role-split transcript chunking (pure dialogue embeddings, bounded deduplicated tool clues in FTS5, folded `[N tools]` excerpts). `raw list` adds `--cwd` and `--since`; `raw show` renders clean Markdown dialogue with folded consecutive tools (`--tools` expands), `--to`, and `--tail`.
+- **Raw maintenance commands**: `tacit raw scan` adds `--client`, `--rescan` (re-parses source sessions in place without deleting older archives), and per-client error reporting; added machine-scoped `tacit raw clear [<id>] [--client <name>] --yes` (`POST /api/raw/clear`) with safe Git deletion commits and cursor retention on single-session clears.
+- **Contextual Pages search and referenced pages**: Pages search indexes `title` + `summary` context prefixes and returns compact cards with 1-based line ranges (`pages/<slug>.md#L<from>-<to>`) and valid `Links:`; `tacit ws show` and `GET /api/workstreams/{name}` append summaries of all `[[slug]]` pages referenced in the body.
+- **CLI ergonomics, `tacit restart`, and stronger `tacit check`**: added `tacit restart` to reload `config.yaml` in place and wait for apply or rollback; standardized `--json` across all commands except `init`, `serve`, `guide`, and `help`; expanded `tacit status` and tightened root help and managed-block/guide search instructions; `tacit check` now validates 3-key page headers, non-empty bodies, `[[slug]]` dead links across `pages/` and `workstreams/`, and high-confidence secrets.
+- **Rebuilt light/dark desktop Web console**: replaced the WebGL2 paper interface, bundled fonts, and standalone Web search page with a desktop-first console built on `shadcn/ui` (Base UI) and Tailwind CSS v4 supporting Light / Dark / System themes. Fixed 7-view navigation (`Overview`, `Persona`, `Workstreams`, `Pages`, `Raw`, `Settings` with Config & Logs, and `About`) provides instant local filtering, workstream status switching, live model probing, configuration editing, log viewing, and sync/reindex/capture/clear/restart actions.
+
+### Changed
+- **Breaking: renamed to TacitContext and `context/` repository**: renamed the project to **TacitContext** (CLI binary remains `tacit`), the curated context repository from `memory/` to `context/`, and the config key from `memory.path` to `context.path`. **Upgrade:** rename `~/.tacit/memory` to `~/.tacit/context` and update `config.yaml`.
+- **Breaking: evergreen 3-key Pages and native file editing**: narrowed `pages/<slug>.md` frontmatter to `title` (required single-line), `summary` (required single-line), and `updated` (`YYYY-MM-DD`), with a non-empty body enforced by `tacit check`. Removed `tacit page new`, `update`, `corroborate`, `supersede`, `history`, and `get`, their HTTP endpoints, write-time duplicate gating, and auxiliary model gating on workstream writes (`POST /api/workstreams`, `PUT /api/workstreams/{name}`). Agents edit `pages/<slug>.md` directly and validate with `tacit check`; the file watcher reindexes, embeds, commits, and pushes automatically.
+- **Breaking: independent Pages and Raw search pipelines**: removed mixed-pool `tacit search` and `POST /api/search`; added symmetric `tacit page search <query> [--limit N] [--json]` (`POST /api/pages/search`) and `tacit raw search <query> [filters] [--fast] [--limit N] [--json]` (`POST /api/raw/search`). `tacit page list` and `GET /api/pages` sort by `updated` descending with line counts, summaries, and `--limit` / `?limit=`.
+- **Breaking: pluginized transcript capture (`clients[].capture`)**: removed built-in client transcript parsers and `clients[].format`; replaced with Capture Plugin Protocol v1 (`clients[].capture` command array and optional `sessionsDir`), zero-dependency Python 3 reference plugins (`claude.py`, `omp.py`, `antigravity.py`), and [`docs/capture-plugins.md`](docs/capture-plugins.md). Capture watermarks moved to `state/capture.db`, untouched by `tacit reindex`.
+
+### Removed
+- **Breaking: removed v1 legacy compatibility**: dropped retired v1 write-journal replay branches, legacy commit-history parsing, and v1 directory layout checks.
+
+---
+
+<a id="zh-210"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 新增
 - **`tacit raw search` / `list` / `show` 升级**：`raw search` 新增元数据前置过滤（`--machine`、`--client`、`--cwd`、`--since`、`--until`）、零模型 `--fast` 纯词法快搜与本地日期时序偏好精排，底层按角色拆分切块（向量仅编码纯对话、FTS5 轻附去重工具线索、展示折叠连续 `[N tools]`）；`raw list` 支持 `--cwd` / `--since`；`raw show` 渲染干净 Markdown 对话、默认折叠连续工具（`--tools` 展开）并支持 `--to` / `--tail`。
@@ -116,28 +152,23 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 </details>
 
----
-
-### Added
-- **Upgraded `tacit raw search`, `list`, and `show`**: added metadata pre-filters (`--machine`, `--client`, `--cwd`, `--since`, `--until`), zero-model `--fast` full-text search, and local-date temporal-preference ranking to `raw search`, backed by role-split transcript chunking (pure dialogue embeddings, bounded deduplicated tool clues in FTS5, folded `[N tools]` excerpts). `raw list` adds `--cwd` and `--since`; `raw show` renders clean Markdown dialogue with folded consecutive tools (`--tools` expands), `--to`, and `--tail`.
-- **Raw maintenance commands**: `tacit raw scan` adds `--client`, `--rescan` (re-parses source sessions in place without deleting older archives), and per-client error reporting; added machine-scoped `tacit raw clear [<id>] [--client <name>] --yes` (`POST /api/raw/clear`) with safe Git deletion commits and cursor retention on single-session clears.
-- **Contextual Pages search and referenced pages**: Pages search indexes `title` + `summary` context prefixes and returns compact cards with 1-based line ranges (`pages/<slug>.md#L<from>-<to>`) and valid `Links:`; `tacit ws show` and `GET /api/workstreams/{name}` append summaries of all `[[slug]]` pages referenced in the body.
-- **CLI ergonomics, `tacit restart`, and stronger `tacit check`**: added `tacit restart` to reload `config.yaml` in place and wait for apply or rollback; standardized `--json` across all commands except `init`, `serve`, `guide`, and `help`; expanded `tacit status` and tightened root help and managed-block/guide search instructions; `tacit check` now validates 3-key page headers, non-empty bodies, `[[slug]]` dead links across `pages/` and `workstreams/`, and high-confidence secrets.
-- **Rebuilt light/dark desktop Web console**: replaced the WebGL2 paper interface, bundled fonts, and standalone Web search page with a desktop-first console built on `shadcn/ui` (Base UI) and Tailwind CSS v4 supporting Light / Dark / System themes. Fixed 7-view navigation (`Overview`, `Persona`, `Workstreams`, `Pages`, `Raw`, `Settings` with Config & Logs, and `About`) provides instant local filtering, workstream status switching, live model probing, configuration editing, log viewing, and sync/reindex/capture/clear/restart actions.
-
-### Changed
-- **Breaking: renamed to TacitContext and `context/` repository**: renamed the project to **TacitContext** (CLI binary remains `tacit`), the curated context repository from `memory/` to `context/`, and the config key from `memory.path` to `context.path`. **Upgrade:** rename `~/.tacit/memory` to `~/.tacit/context` and update `config.yaml`.
-- **Breaking: evergreen 3-key Pages and native file editing**: narrowed `pages/<slug>.md` frontmatter to `title` (required single-line), `summary` (required single-line), and `updated` (`YYYY-MM-DD`), with a non-empty body enforced by `tacit check`. Removed `tacit page new`, `update`, `corroborate`, `supersede`, `history`, and `get`, their HTTP endpoints, write-time duplicate gating, and auxiliary model gating on workstream writes (`POST /api/workstreams`, `PUT /api/workstreams/{name}`). Agents edit `pages/<slug>.md` directly and validate with `tacit check`; the file watcher reindexes, embeds, commits, and pushes automatically.
-- **Breaking: independent Pages and Raw search pipelines**: removed mixed-pool `tacit search` and `POST /api/search`; added symmetric `tacit page search <query> [--limit N] [--json]` (`POST /api/pages/search`) and `tacit raw search <query> [filters] [--fast] [--limit N] [--json]` (`POST /api/raw/search`). `tacit page list` and `GET /api/pages` sort by `updated` descending with line counts, summaries, and `--limit` / `?limit=`.
-- **Breaking: pluginized transcript capture (`clients[].capture`)**: removed built-in client transcript parsers and `clients[].format`; replaced with Capture Plugin Protocol v1 (`clients[].capture` command array and optional `sessionsDir`), zero-dependency Python 3 reference plugins (`claude.py`, `omp.py`, `antigravity.py`), and [`docs/capture-plugins.md`](docs/capture-plugins.md). Capture watermarks moved to `state/capture.db`, untouched by `tacit reindex`.
-
-### Removed
-- **Breaking: removed v1 legacy compatibility**: dropped retired v1 write-journal replay branches, legacy commit-history parsing, and v1 directory layout checks.
-
 ## 2.0.1 - 2026-12-12
 
+> [中文说明 ↓](#zh-201)
+
+### Changed
+- **Breaking: single-command read-only Persona CLI**: replaced `tacit rules` (`list`, `show`, `add`, `--all`) and `tacit review` (`list`, `approve`, `reject`) with `tacit persona <domain> [--client <name>]`.
+- **Breaking: retired `candidates.md` approval flow and Persona duplicate gate**: removed `candidates.md` staging/review, Persona rule duplicate checking (keeping the one-step duplicate gate for `page new`), `/api/rules*` and `/api/candidates*` endpoints, candidate counts in `GET /api/status` and `GET /api/activity/{date}`, and the Today sticky-note review board; domain filtering moved to `GET /api/persona/{domain}` (the raw file remains at `GET /api/persona`).
+- **Breaking: simplified Workstream CLI and HTTP write API**: replaced `tacit ws set`, `tacit ws log`, and `tacit ws status` with `tacit ws new <name> --summary ...` and `tacit ws update <name> [--status ...] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log ...]` (single atomic commit, refusing overwrites and missing targets). Removed `--status` filtering from `tacit ws list` and `GET /api/workstreams` (now grouped `active` → `paused` → `done`), and collapsed `/section`, `/log`, `/status` into `POST /api/workstreams` and `PUT /api/workstreams/{name}`.
+- **Direct file editing for `persona.md` and custom workstream sections**: agents edit `persona.md` directly after user confirmation (and may edit `workstreams/<name>.md` for custom sections), validate with `tacit check`, and rely on the file watcher to refresh managed blocks, commit, and push. Offline `tacit guide` prints the resolved `memory/` root with relative layer paths.
+- **Workstream `## Log` cap reduced to 4**: rolling `## Log` retention decreased from 10 to 4 entries (older entries stay in Git history).
+- **Upgrade compatibility**: `tacit init` no longer creates `candidates.md` or writes `/candidates.md merge=union` to `memory/.gitattributes`; `tacit check` ignores leftover `candidates.md`; conflict replay skips retired `rule-add`/`review-*` entries while still replaying legacy `ws-set`/`ws-log`/`ws-status` entries; Today activity renders historical `persona: add rule` and `ws: set/log/status` commits.
+
+---
+
+<a id="zh-201"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 变更
 - **破坏性变更：收敛为单层只读 Persona CLI**：以 `tacit persona <domain> [--client <name>]` 替代 `tacit rules`（`list` / `show` / `add` / `--all`）与 `tacit review`（`list` / `approve` / `reject`）。
@@ -149,20 +180,31 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 
 </details>
 
----
-
-### Changed
-- **Breaking: single-command read-only Persona CLI**: replaced `tacit rules` (`list`, `show`, `add`, `--all`) and `tacit review` (`list`, `approve`, `reject`) with `tacit persona <domain> [--client <name>]`.
-- **Breaking: retired `candidates.md` approval flow and Persona duplicate gate**: removed `candidates.md` staging/review, Persona rule duplicate checking (keeping the one-step duplicate gate for `page new`), `/api/rules*` and `/api/candidates*` endpoints, candidate counts in `GET /api/status` and `GET /api/activity/{date}`, and the Today sticky-note review board; domain filtering moved to `GET /api/persona/{domain}` (the raw file remains at `GET /api/persona`).
-- **Breaking: simplified Workstream CLI and HTTP write API**: replaced `tacit ws set`, `tacit ws log`, and `tacit ws status` with `tacit ws new <name> --summary ...` and `tacit ws update <name> [--status ...] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log ...]` (single atomic commit, refusing overwrites and missing targets). Removed `--status` filtering from `tacit ws list` and `GET /api/workstreams` (now grouped `active` → `paused` → `done`), and collapsed `/section`, `/log`, `/status` into `POST /api/workstreams` and `PUT /api/workstreams/{name}`.
-- **Direct file editing for `persona.md` and custom workstream sections**: agents edit `persona.md` directly after user confirmation (and may edit `workstreams/<name>.md` for custom sections), validate with `tacit check`, and rely on the file watcher to refresh managed blocks, commit, and push. Offline `tacit guide` prints the resolved `memory/` root with relative layer paths.
-- **Workstream `## Log` cap reduced to 4**: rolling `## Log` retention decreased from 10 to 4 entries (older entries stay in Git history).
-- **Upgrade compatibility**: `tacit init` no longer creates `candidates.md` or writes `/candidates.md merge=union` to `memory/.gitattributes`; `tacit check` ignores leftover `candidates.md`; conflict replay skips retired `rule-add`/`review-*` entries while still replaying legacy `ws-set`/`ws-log`/`ws-status` entries; Today activity renders historical `persona: add rule` and `ws: set/log/status` commits.
-
 ## 2.0.0 - 2026-12-10
 
+> [中文说明 ↓](#zh-200)
+
+Major v2 release built around a person-centered, dual-repo white-box memory architecture, a pure CLI workflow, single-shot decision-gated retrieval, automatic transcript capture, and a rebuilt paper-desk Web UI.
+
+### Added
+- **Dual-repo four-layer memory**: split curated Markdown (`memory/`: Persona, Workstreams, flat Pages) and redacted session transcripts (`raw/`) into two independent private Git repositories, organizing memory around the user and ongoing efforts across general and developer agents.
+- **One-step write gatekeeper and secret blocking**: new pages and rules run a single duplicate check before writing while blocking suspected secrets; active sessions retain full control over updating, corroborating, or superseding existing entries.
+- **Automatic multi-client transcript capture**: background capture for Claude Code, Oh My Pi (`omp`), and Antigravity (`agy`), extracting native session titles and single-line tool intents while filtering subagent logs and noise and redacting credentials.
+- **Rebuilt paper-desk Web UI**: redesigned into Today (18-week heatmap, daylight activity ruler, one-click candidate approval), Memory (Persona, Workstreams, Pages, Transcript Reader, Dual-Layer Search), and Settings, with a new folded-paper app icon, self-hosted fonts, and a configurable WebGL2 tactile paper engine (`/ui/settings/appearance`).
+- **Four-target prebuilt packages**: added native `linux-arm64` releases alongside `osx-arm64`, `win-x64`, and `linux-x64`, with automated Homebrew and Scoop updates.
+
+### Changed
+- **Breaking: pure CLI with managed context blocks**: replaced the local HTTP MCP server and client Skill symlinks with a noun-verb `tacit` CLI (`search`, `page`, `ws`, `rules`, `review`, `raw`, `guide`) and filtered `<!-- tacit:begin ... -->` context blocks supporting `{machine,client|client}` scoping.
+- **Breaking: two-layer hybrid retrieval without a reranker**: removed `models.reranker`; searches fuse Pages (with `supersedes` and `[[slug]]` graph expansion) and Transcripts into up to 16 full chunks scored alongside `none` in one decision-model call (default `abstainThreshold = 0.85`).
+- **Breaking: out-of-the-box private-network setup**: removed login passwords, built-in zip/WebDAV backups, and external prompt overrides. The service listens on all interfaces for loopback and private-network peers only (LAN / Tailscale), starts cleanly before models are configured, and supports inline model probing and in-process restart from Web Settings.
+- **Rate-limit-free update checks**: resolved the latest release on the server via GitHub's `releases/latest` redirect with a 5-hour cache instead of unauthenticated per-browser GitHub API requests.
+- **Breaking: upgrading from v1**: v2 changes repository layout, `config.yaml`, and client integration; migrate existing data to the v2 layout and verify with `tacit check`.
+
+---
+
+<a id="zh-200"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 v2 架构级大版本发布：围绕人本身重构为双 Git 仓白盒记忆、纯 CLI 与托管区块、单次决策门控的双层检索、多端原始对话自动采集，以及全新纸面书桌 Web 界面。
 
@@ -182,28 +224,24 @@ v2 架构级大版本发布：围绕人本身重构为双 Git 仓白盒记忆、
 
 </details>
 
----
-
-Major v2 release built around a person-centered, dual-repo white-box memory architecture, a pure CLI workflow, single-shot decision-gated retrieval, automatic transcript capture, and a rebuilt paper-desk Web UI.
-
-### Added
-- **Dual-repo four-layer memory**: split curated Markdown (`memory/`: Persona, Workstreams, flat Pages) and redacted session transcripts (`raw/`) into two independent private Git repositories, organizing memory around the user and ongoing efforts across general and developer agents.
-- **One-step write gatekeeper and secret blocking**: new pages and rules run a single duplicate check before writing while blocking suspected secrets; active sessions retain full control over updating, corroborating, or superseding existing entries.
-- **Automatic multi-client transcript capture**: background capture for Claude Code, Oh My Pi (`omp`), and Antigravity (`agy`), extracting native session titles and single-line tool intents while filtering subagent logs and noise and redacting credentials.
-- **Rebuilt paper-desk Web UI**: redesigned into Today (18-week heatmap, daylight activity ruler, one-click candidate approval), Memory (Persona, Workstreams, Pages, Transcript Reader, Dual-Layer Search), and Settings, with a new folded-paper app icon, self-hosted fonts, and a configurable WebGL2 tactile paper engine (`/ui/settings/appearance`).
-- **Four-target prebuilt packages**: added native `linux-arm64` releases alongside `osx-arm64`, `win-x64`, and `linux-x64`, with automated Homebrew and Scoop updates.
-
-### Changed
-- **Breaking: pure CLI with managed context blocks**: replaced the local HTTP MCP server and client Skill symlinks with a noun-verb `tacit` CLI (`search`, `page`, `ws`, `rules`, `review`, `raw`, `guide`) and filtered `<!-- tacit:begin ... -->` context blocks supporting `{machine,client|client}` scoping.
-- **Breaking: two-layer hybrid retrieval without a reranker**: removed `models.reranker`; searches fuse Pages (with `supersedes` and `[[slug]]` graph expansion) and Transcripts into up to 16 full chunks scored alongside `none` in one decision-model call (default `abstainThreshold = 0.85`).
-- **Breaking: out-of-the-box private-network setup**: removed login passwords, built-in zip/WebDAV backups, and external prompt overrides. The service listens on all interfaces for loopback and private-network peers only (LAN / Tailscale), starts cleanly before models are configured, and supports inline model probing and in-process restart from Web Settings.
-- **Rate-limit-free update checks**: resolved the latest release on the server via GitHub's `releases/latest` redirect with a 5-hour cache instead of unauthenticated per-browser GitHub API requests.
-- **Breaking: upgrading from v1**: v2 changes repository layout, `config.yaml`, and client integration; migrate existing data to the v2 layout and verify with `tacit check`.
-
 ## 1.1.0 - 2026-11-22
 
+> [中文说明 ↓](#zh-110)
+
+### Added
+- **Explicit page evolution (`supersedes`) and 1-hop graph recall**: detail pages support an optional `supersedes` header field via `write_page` (`create` / `update_header`) with cycle checks and consolidation format validation. Superseded pages are treated as overturned in retrieval and workstream briefs, and `recall` performs bounded 1-hop expansion along `supersedes` and `related` links while surfacing status headers (`overturned -> <replacement>`) and concise `Links:` hints.
+- **Transparent Recall Trace and page evolution UI**: Recall Trace displays graph-expansion badges, overturned states, raw vs. adjusted final scores, and adaptive cutoff fates (`BelowRelativeFloor`, `BeyondActivityCap`); detail page views show `Superseded by`, `Supersedes`, and `Related` links alongside an overturned badge.
+- **Expanded 92-query benchmark suite**: added `current-state`, `activity-vs-page`, and `graph-hop` stress queries and `supersedes` chains, raising 92-query `Qwen3-0.6B` reference results from 94.7% → 100.0% Recall@5, 0.885 → 0.967 MRR, and 0% → 52.9% negative abstention.
+
+### Changed
+- **Ranking favors current decisions and detail pages**: active replacements rank ahead of overturned decisions (even on legacy-phrased queries) without hiding historical rationale when queried directly. General searches prioritize detail pages over older single-line activities with gentle recency decay on activities only; explicit `kind=activities` searches remain unaffected.
+- **Two-layer adaptive gating**: raised the default `retrieval.minRerankScore` floor from `0.001` to `0.20` and added adaptive `topK` truncation (relative-to-best score cutoff and activity slot caps in general searches) so focused queries stay concise and out-of-corpus queries abstain cleanly.
+
+---
+
+<a id="zh-110"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 新增
 - **显式页面演进（`supersedes`）与 1-hop 图扩展检索**：细节页新增可选 `supersedes` 页头字段，`write_page`（`create` / `update_header`）支持写入并校验存在性与无环约束，整理报告自动检查失效或成环引用；被取代的页面在检索与主线简报中视为已推翻，`recall` 沿 `supersedes` 与 `related` 执行有界 1-hop 扩展，并标注状态（`overturned -> <替代页>`）与精简 `Links:` 提示。
@@ -216,21 +254,23 @@ Major v2 release built around a person-centered, dual-repo white-box memory arch
 
 </details>
 
----
-
-### Added
-- **Explicit page evolution (`supersedes`) and 1-hop graph recall**: detail pages support an optional `supersedes` header field via `write_page` (`create` / `update_header`) with cycle checks and consolidation format validation. Superseded pages are treated as overturned in retrieval and workstream briefs, and `recall` performs bounded 1-hop expansion along `supersedes` and `related` links while surfacing status headers (`overturned -> <replacement>`) and concise `Links:` hints.
-- **Transparent Recall Trace and page evolution UI**: Recall Trace displays graph-expansion badges, overturned states, raw vs. adjusted final scores, and adaptive cutoff fates (`BelowRelativeFloor`, `BeyondActivityCap`); detail page views show `Superseded by`, `Supersedes`, and `Related` links alongside an overturned badge.
-- **Expanded 92-query benchmark suite**: added `current-state`, `activity-vs-page`, and `graph-hop` stress queries and `supersedes` chains, raising 92-query `Qwen3-0.6B` reference results from 94.7% → 100.0% Recall@5, 0.885 → 0.967 MRR, and 0% → 52.9% negative abstention.
-
-### Changed
-- **Ranking favors current decisions and detail pages**: active replacements rank ahead of overturned decisions (even on legacy-phrased queries) without hiding historical rationale when queried directly. General searches prioritize detail pages over older single-line activities with gentle recency decay on activities only; explicit `kind=activities` searches remain unaffected.
-- **Two-layer adaptive gating**: raised the default `retrieval.minRerankScore` floor from `0.001` to `0.20` and added adaptive `topK` truncation (relative-to-best score cutoff and activity slot caps in general searches) so focused queries stay concise and out-of-corpus queries abstain cleanly.
-
 ## 1.0.1 - 2026-11-22
 
+> [中文说明 ↓](#zh-101)
+
+### Added
+- **Automated package manager releases**: update Homebrew tap and Scoop bucket on stable tags.
+- **Retrieval and performance benchmarks**: in-repo benchmark harness (`recall` and `perf`) with a 38-page / 78-query built-in corpus and benchmark guide (`docs/benchmarks.md`).
+- **Documentation**: updated README and upgrade guides covering Homebrew/Scoop installation, auxiliary model setups, and benchmark reference numbers.
+
+### Changed
+- **Faster local vector search and indexing**: streamed zero-copy vector scanning with SIMD cosine distance, bounded top-K selection, and batched full-index sync cut 10,000-unit vector search latency by ~4x (to ~7.7 ms P50) and per-query allocations from ~46 MB to ~33 KB.
+
+---
+
+<a id="zh-101"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 新增
 - **自动更新包管理器渠道**：正式版 tag 发布时自动更新 Homebrew tap 与 Scoop bucket。
@@ -242,20 +282,25 @@ Major v2 release built around a person-centered, dual-repo white-box memory arch
 
 </details>
 
----
-
-### Added
-- **Automated package manager releases**: update Homebrew tap and Scoop bucket on stable tags.
-- **Retrieval and performance benchmarks**: in-repo benchmark harness (`recall` and `perf`) with a 38-page / 78-query built-in corpus and benchmark guide (`docs/benchmarks.md`).
-- **Documentation**: updated README and upgrade guides covering Homebrew/Scoop installation, auxiliary model setups, and benchmark reference numbers.
-
-### Changed
-- **Faster local vector search and indexing**: streamed zero-copy vector scanning with SIMD cosine distance, bounded top-K selection, and batched full-index sync cut 10,000-unit vector search latency by ~4x (to ~7.7 ms P50) and per-query allocations from ~46 MB to ~33 KB.
-
 ## 1.0.0 - 2026-11-21
 
+> [中文说明 ↓](#zh-100)
+
+First public release of TacitMemory, a local-first personal memory system for AI coding clients over MCP.
+
+### Added
+- **Structured Markdown memory**: plain-text Git repository under `~/.tacit/memory` with persona, workstreams, topic pages, and monthly activity logs.
+- **Cross-client MCP service**: single local HTTP server supporting multiple AI coding clients concurrently, with one-command binding presets and generated skills.
+- **Hybrid retrieval and consolidation**: local hybrid search combining full-text, vector, and rerank scoring, plus LLM-assisted judgment and consolidation workflows.
+- **Web UI**: built-in management console with dashboard, recall trace inspection, memory browser, prompt editor, and settings.
+- **Backup and multi-machine sync**: automated local backups, optional WebDAV remote backups, and Git-based multi-machine memory synchronization.
+- **Prebuilt binaries**: self-contained releases for Windows (`win-x64`), macOS (`osx-arm64`), and Linux (`linux-x64`) with SHA-256 checksums and build provenance attestations.
+
+---
+
+<a id="zh-100"></a>
 <details>
-<summary>中文说明（点击展开）</summary>
+<summary><strong>中文说明（点击展开）</strong></summary>
 
 TacitMemory 首个正式公开版本，面向 AI 编码客户端的本地优先、白盒个人记忆系统。
 
@@ -268,16 +313,3 @@ TacitMemory 首个正式公开版本，面向 AI 编码客户端的本地优先�
 - **三平台预编译包**：提供 Windows（`win-x64`）、macOS（`osx-arm64`）与 Linux（`linux-x64`）自包含发行包，附带 SHA-256 校验与构建来源证明。
 
 </details>
-
----
-
-First public release of TacitMemory, a local-first personal memory system for AI coding clients over MCP.
-
-### Added
-- **Structured Markdown memory**: plain-text Git repository under `~/.tacit/memory` with persona, workstreams, topic pages, and monthly activity logs.
-- **Cross-client MCP service**: single local HTTP server supporting multiple AI coding clients concurrently, with one-command binding presets and generated skills.
-- **Hybrid retrieval and consolidation**: local hybrid search combining full-text, vector, and rerank scoring, plus LLM-assisted judgment and consolidation workflows.
-- **Web UI**: built-in management console with dashboard, recall trace inspection, memory browser, prompt editor, and settings.
-- **Backup and multi-machine sync**: automated local backups, optional WebDAV remote backups, and Git-based multi-machine memory synchronization.
-- **Prebuilt binaries**: self-contained releases for Windows (`win-x64`), macOS (`osx-arm64`), and Linux (`linux-x64`) with SHA-256 checksums and build provenance attestations.
-
