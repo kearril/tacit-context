@@ -1,12 +1,10 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="88" alt="TacitContext" />
+  <img src="docs/images/logo.png" width="84" alt="TacitContext" />
   <h1>TacitContext</h1>
-  <p>A quiet layer of tacit context shared across your AI agents—out of the way until it matters.</p>
+  <p>A personal cross-client AI context layer — plain Markdown + private Git, quiet by default, retrieved on demand via CLI.</p>
   <p>
     <a href="https://github.com/kearril/tacit-context/releases"><img src="https://img.shields.io/github/v/release/kearril/tacit-context?include_prereleases&label=version&color=4C566A" alt="Version" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5E81AC" alt="License" /></a>
-    <img src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white" alt=".NET 11" />
-    <img src="https://img.shields.io/badge/Bun-Web_UI-14151a?logo=bun&logoColor=fbf0df" alt="Bun" />
     <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-434C5E" alt="Platforms" />
   </p>
   <p>
@@ -14,100 +12,155 @@
   </p>
 </div>
 
-> **Quiet in the background. Precise on demand. Yours across every agent and device.**
-
-Most memory hooks inject speculative snippets after every user message or run hidden LLMs to rewrite summaries in the background—adding noise to the conversation and turning your long-term personal context into a black box.
-
-TacitContext stays silent by default. A thin static managed block keeps only your core habits, domain triggers, and active workstream summaries in your user-level instruction files (such as `AGENTS.md` / `CLAUDE.md`), leaving every prompt clean. Whenever an agent actually needs domain guidance, workstream state, evergreen notes, or a past conversation, it pulls exactly what it needs through the `tacit` CLI. Any agent client capable of reading/writing files and running shell commands works out of the box, with per-machine and per-client filtering for global rule projection.
-
-Everything lives locally as plain Markdown (`context/`) and redacted JSONL (`raw/`) in two private Git repositories you own, served by a single private-network process with a light/dark Web console (`http://127.0.0.1:18888` locally by default).
-
-<details>
-<summary>Screenshots (light / dark)</summary>
-
 | | Light | Dark |
 | :---: | :---: | :---: |
-| **Overview** | ![Overview — light theme](docs/images/screenshots/overview-light.png) | ![Overview — dark theme](docs/images/screenshots/overview-dark.png) |
-| **Pages** | ![Pages — light theme](docs/images/screenshots/pages-light.png) | ![Pages — dark theme](docs/images/screenshots/pages-dark.png) |
+| **Overview** | ![Overview — Light theme](docs/images/screenshots/overview-light.png) | ![Overview — Dark theme](docs/images/screenshots/overview-dark.png) |
+| **Pages** | ![Pages — Light theme](docs/images/screenshots/pages-light.png) | ![Pages — Dark theme](docs/images/screenshots/pages-dark.png) |
 
-</details>
+## Why TacitContext
 
-## How You and Your Agent Work Together
+Rather than relying on fragile background summarization pipelines to guess what to remember, TacitContext keeps long-term context in **plain Markdown + Git**. As frontier models keep improving, judgment stays with your primary agent—searching and reading on demand—while your context remains durable across model and client churn.
 
-TacitContext is a **semi-automated, human-agent co-governed** context layer: capture, indexing, and sync run automatically in the background, while you and your primary agents collaborate on rule maintenance, knowledge preservation, and on-demand retrieval across four context layers. In everyday use you do not need to memorize commands—just tell your agent in natural language what you need, and it decides which layer to read from and where to write new conclusions:
+TacitContext separates your long-term context into **two user-owned, transparent, private Git repositories** (`context/` for curated rules, workstreams, and knowledge pages; `raw/` for redacted session transcripts):
 
-- **Persona** — *Who you are and how to work with you*
-  Holds your durable boundaries, working habits, machine environment, and rules for specific situations. At the start of each new conversation, the core subset is loaded automatically through the managed block; when a task enters a specific domain, the agent loads the detailed rules on demand. **Changes to these rules require your explicit approval**; agents never rewrite them silently.
-- **Workstreams** — *What you are working on*
-  Records the background, conventions, latest progress, and handoff log of ongoing initiatives. Once you ask your agent to create a workstream for something, any new session—on another tool or device—can read it and pick up where you left off; update it at milestones and archive it when done.
-- **Pages** — *Conclusions worth keeping long-term*
-  A personal knowledge base co-authored with your agents, where technical decisions, debugging lessons, research notes, project references, and anything else worth keeping across sessions can be written. Agents save useful conclusions as they work and search Pages first when related topics come up; outdated pages are updated in place or deleted.
-- **Transcripts (archived under `raw/`)** — *A safety net for everything you have said*
-  Capture plugins redact and archive raw conversations from each client and device in the background as a safety net. Even if something was not summarized into Pages at the time, you can ask your agent to search past conversations later.
+| Dimension | Built-in Client Auto-Memory | Memory Plugins / Memory Servers | Manual `CLAUDE.md` + Notes | **TacitContext** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Cross-client & portability** | Locked into a single client | Tied to specific protocols or servers | Manual copy and sync across tools | **Private Git repos, per-machine/client projection, switch tools anytime** |
+| **Context hygiene** | Injects speculative snippets each turn | Hook-driven per-turn injection adds noise | Grows over time, bloats resident prompt | **Thin static managed block only; everything else retrieved via `tacit` CLI** |
+| **Transparency & control** | Black-box writes, hard to audit | Background LLM rewrites cost tokens and drift | Plain text, lacks structural checks | **Plain Markdown + Git history; `persona.md` edits require consent; zero background LLM rewrites** |
+| **Transcript safety net** | Relies on vendor summaries | Background extraction loses verbatim detail | No auto-archiving or cross-client lookup | **Plugin-driven redacted `raw/` archive with semantic + zero-model lexical search** |
 
-Collaboration usually works like this: you say "pick up the deployment issue from last time" in any client, and your primary agent first reads the active workstream index in the managed block, then fetches the corresponding handoff state. After the issue is solved, you tell it to "save what we concluded this time"; it writes the result to `pages/` and updates the workstream if needed. If you want every client to follow a new rule from now on, it asks for your approval before editing `persona.md`.
-
-This collaboration does not depend on any particular client or model: the managed block lives in each client's own instruction file, reads and writes go through the `tacit` CLI and plain file operations, and rules, workstreams, and knowledge are stored as Markdown in your own Git repositories. Whichever agent client or model provider you switch to, your long-term context follows you unchanged and is never locked into a single client or model vendor.
-
-> **Who it's for**: People who care about clean context windows and want **transparent co-governance** with their agents—treating personal rules and knowledge like plain-text notes or code. If you prefer a hands-off, fully automated background memory daemon, that is a different design trade-off.
+> **Who it is for & scope**: Built for individual developers who want to **switch AI clients and models freely without vendor lock-in**, care about context hygiene, and prefer **transparent co-governance** of long-term rules and knowledge alongside their agent. Designed for single-user local or trusted private-network use—not multi-user memory backends or zero-touch automatic memory.
 
 ## Quick Start
 
-Prebuilt releases are self-contained binaries (`osx-arm64`, `win-x64`, `linux-x64`, `linux-arm64`); the core service needs only `git` on `PATH` at runtime. Multi-machine sync, running in the background as a service, and the full configuration reference are in [`docs/operations.md`](docs/operations.md).
+Prebuilt releases ship as self-contained single-process binaries (`osx-arm64`, `win-x64`, `linux-x64`, `linux-arm64`). The core service only requires `git` on your `PATH`; see [`docs/operations.md`](docs/operations.md) for multi-machine Git sync, background daemons, and full configuration.
 
-> **Prefer to let an AI Agent do it?** Send it this prompt:
+> **Or ask your AI agent to set it up** by sending this prompt:
 
 ```text
-Please read the README at https://github.com/kearril/tacit-context and the documents it references, then deploy TacitContext on this machine and configure `tacit serve` to run in the background. Ask me to confirm before writing model endpoints, remote URLs, or client configuration.
+Read the README and linked docs at https://github.com/kearril/tacit-context, install TacitContext on this machine, and configure `tacit serve` to run in the background; confirm with me before writing model endpoints, Git remotes, or client configuration.
 ```
 
-1. **Install**: Install `tacit` with a package manager, or download the archive for your architecture from [Releases](https://github.com/kearril/tacit-context/releases):
+### 1. Install
 
-   ```bash
-   # Homebrew (macOS Apple Silicon / Linux x64 / Linux ARM64)
-   brew install kearril/tap/tacit
+Install `tacit` via a package manager, or download the archive for your platform from [Releases](https://github.com/kearril/tacit-context/releases):
 
-   # Scoop (Windows x64)
-   scoop bucket add kearril https://github.com/kearril/scoop-bucket
-   scoop install tacit
-   ```
+```bash
+# Homebrew (macOS Apple Silicon / Linux x64 / Linux ARM64)
+brew install kearril/tap/tacit
 
-  Prebuilt packages and archives do not include capture plugins. Capture is driven entirely by external plugins: each plugin decides its own data sources, filtering rules, and capture granularity, so when a client's log format changes you can update your local plugin without waiting for a TacitContext release. The repository ships three reference scripts the author uses daily (`claude.py`, `omp.py`, `antigravity.py`, for Claude Code, Oh My Pi, and Antigravity CLI), ready to copy into `~/.tacit/plugins/` or adapt as needed; for Desktop apps or other clients, write your own plugin per [`docs/capture-plugins.md`](docs/capture-plugins.md). **Recommended for your regular clients**: once a client's `capture` command is set in `config.yaml` or the Web Settings page, the service collects automatically and redacts before archiving to `raw/`; you can browse the Web Raw page without configuring auxiliary models.
+# Scoop (Windows x64)
+scoop bucket add kearril https://github.com/kearril/scoop-bucket
+scoop install tacit
+```
 
-2. **Initialize and Start**: Initialize the dual repositories, then start the service:
+### 2. Initialize and start the service
 
-   ```bash
-   tacit init
-   tacit serve
-   ```
+```bash
+tacit init
+tacit serve
+```
 
-3. **Open and Configure**: Open `http://127.0.0.1:18888/` in a local browser (the service accepts loopback and private-network sources only). In the Settings page, add each client (with its own `contextFile`) and the two auxiliary models (with live probing), or edit `~/.tacit/config.yaml` directly (fields and examples in [`docs/operations.md`](docs/operations.md)). The service still starts without models; full retrieval is just unavailable.
+### 3. Configure clients and verify
 
-   Open each client's `contextFile` and confirm a `<!-- tacit:begin ... -->` managed block has appeared to finish deployment. Optional checks: `tacit check` validates config and the `context/` repository, and `tacit probe` sends live requests to the configured model endpoints. Agents can run `tacit guide` anytime for the writing manual, or `tacit --help` for all commands.
+1. Open the local Web UI at `http://127.0.0.1:18888/` (loopback and private-network sources only), add your clients (each with its own `contextFile`, e.g. `~/.claude/CLAUDE.md`), and optionally fill in an **embedding model** (OpenAI Embeddings-compatible API) and a **decision model** (TypeSafe System One protocol or Cloudflare `clef`), then probe them; or edit `~/.tacit/config.yaml` directly (see [`docs/operations.md`](docs/operations.md)). The service starts cleanly without models configured—rule projection, workstream read/write, and `tacit raw find` work immediately.
+2. Open each client's `contextFile` and confirm the `<!-- tacit:begin ... -->` managed block is present.
+
+```bash
+tacit status   # Service health, dual-repo sync, client injection, and vector coverage
+tacit check    # Offline check for config, Markdown format, [[slug]] links, and leaked secrets
+tacit probe    # Probe configured embedding and decision model endpoints
+```
+
+<details>
+<summary>Optional: Enable automatic transcript capture plugins (recommended)</summary>
+
+Package managers and release archives do not bundle capture plugins. Transcript capture is driven by external plugins (language-agnostic, see [`docs/capture-plugins.md`](docs/capture-plugins.md)), so when a client changes its log format you only update the local script instead of waiting for a new TacitContext release.
+
+Three zero-dependency Python 3 reference scripts (`claude.py`, `omp.py`, `antigravity.py` for Claude Code, Oh My Pi, and Antigravity CLI) are provided in [`plugins/capture/`](plugins/capture/). Download the scripts you need into `~/.tacit/plugins/` and set each client's `capture` command in `config.yaml` or the Web settings page to archive redacted transcripts into `raw/`—browsable in the Web UI and searchable via `tacit raw find` even before configuring auxiliary models.
+
+</details>
+
+## How It Works
+
+<p align="center">
+  <img src="docs/images/workflow.svg" width="100%" alt="TacitContext workflow architecture: AI clients read a thin static managed block and retrieve on demand through the tacit CLI and local single-process service backed by two private Git repositories (context/ and raw/)" />
+</p>
+
+Capture, indexing, managed-block projection, and dual-repo Git sync run automatically in the background; rule curation, workstream handoffs, and knowledge pages are co-governed by you and your primary agent across **four context layers** (in daily use, just talk to your agent naturally—no commands to memorize):
+
+- **Persona** (`context/persona.md`) — Long-term rules, defaults, capabilities, and trigger-based domain rules. Filtered per machine and client, projecting only core rules and domain triggers into the managed block; detailed domain rules load on demand via `tacit persona <domain>`. **Edits to `persona.md` always require your explicit consent.**
+- **Workstreams** (`context/workstreams/<slug>.md`) — Background, conventions, current state, and a rolling handoff log for ongoing work. Active workstreams keep a one-line summary in the managed block; switch clients or machines and pick up immediately via `tacit ws show <name>`.
+- **Pages** (`context/pages/<slug>.md`) — Your evergreen personal knowledge base (decisions, troubleshooting notes, research takeaways) with `[[slug]]` links. Never auto-injected; searched and read on demand through the dedicated Pages pipeline.
+- **Transcripts** (`raw/`, redacted JSONL) — Automatically archived by capture plugins across clients and machines, with mandatory host-side secret redaction before writing. **Never auto-injected**; serves strictly as a fallback safety net.
+
+> **Bonus usage (read-only sharing with web & mobile AI clients)**: Because `context/` is a lean, secret-checked, plain Markdown private Git repository separate from `raw/`, you can also connect its remote directly to web chat or mobile AI clients that support reading private GitHub repositories (such as Claude, ChatGPT, Gemini, Grok Bot, or Muse) as read-only high-level background. Connect only `context/`—never `raw/`—and keep edits and write-backs in your local clients and Git workflow.
+
+### What It Looks Like in Practice
+
+**Managed block in a client's instruction file** (thin static index and core rules only; everything outside the block is preserved byte for byte):
+
+```markdown
+<!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->
+Machine: dev-box — Primary workstation
+
+## Must
+- Always provide an executable rollback plan before altering database schemas.
+
+## Domains
+When one applies, run `tacit persona <domain> --client claude` and follow its rules.
+- db-migration: When writing data migration scripts or changing production indexes
+
+## Workstreams
+When the work enters one, run `tacit ws show <name>` first.
+- query-latency: Bring event table P99 query latency back under 100ms
+
+## Context
+- ...
+<!-- tacit:end -->
+```
+
+**On-demand retrieval via `tacit` CLI** (compact cards with exact line ranges and outgoing links):
+
+```text
+$ tacit page search "PostgreSQL connection pool exhausted"
+1. pages/postgres-slow-query.md#L5-18  (2026-10-06)  PostgreSQL Connection Pool Exhaustion and Slow Query Backlog
+   Summary: Peak-hour API P99 latency spiked from 40ms to 8.5s with NpgsqlException pool exhaustion...
+   Match: Sorted pg_stat_statements by total_exec_time and found event_logs at 12M rows missing a composite index...
+   Links: pages/cloud-snapshot-backup.md, pages/incremental-watermark.md
+
+$ tacit raw find "statement_timeout" --since 30d
+1. raw:dev-box/claude/2026-10/s-042#L28-41  (2026-10-06 · api-service)  Investigate peak-hour pool timeouts
+   Match: user: API started throwing connection pool exhausted at 9 AM ... [3 tools] ... assistant: Set statement_timeout = '15s' on the app role to cut off runaway queries.
+```
 
 ## Benchmarks
 
-Measured on the production search pipeline (`harrier-oss-v1-0.6b` + `jev-latest`, `abstainThreshold = 0.85`):
+TacitContext runs **zero background LLM rewrites**. A single semantic lookup combines the embedded local engine (SQLite FTS5 + in-memory SIMD vectors) with one probabilistic gating pass (selecting from up to 16 candidates or abstaining). Measured baseline under **single-turn static retrieval without pre-filters** (local `0.6B` embedding model `microsoft/harrier-oss-v1-0.6b` + decision model TypeSafe `jev-latest`, `abstainThreshold = 0.85`):
 
-| Dataset | Queries | Recall@5 | Hit@1 | MRR |
-| :--- | :--- | ---: | ---: | ---: |
-| Built-in corpus (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **1.000** |
-| LongMemEval-S | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** |
-| LoCoMo | 1,982 (all positive) | **86.6%** | **78.8%** | **0.839** |
+- **High signal-to-noise, zero false-clue misses**: Across all 458 positive questions in LongMemEval-S, **0 (0.0%)** returned non-empty results missing the target session—whenever the gate did not abstain, the target was hit 100% of the time, with `92.6%` `Hit@1` (and only `5.5%` conservative abstention).
+- **Millisecond local engine**: On Apple Silicon with 2,000 chunks (1024-dim vectors), FTS5 P50 is `0.44 ms`, hybrid recall P50 is `4.44 ms`, and end-to-end local pipeline P50 is `4.48 ms`.
 
-On a 2,000-chunk, 1024-dim local index in an Apple Silicon reference environment, FTS5 runs at **0.44 ms** P50, hybrid recall at **4.44 ms** P50, and the end-to-end local search pipeline at **4.48 ms** P50. These numbers reflect **single-shot static retrieval**; in real workflows, your primary agent can follow up across multiple tool calls, traverse `[[slug]]` links, or run `tacit raw find` for zero-model lexical lookups. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md).
+| Dataset | Size | Recall@5 | Hit@1 | MRR | False Abstain |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Built-in dual-pipeline (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **1.000** | **0.0%** |
+| LongMemEval-S (raw transcripts) | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** | **5.5%** |
+| LoCoMo (long raw transcripts) | 1,982 (all pos) | **86.6%** | **78.8%** | **0.839** | **5.5%** |
+
+These figures reflect the single-turn static lower bound; in practice, your primary agent can combine metadata pre-filters (`--since` / `--cwd` / `--client`), follow `[[slug]]` links, or run `tacit raw find` across multiple turns. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md) (Chinese).
 
 ## Documentation
 
-> Detailed docs under `docs/` are written in Simplified Chinese; `tacit --help`, `tacit guide`, and `/api/openapi.json` are in English.
+The documentation in `docs/` is currently written in Simplified Chinese:
 
-- [`docs/design.md`](docs/design.md) — Core system design: four-layer model, independent Pages/Raw retrieval, managed blocks, dual-repo sync, and security boundaries
-- [`docs/operations.md`](docs/operations.md) — Data layout, file formats, environment variables, `config.yaml` reference, multi-machine sync, maintenance, troubleshooting, and packaging
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1.1 specification (`stdin` JSON / `stdout` NDJSON) and zero-third-party-dependency Python 3 reference plugins
-- [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin and Web conventions, and testing seams
-- [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval and local index performance baselines and reproduction
-- [`CHANGELOG.md`](CHANGELOG.md) — Bilingual release notes and version history
+- [`docs/design.md`](docs/design.md) — Core architecture: four-layer model, isolated dual-pipeline retrieval, managed-block projection, dual-repo sync, and security boundaries
+- [`docs/operations.md`](docs/operations.md) — Data layout, file format reference, `config.yaml` options, multi-machine sync, maintenance, troubleshooting, and packaging
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1.1 and zero-dependency Python 3 reference scripts
+- [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin & frontend conventions, and testing seams
+- [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval recall and local performance baselines with reproduction steps
+- [`CHANGELOG.md`](CHANGELOG.md) — Bilingual (English & Chinese) release history
 
 ## License & Feedback
 
-Released under the [Apache License 2.0](LICENSE). Questions and bug reports are welcome via [GitHub Issues](https://github.com/kearril/tacit-context/issues).
+Licensed under the [Apache License 2.0](LICENSE). Questions, bug reports, and suggestions are welcome via [GitHub Issues](https://github.com/kearril/tacit-context/issues).

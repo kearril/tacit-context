@@ -1,0 +1,109 @@
+direction: down
+
+style: {
+  fill: "#FAF7F2"
+}
+
+classes: {
+  group: {
+    label.near: top-left
+    style: {
+      font-size: 20
+      bold: true
+      border-radius: 12
+    }
+  }
+  node: {
+    style: {
+      font-size: 17
+      border-radius: 8
+    }
+  }
+  edge: {
+    style: {
+      font-size: 16
+    }
+  }
+}
+
+clients: "1. AI Clients  (Quiet by Default)" {
+  class: group
+
+  ctx: "AGENTS.md / CLAUDE.md\nThin static managed block" {
+    class: node
+    shape: page
+  }
+  agents: "Claude Code · Codex · Antigravity\nAny CLI Agent with shell & file tools" {
+    class: node
+  }
+
+  ctx -> agents: "reads on start" {
+    class: edge
+  }
+}
+
+engine: "2. TacitContext  (Single-Process Local Engine)" {
+  class: group
+
+  cli: "tacit CLI\npage search · ws show · raw find" {
+    class: node
+  }
+  service: "Local Service · Web UI (127.0.0.1:18888)\nFTS5 + SIMD Vector + Gating · Zero background LLM rewrite" {
+    class: node
+  }
+  plugins: "Capture Plugins\nAuto-archive + redaction" {
+    class: node
+  }
+
+  cli <-> service {
+    class: edge
+  }
+}
+
+repos: "3. Two Private Git Repos  (Plain Text, You Own It)" {
+  class: group
+
+  context: "context/  (Markdown · Git)" {
+    style.font-size: 17
+    style.bold: true
+    style.border-radius: 10
+    grid-columns: 3
+    grid-gap: 10
+
+    persona: "Persona\nRules & domains" {
+      class: node
+    }
+    workstreams: "Workstreams\nTasks & handoff" {
+      class: node
+    }
+    pages: "Pages\nNotes & [[slug]]" {
+      class: node
+    }
+  }
+
+  raw: "raw/  (Redacted JSONL · Git)\nTranscripts · never auto-injected" {
+    class: node
+    shape: cylinder
+  }
+}
+
+engine.service -> clients.ctx: "project block" {
+  class: edge
+}
+clients.agents <-> engine.cli: "on-demand CLI" {
+  class: edge
+}
+clients.agents -> engine.plugins: "session logs" {
+  class: edge
+  style.stroke-dash: 4
+}
+engine.service <-> repos.context: "watch · index · sync" {
+  class: edge
+}
+engine.service -> repos.raw: "search / read" {
+  class: edge
+  style.stroke-dash: 4
+}
+engine.plugins -> repos.raw: "redacted archive" {
+  class: edge
+}
