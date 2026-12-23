@@ -266,6 +266,8 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
             "tacit page list",
             "tacit page search",
             "tacit page show",
+            "tacit ws list",
+            "tacit ws show",
             "tacit raw find",
             "zero-model",
             "folded tool",

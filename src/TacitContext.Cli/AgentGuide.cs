@@ -14,8 +14,12 @@ internal static class AgentGuide
         ## Pages (curated evergreen notes)
 
         - `tacit page list [--limit <n>] [--verbose]` — ordered by `updated` desc; useful for scanning titles directly.
-        - `tacit page search "<query>"` — hybrid recall + decision model gating (judges query as a question; single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
+        - `tacit page search "<query>" [--limit <n>]` — hybrid recall + decision model gating (judges query as a question; single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
         - `tacit page show <slug>` — print page body (`<slug>` or `pages/<slug>.md`).
+
+        ## Workstreams (`paused` / `done` history)
+
+        - `tacit ws list` / `tacit ws show <name>` — the managed block only lists `active` workstreams; use `ws list` to find `paused` or `done` ones, then `ws show` to read their handoff and referenced page summaries.
 
         ## Transcripts (`raw/`, captured dialogue)
 
