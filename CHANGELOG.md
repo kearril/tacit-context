@@ -4,6 +4,32 @@ All notable user-visible changes are recorded here starting from `1.0.0`. Each r
 
 When a `v*` tag is pushed, the release workflow extracts the matching version section as the GitHub Release notes.
 
+## 2.3.2 - 2026-12-24
+
+> [中文说明 ↓](#zh-232)
+
+### Added
+- **CLI usage-error self-healing**: unknown top-level commands or flags now print the root command overview, and missing arguments, unrecognized flags, or invalid options on a known command print its compact `Usage`, `Arguments`, and `Options` directly on `stderr`, enabling immediate correction without an extra `--help` round-trip.
+
+### Changed
+- **Split `tacit guide` into `tacit guide search` and `tacit guide write`**: `guide` is now a command group with two concise offline references covering search/filtering contracts and writing/validation boundaries; running bare `tacit guide` exits with code 2 and lists both subcommands.
+- **Leaner client managed blocks**: removed inline `page`/`raw`/`ws` query commands and partial flag hints from the resident `## Context` section so agents consult `tacit guide search` and `tacit guide write` on demand while keeping direct `Domains` and `Workstreams` entries; simplified the opening marker to `<!-- tacit:begin managed by TacitContext; do not edit here -->` (existing blocks update in place automatically).
+
+---
+
+<a id="zh-232"></a>
+<details>
+<summary><strong>中文说明（点击展开）</strong></summary>
+
+### 新增
+- **CLI 用法报错自愈**：输入未知顶层命令或选项时直接附带根命令目录，已知命令缺少参数、传入未知 flag 或非法选项值时直接在 `stderr` 输出紧凑的 `Usage`、`Arguments` 与 `Options`，无需额外运行 `--help` 即可直接修正调用。
+
+### 变更
+- **将 `tacit guide` 拆分为 `tacit guide search` 与 `tacit guide write`**：`guide` 升级为标准命令组，分别提供精炼的离线检索契约卡与写入校验参考卡；直接运行裸 `tacit guide` 返回退出码 2 并列出两个子命令。
+- **精简客户端托管区块**：移除常驻 `## Context` 小节中的内联读写命令与局部参数提示，改由 4 条简洁原则按需引导至 `tacit guide search` 与 `tacit guide write`，同时保留 `Domains` 与 `Workstreams` 单行直达入口；顶部标记简化为 `<!-- tacit:begin managed by TacitContext; do not edit here -->`（已有托管区块自动原地更新）。
+
+</details>
+
 ## 2.3.1 - 2026-12-23
 
 > [中文说明 ↓](#zh-231)
