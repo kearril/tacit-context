@@ -50,3 +50,13 @@ web-dev:
 # Delete the throwaway instance's data, so the next `just web-dev` starts empty.
 dev-reset:
     rm -rf "{{justfile_directory()}}/.dev"
+
+# Refresh web/openapi.json from the API, regenerate web/src/api/schema.ts, and typecheck the web client.
+api-sync:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"
+    cd web
+    bun run generate
+    bun run typecheck

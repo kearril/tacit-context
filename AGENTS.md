@@ -26,8 +26,7 @@ cd web && bun run check                                   # 前端类型、Lint�
 just web-dev                                              # 看 Web 界面效果：独立数据的开发实例（18990）+ Vite（5199），不触碰真实上下文
 ```
 
-- 改动 HTTP API 契约后，更新并验证 OpenAPI 快照：
-  `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"`
+- 改动 HTTP API 契约后，一键刷新 `web/openapi.json`、`web/src/api/schema.ts` 并做前端类型检查：`just api-sync`（等价于 `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"` 后在 `web/` 执行 `bun run generate && bun run typecheck`）。
 - 裁剪发行包冒烟验证：`build/smoke.sh <发布目录>`；macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（详见 `docs/development.md`）。
 
 ## 3. 开发与提交规范

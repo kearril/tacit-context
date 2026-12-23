@@ -90,4 +90,7 @@ jobs:
         working-directory: web
         run: |
           bun install --frozen-lockfile
+          # Keep schema.ts in sync with openapi.json; run `just api-sync` after API contract changes.
+          bun run generate
+          git diff --exit-code -- src/api/schema.ts
           bun run check
