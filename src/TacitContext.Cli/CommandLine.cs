@@ -120,7 +120,7 @@ internal static class CommandLine
                 console.Out.Write(CliHelp.RenderRoot(outStyle));
                 return true;
             }
-            WriteRootError(console.Error, errStyle, $"Unknown command '{args[0]}'.");
+            WriteRootError(console.Error, errStyle, UnknownTopLevel(args[0]));
             exitCode = 2;
             return true;
         }
@@ -149,9 +149,9 @@ internal static class CommandLine
         exitCode = 0;
         var errStyle = console.ErrorStyle;
 
-        if (!args[0].StartsWith('-') && !CliHelp.Words.ContainsKey(args[0]))
+        if (!CliHelp.Words.ContainsKey(args[0]))
         {
-            WriteRootError(console.Error, errStyle, $"Unknown command '{args[0]}'.");
+            WriteRootError(console.Error, errStyle, UnknownTopLevel(args[0]));
             exitCode = 2;
             return true;
         }
@@ -182,6 +182,9 @@ internal static class CommandLine
 
         return false;
     }
+
+    private static string UnknownTopLevel(string arg) =>
+        arg.StartsWith('-') ? $"Unknown option '{arg}'." : $"Unknown command '{arg}'.";
 
     private static void WriteError(TextWriter error, TerminalStyle style, string message, string hint)
     {

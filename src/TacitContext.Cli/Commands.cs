@@ -30,8 +30,8 @@ internal sealed class Commands(CommandRunner run)
     public Task<int> Unknown(ConsoleAppContext context) => run.Execute(() =>
     {
         throw new UsageException(context.CommandArguments is { Length: > 0 } rest
-            ? $"Unknown command '{rest[0]}'. Run tacit --help to list the commands."
-            : "No command given. Run tacit --help to list the commands.");
+            ? $"Unknown command '{rest[0]}'."
+            : "No command given.");
     });
 
     /// <summary>Print the agent reference for searching and inspecting pages and transcripts. Needs no running service.</summary>

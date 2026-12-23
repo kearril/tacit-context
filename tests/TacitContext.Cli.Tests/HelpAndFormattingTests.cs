@@ -173,13 +173,17 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [Fact]
     public async Task Usage_errors_self_heal_with_compact_usage_or_root_help_while_runtime_errors_stay_concise()
     {
-        var unknownTop = await _cli.RunAsync("search", "foo");
-        Assert.Equal(2, unknownTop.ExitCode);
-        Assert.Empty(unknownTop.Stdout);
-        Assert.Contains("Error:", unknownTop.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Context:", unknownTop.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Help:", unknownTop.Stderr, StringComparison.Ordinal);
-        Assert.Contains("guide", unknownTop.Stderr, StringComparison.Ordinal);
+        foreach (var unknownArgs in new string[][] { ["search", "foo"], ["--foo"], ["-x"], ["--"] })
+        {
+            var unknownTop = await _cli.RunAsync(unknownArgs);
+            Assert.Equal(2, unknownTop.ExitCode);
+            Assert.Empty(unknownTop.Stdout);
+            Assert.Contains("Error:", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Context:", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Help:", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.Contains("guide", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.DoesNotContain("Run 'tacit --help' for details.", unknownTop.Stderr, StringComparison.Ordinal);
+        }
 
         var missingArgs = await _cli.RunAsync("raw", "find");
         Assert.Equal(2, missingArgs.ExitCode);

@@ -26,7 +26,7 @@ internal static class AgentGuide
 
         ## Filtering `raw` (`search`, `find`, `list`)
 
-        - Filters: `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>`, `--machine <name>`, `--client <name>`, `--limit <n>`.
+        - Filters: `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>` (`search`/`find`), `--machine <name>`, `--client <name>`, `--limit <n>`.
 
         Examples:
           tacit page search "connection pool timeout"
