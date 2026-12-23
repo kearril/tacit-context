@@ -102,7 +102,7 @@ tacit probe    # 实测已配置的嵌入与决策模型端点
 **客户端指令文件里的托管区块**（仅常驻极薄索引与规则，区块外手写内容字节级保留）：
 
 ```markdown
-<!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->
+<!-- tacit:begin managed by TacitContext; do not edit here -->
 Machine: dev-box — Primary workstation
 
 ## Must

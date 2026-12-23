@@ -60,7 +60,7 @@ public sealed class ManagedBlockTests : IDisposable
         Assert.Equal([omp, claude], changed);
         Assert.Equal(
             """
-            <!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->
+            <!-- tacit:begin managed by TacitContext; do not edit here -->
             Machine: workstation — Windows main machine
 
             ## Must
@@ -81,11 +81,10 @@ public sealed class ManagedBlockTests : IDisposable
             - my-app: Migrating the cache to Valkey.
 
             ## Context
-            - Verify what files, commands or tools can show before acting on it.
-            - Before guessing past decisions, preferences, setup details or prior fixes not visible in current files, search with `tacit page search <query>` or `tacit raw search <query>` (write a specific question or phrase with key identifiers; narrow `raw` with `--since`/`--cwd`/`--client`), or use `tacit raw find <keywords>` for zero-model lexical lookup (all space-separated terms in one chunk by default, newest first; supports `"quoted phrases"`, `--any`, `--sort relevance`).
-            - Write proactively: update a workstream on milestones or pauses; save decisions, troubleshooting lessons and lookup facts useful in future sessions as pages under `pages/` and link them with `[[slug]]` from related workstreams and pages; write right away when the user asks to save something.
+            - Verify what current files, commands or tools show before relying on memory.
+            - Before guessing past decisions, preferences, setup details, prior fixes or earlier conversations not visible in current files, run `tacit guide search` and look them up.
+            - Update workstreams on milestones or pauses, save durable decisions, troubleshooting lessons and lookup facts to `pages/`, and write right away when the user asks; run `tacit guide write` before creating or editing any context.
             - Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.
-            - Browse: `tacit page list`, `tacit page show <slug>`, `tacit raw list`, `tacit raw show <id>[#Lfrom-to]`. Run `tacit guide` before writing or editing `persona.md` or `pages/`, or when unsure how.
             <!-- tacit:end -->
 
             """.ReplaceLineEndings("\n"),
@@ -100,8 +99,25 @@ public sealed class ManagedBlockTests : IDisposable
         {
             Assert.DoesNotContain("edit context via tacit", text, StringComparison.Ordinal);
             var contextSection = text[(text.IndexOf("## Context\n", StringComparison.Ordinal))..];
-            Assert.DoesNotContain("tacit ws show", contextSection, StringComparison.Ordinal);
-            Assert.DoesNotContain("tacit persona", contextSection, StringComparison.Ordinal);
+            foreach (var forbidden in new[]
+            {
+                "tacit ws show",
+                "tacit persona",
+                "page search",
+                "page list",
+                "page show",
+                "raw search",
+                "raw find",
+                "raw list",
+                "raw show",
+                "ws update",
+                "ws new",
+                "--since",
+                "--cwd",
+                "--any",
+                "--sort",
+            })
+                Assert.DoesNotContain(forbidden, contextSection, StringComparison.Ordinal);
             Assert.DoesNotContain("bash for scripts", text, StringComparison.Ordinal);
             Assert.DoesNotContain("linux-only", text, StringComparison.Ordinal);
             Assert.DoesNotContain("Candidate rule", text, StringComparison.Ordinal);
@@ -120,12 +136,12 @@ public sealed class ManagedBlockTests : IDisposable
     public void Text_outside_the_block_is_kept_byte_for_byte_and_unchanged_blocks_are_not_written()
     {
         var path = _home.PathFor("claude/CLAUDE.md");
-        Write("claude/CLAUDE.md", "# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin managed by TacitMemory; edit memory via tacit, not here -->\r\nstale\r\n<!-- tacit:end -->\r\n\r\nTail line without newline");
+        Write("claude/CLAUDE.md", "# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->\r\nstale\r\n<!-- tacit:end -->\r\n\r\nTail line without newline");
         var injector = Injector(new ContextClient("claude", path));
 
         Assert.Single(injector.Refresh().Changed);
         var text = File.ReadAllText(path);
-        Assert.StartsWith("# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin managed", text, StringComparison.Ordinal);
+        Assert.StartsWith("# My notes\r\nKeep this.\r\n\r\n<!-- tacit:begin managed by TacitContext; do not edit here -->", text, StringComparison.Ordinal);
         Assert.EndsWith("<!-- tacit:end -->\r\n\r\nTail line without newline", text, StringComparison.Ordinal);
         Assert.DoesNotContain("stale", text, StringComparison.Ordinal);
         var written = File.GetLastWriteTimeUtc(path);

@@ -13,41 +13,32 @@ public sealed class CliTests : IAsyncLifetime
     public async Task DisposeAsync() => await _cli.DisposeAsync();
 
     [Fact]
-    public async Task Guide_prints_the_manual_without_a_running_service()
+    public async Task Guide_subcommands_print_references_without_a_running_service()
     {
-        var result = await _cli.RunAsync("guide");
         var contextPath = Path.GetFullPath(_cli.Context);
 
-        Assert.Equal(0, result.ExitCode);
-        Assert.Contains($"Context directory on this machine: {contextPath}", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain(Path.Combine(contextPath, "persona.md"), result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page list [--limit <n>] [--verbose]", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page show <slug>", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page search", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw search", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit persona <domain>", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws list", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws new <name>", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws update <name>", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit check", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("pages/<slug>.md", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Transcripts (`raw/`)", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit search", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page new", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page update", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page get", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page corroborate", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page supersede", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page history", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("--body", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("--file", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit rules", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit review", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("candidates.md", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws set", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws log", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws status", result.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("ws list --status", result.Stdout, StringComparison.Ordinal);
+        var search = await _cli.RunAsync("guide", "search");
+        Assert.Equal(0, search.ExitCode);
+        Assert.Contains($"Context directory: {contextPath}", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page show <slug>", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit page search", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw find", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search", search.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit raw show", search.Stdout, StringComparison.Ordinal);
+
+        var write = await _cli.RunAsync("guide", "write");
+        Assert.Equal(0, write.ExitCode);
+        Assert.Contains($"Context directory: {contextPath}", write.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(Path.Combine(contextPath, "persona.md"), write.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit ws new <name>", write.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit ws update <name>", write.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit check", write.Stdout, StringComparison.Ordinal);
+        Assert.Contains("pages/<slug>.md", write.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit search", write.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page new", write.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tacit page supersede", write.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("candidates.md", write.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -56,14 +47,20 @@ public sealed class CliTests : IAsyncLifetime
         var customContext = _cli.Home.PathFor("custom-context");
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"context:\n  path: {customContext}\n");
 
-        var configured = await _cli.RunAsync("guide");
-        Assert.Equal(0, configured.ExitCode);
-        Assert.Contains($"Context directory on this machine: {Path.GetFullPath(customContext)}", configured.Stdout, StringComparison.Ordinal);
+        foreach (var sub in new[] { "search", "write" })
+        {
+            var configured = await _cli.RunAsync("guide", sub);
+            Assert.Equal(0, configured.ExitCode);
+            Assert.Contains($"Context directory: {Path.GetFullPath(customContext)}", configured.Stdout, StringComparison.Ordinal);
+        }
 
         File.Delete(Path.Combine(_cli.Home.TacitHome, "config.yaml"));
-        var fallback = await _cli.RunAsync("guide");
-        Assert.Equal(0, fallback.ExitCode);
-        Assert.Contains($"Context directory on this machine: {Path.GetFullPath(Path.Combine(_cli.Home.TacitHome, "context"))}", fallback.Stdout, StringComparison.Ordinal);
+        foreach (var sub in new[] { "search", "write" })
+        {
+            var fallback = await _cli.RunAsync("guide", sub);
+            Assert.Equal(0, fallback.ExitCode);
+            Assert.Contains($"Context directory: {Path.GetFullPath(Path.Combine(_cli.Home.TacitHome, "context"))}", fallback.Stdout, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -748,7 +745,9 @@ public sealed class CliTests : IAsyncLifetime
 
         var scanHelp = await _cli.RunAsync("raw", "scan", "--help");
         Assert.Contains("--rescan", scanHelp.Stdout, StringComparison.Ordinal);
-        var guide = await _cli.RunAsync("guide");
-        Assert.Contains("raw clear [<id>] [--client <name>] --yes", guide.Stdout, StringComparison.Ordinal);
+        var clearHelp = await _cli.RunAsync("raw", "clear", "--help");
+        Assert.Contains("--yes", clearHelp.Stdout, StringComparison.Ordinal);
+        var guideWrite = await _cli.RunAsync("guide", "write");
+        Assert.Contains("raw clear", guideWrite.Stdout, StringComparison.Ordinal);
     }
 }

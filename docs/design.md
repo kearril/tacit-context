@@ -40,7 +40,7 @@ flowchart LR
 **两条写入路径的设计分工与权限边界**：
 - **文档型上下文（Persona / Pages）回归原生文件编辑**：现代 Agent 的文件读写比 CLI 参数拼接更可靠且无转义损耗。文件改完由 `tacit check` 做格式、双目录 `[[slug]]` 死链与高置信度秘钥校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交、刷新索引、补算向量、热更新托管区块并推送。
 - **结构化主线（Workstreams）走服务原子事务**：主线存在多端并发更新和滚动日志裁剪，由 `ContextWrites` 在仓级串行锁内完成预拉取、写前凭据硬拦截、原子落盘、单次 Git 提交（附带 `Tacit-Op` trailer 记入 `WriteJournal`），且完全不依赖辅助模型。
-- **Agent 写入权限与确认边界**（完整规范以 `tacit guide` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线及执行状态变更型运维命令（`init`、`serve`、`restart`、`sync`、`raw scan`、`raw clear`、`reindex`）前须经用户要求或同意；`pages/` 允许 Agent 主动沉淀，但建页前须先检索查重、过时页就地更新或删除并运行 `tacit check`；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
+- **Agent 写入权限与确认边界**（完整规范以 `tacit guide write` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线及执行状态变更型运维命令（`init`、`serve`、`restart`、`sync`、`raw scan`、`raw clear`、`reindex`）前须经用户要求或同意；`pages/` 允许 Agent 主动沉淀，但建页前须先检索查重、过时页就地更新或删除并运行 `tacit check`；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
 
 ## 3. 独立双管道检索与概率门控
 
@@ -80,7 +80,7 @@ flowchart LR
 服务按配置中每个客户端的 `name` 与独占 `contextFile`，在文件内维护一对 `<!-- tacit:begin ... -->` / `<!-- tacit:end -->` 托管区块，区块外手写内容字节级保留，仅当内容变化时写盘：
 
 - **单份画像，多端投影**：`persona.md` 中的 `{expr}` 适用标签（支持机器名与客户端名混写，`,` 为 AND、`|` 为 OR 且 `|` 优先）在渲染时求值并剥离前缀，使不同机器与客户端只看到与自身相关的规则。
-- **低噪声常驻 + 按需加载**：托管区块仅常驻过滤后的 Persona 四节、非空 `Domain` 触发器列表、`active` 主线一行摘要，以及极简读写/检索范式。详细领域规则（`tacit persona <domain>`）、主线全文与引用页摘要（`tacit ws show`）、完整写作规范与本机 `context/` 路径（离线 `tacit guide`）均按需加载，控制常驻上下文体积。
+- **低噪声常驻 + 按需加载**：托管区块仅常驻过滤后的 Persona 四节、非空 `Domain` 触发器列表、`active` 主线一行摘要，以及极简读写/检索入口原则。详细领域规则（`tacit persona <domain>`）、主线全文与引用页摘要（`tacit ws show`）、检索与过滤契约（离线 `tacit guide search`）以及写入格式、权限边界与本机 `context/` 路径（离线 `tacit guide write`）均按需加载，控制常驻上下文体积。
 
 ## 5. 一致性、双仓同步与采集边界
 

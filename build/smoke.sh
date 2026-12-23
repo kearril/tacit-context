@@ -74,7 +74,8 @@ if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
 fi
 echo "version: $version"
 
-"$tacit" guide | grep -q "tacit page search" || fail "tacit guide did not print the manual"
+"$tacit" guide search | grep -q "tacit page search" || fail "tacit guide search did not print the search reference"
+"$tacit" guide write | grep -q "tacit ws update" || fail "tacit guide write did not print the write reference"
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
 for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"

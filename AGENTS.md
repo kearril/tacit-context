@@ -12,7 +12,7 @@
 | `docs/development.md` | 程序集边界、采集插件与前端工程约定、测试接缝与内置措辞约束 | 改动模块、测试、Web 界面或公开文案 |
 | `docs/benchmarks.md` | 检索召回与索引性能基准用法、语料口径与实测基线 | 改动基准工具、内置语料或更新基线 |
 
-HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用法以 `tacit --help` 为准，给 agent 的写入指南以 `tacit guide` 为准，不另写重复文档。
+HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用法以 `tacit --help` 为准，给 agent 的检索与写入指南以 `tacit guide search` / `tacit guide write` 为准，不另写重复文档。
 
 ## 2. 验证命令
 

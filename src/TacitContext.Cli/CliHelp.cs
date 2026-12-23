@@ -60,7 +60,7 @@ internal static class CliHelp
             ("reindex", "Rebuild the local SQLite search index"),
         ]),
         ("Help", [
-            ("guide", "Print the full agent manual (offline)"),
+            ("guide", "Print offline agent references (search, write)"),
             ("help", "Show help for a command or group (offline)"),
         ]),
     ];
@@ -79,6 +79,10 @@ internal static class CliHelp
             "raw",
             "Search or lexically find captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
             ["search", "find", "list", "show", "scan", "clear"]),
+        new(
+            "guide",
+            "Print concise offline agent references for searching and writing context.",
+            ["search", "write"]),
     }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
@@ -129,7 +133,6 @@ internal static class CliHelp
             ],
             Notes:
             [
-                "Write a specific question or phrase with key identifiers rather than a single broad word.",
                 "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; query terms are tokenized and matched automatically.",
             ],
             RequiresArguments: true),
@@ -230,9 +233,7 @@ internal static class CliHelp
             ],
             Notes:
             [
-                "Write a specific question or phrase with key identifiers rather than a single broad word; boolean operators (AND, OR, NOT) are not supported.",
-                "Prefer --since, --until, --cwd, --machine and --client to narrow sessions before ranking.",
-                "For zero-model keyword lookup or recent-first filtering, use `tacit raw find`.",
+                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; for zero-model lexical lookup, use `tacit raw find`.",
             ],
             RequiresArguments: true),
 
@@ -260,9 +261,8 @@ internal static class CliHelp
             ],
             Notes:
             [
-                "Separate distinct keywords with spaces (not commas or punctuation); punctuation-joined English/digits and closed double-quoted phrases match as adjacent phrases.",
-                "Regex and boolean operators (AND, OR, NOT) are not supported; punctuation acts as a token separator.",
-                "Terms must appear within the same dialogue chunk (which includes session title, project and bounded tool summaries). If the excerpt does not show the term, run `tacit raw show <id>#L<from>-<to> --tools` to inspect folded tool calls.",
+                "Separate distinct keywords with spaces; punctuation acts as a token separator, and regex or boolean operators (AND, OR, NOT) are not supported.",
+                "All terms must appear in the same chunk (including folded tool summaries); run `tacit raw show <id>#L<from>-<to> --tools` to inspect folded calls.",
             ],
             RequiresArguments: true),
 
@@ -448,13 +448,22 @@ internal static class CliHelp
             ]),
 
         new(
-            "guide",
-            "Print the full agent manual",
-            "Print the concise agent manual covering context layers, file formats, commands and exit codes. Runs offline.",
-            "tacit guide",
+            "guide search",
+            "Print the agent search reference",
+            "Print the concise offline reference for searching, filtering and inspecting pages and transcripts.",
+            "tacit guide search",
             [],
             [],
-            ["tacit guide"]),
+            ["tacit guide search"]),
+
+        new(
+            "guide write",
+            "Print the agent write reference",
+            "Print the concise offline reference for creating, updating and validating workstreams, pages and persona.",
+            "tacit guide write",
+            [],
+            [],
+            ["tacit guide write"]),
 
         new(
             "help",
@@ -498,7 +507,7 @@ internal static class CliHelp
         ], minLeftWidth: 14, maxLeftWidth: 16);
 
         text.Append('\n');
-        text.Append(style.Dim("Run 'tacit <command> --help' for details; 'tacit guide' for agents.")).Append('\n');
+        text.Append(style.Dim("Run 'tacit <command> --help' for details; 'tacit guide search|write' for agents.")).Append('\n');
         text.Append(style.Dim("Exit codes: 0 success, 1 failed or refused, 2 usage error.")).Append('\n');
         return text.ToString();
     }
@@ -530,6 +539,36 @@ internal static class CliHelp
         var text = new StringBuilder();
         style.AppendWrapped(text, command.Description);
         text.Append('\n');
+        AppendUsageSections(text, command, style);
+
+        if (command.Notes is { Count: > 0 })
+        {
+            text.Append('\n').Append(style.Heading("Notes:")).Append('\n');
+            foreach (var note in command.Notes)
+                style.AppendWrapped(text, note, indent: 2);
+        }
+
+        if (command.Examples.Count > 0)
+        {
+            text.Append('\n').Append(style.Heading("Examples:")).Append('\n');
+            foreach (var example in command.Examples)
+                text.Append("  ").Append(style.Dim(example)).Append('\n');
+        }
+
+        return text.ToString();
+    }
+
+    public static string RenderUsage(HelpCommand command, TerminalStyle style)
+    {
+        var text = new StringBuilder();
+        AppendUsageSections(text, command, style);
+        text.Append('\n');
+        text.Append(style.Dim($"Run 'tacit {command.Name} --help' for details.")).Append('\n');
+        return text.ToString();
+    }
+
+    private static void AppendUsageSections(StringBuilder text, HelpCommand command, TerminalStyle style)
+    {
         text.Append(style.Heading("Usage:")).Append('\n');
         text.Append("  ").Append(style.Accent(command.Usage)).Append('\n');
 
@@ -547,22 +586,6 @@ internal static class CliHelp
             text.Append('\n').Append(style.Heading("Options:")).Append('\n');
             AppendOptions(text, command.Options, style);
         }
-
-        if (command.Notes is { Count: > 0 })
-        {
-            text.Append('\n').Append(style.Heading("Notes:")).Append('\n');
-            foreach (var note in command.Notes)
-                style.AppendWrapped(text, note, indent: 2);
-        }
-
-        if (command.Examples.Count > 0)
-        {
-            text.Append('\n').Append(style.Heading("Examples:")).Append('\n');
-            foreach (var example in command.Examples)
-                text.Append("  ").Append(style.Dim(example)).Append('\n');
-        }
-
-        return text.ToString();
     }
 
     private static void AppendOptions(StringBuilder text, IReadOnlyList<HelpOption> options, TerminalStyle style)

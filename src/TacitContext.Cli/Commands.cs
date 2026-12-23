@@ -34,11 +34,19 @@ internal sealed class Commands(CommandRunner run)
             : "No command given. Run tacit --help to list the commands.");
     });
 
-    /// <summary>Print the agent's manual: the four layers, persona editing rules and every command. Needs no running service.</summary>
-    [Command("guide")]
-    public Task<int> Guide() => run.Execute(() =>
+    /// <summary>Print the agent reference for searching and inspecting pages and transcripts. Needs no running service.</summary>
+    [Command("guide search")]
+    public Task<int> GuideSearch() => run.Execute(() =>
     {
-        Console.Out.Write(AgentGuide.Render(ResolveContextPath(run.Options), Console.OutStyle));
+        Console.Out.Write(AgentGuide.RenderSearch(ResolveContextPath(run.Options), Console.OutStyle));
+        return Task.FromResult(0);
+    });
+
+    /// <summary>Print the agent reference for creating, updating and validating context. Needs no running service.</summary>
+    [Command("guide write")]
+    public Task<int> GuideWrite() => run.Execute(() =>
+    {
+        Console.Out.Write(AgentGuide.RenderWrite(ResolveContextPath(run.Options), Console.OutStyle));
         return Task.FromResult(0);
     });
 

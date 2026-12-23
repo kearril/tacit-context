@@ -1,4 +1,3 @@
-using System.Text;
 using ConsoleAppFramework;
 using Microsoft.Extensions.DependencyInjection;
 using TacitContext.Core;
@@ -121,7 +120,7 @@ internal static class CommandLine
                 console.Out.Write(CliHelp.RenderRoot(outStyle));
                 return true;
             }
-            WriteError(console.Error, errStyle, $"Unknown command '{args[0]}'.", "Run 'tacit --help' to list commands.");
+            WriteRootError(console.Error, errStyle, $"Unknown command '{args[0]}'.");
             exitCode = 2;
             return true;
         }
@@ -152,7 +151,7 @@ internal static class CommandLine
 
         if (!args[0].StartsWith('-') && !CliHelp.Words.ContainsKey(args[0]))
         {
-            WriteError(console.Error, errStyle, $"Unknown command '{args[0]}'.", "Run 'tacit --help' to list commands.");
+            WriteRootError(console.Error, errStyle, $"Unknown command '{args[0]}'.");
             exitCode = 2;
             return true;
         }
@@ -176,11 +175,7 @@ internal static class CommandLine
         var (key, wordCount) = MatchCommand(args);
         if (key is not null && CliHelp.Commands.TryGetValue(key, out var command) && command.RequiresArguments && args.Length == wordCount)
         {
-            var text = new StringBuilder();
-            text.Append(errStyle.Red("Error:")).Append($" 'tacit {command.Name}' requires arguments.\n");
-            text.Append(errStyle.Heading("Usage:")).Append($" {command.Usage}\n");
-            text.Append(errStyle.Dim($"Run 'tacit {command.Name} --help' for details.")).Append('\n');
-            console.Error.Write(text.ToString());
+            WriteUsageError(console.Error, errStyle, $"'tacit {command.Name}' requires arguments.", command.Name);
             exitCode = 2;
             return true;
         }
@@ -194,11 +189,32 @@ internal static class CommandLine
         error.WriteLine(style.Dim(hint));
     }
 
+    private static void WriteRootError(TextWriter error, TerminalStyle style, string message)
+    {
+        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine();
+        error.Write(CliHelp.RenderRoot(style));
+    }
+
     private static void WriteGroupError(TextWriter error, TerminalStyle style, string message, HelpGroup group)
     {
         error.WriteLine($"{style.Red("Error:")} {message}");
         error.WriteLine();
         error.Write(CliHelp.RenderGroup(group, style));
+    }
+
+    internal static void WriteUsageError(TextWriter error, TerminalStyle style, string message, string? commandName)
+    {
+        error.WriteLine($"{style.Red("Error:")} {message}");
+        if (!string.IsNullOrWhiteSpace(commandName) && CliHelp.Commands.TryGetValue(commandName, out var command))
+        {
+            error.WriteLine();
+            error.Write(CliHelp.RenderUsage(command, style));
+        }
+        else
+        {
+            error.WriteLine(style.Dim("Run 'tacit --help' for details."));
+        }
     }
 
     private static bool IsHelpFlag(string arg) => arg is "-h" or "--help";
@@ -252,10 +268,7 @@ internal sealed class UsageFilter(CommandRunner run, ConsoleAppFilter next) : Co
         catch (ArgumentParseFailedException e)
         {
             Environment.ExitCode = 2;
-            var style = run.Console.ErrorStyle;
-            run.Console.Error.WriteLine($"{style.Red("Error:")} {e.Message}");
-            var helpTarget = string.IsNullOrWhiteSpace(context.CommandName) ? "tacit --help" : $"tacit {context.CommandName} --help";
-            run.Console.Error.WriteLine(style.Dim($"Run '{helpTarget}' for details."));
+            CommandLine.WriteUsageError(run.Console.Error, run.Console.ErrorStyle, e.Message, context.CommandName);
         }
     }
 }

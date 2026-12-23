@@ -102,7 +102,7 @@ Capture, indexing, managed-block projection, and dual-repo Git sync run automati
 **Managed block in a client's instruction file** (thin static index and core rules only; everything outside the block is preserved byte for byte):
 
 ```markdown
-<!-- tacit:begin managed by TacitContext; do not edit here (see `tacit guide`) -->
+<!-- tacit:begin managed by TacitContext; do not edit here -->
 Machine: dev-box — Primary workstation
 
 ## Must

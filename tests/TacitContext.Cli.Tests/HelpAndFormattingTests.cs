@@ -34,7 +34,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         Assert.Contains("Global Options:", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("-h, --help", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("-v, --version", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit guide", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tacit guide search|write", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("tacit <command> --help", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("Exit codes:", result.Stdout, StringComparison.Ordinal);
         AssertNoFrameworkArtifacts(result.Stdout);
@@ -52,6 +52,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [InlineData("page")]
     [InlineData("ws")]
     [InlineData("raw")]
+    [InlineData("guide")]
     public async Task Group_help_lists_all_subcommands_via_flag_or_help_command(string groupName)
     {
         var viaFlag = await _cli.RunAsync(groupName, "--help");
@@ -118,6 +119,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [InlineData("ws")]
     [InlineData("ws", "--status", "active")]
     [InlineData("raw")]
+    [InlineData("guide")]
     public async Task Group_missing_subcommand_exits_2_and_prints_group_subcommands_to_stderr(params string[] args)
     {
         var result = await _cli.RunAsync(args);
@@ -158,6 +160,7 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     [InlineData("nonsense", "--help")]
     [InlineData("page", "nonsense")]
     [InlineData("page", "nonsense", "--help")]
+    [InlineData("guide", "unknown")]
     public async Task Unknown_commands_and_topics_exit_2_with_guidance_on_stderr(params string[] args)
     {
         var result = await _cli.RunAsync(args);
@@ -168,42 +171,140 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Guide_is_grouped_accurate_and_plain_when_not_a_tty()
+    public async Task Usage_errors_self_heal_with_compact_usage_or_root_help_while_runtime_errors_stay_concise()
     {
-        var plain = await _cli.RunAsync("guide");
-        var colored = await _cli.RunAsync(["guide"], outColor: true);
+        var unknownTop = await _cli.RunAsync("search", "foo");
+        Assert.Equal(2, unknownTop.ExitCode);
+        Assert.Empty(unknownTop.Stdout);
+        Assert.Contains("Error:", unknownTop.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Context:", unknownTop.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Help:", unknownTop.Stderr, StringComparison.Ordinal);
+        Assert.Contains("guide", unknownTop.Stderr, StringComparison.Ordinal);
 
-        Assert.Equal(0, plain.ExitCode);
-        Assert.DoesNotContain("\x1b[", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("\x1b[", colored.Stdout, StringComparison.Ordinal);
+        var missingArgs = await _cli.RunAsync("raw", "find");
+        Assert.Equal(2, missingArgs.ExitCode);
+        Assert.Empty(missingArgs.Stdout);
+        Assert.Contains("Error:", missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Arguments:", missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Options:", missingArgs.Stderr, StringComparison.Ordinal);
+        foreach (var opt in new[] { "--cwd", "--since", "--any", "--sort" })
+            Assert.Contains(opt, missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit raw find --help", missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Examples:", missingArgs.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notes:", missingArgs.Stderr, StringComparison.Ordinal);
 
-        foreach (var section in new[] { "Pages:", "Workstreams:", "Persona:", "Transcripts:" })
-            Assert.Contains(section, plain.Stdout, StringComparison.Ordinal);
-        foreach (var offline in new[] { "`guide`", "`init`", "`check`", "`probe`" })
-            Assert.Contains(offline, plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page list [--limit <n>] [--verbose]", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page show <slug>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page search", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw search", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw find", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit persona <domain>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws new <name>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws update <name>", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit restart [--json]", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("All editable files below", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("## Search tips", plain.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Boolean operators (`AND`, `OR`, `NOT`)", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("--fast", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit search", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page supersede", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("--file", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("--body", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit rules", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit review", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("candidates.md", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws set", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws log", plain.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit ws status", plain.Stdout, StringComparison.Ordinal);
+        var badFlag = await _cli.RunAsync("raw", "search", "q", "--host", "dev");
+        Assert.Equal(2, badFlag.ExitCode);
+        Assert.Empty(badFlag.Stdout);
+        Assert.Contains("Error:", badFlag.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", badFlag.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Options:", badFlag.Stderr, StringComparison.Ordinal);
+        foreach (var opt in new[] { "--machine", "--cwd", "--since" })
+            Assert.Contains(opt, badFlag.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search --help", badFlag.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Examples:", badFlag.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notes:", badFlag.Stderr, StringComparison.Ordinal);
+
+        var wsNewMissing = await _cli.RunAsync("ws", "new", "my-app");
+        Assert.Equal(2, wsNewMissing.ExitCode);
+        Assert.Empty(wsNewMissing.Stdout);
+        Assert.Contains("Error:", wsNewMissing.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", wsNewMissing.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Options:", wsNewMissing.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--summary", wsNewMissing.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit ws new --help", wsNewMissing.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Examples:", wsNewMissing.Stderr, StringComparison.Ordinal);
+
+        var wsUpdateEmpty = await _cli.RunAsync("ws", "update", "my-app");
+        Assert.Equal(2, wsUpdateEmpty.ExitCode);
+        Assert.Empty(wsUpdateEmpty.Stdout);
+        Assert.Contains("Error:", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Options:", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--log", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--state", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit ws update --help", wsUpdateEmpty.Stderr, StringComparison.Ordinal);
+
+        // Runtime/business errors (exit 1) stay concise and do not attach usage or options.
+        var serviceDown = await _cli.RunAsync("status");
+        Assert.Equal(1, serviceDown.ExitCode);
+        Assert.Contains("Error:", serviceDown.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Usage:", serviceDown.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Options:", serviceDown.Stderr, StringComparison.Ordinal);
+
+        await _cli.StartServiceAsync();
+        var missingPage = await _cli.RunAsync("page", "show", "nonexistent");
+        Assert.Equal(1, missingPage.ExitCode);
+        Assert.Contains("Error:", missingPage.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Usage:", missingPage.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Options:", missingPage.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Guide_search_and_write_are_focused_accurate_and_plain_when_not_a_tty()
+    {
+        var searchPlain = await _cli.RunAsync("guide", "search");
+        var searchColored = await _cli.RunAsync(["guide", "search"], outColor: true);
+        var writePlain = await _cli.RunAsync("guide", "write");
+        var writeColored = await _cli.RunAsync(["guide", "write"], outColor: true);
+
+        Assert.Equal(0, searchPlain.ExitCode);
+        Assert.Equal(0, writePlain.ExitCode);
+        Assert.DoesNotContain("\x1b[", searchPlain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\x1b[", searchColored.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("\x1b[", writePlain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\x1b[", writeColored.Stdout, StringComparison.Ordinal);
+
+        foreach (var token in new[]
+        {
+            "Context directory:",
+            "tacit page list",
+            "tacit page search",
+            "tacit page show",
+            "tacit raw find",
+            "zero-model",
+            "folded tool",
+            "--tools",
+            "tacit raw search",
+            "decision model",
+            "`AND`/`OR`/`NOT`",
+            "tacit raw list",
+            "tacit raw show",
+            "--cwd",
+            "--since",
+            "--until",
+            "--machine",
+            "--client",
+        })
+            Assert.Contains(token, searchPlain.Stdout, StringComparison.Ordinal);
+
+        foreach (var excluded in new[] { "ws update", "ws new", "frontmatter", "persona.md", "raw clear", "reindex", "--fast", "tacit search" })
+            Assert.DoesNotContain(excluded, searchPlain.Stdout, StringComparison.Ordinal);
+
+        foreach (var token in new[]
+        {
+            "Context directory:",
+            "tacit ws new",
+            "tacit ws update",
+            "replace their entire section",
+            "latest 4 kept",
+            "--confirm-no-secret",
+            "tacit page list",
+            "tacit page search",
+            "updated: YYYY-MM-DD",
+            "[[slug]]",
+            "persona.md",
+            "{expr}",
+            "tacit check",
+            "Read-only diagnostics",
+            "State-changing admin commands",
+            "raw clear",
+        })
+            Assert.Contains(token, writePlain.Stdout, StringComparison.Ordinal);
+
+        foreach (var legacy in new[] { "--fast", "tacit search", "tacit page supersede", "--file", "--body", "tacit rules", "tacit review", "candidates.md", "tacit ws set", "tacit ws log", "tacit ws status" })
+            Assert.DoesNotContain(legacy, writePlain.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -215,7 +316,8 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
         {
             ["--help"],
             ["page", "search", "--help"],
-            ["guide"],
+            ["guide", "search"],
+            ["guide", "write"],
             ["status"],
             ["probe"],
         };

@@ -22,10 +22,7 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         }
         catch (UsageException e)
         {
-            var style = console.ErrorStyle;
-            console.Error.WriteLine($"{style.Red("Error:")} {e.Message}");
-            var helpTarget = string.IsNullOrWhiteSpace(CommandName) ? "tacit --help" : $"tacit {CommandName} --help";
-            console.Error.WriteLine(style.Dim($"Run '{helpTarget}' for details."));
+            CommandLine.WriteUsageError(console.Error, console.ErrorStyle, e.Message, CommandName);
             return 2;
         }
         catch (Exception e) when (e is TacitException or ServiceException or IOException or UnauthorizedAccessException)

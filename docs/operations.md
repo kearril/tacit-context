@@ -1,6 +1,6 @@
 # TacitContext 配置与运维指南
 
-涵盖数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机 Git 同步、后台常驻、采集与索引维护、排障速查及升级打包。系统设计原理见 [`design.md`](design.md)，采集插件协议见 [`capture-plugins.md`](capture-plugins.md)，CLI 参数以 `tacit --help` 为准，Agent 写作指南以 `tacit guide` 为准。
+涵盖数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机 Git 同步、后台常驻、采集与索引维护、排障速查及升级打包。系统设计原理见 [`design.md`](design.md)，采集插件协议见 [`capture-plugins.md`](capture-plugins.md)，CLI 参数以 `tacit --help` 为准，Agent 检索与写入指南以 `tacit guide search` / `tacit guide write` 为准。
 
 ## 1. 数据布局与文件格式速查
 
@@ -123,7 +123,7 @@ retrieval:
 
 ## 5. 排障速查
 
-CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（除 `init`、`serve`、`guide`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
+CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`guide`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
 
 - `tacit status`：查看版本、数据目录、双仓（`context` / `raw`）各自同步状态（`Synced` / `Local` / `Offline` / `Paused`）与待推送提交数 `Ahead`、模型配置来源、各客户端托管区块注入与采集状态，以及上下文计数与向量覆盖率（`EmbeddedChunks / TotalChunks`）。
 - `tacit check`：离线只读校验 `config.yaml` 与 `context/` 的页头/结构格式、双目录 `[[slug]]` 死链、无效 `{expr}` 适用标签与高置信度秘钥。
