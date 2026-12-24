@@ -564,6 +564,48 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Raw_list_defaults_to_20_sessions_shows_truncation_footer_and_supports_until()
+    {
+        for (var i = 1; i <= 25; i++)
+        {
+            var day = i <= 5 ? "2026-11-01" : "2026-11-10";
+            var minute = (i - 1) % 60;
+            var jsonl = $$"""{"ts":"{{day}}T10:{{minute:00}}:00Z","role":"user","text":"session {{i}}"}""" + "\n";
+            CliHarness.Commit(_cli.Raw, $"workstation/claude/2026-11/s{i:D2}.jsonl", jsonl);
+        }
+        await _cli.StartServiceAsync();
+
+        var defaultList = await _cli.RunAsync("raw", "list");
+        Assert.Equal(0, defaultList.ExitCode);
+        var sessionLines = defaultList.Stdout.Split('\n').Where(line => line.StartsWith("raw:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(20, sessionLines.Count);
+        Assert.Contains("raw:workstation/claude/2026-11/s25", sessionLines[0], StringComparison.Ordinal);
+        Assert.EndsWith("Showing 20 of 25 sessions (use --limit or filters to see more).", defaultList.Stdout.TrimEnd(), StringComparison.Ordinal);
+
+        var fullList = await _cli.RunAsync("raw", "list", "--limit", "25");
+        Assert.Equal(0, fullList.ExitCode);
+        Assert.Equal(25, fullList.Stdout.Split('\n').Count(line => line.StartsWith("raw:", StringComparison.Ordinal)));
+        Assert.DoesNotContain("Showing ", fullList.Stdout, StringComparison.Ordinal);
+
+        var jsonList = await _cli.RunAsync("raw", "list", "--limit", "5", "--json");
+        Assert.Equal(0, jsonList.ExitCode);
+        var jsonObj = JsonNode.Parse(jsonList.Stdout)!.AsObject();
+        Assert.Equal(5, jsonObj["sessions"]!.AsArray().Count);
+        Assert.Equal(25, jsonObj["total"]!.GetValue<int>());
+        Assert.DoesNotContain("Showing ", jsonList.Stdout, StringComparison.Ordinal);
+
+        var earlyDay = await _cli.RunAsync("raw", "list", "--since", "2026-11-01", "--until", "2026-11-01");
+        Assert.Equal(0, earlyDay.ExitCode);
+        Assert.Equal(5, earlyDay.Stdout.Split('\n').Count(line => line.StartsWith("raw:", StringComparison.Ordinal)));
+        Assert.Contains("raw:workstation/claude/2026-11/s05", earlyDay.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("raw:workstation/claude/2026-11/s06", earlyDay.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Showing ", earlyDay.Stdout, StringComparison.Ordinal);
+
+        var badLimit = await _cli.RunAsync("raw", "list", "--limit", "0");
+        Assert.Equal(1, badLimit.ExitCode);
+    }
+
+    [Fact]
     public async Task Probe_calls_the_models_without_a_running_service()
     {
         var working = await _cli.RunAsync("probe");

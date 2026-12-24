@@ -1449,6 +1449,7 @@ export interface paths {
                     month?: string;
                     cwd?: string;
                     since?: string;
+                    until?: string;
                     limit?: number;
                 };
                 header?: never;
@@ -2061,6 +2062,8 @@ export interface components {
         };
         RawSessionsReply: {
             sessions: components["schemas"]["RawItem"][];
+            /** Format: int32 */
+            total: number;
         };
         ReferencedPage: {
             slug: string;

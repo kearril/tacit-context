@@ -1378,6 +1378,13 @@
             }
           },
           {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "schema": {
@@ -2787,7 +2794,8 @@
       },
       "RawSessionsReply": {
         "required": [
-          "sessions"
+          "sessions",
+          "total"
         ],
         "type": "object",
         "properties": {
@@ -2796,6 +2804,10 @@
             "items": {
               "$ref": "#/components/schemas/RawItem"
             }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

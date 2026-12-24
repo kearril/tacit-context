@@ -376,7 +376,7 @@ function installFetchMock(backend: MockBackend) {
       return doc ? jsonResponse(doc) : jsonResponse({ error: "not_found", message: "missing" }, 404);
     }
     if (method === "GET" && pathname === "/api/raw") {
-      return jsonResponse({ sessions: backend.rawSessions });
+      return jsonResponse({ sessions: backend.rawSessions, total: backend.rawSessions.length });
     }
     if (method === "GET" && pathname === "/api/raw/lines") {
       const id = url.searchParams.get("id") ?? "";

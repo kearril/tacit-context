@@ -112,9 +112,12 @@ export function useClearRawMutation() {
     onSuccess: (_res, target) => {
       if (target?.id) {
         qc.removeQueries({ queryKey: queryKeys.rawTranscript(target.id) });
-        qc.setQueryData<components["schemas"]["RawSessionsReply"]>(queryKeys.rawSessions, (prev) =>
-          prev ? { ...prev, sessions: prev.sessions.filter((s) => s.id !== target.id) } : prev,
-        );
+        qc.setQueryData<components["schemas"]["RawSessionsReply"]>(queryKeys.rawSessions, (prev) => {
+          if (!prev) return prev;
+          const sessions = prev.sessions.filter((s) => s.id !== target.id);
+          const removed = prev.sessions.length - sessions.length;
+          return { ...prev, sessions, total: Math.max(0, prev.total - removed) };
+        });
       }
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });

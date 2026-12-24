@@ -280,8 +280,18 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.Equal(("2026-11-03T08:00:00.000Z", "2026-11-03T08:01:00.000Z", "try again"),
             (cut["started"]!.GetValue<string>(), cut["ended"]!.GetValue<string>(), cut["title"]!.GetValue<string>()));
 
-        // Limit caps the returned sessions and rejects non-positive values.
-        Assert.Single((await GetAsync("/api/raw?machine=box&limit=1"))["sessions"]!.AsArray());
+        // Limit caps the returned sessions, reports the pre-limit total, and rejects non-positive values.
+        var limitedBox = await GetAsync("/api/raw?machine=box&limit=1");
+        Assert.Single(limitedBox["sessions"]!.AsArray());
+        Assert.Equal(2, limitedBox["total"]!.GetValue<int>());
+        var limitedMonth = await GetAsync("/api/raw?machine=box&month=2026-11&limit=1");
+        Assert.Single(limitedMonth["sessions"]!.AsArray());
+        Assert.Equal(2, limitedMonth["total"]!.GetValue<int>());
+        var singleDay = await GetAsync("/api/raw?machine=box&since=2026-11-02&until=2026-11-02");
+        Assert.Equal(["box/omp/2026-11/s2"], singleDay["sessions"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()));
+        Assert.Equal(1, singleDay["total"]!.GetValue<int>());
+        using var badRange = await _local.GetAsync(Url("/api/raw?since=2026-11-10&until=2026-11-09"));
+        Assert.Equal(HttpStatusCode.BadRequest, badRange.StatusCode);
         using var badLimit = await _local.GetAsync(Url("/api/raw?limit=0"));
         Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
         using var badMonth = await _local.GetAsync(Url("/api/raw?month=2026-13"));

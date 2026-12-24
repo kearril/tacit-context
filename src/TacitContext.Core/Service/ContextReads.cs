@@ -222,7 +222,7 @@ internal sealed partial class ContextReads(
             }
         }
 
-        var rawRows = index.ListRawSessions(new RawFilter(), month: null, limit: MaxGraphRawSessions);
+        var (rawRows, _) = index.ListRawSessions(new RawFilter(), month: null, limit: MaxGraphRawSessions);
         var rawNodes = new List<GraphNode>(rawRows.Count);
         foreach (var row in rawRows)
         {
@@ -318,18 +318,20 @@ internal sealed partial class ContextReads(
         return new DomainRules(found.Slug, found.Trigger, sections);
     }
 
-    public IReadOnlyList<RawItem> RawSessions(
+    public (IReadOnlyList<RawItem> Sessions, int Total) RawSessions(
         string? machineName,
         string? client,
         string? month,
         int? limit = null,
         string? cwd = null,
-        string? since = null)
+        string? since = null,
+        string? until = null)
     {
         var validatedMonth = RawTimeRange.ValidateMonth(month);
-        var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until: null, _time);
+        var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until, _time);
 
-        return index.ListRawSessions(filter, validatedMonth, limit)
+        var (rows, total) = index.ListRawSessions(filter, validatedMonth, limit);
+        var items = rows
             .Select(row =>
             {
                 var rowCwd = row.Cwd.Length > 0 ? row.Cwd : null;
@@ -345,6 +347,7 @@ internal sealed partial class ContextReads(
                     TranscriptFiles.ProjectName(rowCwd));
             })
             .ToList();
+        return (items, total);
     }
 
     /// <summary>

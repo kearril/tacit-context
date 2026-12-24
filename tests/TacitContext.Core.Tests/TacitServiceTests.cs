@@ -360,8 +360,8 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var scan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true, client: "claude");
         Assert.Equal(1, scan.Added);
         // Synchronous index refresh: immediately visible without IdleAsync().
-        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
-        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s1");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s1");
 
         // Clear rejects other machine, invalid client, and conflicting id+client.
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
@@ -374,7 +374,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         // Clear single session s2 keeps cursor in capture.db so normal scan does NOT resurrect it.
         var clearedOne = await service.ClearRawAsync("raw:box-a/claude/2026-10/s2", null, CancellationToken.None);
         Assert.Equal(new RawClearResult(1, "session"), clearedOne);
-        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude", null), item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s2");
 
         var afterClearScan = await service.ScanAsync(dryRun: false, CancellationToken.None);
         Assert.Equal(0, afterClearScan.Added);
@@ -387,7 +387,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var clearedClient = await service.ClearRawAsync(null, "claude", CancellationToken.None);
         Assert.Equal(2, clearedClient.Removed);
         Assert.Equal("client", clearedClient.Scope);
-        Assert.Empty(service.Reads.RawSessions("box-a", null, null));
+        Assert.Empty(service.Reads.RawSessions("box-a", null, null).Sessions);
         Assert.True(File.Exists(otherFile));
 
         // Clearing an already-empty machine succeeds with 0 removed and no git error.

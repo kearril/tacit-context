@@ -89,7 +89,7 @@ internal sealed record WorkstreamsReply(IReadOnlyList<WorkstreamItem> Workstream
 
 internal sealed record PersonaReply(string Text);
 
-internal sealed record RawSessionsReply(IReadOnlyList<RawItem> Sessions);
+internal sealed record RawSessionsReply(IReadOnlyList<RawItem> Sessions, int Total);
 
 internal sealed record SyncReply(IReadOnlyList<RepoStatus> Repos);
 
@@ -313,11 +313,12 @@ internal static class TacitApi
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
 
-        api.MapGet("/raw", (string? machine, string? client, string? month, string? cwd, string? since, int? limit) =>
+        api.MapGet("/raw", (string? machine, string? client, string? month, string? cwd, string? since, string? until, int? limit) =>
         {
             if (limit is <= 0)
                 throw new TacitException(TacitError.RequestInvalid, "The limit must be at least 1.");
-            return Reply(new RawSessionsReply(reads.RawSessions(machine, client, month, limit, cwd, since)));
+            var (sessions, total) = reads.RawSessions(machine, client, month, limit, cwd, since, until);
+            return Reply(new RawSessionsReply(sessions, total));
         }).Produces<RawSessionsReply>().Errors(StatusCodes.Status400BadRequest);
         api.MapPost("/raw/search", async Task<IResult> (HttpContext context) =>
         {

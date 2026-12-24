@@ -268,8 +268,8 @@ internal static class CliHelp
 
         new(
             "raw list",
-            "List captured transcripts",
-            "List captured sessions newest active first, showing id, local active time, line count, project and title.",
+            "List recent captured transcripts",
+            "List captured sessions newest active first (up to 20 by default), showing id, local active time, line count, project and title. Titles reflect the session opening and topics may drift; use `tacit raw search` or `tacit raw find` to look up content.",
             "tacit raw list [options]",
             [],
             [
@@ -278,11 +278,13 @@ internal static class CliHelp
                 new("--month", "<YYYY-MM>", "Filter by active month"),
                 new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
-                new("--limit", "<n>", "Maximum number of sessions to list"),
+                new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--limit", "<n>", "Maximum number of sessions to list", Default: "20"),
                 JsonOption,
             ],
             [
-                "tacit raw list --cwd my-app --since 14d --limit 20",
+                "tacit raw list --cwd my-app --since 14d",
+                "tacit raw list --since 2026-12-01 --until 2026-12-07 --limit 50",
                 "tacit raw list --machine workstation --client claude --month 2026-12",
             ]),
 

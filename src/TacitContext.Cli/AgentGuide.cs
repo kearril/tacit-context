@@ -39,12 +39,12 @@ internal static class AgentGuide
 
         - `tacit raw search "<query>"` — for natural-language questions or vague recall (semantic recall + decision model gating; write a specific question or phrase with key identifiers — single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
         - `tacit raw find "<keywords>"` — for exact identifiers, error strings, filenames or offline lookup (zero-model FTS5, newest sessions first; `--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms; no regex or `AND`/`OR`/`NOT`.
-        - `tacit raw list` — list sessions newest active first (`--month YYYY-MM` also available).
+        - `tacit raw list` — list recent sessions newest active first (default 20; `--month YYYY-MM` also available) for timeline checks or getting session ids; titles only reflect the opening and topics may drift, so use `raw search`/`raw find` for content.
         - `tacit raw show <id>[#L<from>-<to>]` — readable dialogue with consecutive tool calls folded; add `--tools` to expand folded tools (especially when `raw find` matched a tool summary not visible in the excerpt) or `--tail <n>` for the end.
 
         ## Filtering `raw` (`search`, `find`, `list`)
 
-        - Filters: `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>` (`search`/`find`), `--machine <name>`, `--client <name>`, `--limit <n>`.
+        - Filters: `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>`, `--machine <name>`, `--client <name>`, `--limit <n>`.
 
         Examples:
           tacit page list --verbose

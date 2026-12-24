@@ -590,13 +590,16 @@ internal sealed class SearchIndex : IDisposable
         return $"CASE WHEN ({allExpr}) THEN 2 WHEN ({anyExpr}) THEN 1 ELSE 0 END";
     }
 
-    /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month.</summary>
-    public IReadOnlyList<RawSessionRow> ListRawSessions(RawFilter filter, string? month, int? limit)
+    /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month, along with the pre-limit total.</summary>
+    public (IReadOnlyList<RawSessionRow> Sessions, int Total) ListRawSessions(RawFilter filter, string? month, int? limit)
     {
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
-            var sql = new StringBuilder("SELECT id, machine, client, cwd, title, started, ended, entries FROM raw_sessions r");
+            var sql = new StringBuilder("SELECT id, machine, client, cwd, title, started, ended, entries");
+            if (month is null)
+                sql.Append(", COUNT(*) OVER () AS total_matches");
+            sql.Append(" FROM raw_sessions r");
             if (where.Length > 0)
                 sql.Append(" WHERE ").Append(where);
             sql.Append(" ORDER BY r.ended DESC, r.id ASC");
@@ -607,21 +610,23 @@ internal sealed class SearchIndex : IDisposable
             }
 
             var list = new List<RawSessionRow>();
+            var total = 0;
             using (var reader = _connection.ExecuteReader(sql.ToString(), args))
             {
                 while (reader.Read())
+                {
+                    if (month is null && list.Count == 0)
+                        total = reader.GetInt32(8);
                     list.Add(ReadRawSessionRow(reader));
+                }
             }
 
-            IEnumerable<RawSessionRow> rows = list;
-            if (month is not null)
-            {
-                rows = rows.Where(row => ActiveMonth(row) == month);
-                if (limit is > 0)
-                    rows = rows.Take(limit.Value);
-            }
+            if (month is null)
+                return (list, total);
 
-            return rows.ToList();
+            var filtered = list.Where(row => ActiveMonth(row) == month).ToList();
+            var shown = limit is > 0 ? filtered.Take(limit.Value).ToList() : filtered;
+            return (shown, filtered.Count);
         }
     }
 

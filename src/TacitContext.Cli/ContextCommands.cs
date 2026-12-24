@@ -207,13 +207,16 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 reply => reply.Text);
         });
 
+    private const int DefaultRawListLimit = 20;
+
     /// <summary>List captured sessions: id, local active time, line count, project and title.</summary>
     /// <param name="machine">Only this machine's.</param>
     /// <param name="client">Only this client's.</param>
     /// <param name="month">Only this active month's, as YYYY-MM.</param>
     /// <param name="cwd">Only sessions whose working directory contains this text (case-insensitive).</param>
     /// <param name="since">Only sessions active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
-    /// <param name="limit">Maximum number of sessions to print.</param>
+    /// <param name="until">Only sessions active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
+    /// <param name="limit">Maximum number of sessions to print (default 20).</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw list")]
     public Task<int> RawList(
@@ -222,21 +225,33 @@ internal sealed partial class ContextCommands(CommandRunner run)
         string? month = null,
         string? cwd = null,
         string? since = null,
+        string? until = null,
         int? limit = null,
         bool json = false,
         CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawSessionsReply>(
-            await api.GetAsync("raw" + Query(("machine", machine), ("client", client), ("month", month), ("cwd", cwd), ("since", since), ("limit", Number(limit))), cancellationToken),
+            await api.GetAsync("raw" + Query(
+                ("machine", machine),
+                ("client", client),
+                ("month", month),
+                ("cwd", cwd),
+                ("since", since),
+                ("until", until),
+                ("limit", Number(limit ?? DefaultRawListLimit))), cancellationToken),
             json,
             reply =>
             {
                 if (reply.Sessions.Count == 0)
                     return "No transcripts.";
                 var zone = run.Options.Time.LocalTimeZone;
-                return string.Join('\n', reply.Sessions.Select(session =>
+                var body = string.Join('\n', reply.Sessions.Select(session =>
                     $"raw:{session.Id}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L"
                     + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
                     + (session.Title is { Length: > 0 } title ? $"  {title}" : "")));
+                return reply.Total > reply.Sessions.Count
+                    ? string.Create(CultureInfo.InvariantCulture,
+                        $"{body}\n\nShowing {reply.Sessions.Count} of {reply.Total} sessions (use --limit or filters to see more).")
+                    : body;
             }));
 
     /// <summary>Print a captured session as readable dialogue with folded tools. An id ending in #L40-52 reads those lines.</summary>
