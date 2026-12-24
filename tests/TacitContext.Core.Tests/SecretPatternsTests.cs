@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using TacitContext.Core.Decisions;
 using TacitContext.Core.Transcripts;
 
@@ -38,6 +39,21 @@ public sealed class CredentialCheckTests
     {
         Assert.Empty(CredentialCheck.Find([new WrittenText("persona.md", text)]));
     }
+
+    [Fact]
+    public void Regex_timeout_reports_a_timeout_finding_for_that_kind()
+    {
+        var slow = new Regex(@"(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(10));
+        var input = new string('a', 40) + "!";
+
+        var found = CredentialCheck.Scan(
+            input,
+            [("slow rule", slow)],
+            (kind, value) => $"{kind}:{value}",
+            kind => $"timeout:{kind}");
+
+        Assert.Equal(["timeout:slow rule"], found);
+    }
 }
 
 public sealed class RedactionTests
@@ -75,5 +91,18 @@ public sealed class RedactionTests
 
         Assert.Equal(text, Redaction.Apply(text, ref count));
         Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public void Regex_timeout_masks_the_text_and_counts_a_hit()
+    {
+        var slow = new Regex(@"(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(10));
+        var input = new string('a', 40) + "!";
+        var count = 0;
+
+        var redacted = Redaction.Apply(input, ref count, slow);
+
+        Assert.Equal(Redaction.Mask, redacted);
+        Assert.Equal(1, count);
     }
 }

@@ -19,7 +19,7 @@ HTTP API 以 `/api/openapi.json`（快照 `web/openapi.json`）为准，CLI 用�
 默认只运行与当前改动直接关联的定向测试，不自动跑全量测试：
 
 ```bash
-dotnet test tests/TacitContext.Core.Tests                 # 按需替换为 Host.Tests / Cli.Tests / Benchmarks.Tests
+dotnet test tests/TacitContext.Core.Tests                 # 按需替换为 Host.Tests / Cli.Tests / Subprocess.Tests / Benchmarks.Tests
 dotnet format --verify-no-changes TacitContext.slnx       # .NET 格式检查
 python3 -m unittest discover -s plugins/capture -v        # 参考采集插件测试
 cd web && bun run check                                   # 前端类型、Lint、格式、单测与构建
@@ -27,7 +27,7 @@ just web-dev                                              # 看 Web 界面效果
 ```
 
 - 改动 HTTP API 契约后，一键刷新 `web/openapi.json`、`web/src/api/schema.ts` 并做前端类型检查：`just api-sync`（等价于 `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"` 后在 `web/` 执行 `bun run generate && bun run typecheck`）。
-- 裁剪发行包冒烟验证：`build/smoke.sh <发布目录>`；macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（详见 `docs/development.md`）。
+- 裁剪发行包冒烟验证：`build/smoke.sh <发布目录>`。
 
 ## 3. 开发与提交规范
 

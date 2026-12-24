@@ -39,8 +39,7 @@ internal sealed class TacitHost : IAsyncDisposable
         TryStartAsync(service, options, port, IPAddress.Any, logs, IsLoopback, allowedHosts, restart, cancellationToken);
 
     /// <summary>
-    /// Tests listen on <see cref="IPAddress.Loopback"/> alone, where a peer such as 127.0.0.2 stands in for another
-    /// device, and narrow which peers count as this machine.
+    /// Internal entry point allowing tests to listen on <see cref="IPAddress.Loopback"/> alone with a custom locality check.
     /// </summary>
     internal static async Task<TacitHost?> TryStartAsync(
         TacitService service, TacitOptions options, int port, IPAddress listen, ILoggerProvider logs, Func<IPAddress?, bool> isLocal,
@@ -94,20 +93,8 @@ internal sealed class TacitHost : IAsyncDisposable
         });
         TacitApi.AddOpenApi(builder.Services);
         var app = builder.Build();
-        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TacitContext.Api");
         var releases = new ReleaseCheck(options.LatestReleaseAddress, options.Time);
-        var names = new HostNames(options.HostName, allowedHosts);
-        app.Use(async (context, next) =>
-        {
-            if (PrivateNetworks.Refusal(context.Connection.RemoteIpAddress) is { } refusal)
-            {
-                await TacitApi.Reply(refusal, StatusCodes.Status403Forbidden).ExecuteAsync(context);
-                return;
-            }
-            await next(context);
-        });
-        WebInterface.Map(app, options.WebRoot, isLocal, names);
-        TacitApi.Map(app, service, options, releases, isLocal, names, restart, logger);
+        ConfigureApp(app, service, options, releases, isLocal, allowedHosts, restart);
         try
         {
             await app.StartAsync(cancellationToken);
@@ -121,6 +108,25 @@ internal sealed class TacitHost : IAsyncDisposable
 
         var bound = new Uri(app.Urls.First()).Port;
         return new TacitHost(app, releases, new Uri($"http://127.0.0.1:{bound}/"));
+    }
+
+    internal static void ConfigureApp(
+        WebApplication app, TacitService service, TacitOptions options, ReleaseCheck releases,
+        Func<IPAddress?, bool> isLocal, IReadOnlyList<string> allowedHosts, Action? restart)
+    {
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TacitContext.Api");
+        var names = new HostNames(options.HostName, allowedHosts);
+        app.Use(async (context, next) =>
+        {
+            if (PrivateNetworks.Refusal(context.Connection.RemoteIpAddress) is { } refusal)
+            {
+                await TacitApi.Reply(refusal, StatusCodes.Status403Forbidden).ExecuteAsync(context);
+                return;
+            }
+            await next(context);
+        });
+        WebInterface.Map(app, options.WebRoot, isLocal, names);
+        TacitApi.Map(app, service, options, releases, isLocal, names, restart, logger);
     }
 
     /// <summary>

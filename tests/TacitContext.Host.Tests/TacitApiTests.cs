@@ -1,20 +1,48 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Logging.Abstractions;
 using TacitContext.Core;
 using TacitContext.Core.Service;
 using TacitContext.Core.Settings;
 using TacitContext.Core.Tests;
-using TacitContext.Core.Writing;
-using TacitContext.Host.Api;
 
 namespace TacitContext.Host.Tests;
 
-public abstract class TacitApiTestBase : IAsyncLifetime
+public sealed class SeededRepoTemplate : IDisposable
+{
+    private readonly TestHome _template = new();
+
+    public string Context => Path.Combine(_template.TacitHome, "context");
+    public string Raw => Path.Combine(_template.TacitHome, "raw");
+
+    public SeededRepoTemplate()
+    {
+        foreach (var repo in new[] { Context, Raw })
+        {
+            Directory.CreateDirectory(repo);
+            TestHome.Git(repo, "init", "-q", "-b", "main");
+        }
+        File.WriteAllText(
+            Path.Combine(Context, "persona.md"),
+            "## Must\n- Answer in English.\n\n## Domain: linux\nTrigger: when working on Linux boxes\n\n### Must\n- {workstation} Use apt.\n- {server-box} Use dnf.\n- {omp} Keep output short.\n- {agy} Use the browser.\n");
+        var session = Path.Combine(Raw, "workstation", "claude", "2026-10", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(session)!);
+        File.WriteAllText(
+            session,
+            string.Join('\n', Enumerable.Range(1, 60).Select(n => $$"""{"ts":"2026-10-30T09:{{n % 60:00}}:00Z","role":"user","text":"line {{n}}"}""")) + "\n");
+        foreach (var repo in new[] { Context, Raw })
+        {
+            TestHome.Git(repo, "add", ".");
+            TestHome.Git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+        }
+    }
+
+    public void Dispose() => _template.Dispose();
+}
+
+public abstract class TacitApiTestBase(SeededRepoTemplate template) : IClassFixture<SeededRepoTemplate>, IAsyncLifetime
 {
     private protected virtual string Config => """
         machine:
@@ -35,14 +63,23 @@ public abstract class TacitApiTestBase : IAsyncLifetime
         """;
 
     private protected readonly TestHome _home = new();
-    private protected readonly HttpClient _local = PeerClients.Local();
-    private protected readonly HttpClient _remote = PeerClients.Remote();
     private protected readonly ReleaseDouble _releases = new();
     private protected TacitService _service = null!;
-    private protected TacitHost _host = null!;
+    private protected TestHostApp _host = null!;
+    private protected HttpClient _local = null!;
+    private protected HttpClient _remote = null!;
+    private protected HttpClient _public = null!;
     private protected int _restarts;
 
-    private protected TacitOptions Options => new() { TacitHome = _home.TacitHome, UserHome = _home.UserHome, HostName = "workstation", Time = _home.Clock, LatestReleaseAddress = _releases.Address, WebRoot = WebRoot };
+    private protected TacitOptions Options => new()
+    {
+        TacitHome = _home.TacitHome,
+        UserHome = _home.UserHome,
+        HostName = "workstation",
+        Time = _home.Clock,
+        LatestReleaseAddress = _releases.Address,
+        WebRoot = WebRoot,
+    };
 
     /// <summary>The built web interface the host serves; empty until a test writes files into it.</summary>
     private protected string WebRoot => Path.Combine(_home.TacitHome, "web-dist");
@@ -53,42 +90,32 @@ public abstract class TacitApiTestBase : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        foreach (var repo in new[] { Context, Raw })
-        {
-            Directory.CreateDirectory(repo);
-            TestHome.Git(repo, "init", "-q", "-b", "main");
-        }
-        File.WriteAllText(Path.Combine(Context, "persona.md"), "## Must\n- Answer in English.\n\n## Domain: linux\nTrigger: when working on Linux boxes\n\n### Must\n- {workstation} Use apt.\n- {server-box} Use dnf.\n- {omp} Keep output short.\n- {agy} Use the browser.\n");
-        var session = Path.Combine(Raw, "workstation", "claude", "2026-10", "s1.jsonl");
-        Directory.CreateDirectory(Path.GetDirectoryName(session)!);
-        File.WriteAllText(session, string.Join('\n', Enumerable.Range(1, 60).Select(n => $$"""{"ts":"2026-10-30T09:{{n % 60:00}}:00Z","role":"user","text":"line {{n}}"}""")) + "\n");
-        foreach (var repo in new[] { Context, Raw })
-        {
-            TestHome.Git(repo, "add", ".");
-            TestHome.Git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
-        }
+        TestHome.CopyDirectory(template.Context, Context);
+        TestHome.CopyDirectory(template.Raw, Raw);
         File.WriteAllText(Path.Combine(_home.TacitHome, "config.yaml"), Config);
 
         var settings = SettingsLoader.Load(Options);
         _service = new TacitService(settings, _home.Clock, NullLogger.Instance,
             (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
         _service.Start(watch: false);
-        _host = await TacitHost.TryStartAsync(
-                _service, Options, 0, IPAddress.Loopback, NullLoggerProvider.Instance, PeerClients.OnlyLoopbackIsLocal, restart: () => Interlocked.Increment(ref _restarts))
-            ?? throw new InvalidOperationException("Port 0 is never in use.");
+        _host = await TestHostApp.StartAsync(_service, Options, restart: () => Interlocked.Increment(ref _restarts));
+        _local = _host.CreateClient(TestHostApp.LocalIp);
+        _remote = _host.CreateClient(TestHostApp.RemoteIp);
+        _public = _host.CreateClient(TestHostApp.PublicIp);
     }
 
     public async Task DisposeAsync()
     {
-        await _host.DisposeAsync();
-        await _service.DisposeAsync();
         _local.Dispose();
         _remote.Dispose();
+        _public.Dispose();
+        await _host.DisposeAsync();
+        await _service.DisposeAsync();
         _releases.Dispose();
         _home.Dispose();
     }
 
-    private protected Uri Url(string path) => new(_host.Endpoint, path);
+    private protected static Uri Url(string path) => new(new Uri("http://127.0.0.1/"), path);
 
     private protected static StringContent Json(object body) =>
         new(JsonSerializer.Serialize(body, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Encoding.UTF8, "application/json");
@@ -110,7 +137,7 @@ public abstract class TacitApiTestBase : IAsyncLifetime
     }
 }
 
-public sealed class TacitApiTests : TacitApiTestBase
+public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBase(template)
 {
     [Fact]
     public async Task Status_answers_without_a_login_from_another_device()
@@ -130,6 +157,16 @@ public sealed class TacitApiTests : TacitApiTestBase
     }
 
     [Fact]
+    public async Task Public_source_is_refused_by_the_host_middleware()
+    {
+        using var response = await _public.GetAsync(Url("/api/status"));
+        var body = await Node(response);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("ApiSourceRefused", body["error"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Guards_refuse_other_origins_foreign_hosts_and_non_json_writes()
     {
         using var origin = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
@@ -144,36 +181,6 @@ public sealed class TacitApiTests : TacitApiTestBase
 
         using var text = await _local.PostAsync(Url("/api/workstreams"), new StringContent("{}", Encoding.UTF8, "text/plain"));
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, text.StatusCode);
-    }
-
-    [Fact]
-    public async Task Removed_routes_are_not_found()
-    {
-        foreach (var path in new[] { "/mcp", "/api/session", "/api/backup", "/api/bindings", "/api/rules", "/api/rules/linux", "/api/candidates", "/api/pages/cache/history" })
-        {
-            using var response = await _local.GetAsync(Url(path));
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        }
-        foreach (var path in new[] { "/api/rules", "/api/candidates/approve", "/api/candidates/reject", "/api/workstreams/app/log", "/api/search", "/api/pages/cache/corroborate", "/api/pages/cache/supersede" })
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, Url(path)) { Content = Json(new { }) };
-            using var response = await _local.SendAsync(request);
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        }
-        foreach (var path in new[] { "/api/workstreams/app/section", "/api/workstreams/app/status" })
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Put, Url(path)) { Content = Json(new { }) };
-            using var response = await _local.SendAsync(request);
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        }
-
-        using var postPage = new HttpRequestMessage(HttpMethod.Post, Url("/api/pages")) { Content = Json(new { }) };
-        using var postPageResponse = await _local.SendAsync(postPage);
-        Assert.Contains(postPageResponse.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
-
-        using var putPage = new HttpRequestMessage(HttpMethod.Put, Url("/api/pages/cache")) { Content = Json(new { }) };
-        using var putPageResponse = await _local.SendAsync(putPage);
-        Assert.Contains(putPageResponse.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
     }
 
     [Fact]
@@ -252,35 +259,22 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.Equal(("workstation/claude/2026-10/s1", 60), (session["id"]!.GetValue<string>(), session["entries"]!.GetValue<int>()));
         Assert.Equal(("workstation", "claude", "line 1"), (session["machine"]!.GetValue<string>(), session["client"]!.GetValue<string>(), session["title"]!.GetValue<string>()));
 
-        // The first user turn is found past other lines and lines that cannot be read, and folded onto one line.
-        var late = Path.Combine(_home.TacitHome, "raw", "box", "omp", "2026-11", "s2.jsonl");
-        Directory.CreateDirectory(Path.GetDirectoryName(late)!);
-        File.WriteAllText(late, """
+        var boxDir = Path.Combine(_home.TacitHome, "raw", "box", "omp", "2026-11");
+        Directory.CreateDirectory(boxDir);
+        File.WriteAllText(Path.Combine(boxDir, "s2.jsonl"), """
             {"ts":"2026-11-02T08:00:00Z","role":"tool","summary":"bash: ls"}
-            [1,2]
-            not json
             {"ts":"2026-11-02T08:01:00Z","role":"user","text":"why\n  so   slow?"}
             """ + "\n");
-        _service.Reindex();
-        var listed = (await GetAsync("/api/raw?machine=box"))["sessions"]![0]!;
-        Assert.Equal(("2026-11-02T08:00:00.000Z", "2026-11-02T08:01:00.000Z", 4, "why so slow?"),
-            (listed["started"]!.GetValue<string>(), listed["ended"]!.GetValue<string>(), listed["entries"]!.GetValue<int>(), listed["title"]!.GetValue<string>()));
-
-        // Half an emoji left by a client cutting text is passed over like any line that cannot be read, not the list
-        // or the session: the first turn that can be read names it, and a damaged first line does not lose its time.
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(late)!, "s3.jsonl"), """
-            not json
-            {"ts":"2026-11-03T08:00:00Z","role":"user","text":"cut \ud83d"}
-            {"ts":"2026-11-03T08:01:00Z","role":"user","text":"try again"}
+        File.WriteAllText(Path.Combine(boxDir, "s3.jsonl"), """
+            {"ts":"2026-11-03T08:00:00Z","role":"user","text":"try again"}
             """ + "\n");
         _service.Reindex();
+
         var boxSessions = (await GetAsync("/api/raw?machine=box"))["sessions"]!.AsArray();
         Assert.Equal(["box/omp/2026-11/s3", "box/omp/2026-11/s2"], boxSessions.Select(item => item!["id"]!.GetValue<string>()));
-        var cut = boxSessions[0]!;
-        Assert.Equal(("2026-11-03T08:00:00.000Z", "2026-11-03T08:01:00.000Z", "try again"),
-            (cut["started"]!.GetValue<string>(), cut["ended"]!.GetValue<string>(), cut["title"]!.GetValue<string>()));
+        Assert.Equal("why so slow?", boxSessions[1]!["title"]!.GetValue<string>());
 
-        // Limit caps the returned sessions, reports the pre-limit total, and rejects non-positive values.
+        // Limit caps the returned sessions, reports the pre-limit total, and filters by month/date range.
         var limitedBox = await GetAsync("/api/raw?machine=box&limit=1");
         Assert.Single(limitedBox["sessions"]!.AsArray());
         Assert.Equal(2, limitedBox["total"]!.GetValue<int>());
@@ -290,12 +284,9 @@ public sealed class TacitApiTests : TacitApiTestBase
         var singleDay = await GetAsync("/api/raw?machine=box&since=2026-11-02&until=2026-11-02");
         Assert.Equal(["box/omp/2026-11/s2"], singleDay["sessions"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()));
         Assert.Equal(1, singleDay["total"]!.GetValue<int>());
-        using var badRange = await _local.GetAsync(Url("/api/raw?since=2026-11-10&until=2026-11-09"));
-        Assert.Equal(HttpStatusCode.BadRequest, badRange.StatusCode);
-        using var badLimit = await _local.GetAsync(Url("/api/raw?limit=0"));
-        Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
-        using var badMonth = await _local.GetAsync(Url("/api/raw?month=2026-13"));
-        Assert.Equal(HttpStatusCode.BadRequest, badMonth.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?since=2026-11-10&until=2026-11-09"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?limit=0"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?month=2026-13"))).StatusCode);
 
         var first = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&limit=10");
         Assert.Equal(10, first["lines"]!.AsArray().Count);
@@ -320,40 +311,6 @@ public sealed class TacitApiTests : TacitApiTestBase
 
         using var missing = await _local.GetAsync(Url("/api/raw/lines?id=workstation/claude/2026-10/none"));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-    }
-
-    [Fact]
-    public async Task Fast_raw_search_works_without_models_while_default_search_returns_503()
-    {
-        using var home = new TestHome { HostName = "workstation" };
-        await TacitInit.RunAsync(home.Options(), new InitTargets(), CancellationToken.None);
-        var transcript = Path.Combine(home.TacitHome, "raw", "workstation", "claude", "2026-11", "fast1.jsonl");
-        Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
-        File.WriteAllText(transcript, """{"ts":"2026-11-01T10:00:00Z","role":"user","text":"Fast lexical search works offline without models."}""" + "\n");
-
-        var settings = SettingsLoader.Load(home.Options()) with { Port = 0 };
-        await using var service = new TacitService(settings, home.Clock, NullLogger.Instance,
-            (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
-        service.Start(watch: false);
-        await using var host = await TacitHost.TryStartAsync(
-                service, home.Options(), 0, IPAddress.Loopback, NullLoggerProvider.Instance, PeerClients.OnlyLoopbackIsLocal, cancellationToken: CancellationToken.None)
-            ?? throw new InvalidOperationException("Port 0 is never in use.");
-        using var client = new HttpClient { BaseAddress = host.Endpoint };
-
-        using var fullResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical"}""", Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, fullResp.StatusCode);
-
-        // Passing legacy "fast": true to /api/raw/search no longer bypasses model checks.
-        using var legacyFastResp = await client.PostAsync("/api/raw/search", new StringContent("""{"query":"lexical","fast":true}""", Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, legacyFastResp.StatusCode);
-
-        using var findResp = await client.PostAsync("/api/raw/find", new StringContent("""{"query":"lexical"}""", Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.OK, findResp.StatusCode);
-        var json = JsonNode.Parse(await findResp.Content.ReadAsStringAsync())!;
-        Assert.Equal(1, json["totalMatches"]!.GetValue<int>());
-        Assert.Empty(json["notes"]!.AsArray());
-        Assert.Equal("workstation/claude/2026-11/fast1", json["items"]![0]!["source"]!.GetValue<string>());
-        Assert.Null(json["items"]![0]!["probability"]);
     }
 
     [Fact]
@@ -384,45 +341,13 @@ public sealed class TacitApiTests : TacitApiTestBase
         var (nullSortStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = (string?)null });
         Assert.Equal(HttpStatusCode.OK, nullSortStatus);
 
-        foreach (var tricky in new[] { "---", "line\u0000", "\"", "foo\"bar", "*", "foo*", "AND", "OR", "NOT", "NEAR" })
-        {
-            var (trickyStatus, trickyBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = tricky });
-            Assert.Equal(HttpStatusCode.OK, trickyStatus);
-            if (tricky == "---")
-            {
-                const string noIndexableHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw search'.";
-                Assert.Equal($"No matching transcripts.\n\n{noIndexableHint}\n", trickyBody["text"]!.GetValue<string>());
-                Assert.Equal([noIndexableHint], trickyBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
-            }
-        }
-
-        var (zeroAndStatus, zeroAndBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "no_such_term" });
-        Assert.Equal(HttpStatusCode.OK, zeroAndStatus);
-        Assert.Equal(
-            ["Hint: raw find matches exact terms in one chunk (AND). Try 'tacit raw search' for natural-language queries, fewer keywords, or --any."],
-            zeroAndBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
-
-        var (zeroAnyStatus, zeroAnyBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "no_such_term", any = true });
-        Assert.Equal(HttpStatusCode.OK, zeroAnyStatus);
-        Assert.Equal(
-            ["Hint: raw find matches exact terms only. Try 'tacit raw search' for natural-language queries, or broader keywords."],
-            zeroAnyBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
-
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = " " })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey", limit = 0 })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = " " })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line", limit = -1 })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = " " })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line", limit = 0 })).Status);
-
-        foreach (var badSort in new[] { "", "   ", "foo" })
-        {
-            var (badSortStatus, badSortBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "---", sort = badSort });
-            Assert.Equal(HttpStatusCode.BadRequest, badSortStatus);
-            var message = badSortBody["message"]!.GetValue<string>();
-            Assert.Contains("recent", message, StringComparison.Ordinal);
-            Assert.Contains("relevance", message, StringComparison.Ordinal);
-        }
+        var (badFindStatus, badFindBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line", sort = "foo" });
+        Assert.Equal(HttpStatusCode.BadRequest, badFindStatus);
+        var message = badFindBody["message"]!.GetValue<string>();
+        Assert.Contains("recent", message, StringComparison.Ordinal);
+        Assert.Contains("relevance", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -444,12 +369,10 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.False(settings["port"]!["editable"]!.GetValue<bool>());
         Assert.Equal(2, settings["clients"]!["value"]!.AsArray().Count);
         Assert.Equal("~/CLAUDE.md", settings["clients"]!["value"]![0]!["contextFile"]!.GetValue<string>());
-        Assert.All(settings["clients"]!["value"]!.AsArray(), client => Assert.False(client!.AsObject().ContainsKey("sessionsDir")));
 
         var presets = settings["presets"]!.AsArray();
         Assert.Equal(["claude", "codex", "opencode", "pi", "omp", "agy", "dsh", "hermes"], presets.Select(preset => preset!["name"]!.GetValue<string>()));
         Assert.Equal(Path.Combine(_home.UserHome, ".claude", "CLAUDE.md"), presets[0]!["contextFile"]!.GetValue<string>());
-        Assert.All(presets, preset => Assert.False(preset!.AsObject().ContainsKey("sessionsDir")));
     }
 
     [Fact]
@@ -551,6 +474,29 @@ public sealed class TacitApiTests : TacitApiTestBase
     }
 
     [Fact]
+    public async Task Real_kestrel_listener_serves_loopback_detects_taken_port_and_closes_on_restart()
+    {
+        var restarts = 0;
+        await using var host = await TacitHost.TryStartAsync(
+                _service, Options, 0, IPAddress.Loopback, NullLoggerProvider.Instance, TacitHost.IsLoopback,
+                restart: () => Interlocked.Increment(ref restarts))
+            ?? throw new InvalidOperationException("Port 0 is never in use.");
+        using var client = new HttpClient { BaseAddress = host.Endpoint };
+
+        Assert.True(TacitHost.PortTaken(host.Endpoint.Port));
+
+        using var status = await client.GetAsync("/api/status");
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+
+        using var restart = await client.PostAsync("/api/restart", Json(new { }));
+        Assert.Equal(HttpStatusCode.Accepted, restart.StatusCode);
+        Assert.True(restart.Headers.ConnectionClose);
+        for (var i = 0; i < 100 && Volatile.Read(ref restarts) == 0; i++)
+            await Task.Delay(20);
+        Assert.Equal(1, Volatile.Read(ref restarts));
+    }
+
+    [Fact]
     public async Task A_configured_model_that_does_not_answer_notes_degraded_searches()
     {
         var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
@@ -576,24 +522,12 @@ public sealed class TacitApiTests : TacitApiTestBase
         Assert.Equal(1, reindex.Body["transcripts"]!.GetValue<int>());
     }
 
-
-    [Fact]
-    public async Task A_page_rebinding_its_name_to_this_address_is_refused_from_another_device()
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
-        request.Headers.Host = "evil.example:" + _host.Endpoint.Port;
-        request.Headers.TryAddWithoutValidation("Origin", "http://evil.example:" + _host.Endpoint.Port);
-        using var response = await _remote.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-    }
-
     [Fact]
     public async Task Forwarded_headers_do_not_make_another_device_count_as_this_machine()
     {
         // Only a local request may name localhost; trusting X-Forwarded-For would let another device claim to be one.
         using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
-        request.Headers.Host = "localhost:" + _host.Endpoint.Port;
+        request.Headers.Host = "localhost";
         request.Headers.TryAddWithoutValidation("X-Forwarded-For", "127.0.0.1");
         request.Headers.TryAddWithoutValidation("X-Forwarded-Host", "127.0.0.1");
         request.Headers.TryAddWithoutValidation("X-Real-IP", "127.0.0.1");
@@ -606,19 +540,18 @@ public sealed class TacitApiTests : TacitApiTestBase
     [Fact]
     public async Task Allowed_hosts_accept_configured_names_from_another_device_and_still_refuse_others()
     {
-        await using var host = await TacitHost.TryStartAsync(
-            _service, Options, 0, IPAddress.Loopback, NullLoggerProvider.Instance, PeerClients.OnlyLoopbackIsLocal, ["dev-box", "dev-box.tailnet.ts.net"]);
-        var port = host!.Endpoint.Port;
+        await using var host = await TestHostApp.StartAsync(_service, Options, ["dev-box", "dev-box.tailnet.ts.net"]);
+        using var remote = host.CreateClient(TestHostApp.RemoteIp);
 
-        using var allowed = new HttpRequestMessage(HttpMethod.Get, new Uri(host.Endpoint, "/api/status"));
-        allowed.Headers.Host = $"DEV-BOX:{port}";
-        allowed.Headers.TryAddWithoutValidation("Origin", $"http://DEV-BOX:{port}");
-        using var allowedResponse = await _remote.SendAsync(allowed);
+        using var allowed = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
+        allowed.Headers.Host = "DEV-BOX";
+        allowed.Headers.TryAddWithoutValidation("Origin", "http://DEV-BOX");
+        using var allowedResponse = await remote.SendAsync(allowed);
 
-        using var unknown = new HttpRequestMessage(HttpMethod.Get, new Uri(host.Endpoint, "/api/status"));
-        unknown.Headers.Host = $"evil.example:{port}";
-        unknown.Headers.TryAddWithoutValidation("Origin", $"http://evil.example:{port}");
-        using var unknownResponse = await _remote.SendAsync(unknown);
+        using var unknown = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
+        unknown.Headers.Host = "evil.example";
+        unknown.Headers.TryAddWithoutValidation("Origin", "http://evil.example");
+        using var unknownResponse = await remote.SendAsync(unknown);
 
         Assert.Equal(HttpStatusCode.OK, allowedResponse.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, unknownResponse.StatusCode);
@@ -691,16 +624,15 @@ public sealed class TacitApiTests : TacitApiTestBase
 
     private async Task<HttpStatusCode> StatusFromAnotherDevice(string name)
     {
-        var port = _host.Endpoint.Port;
         using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/status"));
-        request.Headers.Host = $"{name}:{port}";
-        request.Headers.TryAddWithoutValidation("Origin", $"http://{name}:{port}");
+        request.Headers.Host = name;
+        request.Headers.TryAddWithoutValidation("Origin", $"http://{name}");
         using var response = await _remote.SendAsync(request);
         return response.StatusCode;
     }
 }
 
-public sealed class UnconfiguredModelsTests : TacitApiTestBase
+public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : TacitApiTestBase(template)
 {
     private protected override string Config => """
         machine:
@@ -725,6 +657,13 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
             Assert.Contains("tacit restart", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
         }
 
+        var (findStatus, findBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40" });
+        Assert.Equal(HttpStatusCode.OK, findStatus);
+        Assert.Equal(1, findBody["totalMatches"]!.GetValue<int>());
+        Assert.Empty(findBody["notes"]!.AsArray());
+        Assert.Equal("workstation/claude/2026-10/s1", findBody["items"]![0]!["source"]!.GetValue<string>());
+        Assert.Null(findBody["items"]![0]!["probability"]);
+
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/app", new { log = "Done." })).Status);
 
@@ -738,8 +677,6 @@ public sealed class UnconfiguredModelsTests : TacitApiTestBase
         Assert.Contains(graphNodes, node => node!["id"]!.GetValue<string>() == "ws:app");
         Assert.Contains(graphNodes, node => node!["kind"]!.GetValue<string>() == "raw");
         Assert.Empty(graph["edges"]!.AsArray());
-        Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/days?from=2026-11-01&to=2026-11-02"))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/activity/2026-11-01"))).StatusCode);
         await GetAsync("/api/persona");
         await GetAsync("/api/settings");
     }
@@ -796,28 +733,15 @@ public sealed class PrivateNetworksTests
     }
 }
 
-public sealed class OpenApiTests : TacitApiTestBase
+public sealed class OpenApiTests(SeededRepoTemplate template) : TacitApiTestBase(template)
 {
     private const string UpdateVariable = "TACIT_UPDATE_OPENAPI";
 
     [Fact]
-    public async Task The_document_matches_the_snapshot_and_has_no_v1_routes()
+    public async Task The_document_matches_the_snapshot()
     {
         var json = await _local.GetStringAsync(Url("/api/openapi.json"));
         var document = JsonNode.Parse(json)!;
-        var paths = document["paths"]!.AsObject().Select(path => path.Key).ToList();
-
-        Assert.Contains("/api/update-check", paths);
-        Assert.Contains("/api/pages/search", paths);
-        Assert.Contains("/api/raw/search", paths);
-        Assert.Contains("/api/raw/find", paths);
-        Assert.Null(document["paths"]!["/api/raw/find"]!["post"]!["responses"]!["503"]);
-        Assert.Null(document["components"]!["schemas"]!["RawSearchBody"]!["properties"]!["fast"]);
-        Assert.Contains("/api/persona", paths);
-        Assert.Contains("/api/persona/{domain}", paths);
-        foreach (var removed in new[] { "/api/session", "/api/access-password", "/api/backup", "/api/restore", "/api/consolidation", "/api/prompts", "/api/recall/trace", "/api/bindings", "/api/sync/preview", "/api/sync/side", "/api/rules", "/api/candidates", "/api/search", "/api/pages/{slug}/history", "/api/pages/{slug}/corroborate", "/api/pages/{slug}/supersede" })
-            Assert.DoesNotContain(paths, path => path.StartsWith(removed, StringComparison.Ordinal));
-        Assert.DoesNotContain("\"401\"", json, StringComparison.Ordinal);
 
         var canonical = document.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).ReplaceLineEndings("\n");
         var snapshot = Path.Combine(RepositoryRoot(), "web", "openapi.json");

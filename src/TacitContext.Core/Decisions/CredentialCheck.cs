@@ -61,7 +61,7 @@ internal static partial class CredentialCheck
         return found;
     }
 
-    private static List<string> Scan(
+    internal static List<string> Scan(
         string text,
         (string Kind, Regex Pattern)[] patterns,
         Func<string, string, string> onMatch,

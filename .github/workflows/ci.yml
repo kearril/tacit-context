@@ -45,12 +45,6 @@ jobs:
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
 
-      # The Host and CLI tests connect from 127.0.0.2 to stand for another device. Linux and Windows treat all of
-      # 127.0.0.0/8 as this machine; macOS has only 127.0.0.1 until the alias is added.
-      - name: Add the 127.0.0.2 loopback alias
-        if: runner.os == 'macOS'
-        run: sudo ifconfig lo0 alias 127.0.0.2 up
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # MinVer reads the version from the tags in the history.

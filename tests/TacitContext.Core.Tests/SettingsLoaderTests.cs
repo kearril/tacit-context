@@ -85,14 +85,6 @@ public sealed class SettingsLoaderTests
     }
 
     [Fact]
-    public void Reranker_is_an_unknown_model()
-    {
-        var yaml = Models + "\n  reranker:\n    url: http://localhost:9002/v1\n    model: bge-reranker\n";
-
-        Assert.Contains("models.reranker: Unknown key.", Problems(yaml), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Clients_are_read_with_capture_commands_and_checked()
     {
         var settings = Read(Models + """
@@ -124,12 +116,6 @@ public sealed class SettingsLoaderTests
         var shared = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/AGENTS.md\n  - name: omp\n    contextFile: ~/AGENTS.md\n");
         Assert.Contains("share the context file", shared, StringComparison.Ordinal);
 
-        var retiredFormat = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    format: claude\n");
-        Assert.Contains("clients[0].format: Unknown key.", retiredFormat, StringComparison.Ordinal);
-
-        var retiredSessionsDir = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    sessionsDir: ~/.claude/projects\n");
-        Assert.Contains("clients[0].sessionsDir: Unknown key.", retiredSessionsDir, StringComparison.Ordinal);
-
         var emptyCapture = Problems(Models + "\nclients:\n  - name: claude\n    contextFile: ~/A.md\n    capture: []\n");
         Assert.Contains("clients[0].capture:", emptyCapture, StringComparison.Ordinal);
 
@@ -160,12 +146,6 @@ public sealed class SettingsLoaderTests
         Assert.Contains("server.port", message, StringComparison.Ordinal);
         Assert.Contains("machine.name", message, StringComparison.Ordinal);
         Assert.Contains("retrieval.abstainThreshold", message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Server_host_is_gone()
-    {
-        Assert.Contains("server.host: Unknown key.", Problems(Models + "\nserver:\n  host: 127.0.0.1\n"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -9,6 +9,7 @@
     <Project Path="tests/TacitContext.Cli.Tests/TacitContext.Cli.Tests.csproj" />
     <Project Path="tests/TacitContext.Core.Tests/TacitContext.Core.Tests.csproj" />
     <Project Path="tests/TacitContext.Host.Tests/TacitContext.Host.Tests.csproj" />
+    <Project Path="tests/TacitContext.Subprocess.Tests/TacitContext.Subprocess.Tests.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/TacitContext.Benchmarks/TacitContext.Benchmarks.csproj" />

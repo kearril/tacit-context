@@ -41,12 +41,13 @@ flowchart LR
 
 所有自动化测试使用进程内替身（`ReleaseDouble`、`ModelDouble`、本地临时裸仓）与 `FixedTime`，不访问公网或真实模型：
 
-- **`Core.Tests`**：独立临时 `TestHome` + 真实 `git`，通过 `TacitService.IdleAsync()` 与手动 `OnFileChanged` 确定性断言后台任务。
-- **`Host.Tests`**：真实 `TacitHost` + `PeerClients`（`127.0.0.2`）验证私网来源、DNS 重绑定、设置契约、`503` 拒收与 `OpenApiTests` 快照。
-- **`Cli.Tests`**：经 `CommandLine.RunAsync` + `CliConsole` 验证命令解析、帮助目录对齐与读写检索闭环。
+- **`Core.Tests`**：独立临时 `TestHome` + 真实 `git`（类级模板目录复用），通过 `TacitService.IdleAsync()` 与手动 `OnFileChanged` 确定性断言后台任务；全程序集并行运行。
+- **`Subprocess.Tests`**：独立测试进程（串行）验证 `GitCli` / `TranscriptCollector` / `Subprocess` 的进程树终止、大管道防死锁与 OS 句柄零泄漏。
+- **`Host.Tests`**：进程内 `TestServer`（共享 `TacitHost.ConfigureApp` 管线并注入远端/公网 `RemoteIpAddress`）验证私网来源、DNS 重绑定、设置契约、`503` 拒收与 `OpenApiTests` 快照，辅以单条真实 Kestrel 回环监听冒烟。
+- **`Cli.Tests`**：经 `CommandLine.RunAsync` + `CliConsole` 验证命令解析、帮助目录反射对齐与读写检索闭环。
 - **`web/`（`bun test`）**：Node 环境测纯逻辑，jsdom + Testing Library 在 `fetch` 边界模拟响应测端到端页面交互。
 
-> **平台注意事项**：macOS 首次跑 Host/CLI 测试需添加 `127.0.0.2` 回环别名（`sudo ifconfig lo0 alias 127.0.0.2 up`）；修改 `build/*.sh` 须兼容 macOS 自带 bash 3.2。
+> **平台注意事项**：修改 `build/*.sh` 须兼容 macOS 自带 bash 3.2。
 
 **内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`ContextSearch` 中的决策指令（`PageInstructions` / `RawInstructions`）与默认 `abstainThreshold = 0.85` 基于真实决策模型回归标定，改动措辞后须重跑 [`benchmarks.md`](benchmarks.md) 验证召回与弃答。
 

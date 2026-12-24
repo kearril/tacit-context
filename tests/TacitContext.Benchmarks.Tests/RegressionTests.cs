@@ -267,11 +267,30 @@ public sealed class RegressionTests : IDisposable
     [Fact]
     public async Task A_failed_model_call_is_reported_and_the_search_goes_on_without_it()
     {
+        var corpus = Path.Combine(_root, "mini-corpus");
+        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "pages", "cache-choice.md"),
+            "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\nUse SQLite WAL mode for local search.\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "queries.yaml"),
+            """
+            queries:
+              - id: q1
+                category: lookup
+                query: SQLite WAL
+                scope: pages
+                negative: false
+                targets:
+                  - page: cache-choice
+            """);
         var stderr = new StringWriter();
 
         // Nothing answers there but a 404, which is not retried.
         var exit = await BenchmarkApp.RunAsync(
-            Args("--datasets", "own", "--abstain", "0.8,0.8", "--decision-url", new Uri(_models.DecisionUrl, "/missing").ToString()), new StringWriter(), stderr);
+            Args("--datasets", "own", "--corpus", corpus, "--abstain", "0.8,0.8", "--decision-url", new Uri(_models.DecisionUrl, "/missing").ToString()),
+            new StringWriter(),
+            stderr);
 
         Assert.Equal(0, exit);
         Assert.Contains("Model call failed:", stderr.ToString(), StringComparison.Ordinal);

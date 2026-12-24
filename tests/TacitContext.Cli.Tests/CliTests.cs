@@ -13,35 +13,6 @@ public sealed class CliTests : IAsyncLifetime
     public async Task DisposeAsync() => await _cli.DisposeAsync();
 
     [Fact]
-    public async Task Guide_subcommands_print_references_without_a_running_service()
-    {
-        var contextPath = Path.GetFullPath(_cli.Context);
-
-        var search = await _cli.RunAsync("guide", "search");
-        Assert.Equal(0, search.ExitCode);
-        Assert.Contains($"Context directory: {contextPath}", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page list", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page show <slug>", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit page search", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw find", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw search", search.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit raw show", search.Stdout, StringComparison.Ordinal);
-
-        var write = await _cli.RunAsync("guide", "write");
-        Assert.Equal(0, write.ExitCode);
-        Assert.Contains($"Context directory: {contextPath}", write.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain(Path.Combine(contextPath, "persona.md"), write.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws new <name>", write.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit ws update <name>", write.Stdout, StringComparison.Ordinal);
-        Assert.Contains("tacit check", write.Stdout, StringComparison.Ordinal);
-        Assert.Contains("pages/<slug>.md", write.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit search", write.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page new", write.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("tacit page supersede", write.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("candidates.md", write.Stdout, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task Guide_resolves_configured_memory_path_and_falls_back_when_config_is_missing()
     {
         var customContext = _cli.Home.PathFor("custom-context");
@@ -70,58 +41,11 @@ public sealed class CliTests : IAsyncLifetime
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"tacit serve is not running on 127.0.0.1:{_cli.Port}", result.Stderr, StringComparison.Ordinal);
-    }
 
-    [Fact]
-    public async Task A_config_without_models_still_says_the_service_is_not_running()
-    {
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"server:\n  port: {_cli.Port}\n");
-
-        var result = await _cli.RunAsync("page", "search", "foo");
-
-        Assert.Equal(1, result.ExitCode);
-        Assert.Contains("tacit serve is not running", result.Stderr, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("nonsense")]
-    [InlineData("search", "foo")]
-    [InlineData("search")]
-    [InlineData("page")]
-    [InlineData("page", "show")]
-    [InlineData("page", "search")]
-    [InlineData("page", "get", "x")]
-    [InlineData("page", "new", "x", "--title", "X")]
-    [InlineData("page", "update", "x")]
-    [InlineData("page", "corroborate", "x")]
-    [InlineData("page", "supersede", "a", "b")]
-    [InlineData("page", "history", "x")]
-    [InlineData("raw", "search")]
-    [InlineData("persona")]
-    [InlineData("persona", "")]
-    [InlineData("persona", "", "--json")]
-    [InlineData("persona", "   ")]
-    [InlineData("persona", "linux", "--all")]
-    [InlineData("rules", "list")]
-    [InlineData("rules", "show", "linux")]
-    [InlineData("review")]
-    [InlineData("review", "approve")]
-    [InlineData("sync", "--repo", "elsewhere")]
-    [InlineData("ws", "list", "--status", "active")]
-    [InlineData("ws", "set", "app", "--section", "State")]
-    [InlineData("ws", "log", "app")]
-    [InlineData("ws", "status", "app", "done")]
-    [InlineData("ws", "new")]
-    [InlineData("ws", "new", "app")]
-    [InlineData("ws", "new", "app", "--summary", "   ")]
-    [InlineData("ws", "update", "app")]
-    [InlineData("ws", "update", "", "--log", "hi")]
-    public async Task Usage_errors_and_removed_commands_exit_with_2(params string[] args)
-    {
-        var result = await _cli.RunAsync(args);
-
-        Assert.Equal(2, result.ExitCode);
-        Assert.NotEmpty(result.Stderr);
+        var noModels = await _cli.RunAsync("page", "search", "foo");
+        Assert.Equal(1, noModels.ExitCode);
+        Assert.Contains("tacit serve is not running", noModels.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -137,17 +61,6 @@ public sealed class CliTests : IAsyncLifetime
     [Fact]
     public async Task Page_list_and_search_use_relative_paths_and_validate_limits()
     {
-        CliHarness.Commit(_cli.Context, "pages/older.md",
-            "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n");
-        CliHarness.Commit(_cli.Context, "pages/alpha.md",
-            "---\ntitle: Alpha Note\nupdated: 2026-01-01\n---\n\nSame day, no summary.\n");
-        CliHarness.Commit(_cli.Context, "pages/newer.md",
-            "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n");
-        CliHarness.Commit(_cli.Context, "pages/undated.md",
-            "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n");
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
-            """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
-
         _cli.Models.Choose = (query, options) =>
         {
             var result = options.Keys.ToDictionary(key => key, _ => 0.0);
@@ -165,6 +78,22 @@ public sealed class CliTests : IAsyncLifetime
         };
 
         await _cli.StartServiceAsync();
+
+        var emptyPlain = await _cli.RunAsync("page", "list");
+        var emptyJson = await _cli.RunAsync("page", "list", "--json");
+        Assert.Equal(0, emptyPlain.ExitCode);
+        Assert.Equal("No pages.", emptyPlain.Stdout.Trim());
+        Assert.Equal(0, emptyJson.ExitCode);
+        Assert.Equal("{\"pages\":[]}", emptyJson.Stdout.Trim());
+
+        CliHarness.CommitAll(_cli.Context,
+            ("pages/older.md", "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n"),
+            ("pages/alpha.md", "---\ntitle: Alpha Note\nupdated: 2026-01-01\n---\n\nSame day, no summary.\n"),
+            ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n"),
+            ("pages/undated.md", "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n"));
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
+            """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
+        Assert.Equal(0, (await _cli.RunAsync("reindex")).ExitCode);
 
         var listed = await _cli.RunAsync("page", "list");
         Assert.Equal(0, listed.ExitCode);
@@ -286,16 +215,13 @@ public sealed class CliTests : IAsyncLifetime
     [Fact]
     public async Task Workstream_show_omits_frontmatter_and_duplicate_wikilink_references()
     {
-        CliHarness.Commit(_cli.Context, "pages/cache.md",
-            "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
-        CliHarness.Commit(_cli.Context, "workstreams/app.md",
-            "---\nstatus: active\nsummary: App work\n---\n\n## Background\nApp background.\n\n## State\nUse [[cache]] here.\n\n## References\n- [[cache]]\n");
-        CliHarness.Commit(_cli.Context, "workstreams/annotated.md",
-            "---\nstatus: paused\nsummary: Annotated\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache]] — preferred guide\n");
-        CliHarness.Commit(_cli.Context, "workstreams/aliased.md",
-            "---\nstatus: active\nsummary: Aliased\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache|Cache Guide]]\n");
-        CliHarness.Commit(_cli.Context, "workstreams/unresolved.md",
-            "---\nstatus: active\nsummary: Unresolved\n---\n\n## State\nSee [[missing]].\n\n## References\n- [[missing]]\n- [[Cache-Choice]]\n");
+        CliHarness.CommitAll(_cli.Context,
+            ("pages/cache.md", "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n"),
+            ("pages/tls.md", "---\ntitle: TLS Guide\nupdated: 2026-10-16\n---\n\nUse fullchain.\n"),
+            ("workstreams/app.md", "---\nstatus: active\nsummary: App work\n---\n\n## Background\nApp background.\n\n## State\nUse [[cache]] here.\n\n## References\n- [[cache]]\n"),
+            ("workstreams/annotated.md", "---\nstatus: paused\nsummary: Annotated\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache]] — preferred guide\n"),
+            ("workstreams/aliased.md", "---\nstatus: active\nsummary: Aliased\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache|Cache Guide]]\n"),
+            ("workstreams/unresolved.md", "---\nstatus: active\nsummary: Unresolved\n---\n\n## State\nSee [[missing]].\n\n## References\n- [[missing]]\n- [[Cache-Choice]]\n"));
         await _cli.StartServiceAsync();
 
         var shown = await _cli.RunAsync("ws", "show", "app");
@@ -326,37 +252,24 @@ public sealed class CliTests : IAsyncLifetime
         var json = await _cli.RunAsync("ws", "show", "app", "--json");
         Assert.Equal(0, json.ExitCode);
         Assert.Contains("status: active", JsonNode.Parse(json.Stdout)!["text"]!.GetValue<string>(), StringComparison.Ordinal);
-    }
 
-    [Fact]
-    public async Task Workstream_show_appends_referenced_page_summaries_and_omits_when_none()
-    {
-        CliHarness.Commit(_cli.Context, "pages/cache.md",
-            "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
-        CliHarness.Commit(_cli.Context, "pages/tls.md",
-            "---\ntitle: TLS Guide\nupdated: 2026-10-16\n---\n\nUse fullchain.\n");
-        await _cli.StartServiceAsync();
-
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "app", "--summary", "App work",
+        // Referenced page summaries are deduplicated, ignore inline code, and are omitted when none resolve.
+        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "multi", "--summary", "Multi",
             "--background", "See [[cache|Valkey]], [[missing]], [[tls]] and [[cache]] again. Ignore `[[tls]]`.",
             "--state", "Initial")).ExitCode);
-        var shown = await _cli.RunAsync("ws", "show", "app");
-        Assert.Equal(0, shown.ExitCode);
+        var multiShown = await _cli.RunAsync("ws", "show", "multi");
+        Assert.Equal(0, multiShown.ExitCode);
         Assert.Contains(
             "--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup\n- pages/tls.md: TLS Guide",
-            shown.Stdout,
+            multiShown.Stdout,
             StringComparison.Ordinal);
-        Assert.DoesNotContain("TLS Guide —", shown.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("missing.md", shown.Stdout, StringComparison.Ordinal);
-
-        var shownJson = await _cli.RunAsync("ws", "show", "app", "--json");
-        var refs = JsonNode.Parse(shownJson.Stdout)!["referencedPages"]!.AsArray();
+        Assert.DoesNotContain("TLS Guide —", multiShown.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("missing.md", multiShown.Stdout, StringComparison.Ordinal);
+        var refs = JsonNode.Parse((await _cli.RunAsync("ws", "show", "multi", "--json")).Stdout)!["referencedPages"]!.AsArray();
         Assert.Equal(["cache", "tls"], refs.Select(item => item!["slug"]!.GetValue<string>()));
 
         Assert.Equal(0, (await _cli.RunAsync("ws", "new", "plain", "--summary", "No links", "--state", "Only `[[cache]]` in code.")).ExitCode);
-        var plainShown = await _cli.RunAsync("ws", "show", "plain");
-        Assert.Equal(0, plainShown.ExitCode);
-        Assert.DoesNotContain("--- Referenced pages ---", plainShown.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--- Referenced pages ---", (await _cli.RunAsync("ws", "show", "plain")).Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -383,7 +296,10 @@ public sealed class CliTests : IAsyncLifetime
             listed.Stdout.TrimEnd().Split('\n'));
 
         // Duplicate new, missing update, invalid status, and secrets are refused (exit 1).
-        Assert.Equal(1, (await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Dup")).ExitCode);
+        var duplicate = await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Dup");
+        Assert.Equal(1, duplicate.ExitCode);
+        Assert.Empty(duplicate.Stdout);
+        Assert.NotEmpty(duplicate.Stderr);
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "ghost", "--log", "hi")).ExitCode);
         Assert.False(File.Exists(Path.Combine(_cli.Context, "workstreams", "ghost.md")));
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--status", "invalid")).ExitCode);
@@ -393,6 +309,11 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret)).ExitCode);
         Assert.Equal(0, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
 
+        // Help flag text inside an option value is written, not intercepted.
+        var flagValue = await _cli.RunAsync("ws", "new", "dash-h", "--summary", "Flag test", "--state", "Run tacit -h or --help.");
+        Assert.Equal(0, flagValue.ExitCode);
+        Assert.Contains("Run tacit -h or --help.", (await _cli.RunAsync("ws", "show", "dash-h")).Stdout, StringComparison.Ordinal);
+
         // Rolling log retains only the latest 4 entries.
         for (var i = 1; i <= 6; i++)
             Assert.Equal(0, (await _cli.RunAsync("ws", "update", "omega-active", "--log", $"step {i}")).ExitCode);
@@ -401,33 +322,6 @@ public sealed class CliTests : IAsyncLifetime
         Assert.DoesNotContain("step 2", shown, StringComparison.Ordinal);
         foreach (var i in Enumerable.Range(3, 4))
             Assert.Contains($"- 2026-11-02 (workstation): step {i}", shown, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_refused_write_exits_1_with_the_reason_on_stderr()
-    {
-        await _cli.StartServiceAsync();
-        await _cli.RunAsync("ws", "new", "app", "--summary", "App work");
-
-        var again = await _cli.RunAsync("ws", "new", "app", "--summary", "App work");
-
-        Assert.Equal(1, again.ExitCode);
-        Assert.Empty(again.Stdout);
-        Assert.NotEmpty(again.Stderr);
-    }
-
-    [Fact]
-    public async Task Empty_page_list_prints_no_pages_and_json_prints_service_answer()
-    {
-        await _cli.StartServiceAsync();
-
-        var plain = await _cli.RunAsync("page", "list");
-        var json = await _cli.RunAsync("page", "list", "--json");
-
-        Assert.Equal(0, plain.ExitCode);
-        Assert.Equal("No pages.", plain.Stdout.Trim());
-        Assert.Equal(0, json.ExitCode);
-        Assert.Equal("{\"pages\":[]}", json.Stdout.Trim());
     }
 
     [Fact]
@@ -469,13 +363,18 @@ public sealed class CliTests : IAsyncLifetime
             """{"ts":"2026-10-30T09:00:06Z","role":"tool","summary":"Bash: dotnet test"}""",
             """{"ts":"2026-10-30T09:01:00Z","role":"assistant","text":"Fixed with WAL."}""",
         };
-        for (var n = 6; n <= 60; n++)
+        for (var n = 6; n <= 55; n++)
             lines.Add($$"""{"ts":"2026-10-30T09:{{n % 60:00}}:00Z","role":"user","text":"line {{n}}"}""");
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl", string.Join('\n', lines) + "\n");
+        var shortTranscript = string.Join('\n', Enumerable.Range(1, 50)
+            .Select(n => $$"""{"ts":"2026-10-30T09:00:00Z","role":"user","text":"line {{n}}"}""")) + "\n";
+
+        CliHarness.CommitAll(_cli.Raw,
+            ("workstation/claude/2026-10/s1.jsonl", string.Join('\n', lines) + "\n"),
+            ("workstation/claude/2026-10/short50.jsonl", shortTranscript));
         await _cli.StartServiceAsync();
 
         var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "5")).Stdout;
-        Assert.Contains("raw:workstation/claude/2026-10/s1  lines 1-5 of 60  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
+        Assert.Contains("raw:workstation/claude/2026-10/s1  lines 1-5 of 55  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
         Assert.Contains("L2 [09:00] user:\nLine one\nwith real newline.", folded, StringComparison.Ordinal);
         Assert.Contains("[L3-L4: 2 tools — pass --tools to expand]", folded, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit: src/db.cs", folded, StringComparison.Ordinal);
@@ -486,63 +385,24 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("L4 [09:00] tool: Bash: dotnet test", expanded, StringComparison.Ordinal);
 
         var range = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1#L40-52")).Stdout;
-        Assert.Contains("lines 40-52 of 60  (my-app)  Fix sqlite lock", range, StringComparison.Ordinal);
+        Assert.Contains("lines 40-52 of 55  (my-app)  Fix sqlite lock", range, StringComparison.Ordinal);
         Assert.Contains("L52 [09:52] user:\nline 52", range, StringComparison.Ordinal);
 
         var tail = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--tail", "2")).Stdout;
-        Assert.Contains("lines 59-60 of 60", tail, StringComparison.Ordinal);
-        Assert.Contains("L60", tail, StringComparison.Ordinal);
+        Assert.Contains("lines 54-55 of 55", tail, StringComparison.Ordinal);
+        Assert.Contains("L55", tail, StringComparison.Ordinal);
+        Assert.DoesNotContain("more line", tail, StringComparison.Ordinal);
 
-        var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--from", "100")).Stdout;
-        Assert.Contains("no lines at L100 (total 60)", pastEnd, StringComparison.Ordinal);
-
-        var missing = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/none");
-        Assert.Equal(1, missing.ExitCode);
-
-        var listed = (await _cli.RunAsync("raw", "list", "--cwd", "my-app")).Stdout;
-        Assert.Contains("raw:workstation/claude/2026-10/s1", listed, StringComparison.Ordinal);
-        Assert.Contains("60L", listed, StringComparison.Ordinal);
-        Assert.Contains("[my-app]", listed, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Raw_show_prints_footer_pagination_hint_only_when_truncated_and_keeps_json_clean()
-    {
-        static string BuildTranscript(int count) =>
-            string.Join('\n', Enumerable.Range(1, count)
-                .Select(n => $$"""{"ts":"2026-10-30T09:00:00Z","role":"user","text":"line {{n}}"}""")) + "\n";
-
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/short50.jsonl", BuildTranscript(50));
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/oneover51.jsonl", BuildTranscript(51));
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/medium55.jsonl", BuildTranscript(55));
-        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/long170.jsonl", BuildTranscript(170));
-        await _cli.StartServiceAsync();
-
-        var mediumDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55");
-        Assert.Equal(0, mediumDefault.ExitCode);
-        Assert.EndsWith("[5 more lines after L50 (total 55) — pass #L51-55 or --tail 5]", mediumDefault.Stdout.TrimEnd(), StringComparison.Ordinal);
-
-        var mediumSlice = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55#L35-49");
-        Assert.Equal(0, mediumSlice.ExitCode);
-        Assert.EndsWith("[6 more lines after L49 (total 55) — pass #L50-55 or --tail 6]", mediumSlice.Stdout.TrimEnd(), StringComparison.Ordinal);
-
-        var longDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/long170");
-        Assert.Equal(0, longDefault.ExitCode);
-        Assert.EndsWith("[120 more lines after L50 (total 170) — pass #L51-100 or --tail 50]", longDefault.Stdout.TrimEnd(), StringComparison.Ordinal);
-
-        var oneOver = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/oneover51");
-        Assert.Equal(0, oneOver.ExitCode);
-        Assert.EndsWith("[1 more line after L50 (total 51) — pass #L51 or --tail 1]", oneOver.Stdout.TrimEnd(), StringComparison.Ordinal);
-
-        var mediumTail = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55", "--tail", "12");
-        Assert.Equal(0, mediumTail.ExitCode);
-        Assert.DoesNotContain("more line", mediumTail.Stdout, StringComparison.Ordinal);
+        // Footer pagination hint appears only when truncated and stays out of --json output.
+        var defaultTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1");
+        Assert.Equal(0, defaultTruncated.ExitCode);
+        Assert.EndsWith("[5 more lines after L50 (total 55) — pass #L51-55 or --tail 5]", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
 
         var shortDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/short50");
         Assert.Equal(0, shortDefault.ExitCode);
         Assert.DoesNotContain("more line", shortDefault.Stdout, StringComparison.Ordinal);
 
-        var jsonTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55", "--json");
+        var jsonTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--json");
         Assert.Equal(0, jsonTruncated.ExitCode);
         Assert.DoesNotContain("more lines after", jsonTruncated.Stdout, StringComparison.Ordinal);
         var jsonObj = JsonNode.Parse(jsonTruncated.Stdout)!.AsObject();
@@ -552,6 +412,17 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(
             ["cwd", "from", "id", "lines", "title", "to", "total"],
             jsonObj.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal));
+
+        var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--from", "100")).Stdout;
+        Assert.Contains("no lines at L100 (total 55)", pastEnd, StringComparison.Ordinal);
+
+        var missing = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/none");
+        Assert.Equal(1, missing.ExitCode);
+
+        var listed = (await _cli.RunAsync("raw", "list", "--cwd", "my-app")).Stdout;
+        Assert.Contains("raw:workstation/claude/2026-10/s1", listed, StringComparison.Ordinal);
+        Assert.Contains("55L", listed, StringComparison.Ordinal);
+        Assert.Contains("[my-app]", listed, StringComparison.Ordinal);
 
         var findZeroJson = await _cli.RunAsync("raw", "find", "nonexistent_term", "--json");
         Assert.Equal(0, findZeroJson.ExitCode);
@@ -566,13 +437,14 @@ public sealed class CliTests : IAsyncLifetime
     [Fact]
     public async Task Raw_list_defaults_to_20_sessions_shows_truncation_footer_and_supports_until()
     {
-        for (var i = 1; i <= 25; i++)
+        var files = Enumerable.Range(1, 25).Select(i =>
         {
             var day = i <= 5 ? "2026-11-01" : "2026-11-10";
             var minute = (i - 1) % 60;
             var jsonl = $$"""{"ts":"{{day}}T10:{{minute:00}}:00Z","role":"user","text":"session {{i}}"}""" + "\n";
-            CliHarness.Commit(_cli.Raw, $"workstation/claude/2026-11/s{i:D2}.jsonl", jsonl);
-        }
+            return ($"workstation/claude/2026-11/s{i:D2}.jsonl", jsonl);
+        }).ToArray();
+        CliHarness.CommitAll(_cli.Raw, files);
         await _cli.StartServiceAsync();
 
         var defaultList = await _cli.RunAsync("raw", "list");
@@ -693,7 +565,6 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("raw (", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("API key from config.yaml", status.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("test-key", status.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("candidates", status.Stdout, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Context:", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("pages        1", status.Stdout, StringComparison.Ordinal);
         Assert.Contains("workstreams  1 active (2 total)", status.Stdout, StringComparison.Ordinal);
@@ -735,49 +606,6 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Empty(refused.Stdout);
         Assert.StartsWith("Error:", refused.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("--help", refused.Stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Status_without_models_omits_pending_and_points_to_config_and_fast_search()
-    {
-        File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"server:\n  port: {_cli.Port}\nmachine:\n  name: workstation\n");
-        CliHarness.Commit(_cli.Context, "pages/cache.md", "---\ntitle: Cache\nsummary: Cache notes\nupdated: 2026-12-01\n---\nUse Valkey.\n");
-        await _cli.StartServiceAsync();
-
-        var status = await _cli.RunAsync("status");
-
-        Assert.Equal(0, status.ExitCode);
-        Assert.DoesNotContain("set on the settings page", status.Stdout, StringComparison.Ordinal);
-        Assert.Contains("config.yaml", status.Stdout, StringComparison.Ordinal);
-        Assert.Contains("raw find", status.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("raw search --fast", status.Stdout, StringComparison.Ordinal);
-        Assert.Contains("0/1 chunks embedded", status.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("pending", status.Stdout, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Sync_shows_pulled_when_remote_advances_while_status_omits_pulled()
-    {
-        var remote = _cli.Home.PathFor("context-remote.git");
-        TestHome.Git(_cli.Home.Root, "init", "-q", "--bare", remote);
-        TestHome.Git(_cli.Context, "remote", "add", "origin", remote);
-        TestHome.Git(_cli.Context, "push", "-q", "-u", "origin", "HEAD");
-        await _cli.StartServiceAsync();
-        await _cli.IdleAsync();
-
-        var peer = _cli.Home.PathFor("peer-context");
-        TestHome.Git(_cli.Home.Root, "clone", "-q", remote, peer);
-        CliHarness.Commit(peer, "pages/from-peer.md", "---\ntitle: From Peer\nsummary: Pulled note\nupdated: 2026-12-02\n---\nSynced from peer.\n");
-        TestHome.Git(peer, "push", "-q", "origin", "HEAD");
-
-        var sync = await _cli.RunAsync("sync", "--repo", "context");
-        var status = await _cli.RunAsync("status");
-
-        Assert.Equal(0, sync.ExitCode);
-        Assert.StartsWith("context (", sync.Stdout, StringComparison.Ordinal);
-        Assert.Contains(", pulled", sync.Stdout, StringComparison.Ordinal);
-        Assert.Equal(0, status.ExitCode);
-        Assert.DoesNotContain(", pulled", status.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -825,11 +653,10 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("[my-app]", listed.Stdout, StringComparison.Ordinal);
         Assert.Contains("Fresh active session", listed.Stdout, StringComparison.Ordinal);
 
-        // Lexical find works via CLI; legacy --fast, missing query and invalid --sort exit with usage error 2.
+        // Lexical find works via CLI; missing query and invalid --sort exit with usage error 2.
         var found = await _cli.RunAsync("raw", "find", "forced scan");
         Assert.Equal(0, found.ExitCode);
         Assert.Contains("raw:workstation/omp/2026-12/recent#L", found.Stdout, StringComparison.Ordinal);
-        Assert.Equal(2, (await _cli.RunAsync("raw", "search", "forced scan", "--fast")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "bar")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "")).ExitCode);

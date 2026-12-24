@@ -19,16 +19,6 @@ public sealed class ContextCheckTests : IDisposable
         Write("pages/old-cache.md", Page("Previous cache notes."));
         Write("pages/.obsidian/workspace.md", "editor state");
         Write("pages/.DS_Store", "finder");
-        Write("candidates.md", "- [defaults] leftover candidate\n");
-
-        Assert.Empty(ContextCheck.Run(Context));
-    }
-
-    [Fact]
-    public void Leftover_candidates_file_is_ignored_even_when_corrupt()
-    {
-        Write("persona.md", "## Must\n- Answer briefly.\n");
-        File.WriteAllBytes(Path.Combine(Context, "candidates.md"), [0x2D, 0x20, 0xFF, 0xFE, 0x0A]);
 
         Assert.Empty(ContextCheck.Run(Context));
     }
@@ -84,7 +74,6 @@ public sealed class ContextCheckTests : IDisposable
         Assert.Contains(problems, p => p.StartsWith("workstreams/app.md: possible GitHub token:", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("pages/pem.md: possible private key:", StringComparison.Ordinal));
         Assert.DoesNotContain(problems, p => p.StartsWith("pages/safe.md:", StringComparison.Ordinal));
-        Assert.DoesNotContain(problems, p => p.Contains("--confirm-no-secret", StringComparison.Ordinal));
     }
 
     [Fact]

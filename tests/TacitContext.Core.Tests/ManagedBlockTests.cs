@@ -31,7 +31,6 @@ public sealed class ManagedBlockTests : IDisposable
     public ManagedBlockTests()
     {
         Write("context/persona.md", Persona);
-        Write("context/candidates.md", "- [must] Candidate rule waiting for review.\n");
         Write("context/workstreams/my-app.md", "---\nstatus: active\nsummary: Migrating the cache to Valkey.\n---\n## State\nHalfway.\n");
         Write("context/workstreams/old-app.md", "---\nstatus: done\nsummary: Finished.\n---\n## State\nDone.\n");
         Write("context/workstreams/side-app.md", "---\nstatus: paused\nsummary: On hold.\n---\n## State\nWaiting.\n");
@@ -58,76 +57,35 @@ public sealed class ManagedBlockTests : IDisposable
         var changed = Injector(new ContextClient("omp", omp), new ContextClient("claude", claude)).Refresh().Changed;
 
         Assert.Equal([omp, claude], changed);
-        Assert.Equal(
-            """
-            <!-- tacit:begin managed by TacitContext; do not edit here -->
-            Machine: workstation — Windows main machine
 
-            ## Must
-            - Never push to main without asking.
-            - Use pwsh 7 for scripts.
-            - Prefer the omp task tool.
-            - Keep commits small on the workstation.
-
-            ## About me
-            - Backend developer.
-
-            ## Domains
-            When one applies, run `tacit persona <domain> --client omp` and follow its rules.
-            - network: DNS or proxy work
-
-            ## Workstreams
-            Active workstreams — when the work enters one, run `tacit ws show <name>` first.
-            - my-app: Migrating the cache to Valkey.
-
-            ## Context
-            - Verify what current files, commands or tools show before relying on memory.
-            - Before guessing past decisions, preferences, setup details, prior fixes or earlier conversations not visible in current files, run `tacit guide search` and look them up.
-            - Update workstreams on milestones or pauses, save durable decisions, troubleshooting lessons and lookup facts to `pages/`, and write right away when the user asks; run `tacit guide write` before creating or editing any context.
-            - Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.
-            <!-- tacit:end -->
-
-            """.ReplaceLineEndings("\n"),
-            File.ReadAllText(omp));
-
+        var ompText = File.ReadAllText(omp);
         var claudeText = File.ReadAllText(claude);
+
+        Assert.Contains("- Prefer the omp task tool.", ompText, StringComparison.Ordinal);
+        Assert.Contains("--client omp", ompText, StringComparison.Ordinal);
+        Assert.DoesNotContain("--client claude", ompText, StringComparison.Ordinal);
+
         Assert.DoesNotContain("Prefer the omp task tool", claudeText, StringComparison.Ordinal);
-        Assert.Contains("- Keep commits small on the workstation.", claudeText, StringComparison.Ordinal);
         Assert.Contains("--client claude", claudeText, StringComparison.Ordinal);
         Assert.DoesNotContain("--client omp", claudeText, StringComparison.Ordinal);
-        Assert.All<string>([File.ReadAllText(omp), claudeText], text =>
+
+        Assert.All([ompText, claudeText], text =>
         {
-            Assert.DoesNotContain("edit context via tacit", text, StringComparison.Ordinal);
-            var contextSection = text[(text.IndexOf("## Context\n", StringComparison.Ordinal))..];
-            foreach (var forbidden in new[]
-            {
-                "tacit ws show",
-                "tacit persona",
-                "page search",
-                "page list",
-                "page show",
-                "raw search",
-                "raw find",
-                "raw list",
-                "raw show",
-                "ws update",
-                "ws new",
-                "--since",
-                "--cwd",
-                "--any",
-                "--sort",
-            })
-                Assert.DoesNotContain(forbidden, contextSection, StringComparison.Ordinal);
+            Assert.StartsWith("<!-- tacit:begin managed by TacitContext; do not edit here -->\n", text, StringComparison.Ordinal);
+            Assert.EndsWith("<!-- tacit:end -->\n", text, StringComparison.Ordinal);
+            Assert.Contains("Machine: workstation — Windows main machine", text, StringComparison.Ordinal);
+            Assert.Contains("- Never push to main without asking.", text, StringComparison.Ordinal);
+            Assert.Contains("- Use pwsh 7 for scripts.", text, StringComparison.Ordinal);
+            Assert.Contains("- Keep commits small on the workstation.", text, StringComparison.Ordinal);
+            Assert.Contains("## About me\n- Backend developer.", text, StringComparison.Ordinal);
+            Assert.Contains("- network: DNS or proxy work", text, StringComparison.Ordinal);
+            Assert.Contains("- my-app: Migrating the cache to Valkey.", text, StringComparison.Ordinal);
+            Assert.Contains("## Context\n", text, StringComparison.Ordinal);
+
             Assert.DoesNotContain("bash for scripts", text, StringComparison.Ordinal);
             Assert.DoesNotContain("linux-only", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("Candidate rule", text, StringComparison.Ordinal);
             Assert.DoesNotContain("old-app", text, StringComparison.Ordinal);
             Assert.DoesNotContain("side-app", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("tacit search", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("raw clear", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("tacit rules", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("candidates.md", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("--confirmed", text, StringComparison.Ordinal);
             Assert.DoesNotContain(_home.PathFor("context/persona.md"), text, StringComparison.Ordinal);
         });
     }

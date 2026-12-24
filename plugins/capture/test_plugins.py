@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -10,10 +12,63 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PLUGINS_DIR = Path(__file__).resolve().parent
+_MODULE_CACHE: dict[str, types.ModuleType] = {}
+
+
+def load_plugin_module(script: str) -> types.ModuleType:
+    mod = _MODULE_CACHE.get(script)
+    if mod is None:
+        mod_name = f"capture_plugin_{Path(script).stem}"
+        spec = importlib.util.spec_from_file_location(mod_name, PLUGINS_DIR / script)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MODULE_CACHE[script] = mod
+    return mod
+
+
+def run_plugin_in_process_raw(
+    script: str,
+    payload: dict,
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
+    mod = load_plugin_module(script)
+    stdin = io.StringIO(json.dumps(payload))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    argv = [str(PLUGINS_DIR / script), *(args or [])]
+    env_ctx = mock.patch.dict(os.environ, env, clear=True) if env is not None else mock.patch.dict(os.environ, {}, clear=False)
+    with (
+        env_ctx,
+        mock.patch.object(sys, "argv", argv),
+        mock.patch.object(sys, "stdin", stdin),
+        mock.patch.object(sys, "stdout", stdout),
+        mock.patch.object(sys, "stderr", stderr),
+    ):
+        try:
+            code = mod.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def run_plugin_in_process(
+    script: str,
+    payload: dict,
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> list[dict]:
+    returncode, stdout, stderr = run_plugin_in_process_raw(script, payload, args=args, env=env)
+    if returncode != 0:
+        raise AssertionError(f"{script} failed ({returncode}): {stderr}")
+    return [json.loads(line) for line in stdout.splitlines() if line.strip()]
 
 
 def run_plugin_raw(
@@ -169,9 +224,9 @@ class ReferencePluginTests(unittest.TestCase):
             self.assertEqual(skips[0]["key"], "my-app/tiny.jsonl")
             self.assertEqual(waiting, [{"type": "waiting", "count": 1}])
 
-            # Incremental re-run with known cursors emits only waiting.
+            # Incremental re-run with known cursors emits only waiting (in-process).
             known = {sess["key"]: sess["cursor"], skips[0]["key"]: skips[0]["cursor"]}
-            second = run_plugin(
+            second = run_plugin_in_process(
                 "claude.py",
                 {
                     "version": "1.1",
@@ -184,6 +239,57 @@ class ReferencePluginTests(unittest.TestCase):
                 args=["--sessions-dir", str(root)],
             )
             self.assertEqual(second, [{"type": "waiting", "count": 1}])
+
+            # Tool-only assistant turns are retained without requiring assistant prose.
+            tool_only_root = root / "tool-only-projects"
+            tool_only_proj = tool_only_root / "-work-my-app"
+            tool_only_proj.mkdir(parents=True)
+            tool_only_file = tool_only_proj / "tool-only.jsonl"
+            tool_only_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "type": "user",
+                                "timestamp": "2026-11-12T10:00:00Z",
+                                "cwd": "/work/my-app",
+                                "message": {"role": "user", "content": "Run tests"},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "assistant",
+                                "timestamp": "2026-11-12T10:00:02Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "tool_use", "name": "Bash", "input": {"command": "dotnet test"}},
+                                    ],
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(tool_only_file)
+
+            tool_events = run_plugin_in_process(
+                "claude.py",
+                {
+                    "version": "1.1",
+                    "client": "claude",
+                    "machine": "dev-box",
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+                args=["--sessions-dir", str(tool_only_root)],
+            )
+            tool_sessions = [e for e in tool_events if e["type"] == "session"]
+            self.assertEqual(len(tool_sessions), 1)
+            self.assertEqual([e["role"] for e in tool_sessions[0]["entries"]], ["user", "tool"])
 
     def test_omp_extracts_meta_action_tools_and_skips_subagent_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,7 +362,7 @@ class ReferencePluginTests(unittest.TestCase):
             self.assertEqual([e["role"] for e in sess["entries"]], ["user", "tool", "assistant"])
             self.assertEqual(sess["entries"][1]["summary"], "edit: Add fast FTS query (src/Search.cs)")
 
-            second = run_plugin(
+            second = run_plugin_in_process(
                 "omp.py",
                 {
                     "version": "1.1",
@@ -377,9 +483,9 @@ class ReferencePluginTests(unittest.TestCase):
             self.assertIn("conv-sub", skips)
             self.assertIn("conv-sysonly", skips)
 
-            # Incremental re-run with known cursors emits nothing.
+            # Incremental re-run with known cursors emits nothing (in-process).
             known = {sess["key"]: sess["cursor"], **skips}
-            second = run_plugin(
+            second = run_plugin_in_process(
                 "antigravity.py",
                 {
                     "version": "1.1",
@@ -393,56 +499,8 @@ class ReferencePluginTests(unittest.TestCase):
             )
             self.assertEqual(second, [])
 
-    def test_plugins_keep_tool_only_assistant_turns_and_handle_unc_uri(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "claude-projects"
-            proj = root / "-work-my-app"
-            proj.mkdir(parents=True)
-            sess = proj / "tool-only.jsonl"
-            lines = [
-                {
-                    "type": "user",
-                    "timestamp": "2026-11-12T10:00:00Z",
-                    "cwd": "/work/my-app",
-                    "message": {"role": "user", "content": "Run tests"},
-                },
-                {
-                    "type": "assistant",
-                    "timestamp": "2026-11-12T10:00:02Z",
-                    "message": {
-                        "role": "assistant",
-                        "content": [
-                            {"type": "tool_use", "name": "Bash", "input": {"command": "dotnet test"}},
-                        ],
-                    },
-                },
-            ]
-            sess.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
-            make_old(sess)
-
-            events = run_plugin(
-                "claude.py",
-                {
-                    "version": "1.1",
-                    "client": "claude",
-                    "machine": "dev-box",
-                    "idleMinutes": 5,
-                    "force": False,
-                    "known": {},
-                },
-                args=["--sessions-dir", str(root)],
-            )
-            sessions = [e for e in events if e["type"] == "session"]
-            self.assertEqual(len(sessions), 1)
-            self.assertEqual([e["role"] for e in sessions[0]["entries"]], ["user", "tool"])
-
-            # Verify Antigravity UNC URI conversion keeps host/share.
-            import importlib.util
-
-            spec = importlib.util.spec_from_file_location("antigravity_plugin", PLUGINS_DIR / "antigravity.py")
-            assert spec is not None and spec.loader is not None
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
+            # Verify Antigravity UNC and Windows drive-letter URI conversions.
+            mod = load_plugin_module("antigravity.py")
             self.assertEqual(mod.file_uri_to_path("file://fileserver/share/my-app"), "//fileserver/share/my-app")
             self.assertEqual(mod.file_uri_to_path("file:///C:/work/my-app"), "C:/work/my-app")
 
@@ -510,7 +568,7 @@ class ReferencePluginTests(unittest.TestCase):
                 ("antigravity.py", "conv-default"),
             ]:
                 with self.subTest(case="default-home", script=script):
-                    events = run_plugin(script, base_payload, env=env)
+                    events = run_plugin_in_process(script, base_payload, env=env)
                     self.assertEqual([e["id"] for e in events if e["type"] == "session"], [expected_id])
 
             # Explicit --sessions-dir with leading '~/' overrides default directories (distinct paths & ids).
@@ -536,7 +594,7 @@ class ReferencePluginTests(unittest.TestCase):
             ]
             for script, tilde_path, expected_id in tilde_cases:
                 with self.subTest(case="tilde-override", script=script):
-                    events = run_plugin(script, base_payload, args=[f"--sessions-dir={tilde_path}"], env=env)
+                    events = run_plugin_in_process(script, base_payload, args=[f"--sessions-dir={tilde_path}"], env=env)
                     self.assertEqual([e["id"] for e in events if e["type"] == "session"], [expected_id])
 
             # Missing target directory (both default and explicit --sessions-dir) exits 0 with no output.
@@ -545,29 +603,29 @@ class ReferencePluginTests(unittest.TestCase):
             empty_env = isolated_home_env(empty_home)
             for script in ("claude.py", "omp.py", "antigravity.py"):
                 with self.subTest(case="missing-default", script=script):
-                    proc = run_plugin_raw(script, base_payload, env=empty_env)
-                    self.assertEqual(proc.returncode, 0)
-                    self.assertEqual(proc.stdout.strip(), "")
+                    returncode, stdout, _ = run_plugin_in_process_raw(script, base_payload, env=empty_env)
+                    self.assertEqual(returncode, 0)
+                    self.assertEqual(stdout.strip(), "")
 
                 with self.subTest(case="missing-override", script=script):
-                    proc = run_plugin_raw(
+                    returncode, stdout, _ = run_plugin_in_process_raw(
                         script,
                         base_payload,
                         args=["--sessions-dir", str(fake_home / "does-not-exist")],
                         env=env,
                     )
-                    self.assertEqual(proc.returncode, 0)
-                    self.assertEqual(proc.stdout.strip(), "")
+                    self.assertEqual(returncode, 0)
+                    self.assertEqual(stdout.strip(), "")
 
                 with self.subTest(case="unknown-flag", script=script):
-                    proc = run_plugin_raw(script, base_payload, args=["--unknown-flag"], env=env)
-                    self.assertNotEqual(proc.returncode, 0)
-                    self.assertTrue(proc.stderr.strip())
+                    returncode, _, stderr = run_plugin_in_process_raw(script, base_payload, args=["--unknown-flag"], env=env)
+                    self.assertNotEqual(returncode, 0)
+                    self.assertTrue(stderr.strip())
 
                 with self.subTest(case="empty-sessions-dir", script=script):
-                    proc = run_plugin_raw(script, base_payload, args=["--sessions-dir", "   "], env=env)
-                    self.assertNotEqual(proc.returncode, 0)
-                    self.assertTrue(proc.stderr.strip())
+                    returncode, _, stderr = run_plugin_in_process_raw(script, base_payload, args=["--sessions-dir", "   "], env=env)
+                    self.assertNotEqual(returncode, 0)
+                    self.assertTrue(stderr.strip())
 
 
 if __name__ == "__main__":

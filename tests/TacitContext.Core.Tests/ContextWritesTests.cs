@@ -3,18 +3,30 @@ using TacitContext.Core.Writing;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class ContextWritesTests : IDisposable
+public sealed class ContextWritesFixture : IDisposable
+{
+    private readonly TestHome _home = new();
+
+    public ContextWritesFixture()
+    {
+        Directory.CreateDirectory(TemplateRepo);
+        TestHome.Git(TemplateRepo, "init", "-q", "-b", "main");
+    }
+
+    public string TemplateRepo => _home.PathFor("template-context");
+
+    public void Dispose() => _home.Dispose();
+}
+
+public sealed class ContextWritesTests : IClassFixture<ContextWritesFixture>, IDisposable
 {
     private const string Secret = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
 
     private readonly TestHome _home = new();
 
-    public ContextWritesTests()
+    public ContextWritesTests(ContextWritesFixture fixture)
     {
-        Directory.CreateDirectory(Context);
-        TestHome.Git(Context, "init", "-q", "-b", "main");
-        TestHome.Git(Context, "config", "user.name", "Test");
-        TestHome.Git(Context, "config", "user.email", "test@example.com");
+        TestHome.CopyDirectory(fixture.TemplateRepo, Context);
         Writes = new ContextWrites(Context, "workstation", _home.Clock);
     }
 

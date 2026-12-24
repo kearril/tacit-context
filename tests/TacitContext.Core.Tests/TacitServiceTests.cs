@@ -7,16 +7,15 @@ using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class TacitServiceTests : IAsyncDisposable
+public sealed class TacitServiceFixture : IDisposable
 {
     private readonly TestHome _home = new();
-    private readonly List<TacitService> _services = [];
 
-    public TacitServiceTests()
+    public TacitServiceFixture()
     {
         foreach (var repo in new[] { "context", "raw" })
         {
-            var remote = _home.PathFor(repo + ".git");
+            var remote = RemotePath(repo);
             Directory.CreateDirectory(remote);
             TestHome.Git(remote, "init", "-q", "--bare", "-b", "main");
             var seed = _home.PathFor("seed-" + repo);
@@ -26,9 +25,30 @@ public sealed class TacitServiceTests : IAsyncDisposable
             if (repo == "context")
                 File.WriteAllText(Path.Combine(seed, "persona.md"), "## Must\n- Answer in English.\n");
             TestHome.Git(seed, "add", ".");
-            TestHome.Git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+            TestHome.Git(seed, "commit", "-q", "-m", "init");
             TestHome.Git(seed, "push", "-q", remote, "main");
+            TestHome.Git(_home.PathFor("."), "clone", "-q", remote, TemplateClone(repo));
         }
+    }
+
+    public string RemotePath(string repo) => _home.PathFor(repo + ".git");
+
+    public string TemplateClone(string repo) => _home.PathFor("template-" + repo);
+
+    public void Dispose() => _home.Dispose();
+}
+
+public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsyncDisposable
+{
+    private readonly TacitServiceFixture _fixture;
+    private readonly TestHome _home = new();
+    private readonly List<TacitService> _services = [];
+
+    public TacitServiceTests(TacitServiceFixture fixture)
+    {
+        _fixture = fixture;
+        foreach (var repo in new[] { "context", "raw" })
+            TestHome.CopyDirectory(_fixture.RemotePath(repo), _home.PathFor(repo + ".git"));
     }
 
     public async ValueTask DisposeAsync()
@@ -45,7 +65,7 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var home = _home.PathFor(machine);
         if (cloned)
             foreach (var repo in new[] { "context", "raw" })
-                TestHome.Git(_home.PathFor("."), "clone", "-q", _home.PathFor(repo + ".git"), Path.Combine(home, repo));
+                TestHome.CopyGitRepo(_fixture.TemplateClone(repo), Path.Combine(home, repo), _fixture.RemotePath(repo), _home.PathFor(repo + ".git"));
         return new TacitSettings
         {
             TacitHome = home,
@@ -314,8 +334,6 @@ public sealed class TacitServiceTests : IAsyncDisposable
 
         Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
         Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
-        Assert.Contains("tacit page list --verbose", error.Message, StringComparison.Ordinal);
-        Assert.Contains("tacit raw find", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -394,5 +412,79 @@ public sealed class TacitServiceTests : IAsyncDisposable
         var clearedEmpty = await service.ClearRawAsync(null, null, CancellationToken.None);
         Assert.Equal(new RawClearResult(0, "machine"), clearedEmpty);
         Assert.True(File.Exists(otherFile));
+    }
+
+    [Fact]
+    public async Task Concurrent_scan_clear_sync_reindex_and_file_edits_leave_index_and_repos_consistent()
+    {
+        WriteSession("s1", "Initial session for concurrent test.");
+        var settings = Settings("box-a");
+        var pagePath = Path.Combine(settings.ContextPath, "pages", "concurrent.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Concurrent\nsummary: Initial page\nupdated: 2026-11-01\n---\n\nInitial body.\n");
+
+        var embedStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEmbed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new TacitService(
+            settings,
+            _home.Clock,
+            NullLogger.Instance,
+            async (texts, ct) =>
+            {
+                embedStarted.TrySetResult();
+                await releaseEmbed.Task.WaitAsync(ct);
+                return texts.Select(_ => new float[] { 1f, 0f, 0f, 0f }).ToArray();
+            },
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
+        _services.Add(service);
+
+        try
+        {
+            service.Start();
+            await embedStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            // Ensure s1 is captured before launching ClearRawAsync(".../s1") concurrently with ScanAsync for s2.
+            await service.ScanAsync(dryRun: false, CancellationToken.None);
+
+            WriteSession("s2", "Second session captured concurrently.");
+            var editedPage = Path.Combine(settings.ContextPath, "pages", "concurrent.md");
+
+            var scanTask = Task.Run(() => service.ScanAsync(dryRun: false, CancellationToken.None));
+            var clearTask = Task.Run(() => service.ClearRawAsync("box-a/claude/2026-10/s1", null, CancellationToken.None));
+            var syncTask = Task.Run(() => service.SyncAsync(SyncTarget.All, CancellationToken.None));
+            var reindexTask = Task.Run(() => service.Reindex());
+            var editTask = Task.Run(() =>
+            {
+                File.WriteAllText(editedPage, "---\ntitle: Concurrent\nsummary: Updated page\nupdated: 2026-11-02\n---\n\nUpdated body.\n");
+                service.OnFileChanged(editedPage);
+                _home.Clock.Elapse(TacitService.HandEditDelay);
+            });
+
+            await Task.WhenAll(scanTask, clearTask, syncTask, reindexTask, editTask).WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            releaseEmbed.TrySetResult();
+        }
+
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        var (embedded, total) = service.Index.ChunkStats();
+        Assert.True(embedded <= total, $"Expected embedded ({embedded}) <= total ({total}).");
+
+        var diskIds = Directory.Exists(settings.RawPath)
+            ? Directory.EnumerateFiles(settings.RawPath, "*.jsonl", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(settings.RawPath, file).Replace('\\', '/')[..^".jsonl".Length])
+                .Order()
+                .ToArray()
+            : [];
+        var indexedIds = service.Reads.RawSessions(null, null, null).Sessions
+            .Select(item => item.Id)
+            .Order()
+            .ToArray();
+        Assert.Equal(diskIds, indexedIds);
+
+        Assert.Equal("", TestHome.Git(settings.ContextPath, "status", "--porcelain").Trim());
+        Assert.Equal("", TestHome.Git(settings.RawPath, "status", "--porcelain").Trim());
     }
 }

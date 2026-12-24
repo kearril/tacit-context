@@ -5,12 +5,11 @@ using TacitContext.Core.Writing;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class RepoSyncTests : IDisposable
+public sealed class RepoSyncFixture : IDisposable
 {
     private readonly TestHome _home = new();
-    private readonly List<IDisposable> _owned = [];
 
-    public RepoSyncTests()
+    public RepoSyncFixture()
     {
         Directory.CreateDirectory(Remote);
         TestHome.Git(Remote, "init", "-q", "--bare", "-b", "main");
@@ -19,9 +18,29 @@ public sealed class RepoSyncTests : IDisposable
         TestHome.Git(seed, "init", "-q", "-b", "main");
         File.WriteAllText(Path.Combine(seed, ".gitattributes"), "* text=auto eol=lf\n");
         TestHome.Git(seed, "add", ".");
-        TestHome.Git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+        TestHome.Git(seed, "commit", "-q", "-m", "init");
         TestHome.Git(seed, "remote", "add", "origin", Remote);
         TestHome.Git(seed, "push", "-q", "origin", "main");
+        TestHome.Git(_home.PathFor("."), "clone", "-q", Remote, TemplateClone);
+    }
+
+    public string Remote => _home.PathFor("remote.git");
+
+    public string TemplateClone => _home.PathFor("template-clone");
+
+    public void Dispose() => _home.Dispose();
+}
+
+public sealed class RepoSyncTests : IClassFixture<RepoSyncFixture>, IDisposable
+{
+    private readonly RepoSyncFixture _fixture;
+    private readonly TestHome _home = new();
+    private readonly List<IDisposable> _owned = [];
+
+    public RepoSyncTests(RepoSyncFixture fixture)
+    {
+        _fixture = fixture;
+        TestHome.CopyDirectory(_fixture.Remote, Remote);
     }
 
     public void Dispose()
@@ -49,7 +68,7 @@ public sealed class RepoSyncTests : IDisposable
     private Machine Clone(string name, Func<WriteOp, Task>? beforeReplay = null)
     {
         var context = _home.PathFor(name + "/context");
-        TestHome.Git(_home.PathFor("."), "clone", "-q", Remote, context);
+        TestHome.CopyGitRepo(_fixture.TemplateClone, context, _fixture.Remote, Remote);
         var index = new SearchIndex(_home.PathFor(name + "/cache/index.db"), context, _home.PathFor(name + "/raw"), "stub");
         _owned.Add(index);
         var journal = new WriteJournal(_home.PathFor(name + "/state/journal-context.json"));

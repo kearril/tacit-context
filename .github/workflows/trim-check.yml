@@ -1,0 +1,40 @@
+# Weekly verification of the trimmed, ReadyToRun self-contained publish and smoke script so TrimSuppressions.xml
+# stays valid without slowing down every push/PR CI run.
+name: Trim Check
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - name: Build web assets
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Publish trimmed self-contained binary
+        run: dotnet publish src/TacitContext.Cli -c Release -r linux-x64 --self-contained true -o "$RUNNER_TEMP/tacit" -nologo
+
+      - name: Smoke test published binary
+        run: build/smoke.sh "$RUNNER_TEMP/tacit"

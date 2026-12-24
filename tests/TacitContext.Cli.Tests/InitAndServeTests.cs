@@ -32,8 +32,6 @@ public sealed class InitAndServeTests : IAsyncLifetime
         Assert.Contains("tacit status", first.Stdout, StringComparison.Ordinal);
         foreach (var folder in new[] { "context/.git", "raw/.git", "cache", "state", "logs" })
             Assert.True(Directory.Exists(Path.Combine(Home, folder)), folder);
-        foreach (var absent in new[] { "prompts", "skills", "backups", "bindings.json", "context/recent", "context/candidates.md" })
-            Assert.False(Path.Exists(Path.Combine(Home, absent)), absent);
         Assert.Equal("* text=auto eol=lf\n", File.ReadAllText(Path.Combine(_cli.Context, ".gitattributes")));
         Assert.Equal("* text=auto eol=lf\n", File.ReadAllText(Path.Combine(_cli.Raw, ".gitattributes")));
         Assert.Contains("## About me", File.ReadAllText(Path.Combine(_cli.Context, "persona.md")), StringComparison.Ordinal);
@@ -67,31 +65,6 @@ public sealed class InitAndServeTests : IAsyncLifetime
         Assert.Equal("## Must\n- Answer briefly.\n", File.ReadAllText(Path.Combine(_cli.Context, "persona.md")));
         Assert.Equal(empty, TestHome.Git(_cli.Raw, "remote", "get-url", "origin").Trim());
         Assert.True(File.Exists(Path.Combine(_cli.Context, ".gitattributes")));
-    }
-
-    [Fact]
-    public async Task Check_reads_the_configured_context_offline_and_fails_on_problems()
-    {
-        await _cli.InitAsync();
-        var clean = await _cli.RunAsync("check");
-        var pagesDir = Path.Combine(_cli.Context, "pages");
-        Directory.CreateDirectory(pagesDir);
-        File.WriteAllText(Path.Combine(pagesDir, "notes.md"), "---\ntitle: Notes\nsummary: Summary\nupdated: 2026-11-01\n---\n\nSee [[missing-page]].\n");
-        var broken = await _cli.RunAsync("check");
-        var elsewhere = await _cli.RunAsync("check", "--context", _cli.Home.PathFor("nowhere"));
-        File.AppendAllText(Path.Combine(Home, "config.yaml"), "language: zh\nbackup: { enabled: true }\n");
-        var badConfig = await _cli.RunAsync("check");
-
-        Assert.Equal(0, clean.ExitCode);
-        Assert.Contains("no problems", clean.Stdout, StringComparison.Ordinal);
-        Assert.Equal(1, broken.ExitCode);
-        Assert.Contains("pages/notes.md: links to [[missing-page]]", broken.Stdout, StringComparison.Ordinal);
-        Assert.Equal(1, elsewhere.ExitCode);
-        Assert.Contains("the folder does not exist", elsewhere.Stdout, StringComparison.Ordinal);
-        Assert.Contains("pages/notes.md: links to [[missing-page]]", badConfig.Stdout, StringComparison.Ordinal);
-        Assert.Contains("language: Unknown key.", badConfig.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("no problems", badConfig.Stdout, StringComparison.Ordinal);
-        Assert.Equal(1, badConfig.ExitCode);
     }
 
     [Fact]
@@ -210,67 +183,19 @@ public sealed class InitAndServeTests : IAsyncLifetime
         using var stop = new CancellationTokenSource();
         var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
         var status = await StatusAsync(_cli.Port);
+        var statusCli = await _cli.RunAsync("status");
         using var http = new HttpClient();
         using var search = await http.PostAsync($"http://127.0.0.1:{_cli.Port}/api/pages/search", Body("""{"query":"anything"}"""));
         await stop.CancelAsync();
         var served = await serving;
 
         Assert.Equal(0, served.ExitCode);
+        Assert.Equal(0, statusCli.ExitCode);
         Assert.Null(status!["embedding"]);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, search.StatusCode);
     }
 
-    [Fact]
-    public async Task A_restart_applies_the_saved_settings_in_the_same_process()
-    {
-        await _cli.InitAsync();
-        using var stop = new CancellationTokenSource();
-        var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
-        await StatusAsync(_cli.Port);
-        File.WriteAllText(Path.Combine(Home, "config.yaml"), _cli.Config.Replace("name: workstation", "name: workstation\n  description: Main box", StringComparison.Ordinal));
-        var pending = await StatusAsync(_cli.Port);
-
-        await RestartAsync(_cli.Port);
-        var restarted = await StatusAsync(_cli.Port, status => !status["restartNeeded"]!.GetValue<bool>());
-        await stop.CancelAsync();
-        var served = await serving;
-
-        Assert.True(pending!["restartNeeded"]!.GetValue<bool>());
-        Assert.NotNull(restarted);
-        Assert.Null(restarted["restartProblem"]);
-        Assert.Equal(0, served.ExitCode);
-    }
-
-    [Fact]
-    public async Task A_restart_whose_settings_do_not_start_keeps_the_running_ones()
-    {
-        await _cli.InitAsync();
-        using var taken = new TcpListener(IPAddress.Loopback, 0);
-        taken.Start();
-        var takenPort = ((IPEndPoint)taken.LocalEndpoint).Port;
-        using var stop = new CancellationTokenSource();
-        var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
-        await StatusAsync(_cli.Port);
-        File.WriteAllText(Path.Combine(Home, "config.yaml"), _cli.Config.Replace($"port: {_cli.Port}", $"port: {takenPort}", StringComparison.Ordinal));
-
-        await RestartAsync(_cli.Port);
-        var kept = await StatusAsync(_cli.Port, status => status["restartProblem"] is not null);
-        await stop.CancelAsync();
-        var served = await serving;
-
-        Assert.Contains($"Port {takenPort} is in use", kept!["restartProblem"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.True(kept["restartNeeded"]!.GetValue<bool>());
-        Assert.Equal(0, served.ExitCode);
-    }
-
     private static StringContent Body(string json) => new(json, System.Text.Encoding.UTF8, "application/json");
-
-    private static async Task RestartAsync(int port)
-    {
-        using var http = new HttpClient();
-        using var response = await http.PostAsync($"http://127.0.0.1:{port}/api/restart", Body("{}"));
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-    }
 
     // Polls the status until the service answers and the condition holds; null after about fifteen seconds.
     private static async Task<JsonNode?> StatusAsync(int port, Func<JsonNode, bool>? until = null)

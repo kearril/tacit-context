@@ -10,7 +10,9 @@ internal static partial class Redaction
 {
     public const string Mask = "[REDACTED]";
 
-    public static string Apply(string text, ref int count)
+    public static string Apply(string text, ref int count) => Apply(text, ref count, Assignment());
+
+    internal static string Apply(string text, ref int count, Regex assignmentPattern)
     {
         var hits = 0;
         try
@@ -20,7 +22,7 @@ internal static partial class Redaction
             text = UrlCredentials().Replace(text, match => Hit(ref hits, match.Groups[1].Value + Mask + "@"));
             text = Jwt().Replace(text, _ => Hit(ref hits, Mask));
             text = KeyPrefix().Replace(text, _ => Hit(ref hits, Mask));
-            text = Assignment().Replace(text, match => Hit(ref hits, match.Groups["head"].Value + Mask));
+            text = assignmentPattern.Replace(text, match => Hit(ref hits, match.Groups["head"].Value + Mask));
         }
         catch (RegexMatchTimeoutException)
         {

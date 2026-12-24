@@ -78,6 +78,34 @@ internal sealed partial class TestHome : IDisposable
 
     public static string PythonExecutable => OperatingSystem.IsWindows() ? "python" : "python3";
 
+    /// <summary>Copies a template directory tree so tests can seed git repos without spawning git per test.</summary>
+    public static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, dir)));
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+            File.Copy(file, Path.Combine(destination, Path.GetRelativePath(source, file)), overwrite: true);
+    }
+
+    /// <summary>Copies a template git checkout and rewrites its <c>origin</c> URL in place without spawning git.</summary>
+    public static void CopyGitRepo(string source, string destination, string? oldRemotePath = null, string? newRemotePath = null)
+    {
+        CopyDirectory(source, destination);
+        if (oldRemotePath is not null && newRemotePath is not null)
+        {
+            var configPath = Path.Combine(destination, ".git", "config");
+            if (File.Exists(configPath))
+            {
+                var text = File.ReadAllText(configPath);
+                var updated = text
+                    .Replace(oldRemotePath, newRemotePath, StringComparison.Ordinal)
+                    .Replace(oldRemotePath.Replace('\\', '/'), newRemotePath.Replace('\\', '/'), StringComparison.Ordinal);
+                File.WriteAllText(configPath, updated);
+            }
+        }
+    }
+
     public static string RepoPlugin(string fileName)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

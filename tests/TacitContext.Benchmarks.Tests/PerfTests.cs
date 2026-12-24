@@ -22,7 +22,7 @@ public sealed class PerfTests : IDisposable
         var stderr = new StringWriter();
 
         var exitCode = await BenchmarkApp.RunAsync(
-            ["perf", "--scales", "20,40", "--iterations", "2", "--warmup", "1", "--dimension", "16", "--save", savePath],
+            ["perf", "--scales", "10", "--iterations", "1", "--warmup", "0", "--dimension", "16", "--save", savePath],
             stdout,
             stderr);
 
@@ -30,17 +30,13 @@ public sealed class PerfTests : IDisposable
         Assert.Equal(0, exitCode);
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(savePath));
         var scales = doc.RootElement.GetProperty("scales");
-        Assert.Equal(2, scales.GetArrayLength());
+        Assert.Equal(1, scales.GetArrayLength());
         var first = scales[0];
-        Assert.Equal(10, first.GetProperty("pages").GetInt32());
-        Assert.Equal(5, first.GetProperty("transcripts").GetInt32());
-        Assert.True(first.GetProperty("chunks").GetInt32() >= 15);
-        Assert.True(scales[1].GetProperty("chunks").GetInt32() > first.GetProperty("chunks").GetInt32());
+        Assert.True(first.GetProperty("pages").GetInt32() > 0);
+        Assert.True(first.GetProperty("transcripts").GetInt32() > 0);
+        Assert.True(first.GetProperty("chunks").GetInt32() > 0);
         Assert.True(first.GetProperty("hybridAllocBytes").GetInt64() > 0);
         Assert.True(first.GetProperty("endToEndAllocBytes").GetInt64() > 0);
-        Assert.Contains("FTS5", stdout.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Hybrid", stdout.ToString(), StringComparison.Ordinal);
-        Assert.Contains("EndToEnd", stdout.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

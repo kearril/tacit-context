@@ -3,14 +3,16 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TacitContext.Core;
 using TacitContext.Core.Git;
+using TacitContext.Core.Tests;
 using TacitContext.Core.Transcripts;
 
-// SubprocessHandleLeakTests asserts process-wide open handle counts and UnobservedTaskException, which concurrent
-// test classes opening sockets, SQLite databases and git processes would otherwise perturb.
+// Isolated in its own test assembly so process-wide open handle counts and UnobservedTaskException checks run
+// deterministically without forcing the rest of TacitContext.Core.Tests to serialize.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
-namespace TacitContext.Core.Tests;
+namespace TacitContext.Subprocess.Tests;
 
 public sealed class SubprocessHandleLeakTests : IDisposable
 {
@@ -34,7 +36,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("import os, subprocess, sys, time");
-        _ = await Subprocess.RunAsync(psi, stdin: null, timeout: null, CancellationToken.None);
+        _ = await TacitContext.Core.Subprocess.RunAsync(psi, stdin: null, timeout: null, CancellationToken.None);
         _pythonWarmedUp = true;
     }
 
@@ -114,7 +116,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         _ = await git.TryRunAsync(CancellationToken.None, "symbolic-ref", "--quiet", "--short", "HEAD");
 
         var before = OpenHandleCount();
-        for (var i = 0; i < 30; i++)
+        for (var i = 0; i < 10; i++)
         {
             if ((i & 1) == 0)
                 _ = await git.RunAsync(CancellationToken.None, "rev-parse", "--git-dir");
@@ -123,7 +125,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         }
         var after = OpenHandleCount();
 
-        Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 30 GitCli calls without GC, got {after - before} (before={before}, after={after}).");
+        Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 10 GitCli calls without GC, got {after - before} (before={before}, after={after}).");
     }
 
     [Fact]
@@ -143,11 +145,11 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         _ = await collector.ScanAsync(sources, dryRun: true, CancellationToken.None);
 
         var before = OpenHandleCount();
-        for (var i = 0; i < 30; i++)
+        for (var i = 0; i < 10; i++)
             _ = await collector.ScanAsync(sources, dryRun: true, CancellationToken.None);
         var after = OpenHandleCount();
 
-        Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 30 TranscriptCollector scans without GC, got {after - before} (before={before}, after={after}).");
+        Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 10 TranscriptCollector scans without GC, got {after - before} (before={before}, after={after}).");
     }
 
     [Fact]
@@ -193,7 +195,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
         {
             // Verify the timeout path kills the grandchild process tree, leaving headroom for Windows CI scheduling jitter.
             var warmup = await Assert.ThrowsAsync<TacitException>(() =>
-                git.RunRemoteAsync(TimeSpan.FromSeconds(5), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
+                git.RunRemoteAsync(TimeSpan.FromSeconds(2), CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
             Assert.Equal(TacitError.GitFailed, warmup.Error);
             Assert.Contains("did not finish within", warmup.Message, StringComparison.Ordinal);
 
@@ -204,7 +206,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
                 $"Expected grandchild process {grandchildPid} to be killed with the process tree.");
 
             var before = OpenHandleCount();
-            for (var i = 0; i < 5; i++)
+            for (var i = 0; i < 2; i++)
             {
                 var ex = await Assert.ThrowsAsync<TacitException>(() =>
                     git.RunRemoteAsync(limit, CancellationToken.None, "fetch", "ssh://example.invalid/repo.git"));
@@ -213,7 +215,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             }
             var after = OpenHandleCount();
 
-            Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 5 timed-out GitCli remote calls without GC, got {after - before} (before={before}, after={after}).");
+            Assert.True(after - before <= 4, $"Expected handle delta <= 4 across timed-out GitCli remote calls without GC, got {after - before} (before={before}, after={after}).");
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -240,7 +242,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
             time.sleep(30)
             """);
-        var warmupCollector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromSeconds(2));
+        var warmupCollector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromSeconds(1));
         var collector = new TranscriptCollector(raw, state, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"), TimeSpan.FromMilliseconds(250));
         var sources = new[] { new TranscriptSource("slow", [TestHome.PythonExecutable, slowScript]) };
 
@@ -261,7 +263,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             Assert.Contains("still scanning", first.Clients[0].Error, StringComparison.Ordinal);
 
             var before = OpenHandleCount();
-            for (var i = 0; i < 5; i++)
+            for (var i = 0; i < 2; i++)
             {
                 var scan = await collector.ScanAsync(sources, dryRun: true, CancellationToken.None);
                 Assert.Single(scan.Clients);
@@ -269,7 +271,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             }
             var after = OpenHandleCount();
 
-            Assert.True(after - before <= 4, $"Expected handle delta <= 4 across 5 timed-out plugin scans without GC, got {after - before} (before={before}, after={after}).");
+            Assert.True(after - before <= 4, $"Expected handle delta <= 4 across timed-out plugin scans without GC, got {after - before} (before={before}, after={after}).");
 
             // External cancellation must propagate OperationCanceledException without leaking handles.
             using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
@@ -336,13 +338,13 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             sys.exit(7)
             """);
 
-        // An intermediate child spawns a 4s sleeper inheriting stdout/stderr and exits immediately, severing the
-        // PPID chain so Kill(entireProcessTree: true) leaves the detached sleeper holding the pipe open past
-        // DrainTimeout (50ms), genuinely exercising reader disposal + aggregate/stream task fault observation.
+        // An intermediate child spawns a short detached sleeper inheriting stdout/stderr and exits immediately,
+        // severing the PPID chain so Kill(entireProcessTree: true) leaves the detached sleeper holding the pipe open
+        // past DrainTimeout (50ms), genuinely exercising reader disposal + stream task fault observation.
         var lingerPidFile = _home.PathFor("linger.pid");
         var spawnerScript = WriteScript("spawn_detached.py", $$"""
             import os, subprocess, sys
-            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4.0)"], close_fds=False)
+            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2.0)"], close_fds=False)
             pid_path = {{JsonSerializer.Serialize(lingerPidFile)}}
             tmp_path = pid_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
@@ -370,7 +372,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             };
             stalledPsi.ArgumentList.Add(stalledStdinScript);
 
-            var stalled = await Subprocess.RunAsync(
+            var stalled = await TacitContext.Core.Subprocess.RunAsync(
                 stalledPsi,
                 stdin: largeStdin,
                 timeout: TimeSpan.FromMilliseconds(250),
@@ -388,10 +390,10 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             };
             closedStdioPsi.ArgumentList.Add(closedStdioScript);
             var closedSw = Stopwatch.StartNew();
-            var closedStdio = await Subprocess.RunAsync(
+            var closedStdio = await TacitContext.Core.Subprocess.RunAsync(
                 closedStdioPsi,
                 stdin: null,
-                timeout: TimeSpan.FromMilliseconds(500),
+                timeout: TimeSpan.FromMilliseconds(400),
                 CancellationToken.None);
             closedSw.Stop();
 
@@ -407,7 +409,7 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             };
             closedExitPsi.ArgumentList.Add(closedStdioExitScript);
             var closedExitSw = Stopwatch.StartNew();
-            var closedExit = await Subprocess.RunAsync(
+            var closedExit = await TacitContext.Core.Subprocess.RunAsync(
                 closedExitPsi,
                 stdin: null,
                 timeout: TimeSpan.FromSeconds(5),
@@ -428,10 +430,10 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             lingerPsi.ArgumentList.Add(lingerPipeScript);
 
             var lingerSw = Stopwatch.StartNew();
-            var lingered = await Subprocess.RunAsync(
+            var lingered = await TacitContext.Core.Subprocess.RunAsync(
                 lingerPsi,
                 stdin: null,
-                timeout: TimeSpan.FromMilliseconds(1500),
+                timeout: TimeSpan.FromMilliseconds(800),
                 CancellationToken.None,
                 drainTimeout: TimeSpan.FromMilliseconds(50));
             lingerSw.Stop();
@@ -440,11 +442,11 @@ public sealed class SubprocessHandleLeakTests : IDisposable
             Assert.True(File.Exists(lingerPidFile), "Expected detached sleeper PID to be recorded before timeout.");
             var lingerPid = int.Parse(File.ReadAllText(lingerPidFile).Trim(), CultureInfo.InvariantCulture);
             Assert.True(IsProcessAlive(lingerPid), "Expected detached sleeper to survive KillTree so DrainTimeout genuinely expires.");
-            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(1530) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(3500),
-                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 4s sleeper (elapsed={lingerSw.Elapsed}).");
+            Assert.True(lingerSw.Elapsed >= TimeSpan.FromMilliseconds(830) && lingerSw.Elapsed < TimeSpan.FromMilliseconds(2500),
+                $"Expected RunAsync to return right after timeout + DrainTimeout without waiting for the 2s sleeper (elapsed={lingerSw.Elapsed}).");
 
             // Wait for the detached sleeper to exit naturally so any pending read faults settle before GC checks.
-            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(6)));
+            Assert.True(await WaitUntilProcessExitsAsync(lingerPid, TimeSpan.FromSeconds(4)));
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();

@@ -61,6 +61,19 @@ internal sealed class CliHarness : IAsyncDisposable
         TestHome.Git(repository, "commit", "-q", "-m", "test: " + relativePath);
     }
 
+    /// <summary>Writes multiple files into a repository and commits them in one batch.</summary>
+    public static void CommitAll(string repository, params (string RelativePath, string Text)[] files)
+    {
+        foreach (var (relativePath, text) in files)
+        {
+            var path = Path.Combine(repository, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+        TestHome.Git(repository, "add", ".");
+        TestHome.Git(repository, "commit", "-q", "-m", "test: batch");
+    }
+
     public async Task StartServiceAsync()
     {
         var settings = SettingsLoader.Load(Home.Options());

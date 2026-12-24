@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TacitContext.Core.Tests" />
+    <InternalsVisibleTo Include="TacitContext.Subprocess.Tests" />
     <InternalsVisibleTo Include="TacitContext.Benchmarks" />
     <InternalsVisibleTo Include="TacitContext.Host" />
     <InternalsVisibleTo Include="tacit" />

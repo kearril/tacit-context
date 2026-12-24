@@ -205,12 +205,10 @@ public sealed class DocumentFormatTests
     }
 
     [Fact]
-    public void Page_reports_retired_keys_missing_fields_multiline_values_and_bad_date()
+    public void Page_reports_unknown_keys_missing_fields_multiline_values_and_bad_date()
     {
-        var retired = PageText.Parse("---\ntitle: T\nsummary: S\ntype: decision\ntags: [a]\nverified: 2026-11-02\nsupersedes: [old]\ndeprecated: true\nupdated: 2026/11/02\n---\nBody.\n");
-        Assert.Equal(
-            ["unknown key", "unknown key", "unknown key", "unknown key", "unknown key", "updated"],
-            retired.Problems.Select(problem => problem.Kind));
+        var unknownAndBadDate = PageText.Parse("---\ntitle: T\nsummary: S\nextra: value\nupdated: 2026/11/02\n---\nBody.\n");
+        Assert.Equal(["unknown key", "updated"], unknownAndBadDate.Problems.Select(problem => problem.Kind));
 
         var missing = PageText.Parse("---\nupdated: 2026-11-02\n---\nBody.\n");
         Assert.Equal(["title", "summary"], missing.Problems.Select(problem => problem.Kind));
