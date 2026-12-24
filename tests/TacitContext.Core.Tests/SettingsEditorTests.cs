@@ -125,6 +125,26 @@ public sealed class SettingsEditorTests : IDisposable
 
         var provider = Assert.Throws<TacitException>(() => Save(new SettingsChanges(Embedding: new ModelChange(Provider: ModelProvider.Cloudflare))));
         Assert.Equal(TacitError.RequestInvalid, provider.Error);
+
+        var decisionPrefix = Assert.Throws<TacitException>(() => Save(new SettingsChanges(Decision: new ModelChange(QueryPrefix: "query: "))));
+        Assert.Equal(TacitError.RequestInvalid, decisionPrefix.Error);
+    }
+
+    [Fact]
+    public void Embedding_query_prefix_round_trips_exact_whitespace_and_clears_when_blank()
+    {
+        const string prefix = "Instruct: Given a query, retrieve relevant passages\nQuery: ";
+        Save(new SettingsChanges(Embedding: new ModelChange(QueryPrefix: prefix)));
+        Assert.Equal(prefix, SettingsEditor.Read(_home.Options(), false).Embedding.QueryPrefix);
+        Assert.Equal(prefix, SettingsLoader.Load(_home.Options()).Embedding!.QueryPrefix);
+
+        // Saving an unrelated field keeps queryPrefix intact without stripping edge whitespace or newlines.
+        Save(new SettingsChanges(TopK: 7));
+        Assert.Equal(prefix, SettingsEditor.Read(_home.Options(), false).Embedding.QueryPrefix);
+
+        Save(new SettingsChanges(Embedding: new ModelChange(QueryPrefix: "  ")));
+        Assert.Null(SettingsEditor.Read(_home.Options(), false).Embedding.QueryPrefix);
+        Assert.DoesNotContain("queryPrefix", Text, StringComparison.Ordinal);
     }
 
     [Fact]

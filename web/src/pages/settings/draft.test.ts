@@ -139,4 +139,34 @@ describe("settings draft helpers", () => {
     expect(parseCapture("  python3 \n\n /tmp/p.py \n")).toEqual(["python3", "/tmp/p.py"]);
     expect(parseCapture("   \n  ")).toBeNull();
   });
+
+  it("preserves whitespace and newlines in embedding queryPrefix and clears when blank", () => {
+    const doc = sampleDocument();
+    const form = formOf(doc);
+
+    // Whitespace-only input when unset produces no change.
+    expect(changesOf(doc, { ...form, embedding: { ...form.embedding, queryPrefix: "   \n " } })).toEqual({});
+
+    const prefix = "Instruct: Retrieve passages\nQuery: ";
+    const setDiff = changesOf(doc, {
+      ...form,
+      embedding: { ...form.embedding, queryPrefix: "Instruct: Retrieve passages\r\nQuery: " },
+    });
+    expect(setDiff).toEqual({ embedding: { queryPrefix: prefix } });
+
+    const withSaved = sampleDocument({ embedding: { ...doc.embedding, queryPrefix: prefix } });
+    const cleared = changesOf(withSaved, {
+      ...formOf(withSaved),
+      embedding: { ...formOf(withSaved).embedding, queryPrefix: "   " },
+    });
+    expect(cleared).toEqual({ embedding: { queryPrefix: "" } });
+
+    const rebased = rebaseForm(
+      doc,
+      { ...form, embedding: { ...form.embedding, queryPrefix: prefix } },
+      sampleDocument({ hash: "h2", topK: setting(9, 5, "file") }),
+    );
+    expect(rebased.embedding.queryPrefix).toBe(prefix);
+    expect(rebased.topK).toBe("9");
+  });
 });

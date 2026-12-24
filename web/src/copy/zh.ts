@@ -279,6 +279,9 @@ export const zh = {
       apiKeyClearing: "保存后清除",
       clearKey: "清除密钥",
       undoClearKey: "撤销清除",
+      queryPrefix: "查询前缀（queryPrefix）",
+      queryPrefixPlaceholder: "留空则不加前缀（例：query: ）",
+      queryPrefixHint: "可选，用于非对称嵌入模型的查询侧；会保留末尾空格与换行，修改后不重算文档索引。",
       probe: "探活测试",
       probing: "测试中…",
       probeOk: (model: string | null, ms: number) =>

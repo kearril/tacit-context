@@ -737,4 +737,46 @@ public sealed class ContextSearchTests : IDisposable
         var toolHit = Assert.Single(Search.FindRaw("systemctl").Items);
         Assert.Contains("[3 tools]", toolHit.Match, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Query_prefix_applies_only_to_search_query_embeddings()
+    {
+        Page("guide", "Deploy Guide", "Summary", "Deployment uses blue-green rollout.");
+        Transcript("workstation/claude/2026-12/s1",
+            ("user", "How does blue-green rollout work?"),
+            ("assistant", "Traffic shifts after health checks pass."));
+
+        var indexedTexts = new List<string>();
+        _index.SyncAll();
+        await _index.FillVectorsAsync((texts, ct) =>
+        {
+            indexedTexts.AddRange(texts);
+            return EmbedAsync(texts, ct);
+        }, CancellationToken.None);
+
+        const string prefix = "Instruct: Retrieve passages\nQuery: ";
+        var embeddedQueries = new List<string>();
+        var decisionStates = new List<string>();
+        var search = new ContextSearch(
+            _index,
+            (texts, ct) =>
+            {
+                embeddedQueries.AddRange(texts);
+                return EmbedAsync(texts, ct);
+            },
+            (state, instructions, options, ct) =>
+            {
+                decisionStates.Add(state);
+                return DecideAsync(state, instructions, options, ct);
+            },
+            queryPrefix: prefix);
+
+        _answer = Answer(0.05, ("blue-green", 0.95));
+        await search.SearchPagesAsync("blue-green rollout", 5, CancellationToken.None);
+        await search.SearchRawAsync("blue-green rollout", 5, CancellationToken.None);
+
+        Assert.All(indexedTexts, text => Assert.DoesNotContain(prefix, text, StringComparison.Ordinal));
+        Assert.Equal([prefix + "blue-green rollout", prefix + "blue-green rollout"], embeddedQueries);
+        Assert.Equal(["blue-green rollout", "blue-green rollout"], decisionStates);
+    }
 }

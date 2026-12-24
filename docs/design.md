@@ -64,7 +64,7 @@ flowchart LR
 ```
 
 - **切块与索引分层**：
-  - 派生索引（`cache/index.db`）采用嵌入式 SQLite FTS5 与内存零拷贝 SIMD 余弦扫描，启动自检损坏即自动删库重建。
+  - 派生索引（`cache/index.db`）采用嵌入式 SQLite FTS5 与内存零拷贝 SIMD 余弦扫描，启动自检损坏即自动删库重建；`models.embedding.queryPrefix` 仅在查询侧拼接，文档向量始终编码原文，修改前缀不重算索引。
   - **Pages 切块**自动拼接 `title` + `summary` 上下文前缀，并精确记录 1-based 原文件行号；检索池严格限定在 `layer = 'page'`。
   - **Raw 切块实现三路分离**：展示与裁判文本（`chunks.text`）将连续工具调用折叠为 `[N tools]`；向量编码文本（`chunks.embed`）仅含标题与纯对话，剥离工具噪音；全文索引（`chunks_fts`）轻附去重封顶 250 字的工具摘要，兼顾精确命令词法召回与语义纯度，绝不产出纯工具块。同时以 `raw_sessions` 元数据表支撑 `machine`/`client`/`cwd`/`since`/`until` SQL 前置过滤与毫秒级 `raw list`。
 - **单次 17 选 1 概率门控与时间演进**：

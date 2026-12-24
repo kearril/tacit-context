@@ -73,7 +73,7 @@ internal sealed class TacitService : IAsyncDisposable
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
         Writes = new ContextWrites(settings.ContextPath, settings.Machine.Name, time,
             new WriteHooks((write, ct) => Context.WriteAsync(write, ct), OnCommitted));
-        Search = new ContextSearch(Index, embed, decide, settings.AbstainThreshold, time);
+        Search = new ContextSearch(Index, embed, decide, settings.AbstainThreshold, time, settings.Embedding?.QueryPrefix);
         Reads = new ContextReads(settings.ContextPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList(), Index, time);
 
         _vectors = new Background("Embedding", logger,

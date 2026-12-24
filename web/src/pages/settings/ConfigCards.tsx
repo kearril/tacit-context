@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Plus, Terminal, Trash2, X, Zap } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Info, Plus, Terminal, Trash2, X, Zap } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api, call } from "@/api/client";
 import type { components } from "@/api/schema";
@@ -118,12 +118,13 @@ function ModelBlock({
   const urlErr = problemMessage(problems[`${role}.url`]);
   const modelErr = problemMessage(problems[`${role}.model`]);
   const keyErr = problemMessage(problems[`${role}.apiKey`]);
+  const queryPrefixErr = problemMessage(problems[`${role}.queryPrefix`]);
   const keyFromEnv = setting.apiKey.source === "environment";
   const hasSavedKey = setting.apiKey.source === "configFile";
   const configured = value.url.trim() !== "" && value.model.trim() !== "";
   const canProbe = configured && !urlErr && !modelErr;
   const statusTone =
-    probeError || (probeResult && probeResult.outcome !== "succeeded") || urlErr || modelErr || keyErr
+    probeError || (probeResult && probeResult.outcome !== "succeeded") || urlErr || modelErr || keyErr || queryPrefixErr
       ? "error"
       : configured
         ? "ok"
@@ -254,6 +255,36 @@ function ModelBlock({
           )}
           {keyErr && <FieldError>{keyErr}</FieldError>}
         </Field>
+
+        {role === "embedding" && (
+          <Field data-invalid={queryPrefixErr ? true : undefined}>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="embedding-queryPrefix">{f.queryPrefix}</FieldLabel>
+              <TooltipHint content={f.queryPrefixHint} side="top">
+                <button
+                  type="button"
+                  aria-label={f.queryPrefixHint}
+                  className="inline-flex items-center text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+                >
+                  <Info className="size-3.5" aria-hidden="true" />
+                </button>
+              </TooltipHint>
+            </div>
+            <Textarea
+              id="embedding-queryPrefix"
+              rows={1}
+              spellCheck={false}
+              autoComplete="off"
+              className="min-h-[34px] py-1.5 leading-[22px]"
+              viewportClassName="max-h-40"
+              value={value.queryPrefix}
+              placeholder={f.queryPrefixPlaceholder}
+              aria-invalid={queryPrefixErr ? true : undefined}
+              onChange={(e) => onChange({ ...value, queryPrefix: e.target.value })}
+            />
+            {queryPrefixErr && <FieldError>{queryPrefixErr}</FieldError>}
+          </Field>
+        )}
       </FieldGroup>
 
       {probeResult && (

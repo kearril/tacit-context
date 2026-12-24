@@ -9,6 +9,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 > [中文说明 ↓](#zh-unreleased)
 
 ### Added
+- **Optional query prefix for asymmetric embedding models (`models.embedding.queryPrefix`)**: configure a query-side prefix in `config.yaml` or the Web UI settings page (preserving trailing spaces and line breaks) for asymmetric embedding models such as `Qwen3-Embedding`, `E5-instruct`, or `harrier-oss`; document vectors remain unchanged so editing the prefix requires no reindexing.
 - **`--until` filtering and total counts on `tacit raw list` (`GET /api/raw`)**: `tacit raw list` now accepts `--until` alongside `--since` to bound session time ranges, and `GET /api/raw` includes a `total` field so truncated listings report how many matching sessions exist (`Showing 20 of N sessions`).
 - **Pagination footer on truncated `tacit raw show` output**: when unread lines remain after the displayed range, plain-text `raw show` appends a one-line footer showing the remaining line count and ready-to-use `#L` / `--tail` arguments (`--json` is unchanged).
 - **Actionable zero-match and model-free lookup hints**: `tacit raw find` now includes a concise hint in `notes` (shown in both plain text and `--json`) when no transcripts match or the query contains no indexable keywords, pointing to `tacit raw search`, fewer keywords, or `--any`; unconfigured-model errors on `page search` / `raw search` now suggest `tacit page list --verbose` and `tacit raw find`.
@@ -18,6 +19,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 - **Clearer `tacit guide` references and `## Workstreams` scope**: `guide search` places `tacit raw search` ahead of `tacit raw find`, highlights `tacit page list --verbose` for fast model-free summaries, states when to pick each lookup mode, and notes that `raw list` titles reflect only the session opening; `guide write` documents strict YAML frontmatter keys, `persona.md` `- ` bullet and `{expr}` scope syntax, direct workstream edits for small updates, and online vs. offline command boundaries; the managed block's `## Workstreams` guidance clarifies that it lists active workstreams.
 
 ### Fixed
+- **Outdated Windows `tacit.exe` executable icon**: updated the embedded CLI application icon to match the current brand icon across all resolutions (`16–256 px`).
 - **Parameterless commands silently ignoring extra arguments**: `tacit guide search`, `tacit guide write`, and `tacit serve` now reject unexpected positional arguments and unknown flags with exit code 2 and empty `stdout` instead of exiting 0 (`guide search` and `guide write` print their reference below the error on `stderr`; `serve` prints compact usage without starting).
 
 ---
@@ -27,6 +29,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 <summary><strong>中文说明（点击展开）</strong></summary>
 
 ### 新增
+- **非对称嵌入查询前缀（`models.embedding.queryPrefix`）**：支持在 `config.yaml` 或 Web 设置页为 `Qwen3-Embedding`、`E5-instruct`、`harrier-oss` 等非对称嵌入模型配置可选查询侧前缀（保留末尾空格与换行）；仅作用于查询侧，修改不重算文档向量索引。
 - **`tacit raw list`（`GET /api/raw`）支持 `--until` 过滤与总数返回**：`tacit raw list` 现与 `raw search` / `raw find` 一样支持 `--until` 配合 `--since` 限定会话时间区间，`GET /api/raw` 新增 `total` 字段，CLI 列表被截断时在末尾显示匹配总数（`Showing 20 of N sessions`）。
 - **`tacit raw show` 截断尾部翻页提示**：当显示范围之后仍有未读行时，纯文本输出末尾追加一行翻页提示，标明剩余行数及可直接使用的 `#L` / `--tail` 参数（`--json` 输出不变）。
 - **0 命中与无模型降级提示**：`tacit raw find` 无命中或查询无可索引词时在 `notes`（纯文本与 `--json` 均可见）附简洁引导，提示改用 `tacit raw search`、精简关键词或 `--any`；未配置模型导致 `page search` / `raw search` 不可用时，报错同步提示可改用免模型的 `tacit page list --verbose` 或 `tacit raw find`。
@@ -36,6 +39,7 @@ When a `v*` tag is pushed, the release workflow extracts the matching version se
 - **精修 `tacit guide` 参考卡与托管区块 `## Workstreams` 说明**：`guide search` 将 `tacit raw search` 置于 `tacit raw find` 之前，突出 `tacit page list --verbose` 的免模型摘要扫视能力，点明各检索入口适用情景及 `raw list` 标题可能随话题漂移的边界；`guide write` 补齐严格的 YAML frontmatter 键约束、`persona.md` `- ` 列表项与 `{expr}` 作用域语法、主线局部直接编辑建议以及在线/离线边界；托管区块的 `## Workstreams` 引导语标明仅列活跃主线。
 
 ### 修复
+- **Windows 版 `tacit.exe` 仍显示旧版图标**：同步更新内嵌 CLI 图标资源为当前新版品牌图标（覆盖 `16–256 px` 全档尺寸）。
 - **零参数命令静默忽略多余参数**：`tacit guide search`、`tacit guide write` 与 `tacit serve` 收到多余位置参数或未知 flag 时改为返回退出码 2 且 `stdout` 为空，不再静默返回 0（`guide search` / `guide write` 在 `stderr` 报错后附带对应参考卡；`serve` 输出紧凑用法卡且不启动服务）。
 
 </details>

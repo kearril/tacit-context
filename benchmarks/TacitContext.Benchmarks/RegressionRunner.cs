@@ -199,7 +199,7 @@ internal static partial class RegressionRunner
 
                 foreach (var threshold in options.AbstainThresholds)
                 {
-                    var search = new ContextSearch(index, embed, decide, threshold, UtcTime);
+                    var search = new ContextSearch(index, embed, decide, threshold, UtcTime, options.Embedding.QueryPrefix);
                     List<string> returned;
                     IReadOnlyList<string> notes;
                     if (query.Layer == Layers.Page)

@@ -142,7 +142,7 @@ public static class BenchmarkApp
         }
     }
 
-    private static ModelEndpoint ToEndpoint(ModelConfig model) => new(model.Url, model.Model, model.ApiKey?.Value, model.Provider);
+    private static ModelEndpoint ToEndpoint(ModelConfig model) => new(model.Url, model.Model, model.ApiKey?.Value, model.Provider, model.QueryPrefix);
 
     private static string ExpandHome(string path)
     {
@@ -168,11 +168,18 @@ public static class BenchmarkApp
             ? (string.Equals(providerText, "cloudflare", StringComparison.OrdinalIgnoreCase) ? ModelProvider.Cloudflare : ModelProvider.Generic)
             : baseEndpoint?.Provider ?? ModelProvider.Generic;
 
+        var queryPrefix = role == "embedding"
+            ? (flags.TryGetValue("--embedding-query-prefix", out var prefixFlag)
+                ? SettingsLoader.NormalizeQueryPrefix(prefixFlag)
+                : baseEndpoint?.QueryPrefix)
+            : null;
+
         return new ModelEndpoint(
             url,
             !string.IsNullOrWhiteSpace(model) ? model : baseEndpoint?.Model ?? $"benchmark-{role}",
             !string.IsNullOrWhiteSpace(apiKey) ? apiKey : baseEndpoint?.ApiKey,
-            provider);
+            provider,
+            queryPrefix);
     }
 
     private static Dictionary<string, string?> ParseFlags(string[] args)
@@ -211,7 +218,7 @@ public static class BenchmarkApp
         output.WriteLine("  perf     Run scale and latency benchmarks across synthetic corpora");
         output.WriteLine("           --scales <500,2000,10000> --iterations <30> --warmup <5> --dimension <1024> --save <json>");
         output.WriteLine("  regress  Run the v2 search on the built-in corpus, LongMemEval-S and LoCoMo with real models and report recall and abstention");
-        output.WriteLine("           --from-config <path> | --embedding-url <url> --embedding-model <name> --decision-url <url> --decision-model <name>");
+        output.WriteLine("           --from-config <path> | --embedding-url <url> --embedding-model <name> [--embedding-query-prefix <text>] --decision-url <url> --decision-model <name>");
         output.WriteLine("           --datasets <own,longmemeval,locomo> --abstain <0.8,0.85> --corpus <dir> --datasets-dir <dir> --cache-dir <dir> --no-cache");
         output.WriteLine("           --longmemeval-file <name in the datasets dir, default longmemeval_s_cleaned.json>");
         output.WriteLine("           --baseline <json> --save <json>");

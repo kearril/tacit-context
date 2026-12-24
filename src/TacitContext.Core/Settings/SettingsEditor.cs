@@ -22,7 +22,7 @@ internal sealed record Setting<T>(T Value, T Default, SettingSource Source, bool
 internal sealed record ApiKeyState(SecretSource? Source, string Variable);
 
 /// <summary>A model; null <see cref="Url"/> and <see cref="Model"/> when it is not configured.</summary>
-internal sealed record ModelSetting(string? Url, string? Model, ModelProvider Provider, ApiKeyState ApiKey);
+internal sealed record ModelSetting(string? Url, string? Model, ModelProvider Provider, ApiKeyState ApiKey, string? QueryPrefix = null);
 
 internal sealed record SettingsDocument(
     string Hash,
@@ -49,7 +49,7 @@ internal sealed record SettingsDocument(
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ModelChange(
-    string? Url = null, string? Model = null, ModelProvider? Provider = null, string? ApiKey = null, bool ClearApiKey = false, bool Remove = false);
+    string? Url = null, string? Model = null, ModelProvider? Provider = null, string? ApiKey = null, bool ClearApiKey = false, bool Remove = false, string? QueryPrefix = null);
 
 /// <summary>
 /// The settings the web interface may change, each left out to keep it. A value equal to the default leaves
@@ -174,7 +174,11 @@ internal static class SettingsEditor
             file.Embedding = Changed(options, file.Embedding, embedding, "embedding", SettingsLoader.EmbeddingKeyVariable);
         }
         if (changes.Decision is { } decision)
+        {
+            if (decision.QueryPrefix is not null)
+                throw new TacitException(TacitError.RequestInvalid, "The decision model does not support queryPrefix.");
             file.Decision = Changed(options, file.Decision, decision, "decision", SettingsLoader.DecisionKeyVariable);
+        }
         file.TopK = Number(changes.TopK) ?? file.TopK;
         if (changes.AbstainThreshold is { } threshold)
             file.AbstainThreshold = threshold.ToString("R", CultureInfo.InvariantCulture);
@@ -194,7 +198,10 @@ internal static class SettingsEditor
             _ => null,
         };
         var key = change.ClearApiKey ? null : Blank(change.ApiKey) ?? model?.ApiKey;
-        return new ModelEntryText(Blank(change.Url) ?? model?.Url ?? "", Blank(change.Model) ?? model?.Model ?? "", provider, key);
+        var queryPrefix = change.QueryPrefix is null
+            ? model?.QueryPrefix
+            : SettingsLoader.NormalizeQueryPrefix(change.QueryPrefix);
+        return new ModelEntryText(Blank(change.Url) ?? model?.Url ?? "", Blank(change.Model) ?? model?.Model ?? "", provider, key, queryPrefix);
     }
 
     private static ClientEntry Trimmed(ClientEntry client) =>
@@ -214,5 +221,6 @@ internal static class SettingsEditor
     // The URL as written: the loaded one is normalized, and the page edits what the file holds.
     private static ModelSetting ModelOf(TacitOptions options, ModelEntryText? written, ModelConfig? model, string variable) =>
         new(written?.Url, written?.Model, model?.Provider ?? ModelProvider.Generic,
-            new ApiKeyState(SettingsLoader.KeyFromEnvironment(options, variable) ? SecretSource.Environment : written?.ApiKey is null ? null : SecretSource.ConfigFile, variable));
+            new ApiKeyState(SettingsLoader.KeyFromEnvironment(options, variable) ? SecretSource.Environment : written?.ApiKey is null ? null : SecretSource.ConfigFile, variable),
+            written?.QueryPrefix);
 }

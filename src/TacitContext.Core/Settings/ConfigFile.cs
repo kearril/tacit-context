@@ -11,7 +11,7 @@ namespace TacitContext.Core.Settings;
 internal sealed record ClientEntry(string Name, string ContextFile, IReadOnlyList<string>? Capture = null);
 
 /// <summary>A model as config.yaml writes it; the API key is the file's own, never one from the environment.</summary>
-internal sealed record ModelEntryText(string Url, string Model, string? Provider, string? ApiKey);
+internal sealed record ModelEntryText(string Url, string Model, string? Provider, string? ApiKey, string? QueryPrefix = null);
 
 /// <summary>
 /// What config.yaml sets, value by value, as written. <see cref="Render"/> writes it back with only what differs from the
@@ -122,13 +122,19 @@ internal sealed class ConfigFile
     }
 
     private static ModelEntryText? Model(YamlMappingNode? map) =>
-        map is null ? null : new ModelEntryText(Text(map, "url")!, Text(map, "model")!, Text(map, "provider"), Text(map, "apiKey"));
+        map is null ? null : new ModelEntryText(
+            Text(map, "url")!,
+            Text(map, "model")!,
+            Text(map, "provider"),
+            Text(map, "apiKey"),
+            SettingsLoader.NormalizeQueryPrefix(RawText(map, "queryPrefix")));
 
     private static MapNode? ModelNode(ModelEntryText? model) => model is null ? null : Section(
         ("provider", Scalar(model.Provider)),
         ("url", Scalar(model.Url)),
         ("model", Scalar(model.Model)),
-        ("apiKey", Scalar(model.ApiKey)));
+        ("apiKey", Scalar(model.ApiKey)),
+        ("queryPrefix", Scalar(model.QueryPrefix)));
 
     private static YamlMappingNode? Map(YamlMappingNode? map, string key) =>
         map is not null && map.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node as YamlMappingNode : null;
@@ -137,11 +143,13 @@ internal sealed class ConfigFile
         map is not null && map.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node as YamlSequenceNode : null;
 
     // The loader's reading of a value: a null-like or blank value is the same as none.
-    private static string? Text(YamlMappingNode? map, string key) =>
+    private static string? Text(YamlMappingNode? map, string key) => RawText(map, key)?.Trim();
+
+    private static string? RawText(YamlMappingNode? map, string key) =>
         map is not null && map.Children.TryGetValue(new YamlScalarNode(key), out var node) && node is YamlScalarNode { Value: { } value }
         && !string.IsNullOrWhiteSpace(value)
         && !(((YamlScalarNode)node).Style == ScalarStyle.Plain && value is "~" or "null" or "Null" or "NULL")
-            ? value.Trim()
+            ? value
             : null;
 
     private static ScalarNode? Scalar(string? value) => string.IsNullOrEmpty(value) ? null : new ScalarNode(value);
@@ -175,10 +183,17 @@ internal sealed class ConfigFile
 
     private sealed record ScalarNode(string Value) : Node
     {
-        // The emitter leaves the words YAML reads as null unquoted, and config.yaml would then lose the value.
-        public override void Emit(IEmitter emitter) => emitter.Emit(Value is "~" or "null" or "Null" or "NULL"
-            ? new Scalar(null, null, Value, ScalarStyle.SingleQuoted, true, true)
-            : new Scalar(Value));
+        // Double-quote values with line breaks or edge whitespace so YAML round-trips and editors never strip them;
+        // single-quote YAML null words so they are not read back as null.
+        public override void Emit(IEmitter emitter) => emitter.Emit(
+            NeedsDoubleQuote(Value)
+                ? new Scalar(null, null, Value, ScalarStyle.DoubleQuoted, false, true)
+                : Value is "~" or "null" or "Null" or "NULL"
+                    ? new Scalar(null, null, Value, ScalarStyle.SingleQuoted, true, true)
+                    : new Scalar(Value));
+
+        private static bool NeedsDoubleQuote(string value) =>
+            value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]) || value.Contains('\n', StringComparison.Ordinal));
     }
 
     private sealed record ListNode(IReadOnlyList<Node> Items) : Node

@@ -173,4 +173,36 @@ public sealed class SettingsLoaderTests
         Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared\nraw:\n  path: ~/shared/raw\n"), StringComparison.Ordinal);
         Assert.Contains("raw.path:", Problems(Models + "\ncontext:\n  path: ~/shared/context\nraw:\n  path: ~/shared\n"), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Embedding_query_prefix_keeps_whitespace_and_line_breaks_while_decision_rejects_it()
+    {
+        const string prefix = "Instruct: Retrieve relevant passages\nQuery: ";
+        var loaded = Read("""
+            models:
+              embedding:
+                url: http://localhost:11434/v1/embeddings
+                model: harrier
+                queryPrefix: "Instruct: Retrieve relevant passages\r\nQuery: "
+            """);
+        Assert.Equal(prefix, loaded.Embedding!.QueryPrefix);
+
+        var blank = Read("""
+            models:
+              embedding:
+                url: http://localhost:11434/v1/embeddings
+                model: harrier
+                queryPrefix: "   \n  "
+            """);
+        Assert.Null(blank.Embedding!.QueryPrefix);
+
+        var bad = Problems("""
+            models:
+              decision:
+                url: http://localhost:11435/v1/choose
+                model: jev
+                queryPrefix: "query: "
+            """);
+        Assert.Contains("models.decision.queryPrefix: Unknown key.", bad, StringComparison.Ordinal);
+    }
 }

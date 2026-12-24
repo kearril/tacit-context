@@ -1,6 +1,6 @@
 namespace TacitContext.Core;
 
-internal sealed record ModelConfig(Uri Url, string Model, SecretValue? ApiKey, ModelProvider Provider);
+internal sealed record ModelConfig(Uri Url, string Model, SecretValue? ApiKey, ModelProvider Provider, string? QueryPrefix = null);
 
 internal enum ModelProvider
 {

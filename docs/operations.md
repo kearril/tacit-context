@@ -68,6 +68,7 @@ models:
   embedding:
     url: https://...
     model: ...
+    queryPrefix: "query: " # 可选，用于非对称嵌入模型的查询侧；留空则原样编码
   decision:
     provider: cloudflare   # 可选，省略时走 System One 协议
     url: https://...
@@ -90,8 +91,8 @@ retrieval:
 | `clients[].name` | —（必填） | 是 | `1–32` 位 `[a-z0-9-]`，配置内唯一 |
 | `clients[].contextFile` | —（必填） | 是 | 全局上下文文件路径，**多个客户端不得共用同一文件** |
 | `clients[].capture` | 空 | 是 | 外部采集插件启动命令参数数组（不经 Shell 拼接，仅展开 `~`、`~/`、`~\` 开头项；非空且不可含空白项；省略时仅注入不采集） |
-| `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 可选 |
-| `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |
+| `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 与 `queryPrefix` 可选（`queryPrefix` 仅拼在查询侧、保留前后空格与换行，修改不重算文档向量） |
+| `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`（禁写 `queryPrefix`）；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |
 | `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
 | `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-latest` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
 

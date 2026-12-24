@@ -1894,6 +1894,7 @@ export interface components {
             clearApiKey?: boolean;
             /** @default false */
             remove?: boolean;
+            queryPrefix?: null | string;
         };
         ModelDraft: {
             role: components["schemas"]["ModelRole"];
@@ -1916,6 +1917,7 @@ export interface components {
             model: null | string;
             provider: components["schemas"]["ModelProvider"];
             apiKey: components["schemas"]["ApiKeyState"];
+            queryPrefix?: null | string;
         };
         ModelStatus: {
             url: string;

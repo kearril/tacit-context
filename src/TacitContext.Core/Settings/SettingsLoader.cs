@@ -40,6 +40,15 @@ internal static class SettingsLoader
         options.Secrets.TryGetValue(variable, out var key) && !string.IsNullOrWhiteSpace(key);
 
     /// <summary>
+    /// Normalizes an optional embedding query prefix: blank strings mean unset, while non-blank values keep leading and
+    /// trailing whitespace intact (templates like <c>query: </c> or <c>Instruct: ...\nQuery: </c> depend on it) with LF line breaks.
+    /// </summary>
+    public static string? NormalizeQueryPrefix(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? null
+            : value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    /// <summary>
     /// The port the CLI calls: only server.port is read, so a config with a problem elsewhere still lets the CLI say
     /// that the service is not running.
     /// </summary>
@@ -271,7 +280,7 @@ internal static class SettingsLoader
         if (withProvider)
             reader.OnlyKnown(map, path, "provider", "url", "model", "apiKey");
         else
-            reader.OnlyKnown(map, path, "url", "model", "apiKey");
+            reader.OnlyKnown(map, path, "url", "model", "apiKey", "queryPrefix");
         var provider = ModelProvider.Generic;
         if (withProvider && reader.Text(map, path, "provider") is { } providerText)
         {
@@ -283,10 +292,11 @@ internal static class SettingsLoader
         var url = reader.Url(map, path, "url");
         var model = reader.Text(map, path, "model", required: true);
         var configured = reader.Text(map, path, "apiKey");
+        var queryPrefix = withProvider ? null : NormalizeQueryPrefix(reader.RawText(map, path, "queryPrefix"));
         var apiKey = secrets.TryGetValue(variable, out var fromEnvironment) && !string.IsNullOrWhiteSpace(fromEnvironment)
             ? new SecretValue(fromEnvironment.Trim(), SecretSource.Environment)
             : configured is null ? null : new SecretValue(configured, SecretSource.ConfigFile);
-        return url is null || model is null ? null : new ModelConfig(url, model, apiKey, provider);
+        return url is null || model is null ? null : new ModelConfig(url, model, apiKey, provider, queryPrefix);
     }
 
     private static IReadOnlyList<string> ReadAllowedHosts(Reader reader, YamlMappingNode? server)
@@ -401,6 +411,18 @@ internal static class SettingsLoader
             if (required)
                 Error(Join(path, key), "Required.");
             return null;
+        }
+
+        public string? RawText(YamlMappingNode? map, string path, string key)
+        {
+            var node = Value(map, key);
+            if (node is not null and not YamlScalarNode)
+            {
+                Error(Join(path, key), "Must be a single value.");
+                return null;
+            }
+
+            return (node as YamlScalarNode)?.Value;
         }
 
         public int Integer(YamlMappingNode? map, string path, string key, int fallback, int min, int max)

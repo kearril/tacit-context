@@ -140,7 +140,8 @@ internal sealed partial class ContextSearch(
     Embed embed,
     Decide decide,
     double abstainThreshold = ContextSearch.DefaultAbstain,
-    TimeProvider? time = null)
+    TimeProvider? time = null,
+    string? queryPrefix = null)
 {
     public const double DefaultAbstain = 0.85;
     public const int DefaultFindLimit = 10;
@@ -297,8 +298,9 @@ internal sealed partial class ContextSearch(
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
     {
+        var input = string.IsNullOrEmpty(queryPrefix) ? query : queryPrefix + query;
         // A vector of another length than the stored ones (the model changed, vectors not refilled yet) matches nothing.
-        var vector = await embed([query], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
+        var vector = await embed([input], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
             ? first
             : null;
         if (vector is null)

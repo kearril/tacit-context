@@ -17,6 +17,7 @@ export interface ModelForm {
   readonly model: string;
   readonly provider: ModelProvider;
   readonly key: KeyEdit;
+  readonly queryPrefix: string;
 }
 
 export interface ClientForm {
@@ -58,7 +59,17 @@ type MinutesKey = keyof typeof MINUTES;
 const TOP_K = { min: 1, max: 16 } as const;
 
 function modelForm(model: ModelSetting): ModelForm {
-  return { url: model.url ?? "", model: model.model ?? "", provider: model.provider, key: { kind: "keep" } };
+  return {
+    url: model.url ?? "",
+    model: model.model ?? "",
+    provider: model.provider,
+    key: { kind: "keep" },
+    queryPrefix: model.queryPrefix ?? "",
+  };
+}
+
+function normalizeQueryPrefix(value: string): string {
+  return value.trim() === "" ? "" : value.replace(/\r\n?/g, "\n");
 }
 
 let addedCounter = 0;
@@ -132,6 +143,10 @@ function modelChange(saved: ModelSetting, form: ModelForm): ModelChange | null {
   } else if (form.key.kind === "clear") {
     change.clearApiKey = true;
   }
+  const queryPrefix = normalizeQueryPrefix(form.queryPrefix);
+  if (queryPrefix !== (saved.queryPrefix ?? "")) {
+    change.queryPrefix = queryPrefix;
+  }
   return Object.keys(change).length === 0 ? null : change;
 }
 
@@ -178,6 +193,7 @@ export function rebaseForm(base: SettingsDocument, edited: SettingsForm, latest:
     model: pick(before[role].model, edited[role].model, now[role].model),
     provider: pick(before[role].provider, edited[role].provider, now[role].provider),
     key: edited[role].key,
+    queryPrefix: pick(before[role].queryPrefix, edited[role].queryPrefix, now[role].queryPrefix),
   });
   const hosts = [
     ...now.allowedHosts.filter((h) => edited.allowedHosts.includes(h) || !before.allowedHosts.includes(h)),
