@@ -82,8 +82,10 @@ internal sealed class CliHarness : IAsyncDisposable
         _service = new TacitService(settings, Home.Clock, NullLogger.Instance, embed, decide);
         _host = await TacitHost.TryStartAsync(_service, Home.Options(), Port, IPAddress.Loopback, NullLoggerProvider.Instance, TacitHost.IsLoopback)
             ?? throw new InvalidOperationException($"Port {Port} is in use.");
-        // The watcher is left off: the tests change context only through the service.
+        // The watcher is left off: the tests change context only through the service. Wait for the startup pull/scan to
+        // settle so tests that commit directly to context/ or raw/ cannot race with it on .git/index.lock.
         _service.Start(watch: false);
+        await IdleAsync();
     }
 
     /// <summary>Waits for the service's background work, such as refreshing the context files after a write.</summary>

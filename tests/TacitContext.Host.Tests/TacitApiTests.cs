@@ -98,6 +98,7 @@ public abstract class TacitApiTestBase(SeededRepoTemplate template) : IClassFixt
         _service = new TacitService(settings, _home.Clock, NullLogger.Instance,
             (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
         _service.Start(watch: false);
+        await _service.IdleAsync();
         _host = await TestHostApp.StartAsync(_service, Options, restart: () => Interlocked.Increment(ref _restarts));
         _local = _host.CreateClient(TestHostApp.LocalIp);
         _remote = _host.CreateClient(TestHostApp.RemoteIp);
