@@ -343,6 +343,9 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
         FlushTools();
 
+        if (FormatMoreLinesHint(lines) is { } moreHint)
+            blocks.Add(moreHint);
+
         if (blocks.Count == 0)
             return header.ToString();
 
@@ -350,6 +353,20 @@ internal sealed partial class ContextCommands(CommandRunner run)
         output.Append(header).Append("\n\n");
         output.Append(string.Join("\n\n", blocks));
         return output.ToString();
+    }
+
+    private static string? FormatMoreLinesHint(RawLines lines)
+    {
+        var remaining = lines.Total - lines.To;
+        if (remaining <= 0)
+            return null;
+        var nextFrom = lines.To + 1;
+        var nextTo = Math.Min(lines.Total, lines.To + ContextReads.DefaultRawLimit);
+        var tail = Math.Min(remaining, ContextReads.DefaultRawLimit);
+        var unit = remaining == 1 ? "line" : "lines";
+        var range = nextFrom == nextTo ? $"#L{nextFrom}" : $"#L{nextFrom}-{nextTo}";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"[{remaining} more {unit} after L{lines.To} (total {lines.Total}) — pass {range} or --tail {tail}]");
     }
 
     private static ParsedShowLine ParseShowLine(int lineNumber, string raw, TimeZoneInfo zone)

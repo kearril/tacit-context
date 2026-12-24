@@ -506,6 +506,64 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Raw_show_prints_footer_pagination_hint_only_when_truncated_and_keeps_json_clean()
+    {
+        static string BuildTranscript(int count) =>
+            string.Join('\n', Enumerable.Range(1, count)
+                .Select(n => $$"""{"ts":"2026-10-30T09:00:00Z","role":"user","text":"line {{n}}"}""")) + "\n";
+
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/short50.jsonl", BuildTranscript(50));
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/oneover51.jsonl", BuildTranscript(51));
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/medium55.jsonl", BuildTranscript(55));
+        CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/long170.jsonl", BuildTranscript(170));
+        await _cli.StartServiceAsync();
+
+        var mediumDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55");
+        Assert.Equal(0, mediumDefault.ExitCode);
+        Assert.EndsWith("[5 more lines after L50 (total 55) — pass #L51-55 or --tail 5]", mediumDefault.Stdout.TrimEnd(), StringComparison.Ordinal);
+
+        var mediumSlice = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55#L35-49");
+        Assert.Equal(0, mediumSlice.ExitCode);
+        Assert.EndsWith("[6 more lines after L49 (total 55) — pass #L50-55 or --tail 6]", mediumSlice.Stdout.TrimEnd(), StringComparison.Ordinal);
+
+        var longDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/long170");
+        Assert.Equal(0, longDefault.ExitCode);
+        Assert.EndsWith("[120 more lines after L50 (total 170) — pass #L51-100 or --tail 50]", longDefault.Stdout.TrimEnd(), StringComparison.Ordinal);
+
+        var oneOver = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/oneover51");
+        Assert.Equal(0, oneOver.ExitCode);
+        Assert.EndsWith("[1 more line after L50 (total 51) — pass #L51 or --tail 1]", oneOver.Stdout.TrimEnd(), StringComparison.Ordinal);
+
+        var mediumTail = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55", "--tail", "12");
+        Assert.Equal(0, mediumTail.ExitCode);
+        Assert.DoesNotContain("more line", mediumTail.Stdout, StringComparison.Ordinal);
+
+        var shortDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/short50");
+        Assert.Equal(0, shortDefault.ExitCode);
+        Assert.DoesNotContain("more line", shortDefault.Stdout, StringComparison.Ordinal);
+
+        var jsonTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/medium55", "--json");
+        Assert.Equal(0, jsonTruncated.ExitCode);
+        Assert.DoesNotContain("more lines after", jsonTruncated.Stdout, StringComparison.Ordinal);
+        var jsonObj = JsonNode.Parse(jsonTruncated.Stdout)!.AsObject();
+        Assert.Equal(1, jsonObj["from"]!.GetValue<int>());
+        Assert.Equal(50, jsonObj["to"]!.GetValue<int>());
+        Assert.Equal(55, jsonObj["total"]!.GetValue<int>());
+        Assert.Equal(
+            ["cwd", "from", "id", "lines", "title", "to", "total"],
+            jsonObj.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal));
+
+        var findZeroJson = await _cli.RunAsync("raw", "find", "nonexistent_term", "--json");
+        Assert.Equal(0, findZeroJson.ExitCode);
+        var findObj = JsonNode.Parse(findZeroJson.Stdout)!.AsObject();
+        Assert.Empty(findObj["items"]!.AsArray());
+        Assert.Equal(0, findObj["totalMatches"]!.GetValue<int>());
+        var notes = findObj["notes"]!.AsArray();
+        Assert.Single(notes);
+        Assert.Contains("tacit raw search", notes[0]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Probe_calls_the_models_without_a_running_service()
     {
         var working = await _cli.RunAsync("probe");

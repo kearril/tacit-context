@@ -38,7 +38,7 @@ internal sealed class Commands(CommandRunner run)
     [Command("guide search")]
     public Task<int> GuideSearch() => run.Execute(() =>
     {
-        Console.Out.Write(AgentGuide.RenderSearch(ResolveContextPath(run.Options), Console.OutStyle));
+        Console.Out.Write(AgentGuide.RenderSearch(AgentGuide.ResolveContextPath(run.Options), Console.OutStyle));
         return Task.FromResult(0);
     });
 
@@ -46,21 +46,9 @@ internal sealed class Commands(CommandRunner run)
     [Command("guide write")]
     public Task<int> GuideWrite() => run.Execute(() =>
     {
-        Console.Out.Write(AgentGuide.RenderWrite(ResolveContextPath(run.Options), Console.OutStyle));
+        Console.Out.Write(AgentGuide.RenderWrite(AgentGuide.ResolveContextPath(run.Options), Console.OutStyle));
         return Task.FromResult(0);
     });
-
-    private static string ResolveContextPath(TacitOptions options)
-    {
-        try
-        {
-            return Path.GetFullPath(SettingsLoader.ContextPath(options));
-        }
-        catch (Exception e) when (e is TacitException or IOException or UnauthorizedAccessException)
-        {
-            return Path.GetFullPath(Path.Combine(options.TacitHome, "context"));
-        }
-    }
 
     /// <summary>
     /// Create ~/.tacit: config.yaml with only what differs from the defaults, and the context and raw git repositories. A folder that already is a

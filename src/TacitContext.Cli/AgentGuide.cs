@@ -1,10 +1,24 @@
 using System.Text;
+using TacitContext.Core;
+using TacitContext.Core.Settings;
 
 namespace TacitContext.Cli;
 
 /// <summary>What `tacit guide search` and `tacit guide write` print: concise offline references for agents.</summary>
 internal static class AgentGuide
 {
+    public static string ResolveContextPath(TacitOptions options)
+    {
+        try
+        {
+            return Path.GetFullPath(SettingsLoader.ContextPath(options));
+        }
+        catch (Exception e) when (e is TacitException or IOException or UnauthorizedAccessException)
+        {
+            return Path.GetFullPath(Path.Combine(options.TacitHome, "context"));
+        }
+    }
+
     public static string BuildSearch(string contextPath) => $$"""
         # TacitContext — Search Reference
 
@@ -23,8 +37,8 @@ internal static class AgentGuide
 
         ## Transcripts (`raw/`, captured dialogue)
 
-        - `tacit raw find "<keywords>"` — zero-model FTS5, newest sessions first (`--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms; no regex or `AND`/`OR`/`NOT`.
         - `tacit raw search "<query>"` — hybrid semantic recall + decision model gating (write a specific question or phrase with key identifiers; no `AND`/`OR`/`NOT` or quoted phrases).
+        - `tacit raw find "<keywords>"` — zero-model FTS5, newest sessions first (`--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms; no regex or `AND`/`OR`/`NOT`.
         - `tacit raw list` — list sessions newest active first (`--month YYYY-MM` also available).
         - `tacit raw show <id>[#L<from>-<to>]` — readable dialogue with consecutive tool calls folded; add `--tools` to expand folded tools (especially when `raw find` matched a tool summary not visible in the excerpt) or `--tail <n>` for the end.
 
@@ -34,9 +48,9 @@ internal static class AgentGuide
 
         Examples:
           tacit page search "connection pool timeout"
+          tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw find "sqlite busy" --cwd my-app --since 14d
           tacit raw find '"connection refused" port' --any --sort relevance
-          tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw show raw:workstation/claude/2026-12/s1#L40-52 --tools
 
         All query commands support `--json`. Run `tacit <cmd> --help` for full options.

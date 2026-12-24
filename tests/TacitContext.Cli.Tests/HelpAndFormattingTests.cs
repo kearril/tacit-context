@@ -246,6 +246,60 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Parameterless_commands_reject_extra_arguments_and_unknown_options_with_exit_2()
+    {
+        var guideSearchArg = await _cli.RunAsync("guide", "search", "query");
+        Assert.Equal(2, guideSearchArg.ExitCode);
+        Assert.Empty(guideSearchArg.Stdout);
+        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected 'query').", guideSearchArg.Stderr, StringComparison.Ordinal);
+        Assert.Contains("# TacitContext — Search Reference", guideSearchArg.Stderr, StringComparison.Ordinal);
+
+        var guideSearchFlag = await _cli.RunAsync("guide", "search", "--json");
+        Assert.Equal(2, guideSearchFlag.ExitCode);
+        Assert.Empty(guideSearchFlag.Stdout);
+        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected '--json').", guideSearchFlag.Stderr, StringComparison.Ordinal);
+        Assert.Contains("# TacitContext — Search Reference", guideSearchFlag.Stderr, StringComparison.Ordinal);
+
+        var guideSearchDoubleDash = await _cli.RunAsync("guide", "search", "--", "--help");
+        Assert.Equal(2, guideSearchDoubleDash.ExitCode);
+        Assert.Empty(guideSearchDoubleDash.Stdout);
+        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected '--').", guideSearchDoubleDash.Stderr, StringComparison.Ordinal);
+        Assert.Contains("# TacitContext — Search Reference", guideSearchDoubleDash.Stderr, StringComparison.Ordinal);
+
+        var guideWriteArgs = await _cli.RunAsync("guide", "write", "extra1", "extra2");
+        Assert.Equal(2, guideWriteArgs.ExitCode);
+        Assert.Empty(guideWriteArgs.Stdout);
+        Assert.StartsWith("Error: 'tacit guide write' takes no arguments (unexpected 'extra1').", guideWriteArgs.Stderr, StringComparison.Ordinal);
+        Assert.Contains("# TacitContext — Write Reference", guideWriteArgs.Stderr, StringComparison.Ordinal);
+
+        foreach (var serveArgs in new string[][] { ["serve", "--port", "9999"], ["serve", "extra"] })
+        {
+            var serveRejected = await _cli.RunAsync(serveArgs);
+            Assert.Equal(2, serveRejected.ExitCode);
+            Assert.Empty(serveRejected.Stdout);
+            Assert.StartsWith($"Error: 'tacit serve' takes no arguments (unexpected '{serveArgs[1]}').", serveRejected.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Usage:", serveRejected.Stderr, StringComparison.Ordinal);
+            Assert.Contains("tacit serve --help", serveRejected.Stderr, StringComparison.Ordinal);
+        }
+
+        // Normal help and zero-arg invocations keep exiting 0.
+        foreach (var okArgs in new string[][]
+        {
+            ["guide", "search"],
+            ["guide", "write"],
+            ["guide", "search", "--help"],
+            ["guide", "write", "-h"],
+            ["serve", "--help"],
+        })
+        {
+            var ok = await _cli.RunAsync(okArgs);
+            Assert.Equal(0, ok.ExitCode);
+            Assert.Empty(ok.Stderr);
+            Assert.NotEmpty(ok.Stdout);
+        }
+    }
+
+    [Fact]
     public async Task Guide_search_and_write_are_focused_accurate_and_plain_when_not_a_tty()
     {
         var searchPlain = await _cli.RunAsync("guide", "search");
@@ -287,6 +341,17 @@ public sealed class HelpAndFormattingTests : IAsyncLifetime
 
         foreach (var excluded in new[] { "ws update", "ws new", "frontmatter", "persona.md", "raw clear", "reindex", "--fast", "tacit search" })
             Assert.DoesNotContain(excluded, searchPlain.Stdout, StringComparison.Ordinal);
+
+        // raw search precedes raw find in both the Transcripts list and Examples.
+        var transcriptsPos = searchPlain.Stdout.IndexOf("## Transcripts", StringComparison.Ordinal);
+        var examplesPos = searchPlain.Stdout.IndexOf("Examples:", StringComparison.Ordinal);
+        Assert.True(transcriptsPos >= 0 && examplesPos > transcriptsPos);
+        var listSearchPos = searchPlain.Stdout.IndexOf("tacit raw search", transcriptsPos, StringComparison.Ordinal);
+        var listFindPos = searchPlain.Stdout.IndexOf("tacit raw find", transcriptsPos, StringComparison.Ordinal);
+        Assert.True(listSearchPos > transcriptsPos && listSearchPos < listFindPos && listFindPos < examplesPos);
+        var exSearchPos = searchPlain.Stdout.IndexOf("tacit raw search", examplesPos, StringComparison.Ordinal);
+        var exFindPos = searchPlain.Stdout.IndexOf("tacit raw find", examplesPos, StringComparison.Ordinal);
+        Assert.True(exSearchPos > examplesPos && exSearchPos < exFindPos);
 
         foreach (var token in new[]
         {

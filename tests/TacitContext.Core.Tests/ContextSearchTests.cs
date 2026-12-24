@@ -393,7 +393,8 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Equal(2, byCwd.TotalMatches);
         var noWildcard = search.FindRaw("cache_key", 5, new RawFindOptions(Cwd: "myXapp"));
         Assert.Empty(noWildcard.Items);
-        Assert.Equal("No matching transcripts.\n", noWildcard.Render());
+        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], noWildcard.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", noWildcard.Render());
 
         // Full pipeline sends cross-day date range and Raw-specific temporal instructions to Decision model.
         _answer = Answer(0.05, ("deterministic", 0.92));
@@ -546,41 +547,63 @@ public sealed class ContextSearchTests : IDisposable
     }
 
     [Fact]
-    public void Raw_find_handles_special_chars_and_unifies_empty_messages_across_all_zero_hit_paths()
+    public void Raw_find_handles_special_chars_and_adds_actionable_zero_hit_hints()
     {
-        // Empty index returns No matching transcripts.
+        // Empty index returns No matching transcripts with the AND zero-match hint.
         var emptyIndex = Search.FindRaw("anything");
         Assert.Empty(emptyIndex.Items);
         Assert.Equal(0, emptyIndex.TotalMatches);
-        Assert.Empty(emptyIndex.Notes);
-        Assert.Equal("No matching transcripts.\n", emptyIndex.Render());
+        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], emptyIndex.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", emptyIndex.Render());
 
         Transcript("workstation/claude/2026-11/s1", ("user", "omlx daemon running cleanly."));
         _index.SyncAll();
 
-        // Control chars (including NUL), unmatched quotes, stars and FTS5 reserved keywords never throw.
+        // Control chars (including NUL) match cleanly with no zero-hit hint.
         var withNul = Search.FindRaw("omlx\u0000");
         Assert.Equal(["workstation/claude/2026-11/s1"], withNul.Items.Select(i => i.Source));
+        Assert.Empty(withNul.Notes);
 
-        foreach (var tricky in new[] { "---", "!@#", "\"", "foo\"bar", "*", "foo*", "AND", "OR", "NOT", "NEAR", "unmatchedterm" })
+        // Punctuation-only queries without indexable terms get the no-indexable-terms hint.
+        foreach (var nonIndexable in new[] { "---", "!@#", "\"", "*" })
+        {
+            var answer = Search.FindRaw(nonIndexable);
+            Assert.Empty(answer.Items);
+            Assert.Equal(0, answer.TotalMatches);
+            Assert.Equal([ContextSearch.FindNoIndexableTermsHint], answer.Notes);
+            Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindNoIndexableTermsHint}\n", answer.Render());
+        }
+
+        // Unmatched terms, FTS5 reserved keywords and quote/wildcard mixes never throw and carry the AND hint.
+        foreach (var tricky in new[] { "foo\"bar", "foo*", "AND", "OR", "NOT", "NEAR", "unmatchedterm" })
         {
             var answer = Search.FindRaw(tricky);
             Assert.Empty(answer.Items);
             Assert.Equal(0, answer.TotalMatches);
-            Assert.Empty(answer.Notes);
-            Assert.Equal("No matching transcripts.\n", answer.Render());
+            Assert.Equal([ContextSearch.FindZeroMatchesAndHint], answer.Notes);
+            Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", answer.Render());
         }
 
-        // Prefilter zero match also uses No matching transcripts.
+        // --any zero match omits the redundant --any suggestion.
+        var anyZero = Search.FindRaw("unmatchedterm another", options: new RawFindOptions(Any: true));
+        Assert.Empty(anyZero.Items);
+        Assert.Equal(0, anyZero.TotalMatches);
+        Assert.Equal([ContextSearch.FindZeroMatchesAnyHint], anyZero.Notes);
+        Assert.DoesNotContain("--any", anyZero.Notes[0], StringComparison.Ordinal);
+        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAnyHint}\n", anyZero.Render());
+
+        // Prefilter zero match also includes the zero-match hint.
         var prefilterZero = Search.FindRaw("omlx", options: new RawFindOptions(Machine: "nonexistent"));
         Assert.Empty(prefilterZero.Items);
-        Assert.Equal("No matching transcripts.\n", prefilterZero.Render());
+        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], prefilterZero.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", prefilterZero.Render());
 
         // Huge single-clause phrase (>1000 distinct terms) stays within SQLite's expression depth limit.
         var hugePhrase = "\"" + string.Join(' ', Enumerable.Range(0, 1100).Select(i => $"tok{i}")) + "\"";
         var hugeAnswer = Search.FindRaw(hugePhrase);
         Assert.Empty(hugeAnswer.Items);
-        Assert.Equal("No matching transcripts.\n", hugeAnswer.Render());
+        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], hugeAnswer.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", hugeAnswer.Render());
     }
 
     [Fact]

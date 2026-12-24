@@ -154,6 +154,9 @@ internal sealed partial class ContextSearch(
 
     public const string NoContext = "No relevant context.";
     public const string NoMatchingTranscripts = "No matching transcripts.";
+    public const string FindNoIndexableTermsHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw search'.";
+    public const string FindZeroMatchesAndHint = "Hint: raw find matches exact terms in one chunk (AND). Try 'tacit raw search' for natural-language queries, fewer keywords, or --any.";
+    public const string FindZeroMatchesAnyHint = "Hint: raw find matches exact terms only. Try 'tacit raw search' for natural-language queries, or broader keywords.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
 
@@ -283,11 +286,11 @@ internal sealed partial class ContextSearch(
         var any = options?.Any == true;
         var parsed = IndexText.ForFind(query, any);
         if (parsed is null)
-            return new RawSearchAnswer([], 0, [], NoMatchingTranscripts);
+            return new RawSearchAnswer([], 0, [FindNoIndexableTermsHint], NoMatchingTranscripts);
 
         var (hits, total) = index.FindRaw(parsed, filter, limit, any, sort);
         if (hits.Count == 0)
-            return new RawSearchAnswer([], 0, [], NoMatchingTranscripts);
+            return new RawSearchAnswer([], 0, [any ? FindZeroMatchesAnyHint : FindZeroMatchesAndHint], NoMatchingTranscripts);
 
         return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingTranscripts);
     }

@@ -44,7 +44,7 @@ internal static class CommandLine
         args = WithCanonicalWords(args);
         if (TryHandleHelp(args, console, out var helpExit))
             return helpExit;
-        if (TryHandleUsageError(args, console, out var usageExit))
+        if (TryHandleUsageError(args, options, console, out var usageExit))
             return usageExit;
 
         // The framework reports through the exit code property; keep the caller's value and restore it afterwards.
@@ -144,7 +144,7 @@ internal static class CommandLine
         return false;
     }
 
-    private static bool TryHandleUsageError(string[] args, CliConsole console, out int exitCode)
+    private static bool TryHandleUsageError(string[] args, TacitOptions options, CliConsole console, out int exitCode)
     {
         exitCode = 0;
         var errStyle = console.ErrorStyle;
@@ -173,11 +173,28 @@ internal static class CommandLine
         }
 
         var (key, wordCount) = MatchCommand(args);
-        if (key is not null && CliHelp.Commands.TryGetValue(key, out var command) && command.RequiresArguments && args.Length == wordCount)
+        if (key is not null && CliHelp.Commands.TryGetValue(key, out var command))
         {
-            WriteUsageError(console.Error, errStyle, $"'tacit {command.Name}' requires arguments.", command.Name);
-            exitCode = 2;
-            return true;
+            // ConsoleAppFramework skips argument validation for parameterless commands; guard them here.
+            if (command.Arguments.Count == 0 && command.Options.Count == 0 && args.Length > wordCount)
+            {
+                var message = $"'tacit {command.Name}' takes no arguments (unexpected '{args[wordCount]}').";
+                if (string.Equals(command.Name, "guide search", StringComparison.OrdinalIgnoreCase))
+                    WriteGuideError(console.Error, errStyle, message, AgentGuide.RenderSearch(AgentGuide.ResolveContextPath(options), errStyle));
+                else if (string.Equals(command.Name, "guide write", StringComparison.OrdinalIgnoreCase))
+                    WriteGuideError(console.Error, errStyle, message, AgentGuide.RenderWrite(AgentGuide.ResolveContextPath(options), errStyle));
+                else
+                    WriteUsageError(console.Error, errStyle, message, command.Name);
+                exitCode = 2;
+                return true;
+            }
+
+            if (command.RequiresArguments && args.Length == wordCount)
+            {
+                WriteUsageError(console.Error, errStyle, $"'tacit {command.Name}' requires arguments.", command.Name);
+                exitCode = 2;
+                return true;
+            }
         }
 
         return false;
@@ -204,6 +221,13 @@ internal static class CommandLine
         error.WriteLine($"{style.Red("Error:")} {message}");
         error.WriteLine();
         error.Write(CliHelp.RenderGroup(group, style));
+    }
+
+    private static void WriteGuideError(TextWriter error, TerminalStyle style, string message, string guide)
+    {
+        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine();
+        error.Write(guide);
     }
 
     internal static void WriteUsageError(TextWriter error, TerminalStyle style, string message, string? commandName)

@@ -379,8 +379,24 @@ public sealed class TacitApiTests : TacitApiTestBase
             var (trickyStatus, trickyBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = tricky });
             Assert.Equal(HttpStatusCode.OK, trickyStatus);
             if (tricky == "---")
-                Assert.Equal("No matching transcripts.\n", trickyBody["text"]!.GetValue<string>());
+            {
+                const string noIndexableHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw search'.";
+                Assert.Equal($"No matching transcripts.\n\n{noIndexableHint}\n", trickyBody["text"]!.GetValue<string>());
+                Assert.Equal([noIndexableHint], trickyBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
+            }
         }
+
+        var (zeroAndStatus, zeroAndBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "no_such_term" });
+        Assert.Equal(HttpStatusCode.OK, zeroAndStatus);
+        Assert.Equal(
+            ["Hint: raw find matches exact terms in one chunk (AND). Try 'tacit raw search' for natural-language queries, fewer keywords, or --any."],
+            zeroAndBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        var (zeroAnyStatus, zeroAnyBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "no_such_term", any = true });
+        Assert.Equal(HttpStatusCode.OK, zeroAnyStatus);
+        Assert.Equal(
+            ["Hint: raw find matches exact terms only. Try 'tacit raw search' for natural-language queries, or broader keywords."],
+            zeroAnyBody["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
 
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = " " })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey", limit = 0 })).Status);
