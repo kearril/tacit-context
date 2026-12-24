@@ -264,7 +264,7 @@ function ModelBlock({
                 <button
                   type="button"
                   aria-label={f.queryPrefixHint}
-                  className="inline-flex items-center text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+                  className="inline-flex items-center rounded-full text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <Info className="size-3.5" aria-hidden="true" />
                 </button>

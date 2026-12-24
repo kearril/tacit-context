@@ -356,4 +356,82 @@ public sealed class RegressionTests : IDisposable
         Assert.Equal(1.0 / 3, metrics.FalseRejection, 6);
         Assert.Equal(0.5, metrics.Abstention, 6);
     }
+
+    [Fact]
+    public async Task Regression_forwards_config_query_prefix_and_cli_override_only_to_queries()
+    {
+        var corpus = Path.Combine(_root, "prefix-corpus");
+        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "pages", "cache-choice.md"),
+            "---\ntitle: Cache Choice\nsummary: Local derived index\nupdated: 2026-11-05\n---\nUse SQLite WAL mode.\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "queries.yaml"),
+            """
+            queries:
+              - id: q1
+                category: lookup
+                query: SQLite WAL
+                scope: pages
+                negative: false
+                targets:
+                  - page: cache-choice
+            """);
+
+        var configPath = Path.Combine(_root, "config.yaml");
+        await File.WriteAllTextAsync(configPath, $"""
+            models:
+              embedding:
+                url: {_models.EmbeddingUrl}
+                model: double-embedding
+                queryPrefix: "Instruct: Retrieve passages\nQuery: "
+              decision:
+                url: {_models.DecisionUrl}
+                model: double-decision
+            """);
+
+        var seen = new List<string>();
+        var inner = _models.Embed;
+        _models.Embed = text =>
+        {
+            lock (seen)
+                seen.Add(text);
+            return inner(text);
+        };
+
+        async Task<List<string>> RunWith(params string[] extra)
+        {
+            seen.Clear();
+            var stderr = new StringWriter();
+            string[] args =
+            [
+                "regress",
+                "--from-config", configPath,
+                "--datasets", "own",
+                "--corpus", corpus,
+                "--abstain", "0.85",
+                "--no-cache",
+                "--save", Path.Combine(_root, "prefix-report.json"),
+                .. extra,
+            ];
+            Assert.Equal(0, await BenchmarkApp.RunAsync(args, new StringWriter(), stderr));
+            Assert.Equal("", stderr.ToString());
+            return [.. seen];
+        }
+
+        // 1. Config prefix applies to query only, never to indexed document text.
+        var fromConfig = await RunWith();
+        Assert.Contains("Instruct: Retrieve passages\nQuery: SQLite WAL", fromConfig);
+        Assert.Contains(fromConfig, text => text.Contains("Use SQLite WAL mode.", StringComparison.Ordinal) && !text.Contains("Instruct:", StringComparison.Ordinal));
+
+        // 2. Passing an empty --embedding-query-prefix clears the configured prefix.
+        var cleared = await RunWith("--embedding-query-prefix", "");
+        Assert.Contains("SQLite WAL", cleared);
+        Assert.DoesNotContain(cleared, text => text.Contains("Instruct:", StringComparison.Ordinal));
+
+        // 3. Explicit --embedding-query-prefix overrides the configured prefix.
+        var overridden = await RunWith("--embedding-query-prefix", "query: ");
+        Assert.Contains("query: SQLite WAL", overridden);
+        Assert.DoesNotContain(overridden, text => text.Contains("Instruct:", StringComparison.Ordinal));
+    }
 }
