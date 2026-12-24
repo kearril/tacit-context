@@ -102,12 +102,55 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           tag=$GITHUB_REF_NAME
           version=${tag#v}
           arguments=("$tag" packages/* --title "$tag" --verify-tag)
-          # The notes are the version's section of CHANGELOG.md, headed "## <version> - <date>"; a version without one gets none.
+
+          # Extract a version's section headed "## <version> - <date>" and trim leading/trailing blank lines.
+          extract_notes() {
+            awk -v version="$1" '
+              /^## / { if (found) exit; found = ($2 == version); next }
+              found { lines[++n] = $0 }
+              END {
+                start = 1
+                while (start <= n && lines[start] ~ /^[[:space:]]*$/) start++
+                end = n
+                while (end >= start && lines[end] ~ /^[[:space:]]*$/) end--
+                for (i = start; i <= end; i++) print lines[i]
+              }
+            ' "$2"
+          }
+
+          en_notes=$RUNNER_TEMP/notes-en.md
+          zh_notes=$RUNNER_TEMP/notes-zh.md
           notes=$RUNNER_TEMP/notes.md
-          awk -v version="$version" '/^## / { if (found) exit; found = ($2 == version); next } found' CHANGELOG.md > "$notes"
+          extract_notes "$version" CHANGELOG.md > "$en_notes"
+          if [ -f CHANGELOG.zh-CN.md ]; then
+            extract_notes "$version" CHANGELOG.zh-CN.md > "$zh_notes"
+          else
+            : > "$zh_notes"
+          fi
+
+          : > "$notes"
+          if [ -s "$en_notes" ]; then
+            cat "$en_notes" >> "$notes"
+          fi
+          if [ -s "$zh_notes" ]; then
+            if [ -s "$notes" ]; then printf '\n' >> "$notes"; fi
+            {
+              printf '<details>\n<summary>中文说明</summary>\n\n'
+              cat "$zh_notes"
+              printf '\n</details>\n'
+            } >> "$notes"
+          fi
+          if [ -s "$notes" ]; then printf '\n' >> "$notes"; fi
+          if [[ $version == *-* ]]; then
+            printf '<details>\n<summary>Verify</summary>\n\n```bash\ngh attestation verify tacit-%s-<platform>.<ext> --repo kearril/tacit-context\n```\n\n</details>\n' "$version" >> "$notes"
+          else
+            printf '<details>\n<summary>Upgrade &amp; Verify</summary>\n\n```bash\n# Homebrew (macOS / Linux)\nbrew upgrade kearril/tap/tacit\n\n# Scoop (Windows)\nscoop update tacit\n\n# Verify build provenance\ngh attestation verify tacit-%s-<platform>.<ext> --repo kearril/tacit-context\n```\n\n</details>\n' "$version" >> "$notes"
+          fi
+
           if [ -s "$notes" ]; then arguments+=(--notes-file "$notes"); else arguments+=(--notes ''); fi
           if [[ $version == *-* ]]; then arguments+=(--prerelease); fi
           gh release create "${arguments[@]}"

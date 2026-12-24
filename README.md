@@ -159,7 +159,7 @@ The documentation in `docs/` is currently written in Simplified Chinese:
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Language-agnostic Capture Plugin Protocol v1.1 and zero-dependency Python 3 reference scripts
 - [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin & frontend conventions, and testing seams
 - [`docs/benchmarks.md`](docs/benchmarks.md) — Retrieval recall and local performance baselines with reproduction steps
-- [`CHANGELOG.md`](CHANGELOG.md) — Bilingual (English & Chinese) release history
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history ([简体中文](CHANGELOG.zh-CN.md))
 
 ## License & Feedback
 

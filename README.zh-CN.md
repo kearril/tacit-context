@@ -157,7 +157,7 @@ TacitContext **零后台大模型改写**，单次语义检索仅依靠本地嵌
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — 语言无关的原始对话采集插件协议（v1.1）与零第三方依赖 Python 3 参考插件
 - [`docs/development.md`](docs/development.md) — 程序集边界、插件与前端工程约定、测试接缝
 - [`docs/benchmarks.md`](docs/benchmarks.md) — 检索召回与本地性能基准基线及复现方法
-- [`CHANGELOG.md`](CHANGELOG.md) — 中英双语版本更新日志
+- [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) — 版本更新日志（[English](CHANGELOG.md)）
 
 ## 许可与反馈
 
