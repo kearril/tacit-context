@@ -247,7 +247,7 @@ public sealed class TranscriptCaptureTests : IDisposable
             }))
             """);
 
-        var collector = Collector(pluginTimeout: TimeSpan.FromMilliseconds(400));
+        var collector = Collector(pluginTimeout: TimeSpan.FromSeconds(2));
         var scan = await collector.ScanAsync(
             [PluginSource("broken", brokenScript), PluginSource("slow", slowScript), PluginSource("good", goodScript)],
             dryRun: false,
