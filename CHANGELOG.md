@@ -6,7 +6,7 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
-## Unreleased
+## 2.4.0 - 2026-12-24
 
 Adds asymmetric embedding query prefixes, tighter `tacit raw list` time bounds and default paging, pagination footers on `tacit raw show`, and clearer offline agent guides.
 
