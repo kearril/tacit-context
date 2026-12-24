@@ -91,18 +91,20 @@ internal sealed partial class TestHome : IDisposable
     /// <summary>Copies a template git checkout and rewrites its <c>origin</c> URL in place without spawning git.</summary>
     public static void CopyGitRepo(string source, string destination, string? oldRemotePath = null, string? newRemotePath = null)
     {
+        _ = oldRemotePath;
         CopyDirectory(source, destination);
-        if (oldRemotePath is not null && newRemotePath is not null)
+        if (newRemotePath is not null)
         {
             var configPath = Path.Combine(destination, ".git", "config");
-            if (File.Exists(configPath))
-            {
-                var text = File.ReadAllText(configPath);
-                var updated = text
-                    .Replace(oldRemotePath, newRemotePath, StringComparison.Ordinal)
-                    .Replace(oldRemotePath.Replace('\\', '/'), newRemotePath.Replace('\\', '/'), StringComparison.Ordinal);
-                File.WriteAllText(configPath, updated);
-            }
+            var normalized = newRemotePath.Replace('\\', '/');
+            var text = File.ReadAllText(configPath);
+            var updated = System.Text.RegularExpressions.Regex.Replace(
+                text,
+                @"(?<=\[remote ""origin""\][^\[]*?\burl\s*=\s*)[^\r\n]+",
+                normalized);
+            if (!updated.Contains(normalized, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Failed to rewrite origin URL in {configPath}.");
+            File.WriteAllText(configPath, updated);
         }
     }
 

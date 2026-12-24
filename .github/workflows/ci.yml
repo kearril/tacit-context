@@ -54,8 +54,11 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      - name: Build
+        run: dotnet build TacitContext.slnx -c Release -nologo
+
       - name: Tests
-        run: dotnet test TacitContext.slnx -c Release
+        run: dotnet test TacitContext.slnx -c Release --no-build -nologo
 
   # The format and web checks give the same answer on every platform, so they run once, on Linux.
   check:
