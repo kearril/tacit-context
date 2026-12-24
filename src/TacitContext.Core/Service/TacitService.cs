@@ -134,7 +134,8 @@ internal sealed class TacitService : IAsyncDisposable
         if (missing.Count > 0)
             throw new TacitException(TacitError.ModelsNotConfigured,
                 $"Not available: the {string.Join(" and ", missing)} model{(missing.Count == 1 ? " is" : "s are")} not configured. "
-                + "Configure them in config.yaml (or on the web settings page), then run `tacit restart`.");
+                + "Configure them in config.yaml (or on the web settings page), then run `tacit restart`. "
+                + "For model-free lookup, use `tacit page list --verbose` or `tacit raw find`.");
     }
 
     /// <summary>How many results a search returns when it does not say.</summary>

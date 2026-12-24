@@ -44,7 +44,7 @@ internal static class ManagedBlock
             .Select(workstream => $"- {workstream.Slug}: {Inline(workstream.Text.Summary)}")
             .ToList();
         if (active.Count > 0)
-            Section(block, "Workstreams", "When the work enters one, run `tacit ws show <name>` first.", active);
+            Section(block, "Workstreams", "Active workstreams — when the work enters one, run `tacit ws show <name>` first.", active);
 
         Section(block, "Context", null, [
             "- Verify what current files, commands or tools show before relying on memory.",

@@ -314,6 +314,8 @@ public sealed class TacitServiceTests : IAsyncDisposable
 
         Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
         Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+        Assert.Contains("tacit page list --verbose", error.Message, StringComparison.Ordinal);
+        Assert.Contains("tacit raw find", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

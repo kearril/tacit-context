@@ -27,8 +27,8 @@ internal static class AgentGuide
 
         ## Pages (curated evergreen notes)
 
-        - `tacit page list [--limit <n>] [--verbose]` — ordered by `updated` desc; useful for scanning titles directly.
-        - `tacit page search "<query>" [--limit <n>]` — hybrid recall + decision model gating (judges query as a question; single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
+        - `tacit page list [--limit <n>] [--verbose]` — ordered by `updated` desc; add `--verbose` to include line counts and one-line summaries (fast, model-free overview).
+        - `tacit page search "<query>" [--limit <n>]` — for natural-language questions or vague recall (semantic recall + decision model gating; write a specific question or phrase with key identifiers — single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
         - `tacit page show <slug>` — print page body (`<slug>` or `pages/<slug>.md`).
 
         ## Workstreams (`paused` / `done` history)
@@ -37,8 +37,8 @@ internal static class AgentGuide
 
         ## Transcripts (`raw/`, captured dialogue)
 
-        - `tacit raw search "<query>"` — hybrid semantic recall + decision model gating (write a specific question or phrase with key identifiers; no `AND`/`OR`/`NOT` or quoted phrases).
-        - `tacit raw find "<keywords>"` — zero-model FTS5, newest sessions first (`--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms; no regex or `AND`/`OR`/`NOT`.
+        - `tacit raw search "<query>"` — for natural-language questions or vague recall (semantic recall + decision model gating; write a specific question or phrase with key identifiers — single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
+        - `tacit raw find "<keywords>"` — for exact identifiers, error strings, filenames or offline lookup (zero-model FTS5, newest sessions first; `--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms; no regex or `AND`/`OR`/`NOT`.
         - `tacit raw list` — list sessions newest active first (`--month YYYY-MM` also available).
         - `tacit raw show <id>[#L<from>-<to>]` — readable dialogue with consecutive tool calls folded; add `--tools` to expand folded tools (especially when `raw find` matched a tool summary not visible in the excerpt) or `--tail <n>` for the end.
 
@@ -47,6 +47,7 @@ internal static class AgentGuide
         - Filters: `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>` (`search`/`find`), `--machine <name>`, `--client <name>`, `--limit <n>`.
 
         Examples:
+          tacit page list --verbose
           tacit page search "connection pool timeout"
           tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw find "sqlite busy" --cwd my-app --since 14d
@@ -61,25 +62,25 @@ internal static class AgentGuide
         # TacitContext — Write Reference
 
         Context directory: {{contextPath}}
-        All editable files (`persona.md`, `workstreams/<name>.md`, `pages/<slug>.md`) live inside this directory.
+        All editable files (`persona.md`, `workstreams/<name>.md`, `pages/<slug>.md`) live here. `tacit ws` and lookup commands need `tacit serve` running; direct file edits and `tacit check` work offline.
 
         ## Layers & boundaries
 
         - `workstreams/<name>.md` — ongoing handoffs (`Background`, `Conventions`, `State`, rolling 4-entry `Log`; status `active|paused|done`). Ask the user before creating a new workstream.
         - `pages/<slug>.md` — evergreen notes (decisions, root causes, non-obvious facts; skip what code or git already shows). Create, edit or delete directly with file tools.
-        - `persona.md` — durable user rules and domain blocks. Edit directly only when the user asks or agrees; otherwise mention a lasting preference briefly and wait for confirmation.
+        - `persona.md` — durable user rules and domain blocks. Edit directly only when the user asks or agrees.
 
         ## Workstreams (`tacit ws`)
 
         - `tacit ws new <name> --summary "<one line>" [--background ...] [--conventions ...] [--state ...]`
         - `tacit ws update <name> [--status active|paused|done] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log "<what happened>"]`
         - Semantics: `--background`, `--conventions` and `--state` replace their entire section; `--log` appends a dated, machine-signed line (latest 4 kept). Pass `--confirm-no-secret` on false-positive secret refusals.
-        - Fine edits or custom sections: edit `workstreams/<name>.md` directly and run `tacit check`. Link related pages with `[[slug]]` in a persistent section (`Background`, `State` or `## References`, not only `Log`) so `tacit ws show` and the graph surface them.
+        - Direct edits (`workstreams/<name>.md`): prefer editing the file directly (or read via `tacit ws show` first) for small in-place edits, adding `[[slug]]` links, or custom sections so `--state` does not overwrite existing content. YAML frontmatter allows only two keys: `status` (`active|paused|done`) and single-line `summary`. A `## References` section of pure `- [[slug]]` bullets is auto-folded into `tacit ws show`'s summary footer.
 
         ## Pages (`pages/<slug>.md`)
 
-        - Check duplicates first with `tacit page list` or `tacit page search "<query>"`. Update outdated pages in place (refreshing `updated`) or delete them.
-        - Flat lowercase slug (`a-z`, `0-9`, `-`), UTF-8 Markdown, non-empty body, three required YAML frontmatter keys:
+        - Check duplicates first with `tacit page list --verbose` or `tacit page search "<query>"`. Update outdated pages in place (refreshing `updated`) or delete them.
+        - Flat lowercase slug (`a-z`, `0-9`, `-`), UTF-8 Markdown, non-empty body, and only these three single-line YAML frontmatter keys (no extra keys such as `tags`; quote values containing `:`):
           ```yaml
           ---
           title: Short descriptive title
@@ -87,13 +88,14 @@ internal static class AgentGuide
           updated: YYYY-MM-DD
           ---
           ```
-        - Link related pages with `[[slug]]` right away (never link to a missing page), and add `[[slug]]` to any related workstream's persistent section.
+        - Cross-linking: link related pages with `[[slug]]` right away (never link to a missing page), and place `[[slug]]` in any related workstream's persistent section (`Background`, `State`, or `## References` — not only rolling `Log`) so `tacit ws show` and the graph surface it.
 
         ## Persona (`persona.md`)
 
-        - Global `##` sections (exact names, no duplicates): `Must`, `Defaults`, `About me`, `Capabilities`.
+        - Global `##` sections (exact names, no duplicates; no body text before the first `##`): `Must`, `Defaults`, `About me`, `Capabilities`.
         - Domain blocks: `## Domain: <slug>` + non-empty `Trigger: <when>` + `### Must|Defaults|About me|Capabilities`.
-        - Optional bullet scope prefix: `{expr}` (`,` = AND, `|` = OR, e.g. `- {workstation,claude|omp} ...`). Keep bullets self-contained.
+        - Rule syntax: every rule must be a top-level `- ` bullet (indent continuation lines by 2 spaces; `* ` bullets or plain paragraphs are silently ignored). Keep bullets self-contained.
+        - Optional scope prefix: `{expr}` with no spaces inside braces — use `|` between multiple machines or multiple clients, and `,` only to intersect dimensions (e.g. `- {workstation|laptop,claude|omp} ...`; `{box-a,box-b}` never matches).
 
         ## Validation & admin boundaries
 

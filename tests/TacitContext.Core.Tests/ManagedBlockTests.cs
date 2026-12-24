@@ -77,7 +77,7 @@ public sealed class ManagedBlockTests : IDisposable
             - network: DNS or proxy work
 
             ## Workstreams
-            When the work enters one, run `tacit ws show <name>` first.
+            Active workstreams — when the work enters one, run `tacit ws show <name>` first.
             - my-app: Migrating the cache to Valkey.
 
             ## Context
