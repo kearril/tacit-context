@@ -275,16 +275,30 @@ case $(cli page search "release package") in
 esac
 cli page search "release package" --json > /dev/null
 cli raw scan --client smoke-client --rescan > /dev/null
+short_id=$(cli raw list --cwd smoke-app --json | jq_value '.sessions[0].shortId // empty')
+case $short_id in
+    ????????* )
+        case $short_id in
+            *[!0-9a-f]*) fail "tacit raw list --json returned invalid shortId '$short_id'" ;;
+        esac
+        ;;
+    *) fail "tacit raw list --json did not return an 8+ char hex shortId (got '$short_id')" ;;
+esac
 case $(cli raw list --cwd smoke-app) in
-    *"raw:smoke-box/smoke-client/2026-12/smoke-s1"*"[smoke-app]"*) ;;
-    *) fail "tacit raw list did not return the captured session" ;;
+    *"raw:$short_id"*"[smoke-app]"*) ;;
+    *) fail "tacit raw list did not return the captured session with short handle raw:$short_id" ;;
 esac
 case $(cli raw find "plugin capture") in
-    *"raw:smoke-box/smoke-client/2026-12/smoke-s1#L"*) ;;
-    *) fail "tacit raw find did not find the captured session" ;;
+    *"raw:$short_id#L"*) ;;
+    *) fail "tacit raw find did not find the captured session with short handle raw:$short_id" ;;
 esac
+cli raw find "plugin capture" --session "raw:$short_id" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw find --session with short handle did not return matches"
 cli raw find "plugin capture" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw find --json did not return matches"
 cli raw search "plugin capture" --json > /dev/null
+case $(cli raw show "raw:$short_id" --outline) in
+    *"raw:$short_id"*"turn"*) ;;
+    *) fail "tacit raw show --outline did not render the turn outline" ;;
+esac
 case $(cli raw show raw:smoke-box/smoke-client/2026-12/smoke-s1) in
     *'Verify trimmed plugin capture pipeline.'*"[L3: 1 tool"*) ;;
     *) fail "tacit raw show did not render readable dialogue with folded tool" ;;
