@@ -50,8 +50,9 @@ public sealed partial class RawPhase1CliTests : IAsyncDisposable
             Assert.True(plain.Length <= 12_500, $"Expected budget-controlled output, got {plain.Length} chars (tty={tty}).");
             Assert.True(plain.Length >= 6_000, $"Expected multiple messages within budget, got {plain.Length} chars (tty={tty}).");
 
-            // Per-message truncation preserves head/tail and prints exact single-line --full hint.
-            Assert.Contains("chars omitted — pass raw:" + id + "#L3 --full", plain, StringComparison.Ordinal);
+            // Per-message truncation preserves head/tail and prints exact single-line --full hint (using short handle).
+            Assert.Contains("chars omitted — pass raw:", plain, StringComparison.Ordinal);
+            Assert.Contains("#L3 --full to read full message", plain, StringComparison.Ordinal);
             Assert.Contains("Reply #01:", plain, StringComparison.Ordinal);
             Assert.Contains(new string('t', 100), plain, StringComparison.Ordinal);
             Assert.DoesNotContain("Reply #20:", plain, StringComparison.Ordinal);
@@ -256,7 +257,8 @@ public sealed partial class RawPhase1CliTests : IAsyncDisposable
     {
         await _cli.InitAsync();
 
-        var filler = new string('z', 900);
+        // Keep each exchange within the 1,600-char hard cap so each exchange emits 1 intact chunk.
+        var filler = new string('z', 500);
         var s1Lines = new List<string>
         {
             """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"SQLite tuning","cwd":"/work/my-app"}""",
@@ -322,7 +324,8 @@ public sealed partial class RawPhase1CliTests : IAsyncDisposable
         // Prefix wildcard migrat* matches migration / migrator; bare "*" does not crash.
         var prefix = await _cli.RunAsync("raw", "find", "migrat*");
         Assert.Equal(0, prefix.ExitCode);
-        Assert.Contains(s1, prefix.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", prefix.Stdout, StringComparison.Ordinal);
+        Assert.Contains("migrat", prefix.Stdout, StringComparison.OrdinalIgnoreCase);
 
         var star = await _cli.RunAsync("raw", "find", "*");
         Assert.Equal(0, star.ExitCode);

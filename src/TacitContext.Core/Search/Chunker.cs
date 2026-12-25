@@ -1,35 +1,62 @@
 using System.Text;
 using System.Text.Json;
 using TacitContext.Core.Documents;
+using TacitContext.Core.Index;
+using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Search;
 
 /// <summary>
 /// A piece of a page or transcript as it is searched and returned. Lines are 1-based source file lines.
 /// For raw transcripts, <see cref="Text"/> carries folded tool placeholders for display/decision,
-/// <see cref="EmbedText"/> holds pure dialogue for vector embeddings, and <see cref="FtsSuffix"/> holds
-/// deduplicated, capped tool keywords appended only to FTS5.
+/// <see cref="EmbedText"/> holds pure dialogue for vector embeddings, <see cref="ToolText"/> holds
+/// deduplicated, bounded tool summaries for FTS5 and inline tool-hit display, and <see cref="TsFrom"/>/<see cref="TsTo"/>
+/// record exact chunk-level UTC timestamps.
 /// </summary>
 internal sealed record Chunk(
     string Text,
     int? LineFrom = null,
     int? LineTo = null,
     string? EmbedText = null,
-    string? FtsSuffix = null);
+    string? ToolText = null,
+    string? TsFrom = null,
+    string? TsTo = null);
+
+/// <summary>One deterministic logical conversation exchange (user -> tools -> assistant) stored in raw_exchanges.</summary>
+internal sealed record RawExchange(
+    int Turn,
+    int LineFrom,
+    int LineTo,
+    string Ts,
+    string? UserPreview,
+    string? AssistantPreview,
+    int AssistantChars,
+    int ToolCount);
+
+/// <summary>Chunks and deterministic exchange metadata produced from one transcript.</summary>
+internal sealed record TranscriptChunkResult(
+    List<Chunk> Chunks,
+    List<RawExchange> Exchanges);
 
 /// <summary>
 /// Cuts pages and transcripts into the pieces search returns whole. A short page is one piece; a long one is cut at its
 /// sections, and a long section at paragraph or line boundaries while preserving 1-based original file line numbers. A
-/// transcript is cut into windows of dialogue turns with one short dialogue turn of overlap, folding consecutive tools
-/// into placeholders while keeping pure dialogue for embeddings and bounded tool summaries for FTS5.
+/// transcript is grouped into deterministic user -> tools -> assistant exchanges, packed into exchange-aware windows
+/// (1,200 target / 1,600 hard cap), and oversized exchanges carry a bounded user anchor and explicit role labels on
+/// every continuation piece.
 /// </summary>
 internal static class Chunker
 {
     private const int WholePage = 2000;
     private const int MaxPiece = 1500;
     private const int TranscriptWindow = 1200;
-    private const int OverlapTurn = 300;
-    private const int MaxToolFtsLength = 250;
+    private const int MaxTranscriptChunk = 1600;
+    private const int MaxUserAnchorLength = 240;
+    private const int UserAnchorHeadLength = 118;
+    private const int UserAnchorTailLength = 118;
+    private const int ShortFollowUpMaxChars = 60;
+    private const int ShortFollowUpCarryLength = 160;
+    internal const int MaxToolFtsLength = 1500;
 
     public static List<Chunk> Page(string text)
     {
@@ -141,171 +168,679 @@ internal static class Chunker
         }
     }
 
-    private sealed record TranscriptItem(bool IsTool, int FirstLine, int LastLine, string DisplayText, List<string>? ToolSummaries);
+    private sealed record ParsedEntry(string Role, int LineNumber, string? Ts, string Text);
 
-    public static List<Chunk> Transcript(IReadOnlyList<string> jsonl)
+    private sealed record ExchangeItem(
+        bool IsTool,
+        string Role,
+        int FirstLine,
+        int LastLine,
+        string? TsFrom,
+        string? TsTo,
+        string RawText,
+        string DisplayText,
+        List<string>? ToolSummaries);
+
+    private sealed class ExchangeGroup
     {
-        var items = ParseTranscriptItems(jsonl);
-        if (!items.Any(item => !item.IsTool))
-            return [];
+        public List<ParsedEntry> Entries { get; } = [];
+        public bool HasDialogue { get; set; }
+        public string? UserText { get; set; }
+        public string? LastDialogueRole { get; set; }
+        public string? LastDialogueText { get; set; }
+        public List<ExchangeItem> Items { get; } = [];
+        public int DisplayLength { get; set; }
+        public string? TailSummary { get; set; }
+    }
+
+    public static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<string> jsonl)
+    {
+        var (rawGroups, exchanges) = ParseExchangeGroups(jsonl);
+        var dialogueGroups = MergeToolOnlyGroups(rawGroups);
+        if (dialogueGroups.Count == 0)
+            return new TranscriptChunkResult([], exchanges);
+
+        foreach (var group in dialogueGroups)
+            BuildExchangeItems(group);
 
         var chunks = new List<Chunk>();
-        var window = new List<TranscriptItem>();
-        var hasDialogue = false;
-        var length = 0;
-        TranscriptItem? pendingLeadingTool = null;
+        var window = new List<ExchangeGroup>();
+        var windowLength = 0;
+        string? windowCarryPrefix = null;
+        string? prevExchangeTail = null;
 
-        void Flush()
+        void FlushWindow()
         {
-            if (!hasDialogue || window.Count == 0)
+            if (window.Count == 0)
                 return;
-            var display = string.Join('\n', window.Select(item => item.DisplayText));
-            var embed = string.Join('\n', window.Where(item => !item.IsTool).Select(item => item.DisplayText));
-            var ftsSuffix = BuildToolFtsSuffix(window);
-            chunks.Add(new Chunk(display, window[0].FirstLine, window[^1].LastLine, embed, ftsSuffix));
+            chunks.Add(BuildChunkFromItems(window.SelectMany(g => g.Items), windowCarryPrefix));
+            prevExchangeTail = window[^1].TailSummary;
+            window.Clear();
+            windowLength = 0;
+            windowCarryPrefix = null;
         }
 
-        for (var i = 0; i < items.Count; i++)
+        foreach (var group in dialogueGroups)
         {
-            var item = items[i];
-            if (item.IsTool)
+            if (group.DisplayLength > MaxTranscriptChunk)
             {
-                // Leading tools before the first dialogue or trailing tools at EOF attach to the adjacent dialogue chunk
-                // so no pure-tool chunk is ever emitted.
-                var hasLaterDialogue = false;
-                for (var j = i + 1; j < items.Count; j++)
-                {
-                    if (!items[j].IsTool)
-                    {
-                        hasLaterDialogue = true;
-                        break;
-                    }
-                }
-
-                if (!hasDialogue)
-                {
-                    window.Add(item);
-                    length += item.DisplayText.Length + 1;
-                }
-                else if (!hasLaterDialogue || length + item.DisplayText.Length + 1 <= TranscriptWindow)
-                {
-                    window.Add(item);
-                    length += item.DisplayText.Length + 1;
-                }
-                else
-                {
-                    pendingLeadingTool = item;
-                }
-
+                FlushWindow();
+                var carry = ShouldCarryPrevious(group, prevExchangeTail) ? prevExchangeTail : null;
+                EmitOversizedExchange(group, carry, chunks);
+                prevExchangeTail = group.TailSummary;
                 continue;
             }
 
-            if (hasDialogue && length + item.DisplayText.Length + 1 > TranscriptWindow)
-            {
-                var carry = window.LastOrDefault(entry => !entry.IsTool);
-                Flush();
-                window.Clear();
-                hasDialogue = false;
-                length = 0;
+            if (window.Count > 0 && windowLength + 1 + group.DisplayLength > TranscriptWindow)
+                FlushWindow();
 
-                if (carry is not null
-                    && carry.DisplayText.Length <= OverlapTurn
-                    && carry.DisplayText.Length + 1 + item.DisplayText.Length <= MaxPiece)
+            if (window.Count == 0)
+            {
+                var carry = ShouldCarryPrevious(group, prevExchangeTail) ? prevExchangeTail : null;
+                if (carry is not null && carry.Length + 1 + group.DisplayLength <= MaxTranscriptChunk)
                 {
-                    window.Add(carry);
-                    hasDialogue = true;
-                    length = carry.DisplayText.Length + 1;
+                    windowCarryPrefix = carry;
+                    windowLength = carry.Length + 1;
                 }
 
-                if (pendingLeadingTool is not null)
+                if (windowLength + group.DisplayLength > TranscriptWindow)
                 {
-                    window.Add(pendingLeadingTool);
-                    length += pendingLeadingTool.DisplayText.Length + 1;
-                    pendingLeadingTool = null;
+                    window.Add(group);
+                    windowLength += group.DisplayLength;
+                    FlushWindow();
+                    continue;
                 }
             }
-            else if (pendingLeadingTool is not null)
-            {
-                window.Add(pendingLeadingTool);
-                length += pendingLeadingTool.DisplayText.Length + 1;
-                pendingLeadingTool = null;
-            }
 
-            window.Add(item);
-            hasDialogue = true;
-            length += item.DisplayText.Length + 1;
+            if (window.Count > 0)
+                windowLength += 1;
+            window.Add(group);
+            windowLength += group.DisplayLength;
         }
 
-        if (pendingLeadingTool is not null && hasDialogue)
-            window.Add(pendingLeadingTool);
-        Flush();
-        return chunks;
+        FlushWindow();
+        return new TranscriptChunkResult(chunks, exchanges);
     }
 
-    private static List<TranscriptItem> ParseTranscriptItems(IReadOnlyList<string> jsonl)
+    private static bool ShouldCarryPrevious(ExchangeGroup group, string? prevTail) =>
+        prevTail is { Length: > 0 }
+        && group.UserText is { Length: > 0 and <= ShortFollowUpMaxChars };
+
+    private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<string> jsonl)
     {
-        var items = new List<TranscriptItem>();
+        var groups = new List<ExchangeGroup>();
+        var exchanges = new List<RawExchange>();
+
+        ExchangeGroup? current = null;
+        var hasOpenTurn = false;
+        var turnFrom = 0;
+        var turnTo = 0;
+        string? turnTs = null;
+        string? turnUserPreview = null;
+        string? turnAssistantPreview = null;
+        var turnAssistantChars = 0;
+        var turnToolCount = 0;
+
+        void FlushTurn()
+        {
+            if (!hasOpenTurn)
+                return;
+            exchanges.Add(new RawExchange(
+                exchanges.Count + 1,
+                turnFrom,
+                turnTo,
+                turnTs ?? "",
+                turnUserPreview,
+                turnAssistantPreview,
+                turnAssistantChars,
+                turnToolCount));
+            hasOpenTurn = false;
+        }
+
+        var lineNumber = 0;
+        for (var i = 0; i < jsonl.Count; i++)
+        {
+            var rawLine = jsonl[i];
+            if (rawLine.Length == 0)
+                continue;
+            lineNumber++;
+
+            if (ParseLine(rawLine) is not { } parsed)
+                continue;
+
+            if (parsed.Role == "user")
+            {
+                FlushTurn();
+                hasOpenTurn = true;
+                turnFrom = lineNumber;
+                turnTo = lineNumber;
+                turnTs = parsed.Ts;
+                turnUserPreview = TranscriptScanner.PreviewFirstLine(parsed.Text, TranscriptScanner.OutlinePreviewLength);
+                turnAssistantPreview = null;
+                turnAssistantChars = 0;
+                turnToolCount = 0;
+
+                current = new ExchangeGroup();
+                groups.Add(current);
+                if (parsed.Text.Length > 0)
+                {
+                    current.Entries.Add(new ParsedEntry("user", lineNumber, parsed.Ts, parsed.Text));
+                    current.HasDialogue = true;
+                    current.UserText = parsed.Text;
+                    current.LastDialogueRole = "user";
+                    current.LastDialogueText = parsed.Text;
+                }
+                continue;
+            }
+
+            if (parsed.Role is "user" or "assistant" or "tool")
+            {
+                if (!hasOpenTurn)
+                {
+                    hasOpenTurn = true;
+                    turnFrom = lineNumber;
+                    turnTo = lineNumber;
+                    turnTs = parsed.Ts;
+                    turnUserPreview = null;
+                    turnAssistantPreview = null;
+                    turnAssistantChars = 0;
+                    turnToolCount = 0;
+                }
+                else
+                {
+                    turnTo = lineNumber;
+                    turnTs ??= parsed.Ts;
+                }
+            }
+
+            if (current is null)
+            {
+                current = new ExchangeGroup();
+                groups.Add(current);
+            }
+
+            if (parsed.Role == "tool")
+            {
+                turnToolCount++;
+                if (parsed.Text.Length > 0)
+                    current.Entries.Add(new ParsedEntry("tool", lineNumber, parsed.Ts, parsed.Text));
+            }
+            else if (parsed.Role == "assistant")
+            {
+                if (parsed.Text.Length > 0)
+                {
+                    turnAssistantChars += parsed.Text.Length;
+                    if (TranscriptScanner.PreviewFirstLine(parsed.Text, TranscriptScanner.OutlinePreviewLength) is { } preview)
+                        turnAssistantPreview = preview;
+                    current.Entries.Add(new ParsedEntry("assistant", lineNumber, parsed.Ts, parsed.Text));
+                    current.HasDialogue = true;
+                    current.LastDialogueRole = "assistant";
+                    current.LastDialogueText = parsed.Text;
+                }
+            }
+            else if (parsed.Text.Length > 0)
+            {
+                // Non-standard speaker roles (e.g. named participants in multi-party transcripts) stay indexed in chunks
+                // without creating turns in raw_exchanges, keeping raw_exchanges aligned with TranscriptScanner.
+                current.Entries.Add(new ParsedEntry(parsed.Role, lineNumber, parsed.Ts, parsed.Text));
+                current.HasDialogue = true;
+                current.LastDialogueRole = parsed.Role;
+                current.LastDialogueText = parsed.Text;
+            }
+        }
+
+        FlushTurn();
+        return (groups, exchanges);
+    }
+
+    private static List<ExchangeGroup> MergeToolOnlyGroups(List<ExchangeGroup> rawGroups)
+    {
+        var result = new List<ExchangeGroup>();
+        List<ParsedEntry>? leadingTools = null;
+
+        foreach (var group in rawGroups)
+        {
+            if (group.Entries.Count == 0)
+                continue;
+
+            if (!group.HasDialogue)
+            {
+                if (result.Count > 0)
+                {
+                    result[^1].Entries.AddRange(group.Entries);
+                }
+                else
+                {
+                    leadingTools ??= [];
+                    leadingTools.AddRange(group.Entries);
+                }
+                continue;
+            }
+
+            if (leadingTools is not null)
+            {
+                group.Entries.InsertRange(0, leadingTools);
+                leadingTools = null;
+            }
+            result.Add(group);
+        }
+
+        return result;
+    }
+
+    private static void BuildExchangeItems(ExchangeGroup group)
+    {
         List<string>? toolRun = null;
         var toolFirstLine = 0;
         var toolLastLine = 0;
+        string? toolTsFrom = null;
+        string? toolTsTo = null;
 
         void FlushTools()
         {
             if (toolRun is not { Count: > 0 })
                 return;
             var label = toolRun.Count == 1 ? "[1 tool]" : $"[{toolRun.Count} tools]";
-            items.Add(new TranscriptItem(IsTool: true, toolFirstLine, toolLastLine, label, toolRun));
+            group.Items.Add(new ExchangeItem(
+                IsTool: true,
+                Role: "tool",
+                FirstLine: toolFirstLine,
+                LastLine: toolLastLine,
+                TsFrom: toolTsFrom,
+                TsTo: toolTsTo,
+                RawText: label,
+                DisplayText: label,
+                ToolSummaries: toolRun));
             toolRun = null;
+            toolTsFrom = null;
+            toolTsTo = null;
         }
 
-        for (var i = 0; i < jsonl.Count; i++)
+        foreach (var entry in group.Entries)
         {
-            var lineNumber = i + 1;
-            if (ParseLine(jsonl[i]) is not { } parsed)
-                continue;
-            if (parsed.IsTool)
+            if (entry.Role == "tool")
             {
                 if (toolRun is null)
                 {
                     toolRun = [];
-                    toolFirstLine = lineNumber;
+                    toolFirstLine = entry.LineNumber;
                 }
-                toolRun.Add(parsed.Text);
-                toolLastLine = lineNumber;
+                toolRun.Add(entry.Text);
+                toolLastLine = entry.LineNumber;
+                MergeTimestamp(ref toolTsFrom, ref toolTsTo, entry.Ts);
             }
             else
             {
                 FlushTools();
-                foreach (var piece in Split(parsed.Text, TranscriptWindow))
-                    items.Add(new TranscriptItem(IsTool: false, lineNumber, lineNumber, piece, null));
+                var display = $"{entry.Role}: {entry.Text}";
+                group.Items.Add(new ExchangeItem(
+                    IsTool: false,
+                    Role: entry.Role,
+                    FirstLine: entry.LineNumber,
+                    LastLine: entry.LineNumber,
+                    TsFrom: entry.Ts,
+                    TsTo: entry.Ts,
+                    RawText: entry.Text,
+                    DisplayText: display,
+                    ToolSummaries: null));
             }
         }
 
         FlushTools();
-        return items;
+
+        var totalLen = 0;
+        for (var i = 0; i < group.Items.Count; i++)
+        {
+            if (i > 0)
+                totalLen++;
+            totalLen += group.Items[i].DisplayText.Length;
+        }
+        group.DisplayLength = totalLen;
+
+        if (group.LastDialogueText is { Length: > 0 } tailText)
+        {
+            var compactTail = FormatCompactTail(tailText, ShortFollowUpCarryLength);
+            group.TailSummary = $"{group.LastDialogueRole ?? "assistant"}: {compactTail}";
+        }
     }
 
-    private static string? BuildToolFtsSuffix(List<TranscriptItem> window)
+    private static void EmitOversizedExchange(ExchangeGroup group, string? prevCarryPrefix, List<Chunk> chunks)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var builder = new StringBuilder();
-        foreach (var item in window)
+        var userAnchorLine = group.UserText is { Length: > 0 } u
+            ? "user: " + FormatUserAnchor(u)
+            : null;
+
+        // First sub-chunk can use up to TranscriptWindow (or MaxTranscriptChunk); continuation sub-chunks reserve space for userAnchorLine.
+        var continuationOverhead = userAnchorLine is not null ? userAnchorLine.Length + 1 : 0;
+        var continuationTarget = Math.Max(400, TranscriptWindow - continuationOverhead);
+
+        // Expand any individual dialogue item that is too large to fit on its own.
+        // Keep leading items that fit intact within TranscriptWindow whole for sub-chunk 0; track source item index so
+        // pre-split pieces of the same item never merge back together into a single sub-chunk.
+        var expanded = new List<(ExchangeItem Item, int SourceIndex, bool WasSplit)>();
+        var firstChunkUsed = 0;
+        var stillInFirstChunk = true;
+        for (var idx = 0; idx < group.Items.Count; idx++)
         {
-            if (item.ToolSummaries is null)
-                continue;
-            foreach (var summary in item.ToolSummaries)
+            var item = group.Items[idx];
+            if (item.IsTool)
             {
-                if (!seen.Add(summary))
-                    continue;
-                if (builder.Length > 0)
-                    builder.Append(" | ");
-                builder.Append(summary);
-                if (builder.Length >= MaxToolFtsLength)
-                    return Truncate(builder.ToString(), MaxToolFtsLength);
+                expanded.Add((item, idx, false));
+                if (stillInFirstChunk)
+                    firstChunkUsed += (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length;
+                continue;
+            }
+
+            var fitsIntactInFirstChunk = stillInFirstChunk
+                && firstChunkUsed + (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length <= TranscriptWindow;
+            if (fitsIntactInFirstChunk || item.DisplayText.Length <= continuationTarget)
+            {
+                expanded.Add((item, idx, false));
+                if (stillInFirstChunk)
+                {
+                    var nextUsed = firstChunkUsed + (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length;
+                    if (nextUsed <= TranscriptWindow)
+                        firstChunkUsed = nextUsed;
+                    else
+                        stillInFirstChunk = false;
+                }
+                continue;
+            }
+
+            stillInFirstChunk = false;
+            var rolePrefix = $"{item.Role}: ";
+            var maxBody = Math.Max(200, continuationTarget - rolePrefix.Length);
+            foreach (var piece in Split(item.RawText, maxBody))
+            {
+                expanded.Add((new ExchangeItem(
+                    IsTool: false,
+                    Role: item.Role,
+                    FirstLine: item.FirstLine,
+                    LastLine: item.LastLine,
+                    TsFrom: item.TsFrom,
+                    TsTo: item.TsTo,
+                    RawText: piece,
+                    DisplayText: rolePrefix + piece,
+                    ToolSummaries: null), idx, true));
             }
         }
 
-        return builder.Length == 0 ? null : builder.ToString();
+        var subItems = new List<ExchangeItem>();
+        var subHasDialogue = false;
+        var subLen = 0;
+        var subIndex = 0;
+        var lastSplitSourceIndex = -1;
+        ExchangeItem? pendingTool = null;
+
+        string? PrefixForSubChunk(int index, List<ExchangeItem> items)
+        {
+            if (index == 0)
+                return prevCarryPrefix;
+            if (userAnchorLine is null)
+                return null;
+            var firstDialogue = items.FirstOrDefault(item => !item.IsTool);
+            return firstDialogue is { Role: "user" } ? null : userAnchorLine;
+        }
+
+        void FlushSub()
+        {
+            if (!subHasDialogue || subItems.Count == 0)
+                return;
+            var prefix = PrefixForSubChunk(subIndex, subItems);
+            if (prefix is not null && prefix.Length + 1 + subLen > MaxTranscriptChunk && subIndex == 0)
+                prefix = null;
+            chunks.Add(BuildChunkFromItems(subItems, prefix));
+            subItems.Clear();
+            subHasDialogue = false;
+            subLen = 0;
+            lastSplitSourceIndex = -1;
+            subIndex++;
+        }
+
+        for (var i = 0; i < expanded.Count; i++)
+        {
+            var (item, sourceIndex, wasSplit) = expanded[i];
+            var targetBudget = subIndex == 0 ? TranscriptWindow : continuationTarget;
+
+            if (item.IsTool)
+            {
+                var hasLaterDialogue = false;
+                for (var j = i + 1; j < expanded.Count; j++)
+                {
+                    if (!expanded[j].Item.IsTool)
+                    {
+                        hasLaterDialogue = true;
+                        break;
+                    }
+                }
+
+                if (!subHasDialogue || !hasLaterDialogue || subLen + 1 + item.DisplayText.Length <= targetBudget)
+                {
+                    if (subItems.Count > 0)
+                        subLen++;
+                    subItems.Add(item);
+                    subLen += item.DisplayText.Length;
+                }
+                else
+                {
+                    pendingTool = item;
+                }
+                continue;
+            }
+
+            var addedLen = (subItems.Count > 0 ? 1 : 0) + item.DisplayText.Length;
+            var sameSplitSource = wasSplit && lastSplitSourceIndex == sourceIndex;
+            if (subHasDialogue && (sameSplitSource || subLen + addedLen > targetBudget))
+            {
+                FlushSub();
+                if (pendingTool is not null)
+                {
+                    subItems.Add(pendingTool);
+                    subLen = pendingTool.DisplayText.Length;
+                    pendingTool = null;
+                }
+            }
+            else if (pendingTool is not null)
+            {
+                if (subItems.Count > 0)
+                    subLen++;
+                subItems.Add(pendingTool);
+                subLen += pendingTool.DisplayText.Length;
+                pendingTool = null;
+            }
+
+            if (subItems.Count > 0)
+                subLen++;
+            subItems.Add(item);
+            subHasDialogue = true;
+            subLen += item.DisplayText.Length;
+            if (wasSplit)
+                lastSplitSourceIndex = sourceIndex;
+        }
+
+        if (pendingTool is not null && subHasDialogue)
+            subItems.Add(pendingTool);
+        FlushSub();
+    }
+
+    private static Chunk BuildChunkFromItems(IEnumerable<ExchangeItem> items, string? syntheticPrefix)
+    {
+        var list = items as IList<ExchangeItem> ?? items.ToList();
+        var displayBuilder = new StringBuilder();
+        var embedBuilder = new StringBuilder();
+
+        if (syntheticPrefix is { Length: > 0 })
+        {
+            displayBuilder.Append(syntheticPrefix);
+            embedBuilder.Append(syntheticPrefix);
+        }
+
+        var lineFrom = int.MaxValue;
+        var lineTo = 0;
+        string? tsFrom = null;
+        string? tsTo = null;
+        var toolSummaries = new List<string>();
+
+        foreach (var item in list)
+        {
+            if (displayBuilder.Length > 0)
+                displayBuilder.Append('\n');
+            displayBuilder.Append(item.DisplayText);
+
+            if (!item.IsTool)
+            {
+                if (embedBuilder.Length > 0)
+                    embedBuilder.Append('\n');
+                embedBuilder.Append(item.DisplayText);
+            }
+            else if (item.ToolSummaries is { Count: > 0 })
+            {
+                toolSummaries.AddRange(item.ToolSummaries);
+            }
+
+            if (item.FirstLine < lineFrom)
+                lineFrom = item.FirstLine;
+            if (item.LastLine > lineTo)
+                lineTo = item.LastLine;
+            MergeTimestamp(ref tsFrom, ref tsTo, item.TsFrom);
+            MergeTimestamp(ref tsFrom, ref tsTo, item.TsTo);
+        }
+
+        var toolText = BuildToolText(toolSummaries);
+        return new Chunk(
+            displayBuilder.ToString(),
+            lineFrom == int.MaxValue ? null : lineFrom,
+            lineTo == 0 ? null : lineTo,
+            embedBuilder.ToString(),
+            toolText,
+            tsFrom,
+            tsTo);
+    }
+
+    /// <summary>
+    /// Formats a bounded user prompt anchor (<= 240 chars): keeps the full collapsed text when short, or head 118 +
+    /// " … " + tail 118 chars with UTF-16 surrogate pair safety when longer.
+    /// </summary>
+    internal static string FormatUserAnchor(string userText)
+    {
+        var collapsed = IndexText.CollapseWhitespace(userText);
+        if (collapsed.Length <= MaxUserAnchorLength)
+            return collapsed;
+
+        var headLen = UserAnchorHeadLength;
+        if (headLen > 0 && char.IsHighSurrogate(collapsed[headLen - 1]))
+            headLen--;
+
+        var tailStart = collapsed.Length - UserAnchorTailLength;
+        if (tailStart < collapsed.Length && char.IsLowSurrogate(collapsed[tailStart]))
+            tailStart++;
+
+        return collapsed[..headLen].TrimEnd() + " … " + collapsed[tailStart..].TrimStart();
+    }
+
+    private static string FormatCompactTail(string text, int maxLength)
+    {
+        var collapsed = IndexText.CollapseWhitespace(text);
+        if (collapsed.Length <= maxLength)
+            return collapsed;
+
+        var start = collapsed.Length - (maxLength - 1);
+        if (start < collapsed.Length && char.IsLowSurrogate(collapsed[start]))
+            start++;
+        var space = collapsed.IndexOf(' ', start, Math.Min(16, collapsed.Length - start));
+        if (space > start && space + 1 < collapsed.Length)
+            start = space + 1;
+        return "…" + collapsed[start..];
+    }
+
+    /// <summary>
+    /// Deduplicates tool summaries and caps at <see cref="MaxToolFtsLength"/> characters (joined by '\n').
+    /// When the deduplicated list exceeds the budget, deterministically round-robins across distinct tool-type
+    /// prefixes (before ':') in first-appearance order so long runs of one tool do not crowd out others.
+    /// </summary>
+    internal static string? BuildToolText(IReadOnlyList<string> rawSummaries)
+    {
+        if (rawSummaries.Count == 0)
+            return null;
+
+        var deduped = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var totalLength = 0;
+        foreach (var summary in rawSummaries)
+        {
+            if (!seen.Add(summary))
+                continue;
+            if (deduped.Count > 0)
+                totalLength++;
+            deduped.Add(summary);
+            totalLength += summary.Length;
+        }
+
+        if (deduped.Count == 0)
+            return null;
+        if (totalLength <= MaxToolFtsLength)
+            return string.Join('\n', deduped);
+
+        // Group indices by tool type (prefix before ':') in first-appearance order.
+        var groupOrder = new List<string>();
+        var queues = new Dictionary<string, Queue<int>>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < deduped.Count; i++)
+        {
+            var type = ToolTypeOf(deduped[i]);
+            if (!queues.TryGetValue(type, out var queue))
+            {
+                queue = new Queue<int>();
+                queues[type] = queue;
+                groupOrder.Add(type);
+            }
+            queue.Enqueue(i);
+        }
+
+        var selectedIndices = new List<int>();
+        var usedChars = 0;
+        var progressed = true;
+        while (progressed)
+        {
+            progressed = false;
+            foreach (var type in groupOrder)
+            {
+                var queue = queues[type];
+                if (queue.Count == 0)
+                    continue;
+                var idx = queue.Dequeue();
+                var text = deduped[idx];
+                var needed = (selectedIndices.Count > 0 ? 1 : 0) + text.Length;
+                if (usedChars + needed <= MaxToolFtsLength)
+                {
+                    selectedIndices.Add(idx);
+                    usedChars += needed;
+                    progressed = true;
+                }
+                else if (selectedIndices.Count == 0)
+                {
+                    return Truncate(text, MaxToolFtsLength);
+                }
+            }
+        }
+
+        selectedIndices.Sort();
+        return string.Join('\n', selectedIndices.Select(i => deduped[i]));
+    }
+
+    private static string ToolTypeOf(string summary)
+    {
+        var colon = summary.IndexOf(':');
+        return colon > 0 && colon <= 24 ? summary[..colon].Trim() : "";
+    }
+
+    private static void MergeTimestamp(ref string? tsFrom, ref string? tsTo, string? candidate)
+    {
+        if (string.IsNullOrEmpty(candidate))
+            return;
+        if (tsFrom is null || string.CompareOrdinal(candidate, tsFrom) < 0)
+            tsFrom = candidate;
+        if (tsTo is null || string.CompareOrdinal(candidate, tsTo) > 0)
+            tsTo = candidate;
     }
 
     private static string Truncate(string text, int max)
@@ -318,7 +853,7 @@ internal static class Chunker
         return text[..cut].TrimEnd();
     }
 
-    private static (bool IsTool, string Text)? ParseLine(string line)
+    private static (string Role, string? Ts, string Text)? ParseLine(string line)
     {
         if (line.Trim().Length == 0)
             return null;
@@ -329,16 +864,28 @@ internal static class Chunker
             if (record.ValueKind != JsonValueKind.Object)
                 return null;
             var role = record.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
-            if (role == "meta")
+            if (role is null or "meta")
                 return null;
+            var ts = record.TryGetProperty("ts", out var t) && t.ValueKind == JsonValueKind.String
+                ? TranscriptCollector.NormalizeTimestamp(t.GetString())
+                : null;
             if (role == "tool")
-                return record.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
-                    && summary.GetString() is { } text && !string.IsNullOrWhiteSpace(text)
-                        ? (true, text.Trim())
-                        : null;
-            if (role is { Length: > 0 } && record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
-                && said.GetString() is { } words && !string.IsNullOrWhiteSpace(words))
-                return (false, $"{role}: {words.Trim()}");
+            {
+                var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
+                return ("tool", ts, summary);
+            }
+            if (role is "user" or "assistant")
+            {
+                var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
+                    ? said.GetString()?.Trim() ?? ""
+                    : "";
+                return (role, ts, words);
+            }
+            if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
+            {
+                var words = otherText.GetString()?.Trim() ?? "";
+                return (role, ts, words);
+            }
             return null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)

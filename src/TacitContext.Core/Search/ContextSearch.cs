@@ -90,7 +90,9 @@ internal sealed record RawSearchItem(
     string ChunkText,
     string Machine,
     string Client,
-    int? SessionHits = null);
+    int? SessionHits = null,
+    string? ShortId = null,
+    string? MatchedTool = null);
 
 internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
@@ -108,14 +110,17 @@ internal sealed record RawSearchAnswer(
             if (i > 0)
                 text.Append('\n');
             var item = Items[i];
+            var handle = item.ShortId is { Length: > 0 } shortId ? shortId : item.Source;
             var location = item.LineFrom is { } from && item.LineTo is { } to
-                ? $"raw:{item.Source}#L{from}-{to}"
-                : $"raw:{item.Source}";
-            var contextParts = new List<string>(4);
+                ? $"raw:{handle}#L{from}-{to}"
+                : $"raw:{handle}";
+            var contextParts = new List<string>(5);
             if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
                 contextParts.Add(confidence);
             if (item.Date is { Length: > 0 } date)
                 contextParts.Add(date);
+            if (item.Machine.Length > 0 && item.Client.Length > 0)
+                contextParts.Add($"{item.Machine}/{item.Client}");
             if (item.Project is { Length: > 0 } project)
                 contextParts.Add(project);
             if (item.SessionHits is > 1)
@@ -124,6 +129,8 @@ internal sealed record RawSearchAnswer(
             var title = item.Title is { Length: > 0 } t ? $"  {t}" : "";
             text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {location}{context}{title}\n");
             text.Append(CultureInfo.InvariantCulture, $"   Match: {item.Match}\n");
+            if (item.MatchedTool is { Length: > 0 } matchedTool)
+                text.Append(CultureInfo.InvariantCulture, $"   Tool: {matchedTool}\n");
         }
 
         var footer = new List<string>();
@@ -300,9 +307,9 @@ internal sealed partial class ContextSearch(
         var bare = session.Trim();
         if (bare.StartsWith("raw:", StringComparison.Ordinal))
             bare = bare[4..];
-        if (bare.Length == 0 || !Service.ContextReads.IsSafeRawId(bare))
+        if (bare.Length == 0 || (!Service.ContextReads.IsSafeRawId(bare) && !SearchIndex.IsShortHexPrefix(bare)))
         {
-            error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session).";
+            error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
             return null;
         }
 
@@ -318,7 +325,7 @@ internal sealed partial class ContextSearch(
         if (!TryParseFindSort(options?.Sort, out var sort, out var sortError))
             throw new TacitException(TacitError.RequestInvalid, sortError!);
 
-        string? normalizedSession = null;
+        string? resolvedSession = null;
         if (options?.Session is not null)
         {
             if (!string.IsNullOrWhiteSpace(options.Machine)
@@ -328,12 +335,21 @@ internal sealed partial class ContextSearch(
                 || !string.IsNullOrWhiteSpace(options.Until))
                 throw new TacitException(TacitError.RequestInvalid, "Cannot combine --session with --machine, --client, --cwd, --since or --until.");
 
-            normalizedSession = NormalizeSessionId(options.Session, out var sessionError);
+            var normalized = NormalizeSessionId(options.Session, out var sessionError);
             if (sessionError is not null)
                 throw new TacitException(TacitError.RequestInvalid, sessionError);
+
+            var resolution = index.ResolveRawId(normalized!, _time.LocalTimeZone);
+            resolvedSession = resolution.Kind switch
+            {
+                RawIdResolutionKind.Found => resolution.CanonicalId!,
+                RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {options.Session}."),
+                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(options.Session, resolution.Candidates!)),
+                _ => throw new TacitException(TacitError.RequestInvalid, $"\"{options.Session}\" is not a valid transcript id."),
+            };
         }
 
-        var filter = normalizedSession is null
+        var filter = resolvedSession is null
             ? RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time)
             : new RawFilter();
         var any = options?.Any == true;
@@ -341,7 +357,7 @@ internal sealed partial class ContextSearch(
         if (parsed is null)
             return new RawSearchAnswer([], 0, [FindNoIndexableTermsHint], NoMatchingTranscripts);
 
-        var (hits, total) = index.FindRaw(parsed, filter, limit, any, sort, normalizedSession);
+        var (hits, total) = index.FindRaw(parsed, filter, limit, sort, resolvedSession);
         if (hits.Count == 0)
             return new RawSearchAnswer([], 0, [any ? FindZeroMatchesAnyHint : FindZeroMatchesAndHint], NoMatchingTranscripts);
 
@@ -432,7 +448,9 @@ internal sealed partial class ContextSearch(
 
     private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query, IReadOnlyList<FindClause>? findClauses)
     {
-        var sessions = index.RawSessionsById(pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList());
+        var sourceIds = pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList();
+        var sessions = index.RawSessionsById(sourceIds);
+        var shortIds = index.ShortIds(sourceIds);
         var zone = _time.LocalTimeZone;
 
         return pool.Select(hit =>
@@ -441,9 +459,11 @@ internal sealed partial class ContextSearch(
             var parts = hit.Source.Split('/');
             var machine = row?.Machine ?? (parts.Length >= 1 ? parts[0] : "");
             var client = row?.Client ?? (parts.Length >= 2 ? parts[1] : "");
-            var date = row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone);
+            var date = RawTimeRange.FormatSessionDate(hit.TsFrom ?? "", hit.TsTo ?? "", zone)
+                ?? (row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone));
             var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
             var title = row is { Title.Length: > 0 } ? row.Title : null;
+            var matchedTool = findClauses is { Count: > 0 } ? FindMatchedToolLine(hit.ToolText, findClauses) : null;
             return new RawSearchItem(
                 hit.Source,
                 hit.LineFrom,
@@ -456,8 +476,124 @@ internal sealed partial class ContextSearch(
                 hit.Text,
                 machine,
                 client,
-                hit.SessionHits);
+                hit.SessionHits,
+                shortIds.GetValueOrDefault(hit.Source),
+                matchedTool);
         }).ToList();
+    }
+
+    private static string? FindMatchedToolLine(string? toolText, IReadOnlyList<FindClause> clauses)
+    {
+        if (string.IsNullOrWhiteSpace(toolText) || clauses.Count == 0)
+            return null;
+
+        string? bestLine = null;
+        var bestClauses = 0;
+        var bestExact = 0;
+
+        foreach (var rawLine in toolText.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0)
+                continue;
+            var lineTokens = IndexText.ExtractUnicode61Tokens(line);
+            var matchedClauses = 0;
+            var exactMatches = 0;
+            foreach (var clause in clauses)
+            {
+                if (!ClauseMatchesToolLine(clause, line, lineTokens))
+                    continue;
+                matchedClauses++;
+                if (clause.ExcerptTerms.Count > 0 && line.Contains(clause.ExcerptTerms[0], StringComparison.OrdinalIgnoreCase))
+                    exactMatches++;
+            }
+
+            if (matchedClauses > bestClauses || (matchedClauses == bestClauses && matchedClauses > 0 && exactMatches > bestExact))
+            {
+                bestClauses = matchedClauses;
+                bestExact = exactMatches;
+                bestLine = line;
+            }
+        }
+
+        return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
+    }
+
+    private static bool ClauseMatchesToolLine(FindClause clause, string line, IReadOnlyList<string> lineTokens)
+    {
+        if (clause.BodyTerms.Count == 0)
+            return false;
+
+        // Quoted phrases (single FTS5 phrase without AND) with multiple non-CJK tokens must match consecutively.
+        var isSinglePhrase = !clause.NeedsParensInOr && !clause.FtsExpression.Contains(" AND ", StringComparison.Ordinal);
+        var isTrailingPrefix = clause.FtsExpression.EndsWith("\"*", StringComparison.Ordinal);
+
+        if (isSinglePhrase && clause.BodyTerms.Count > 1 && clause.BodyTerms.All(t => !ContainsCjk(t)))
+            return ContainsConsecutiveTokens(lineTokens, clause.BodyTerms, trailingPrefix: isTrailingPrefix);
+
+        for (var i = 0; i < clause.BodyTerms.Count; i++)
+        {
+            var term = clause.BodyTerms[i];
+            if (ContainsCjk(term))
+            {
+                if (!line.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                continue;
+            }
+
+            var allowPrefix = isTrailingPrefix && i == clause.BodyTerms.Count - 1;
+            var found = false;
+            for (var j = 0; j < lineTokens.Count; j++)
+            {
+                if (allowPrefix
+                    ? lineTokens[j].StartsWith(term, StringComparison.OrdinalIgnoreCase)
+                    : lineTokens[j].Equals(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool ContainsConsecutiveTokens(IReadOnlyList<string> lineTokens, IReadOnlyList<string> phraseTokens, bool trailingPrefix)
+    {
+        var count = phraseTokens.Count;
+        if (count == 0 || lineTokens.Count < count)
+            return false;
+        for (var start = 0; start <= lineTokens.Count - count; start++)
+        {
+            var matched = true;
+            for (var k = 0; k < count; k++)
+            {
+                var allowPrefix = trailingPrefix && k == count - 1;
+                var ok = allowPrefix
+                    ? lineTokens[start + k].StartsWith(phraseTokens[k], StringComparison.OrdinalIgnoreCase)
+                    : lineTokens[start + k].Equals(phraseTokens[k], StringComparison.OrdinalIgnoreCase);
+                if (!ok)
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsCjk(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c is (>= '\u3400' and <= '\u9FFF') or (>= '\uF900' and <= '\uFAFF') or (>= '\u3040' and <= '\u30FF') or (>= '\uAC00' and <= '\uD7AF'))
+                return true;
+        }
+        return false;
     }
 
     internal static string MatchExcerpt(

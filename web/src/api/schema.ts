@@ -411,6 +411,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
                 /** @description Unsupported Media Type */
                 415: {
                     headers: {
@@ -1637,6 +1646,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
                 /** @description Unsupported Media Type */
                 415: {
                     headers: {
@@ -1723,6 +1750,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
                 /** @description Internal Server Error */
                 500: {
                     headers: {
@@ -1789,6 +1825,15 @@ export interface paths {
                 };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2102,6 +2147,7 @@ export interface components {
             title: null | string;
             cwd?: null | string;
             project?: null | string;
+            shortId?: null | string;
         };
         RawLines: {
             id: string;
@@ -2114,6 +2160,7 @@ export interface components {
             lines: string[];
             title?: null | string;
             cwd?: null | string;
+            shortId?: null | string;
         };
         RawOutline: {
             id: string;
@@ -2124,6 +2171,7 @@ export interface components {
             title: null | string;
             cwd: null | string;
             turns: components["schemas"]["RawOutlineTurn"][];
+            shortId?: null | string;
         };
         RawOutlineTurn: {
             /** Format: int32 */
@@ -2164,6 +2212,8 @@ export interface components {
             probability: null | number;
             /** Format: int32 */
             sessionHits?: null | number;
+            shortId?: null | string;
+            matchedTool?: null | string;
         };
         RawSearchReply: {
             items: components["schemas"]["RawSearchHit"][];
@@ -2333,7 +2383,7 @@ export interface components {
          */
         SyncTarget: "all" | "context" | "raw";
         /** @enum {unknown} */
-        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "ModelsNotConfigured" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
+        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "RawIdAmbiguous" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "ModelsNotConfigured" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
         TacitFiles: {
             home: string;
             config: string;

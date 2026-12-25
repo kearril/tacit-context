@@ -138,8 +138,9 @@ public sealed class RawPhase1Tests(ITestOutputHelper output) : IDisposable
         Directory.CreateDirectory(contextDir);
         Directory.CreateDirectory(Path.Combine(rawDir, "workstation", "claude", "2026-12"));
 
-        // Build a long session with 3 separate chunks mentioning busy_timeout (with different density for BM25 check).
-        var filler = new string('x', 900);
+        // Build a long session with 3 separate exchanges mentioning busy_timeout (with different density for BM25 check).
+        // Each exchange stays within the 1,600-char hard cap so each exchange emits 1 intact chunk.
+        var filler = new string('x', 500);
         var sessionLines = new List<string>
         {
             """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"SQLite lock diagnosis","cwd":"/work/my-app"}""",

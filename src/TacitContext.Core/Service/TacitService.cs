@@ -324,12 +324,15 @@ internal sealed class TacitService : IAsyncDisposable
 
         if (hasId)
         {
-            var bare = id!.Trim();
-            if (bare.StartsWith("raw:", StringComparison.Ordinal))
-                bare = bare[4..];
+            var resolution = Index.ResolveRawId(id!, _time.LocalTimeZone);
+            var bare = resolution.Kind switch
+            {
+                RawIdResolutionKind.Found => resolution.CanonicalId!,
+                RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"No transcript {id}."),
+                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(id!, resolution.Candidates!)),
+                _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters)."),
+            };
             var parts = bare.Split('/');
-            if (parts.Length != 4 || !parts.All(part => TranscriptCollector.SafeId().IsMatch(part)))
-                throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id.");
             if (!string.Equals(parts[0], _settings.Machine.Name, StringComparison.Ordinal))
                 throw new TacitException(TacitError.RequestInvalid, $"Cannot clear transcripts from machine \"{parts[0]}\"; only \"{_settings.Machine.Name}\" can be cleared here.");
 
