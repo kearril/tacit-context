@@ -289,7 +289,9 @@ public sealed class ContextSearchTests : IDisposable
         Assert.True(option.IndexOf(fact, StringComparison.Ordinal) > 900, option.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var item = Assert.Single(answer.Items);
         Assert.EndsWith(fact, item.ChunkText, StringComparison.Ordinal);
-        Assert.Contains("1. raw:workstation/claude/2026-10/s1#L1-1", answer.Render(), StringComparison.Ordinal);
+        Assert.NotNull(item.ShortId);
+        Assert.Contains($"1. raw:{item.ShortId}#L1-1", answer.Render(), StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", answer.Render(), StringComparison.Ordinal);
         Assert.Contains("   Match: ", answer.Render(), StringComparison.Ordinal);
     }
 
@@ -326,7 +328,9 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Equal(2, hit.LineFrom);
         Assert.Equal(3, hit.LineTo);
         Assert.Contains("workstation/omp | helios-engine] Aurora shader calibration\n", _asked[0]["o1"], StringComparison.Ordinal);
-        Assert.Contains("raw:workstation/omp/2026-12/s1#L2-3", byTitle.Render(), StringComparison.Ordinal);
+        Assert.NotNull(hit.ShortId);
+        Assert.Contains($"raw:{hit.ShortId}#L2-3", byTitle.Render(), StringComparison.Ordinal);
+        Assert.Contains("workstation/omp", byTitle.Render(), StringComparison.Ordinal);
         Assert.Contains("Aurora shader calibration", byTitle.Render(), StringComparison.Ordinal);
         Assert.Single(byProject.Items);
     }

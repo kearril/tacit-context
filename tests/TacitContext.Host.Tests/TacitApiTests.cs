@@ -680,13 +680,75 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         using var badOutline = await _local.GetAsync(Url($"/api/raw/outline?id={Uri.EscapeDataString(sessionId + "#L1-2")}"));
         Assert.Equal(HttpStatusCode.BadRequest, badOutline.StatusCode);
 
-        // POST /api/raw/find supports session and rejects session + cwd.
+        // POST /api/raw/find supports session (canonical and short id) and rejects session + cwd.
         var (okStatus, sessionFind) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId });
         Assert.Equal(HttpStatusCode.OK, okStatus);
-        Assert.Single(sessionFind["items"]!.AsArray());
+        var foundItems = sessionFind["items"]!.AsArray();
+        Assert.True(foundItems.Count >= 1);
+        Assert.All(foundItems, item => Assert.Equal(sessionId, item!["source"]!.GetValue<string>()));
+        var shortId = foundItems[0]!["shortId"]!.GetValue<string>();
+        Assert.True(shortId.Length >= 8);
+        var (shortFindStatus, shortFind) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = shortId });
+        Assert.Equal(HttpStatusCode.OK, shortFindStatus);
+        Assert.Equal(foundItems.Count, shortFind["items"]!.AsArray().Count);
 
         var (badStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId, cwd = "my-app" });
         Assert.Equal(HttpStatusCode.BadRequest, badStatus);
+    }
+
+    [Fact]
+    public async Task Ambiguous_raw_short_id_returns_409_conflict_with_candidates()
+    {
+        const string s1 = "workstation/claude/2026-12/ambig-1";
+        const string s2 = "workstation/claude/2026-12/ambig-2";
+        var rawRoot = Path.Combine(_home.TacitHome, "raw");
+        Directory.CreateDirectory(Path.Combine(rawRoot, "workstation", "claude", "2026-12"));
+        File.WriteAllText(Path.Combine(rawRoot, s1 + ".jsonl"), """
+            {"ts":"2026-12-10T09:00:00Z","role":"meta","title":"First candidate","cwd":"/work/my-app"}
+            {"ts":"2026-12-10T09:00:00Z","role":"user","text":"Alpha topic"}
+            """);
+        File.WriteAllText(Path.Combine(rawRoot, s2 + ".jsonl"), """
+            {"ts":"2026-12-12T09:00:00Z","role":"meta","title":"Second candidate","cwd":"/work/my-app"}
+            {"ts":"2026-12-12T09:00:00Z","role":"user","text":"Beta topic"}
+            """);
+        _service.Index.SyncLayer(TacitContext.Core.Search.Layers.Raw);
+
+        // Force both sessions to share an 8-char hash prefix in cache/index.db to exercise 409 Conflict over HTTP.
+        var hash1 = TacitContext.Core.Configuration.ContentHash.Of(s1);
+        var colliding = hash1[..8] + (hash1[8] == '0' ? '1' : '0') + hash1[9..];
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(_home.TacitHome, "cache", "index.db"),
+            Pooling = false,
+        }.ToString()))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE raw_sessions SET id_hash = $h WHERE id = $id";
+            cmd.Parameters.AddWithValue("$h", colliding);
+            cmd.Parameters.AddWithValue("$id", s2);
+            cmd.ExecuteNonQuery();
+        }
+
+        var prefix6 = hash1[..6];
+
+        using var linesRes = await _local.GetAsync(Url($"/api/raw/lines?id={prefix6}"));
+        Assert.Equal(HttpStatusCode.Conflict, linesRes.StatusCode);
+        var linesBody = await linesRes.Content.ReadAsStringAsync();
+        Assert.Contains("RawIdAmbiguous", linesBody, StringComparison.Ordinal);
+        Assert.Contains("First candidate", linesBody, StringComparison.Ordinal);
+        Assert.Contains("Second candidate", linesBody, StringComparison.Ordinal);
+
+        using var outlineRes = await _local.GetAsync(Url($"/api/raw/outline?id={prefix6}"));
+        Assert.Equal(HttpStatusCode.Conflict, outlineRes.StatusCode);
+
+        var (findStatus, findBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "topic", session = prefix6 });
+        Assert.Equal(HttpStatusCode.Conflict, findStatus);
+        Assert.Equal("RawIdAmbiguous", findBody["error"]!.GetValue<string>());
+
+        var (clearStatus, clearBody) = await SendAsync(HttpMethod.Post, "/api/raw/clear", new { id = prefix6 });
+        Assert.Equal(HttpStatusCode.Conflict, clearStatus);
+        Assert.Equal("RawIdAmbiguous", clearBody["error"]!.GetValue<string>());
     }
 }
 

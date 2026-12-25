@@ -276,10 +276,12 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
 
         var rawListTty = await _cli.RunAsync(["raw", "list"], outColor: true);
         Assert.Equal(0, rawListTty.ExitCode);
+        Assert.Contains("ID", rawListTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("TIME", rawListTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("SOURCE", rawListTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("SESSION", rawListTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("╰─", rawListTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("raw:workstation/claude/2026-10/s1", rawListTty.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("╰─", rawListTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("(workstation/claude)", rawListTty.Stdout, StringComparison.Ordinal);
 
         // page search (hit & miss) + raw find + raw show: styled on TTY, plain on non-TTY
         var pageSearchTty = await _cli.RunAsync(["page", "search", "CacheTimeoutToken"], outColor: true);
@@ -295,7 +297,8 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
         var rawFindTty = await _cli.RunAsync(["raw", "find", "timeout"], outColor: true);
         Assert.Equal(0, rawFindTty.ExitCode);
         Assert.Contains("\x1b[", rawFindTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("raw:workstation/claude/2026-10/s1", rawFindTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw:", rawFindTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", rawFindTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("Match:", rawFindTty.Stdout, StringComparison.Ordinal);
 
         var rawShowTty = await _cli.RunAsync(["raw", "show", "raw:workstation/claude/2026-10/s1"], outColor: true);

@@ -141,7 +141,8 @@ public sealed class CliTests : IAsyncLifetime
 
         var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
         Assert.Equal(0, rawSearch.ExitCode);
-        Assert.Contains("raw:workstation/claude/2026-10/s1", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw:", rawSearch.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", rawSearch.Stdout, StringComparison.Ordinal);
 
         var pageMiss = await _cli.RunAsync("page", "search", "RawOnlyKeyword");
         Assert.Equal(0, pageMiss.ExitCode);
@@ -375,7 +376,7 @@ public sealed class CliTests : IAsyncLifetime
         await _cli.StartServiceAsync();
 
         var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "5")).Stdout;
-        Assert.Contains("raw:workstation/claude/2026-10/s1  lines 1-5 of 55  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
+        Assert.Contains("(workstation/claude/2026-10/s1)  lines 1-5 of 55  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
         Assert.Contains("L2 [09:00] user:\nLine one\nwith real newline.", folded, StringComparison.Ordinal);
         Assert.Contains("[L3-L4: 2 tools (Edit: src/db.cs · Bash: dotnet test) — pass --tools to expand]", folded, StringComparison.Ordinal);
         Assert.Contains("L5 [09:01] assistant:\nFixed with WAL.", folded, StringComparison.Ordinal);
@@ -411,7 +412,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(50, jsonObj["to"]!.GetValue<int>());
         Assert.Equal(55, jsonObj["total"]!.GetValue<int>());
         Assert.Equal(
-            ["cwd", "from", "id", "lines", "title", "to", "total"],
+            ["cwd", "from", "id", "lines", "shortId", "title", "to", "total"],
             jsonObj.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal));
 
         var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--from", "100")).Stdout;
@@ -421,7 +422,9 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, missing.ExitCode);
 
         var listed = (await _cli.RunAsync("raw", "list", "--cwd", "my-app")).Stdout;
-        Assert.Contains("raw:workstation/claude/2026-10/s1", listed, StringComparison.Ordinal);
+        var s1ShortId = jsonObj["shortId"]!.GetValue<string>();
+        Assert.Contains($"raw:{s1ShortId}", listed, StringComparison.Ordinal);
+        Assert.Contains("(workstation/claude)", listed, StringComparison.Ordinal);
         Assert.Contains("55L", listed, StringComparison.Ordinal);
         Assert.Contains("[my-app]", listed, StringComparison.Ordinal);
 
@@ -452,7 +455,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, defaultList.ExitCode);
         var sessionLines = defaultList.Stdout.Split('\n').Where(line => line.StartsWith("raw:", StringComparison.Ordinal)).ToList();
         Assert.Equal(20, sessionLines.Count);
-        Assert.Contains("raw:workstation/claude/2026-11/s25", sessionLines[0], StringComparison.Ordinal);
+        Assert.Contains("session 25", sessionLines[0], StringComparison.Ordinal);
         Assert.EndsWith("Showing 20 of 25 sessions (use --limit or filters to see more).", defaultList.Stdout.TrimEnd(), StringComparison.Ordinal);
 
         var fullList = await _cli.RunAsync("raw", "list", "--limit", "25");
@@ -470,8 +473,8 @@ public sealed class CliTests : IAsyncLifetime
         var earlyDay = await _cli.RunAsync("raw", "list", "--since", "2026-11-01", "--until", "2026-11-01");
         Assert.Equal(0, earlyDay.ExitCode);
         Assert.Equal(5, earlyDay.Stdout.Split('\n').Count(line => line.StartsWith("raw:", StringComparison.Ordinal)));
-        Assert.Contains("raw:workstation/claude/2026-11/s05", earlyDay.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("raw:workstation/claude/2026-11/s06", earlyDay.Stdout, StringComparison.Ordinal);
+        Assert.Contains("session 5", earlyDay.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("session 6", earlyDay.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("Showing ", earlyDay.Stdout, StringComparison.Ordinal);
 
         var badLimit = await _cli.RunAsync("raw", "list", "--limit", "0");
@@ -657,7 +660,8 @@ public sealed class CliTests : IAsyncLifetime
         // Lexical find works via CLI; missing query and invalid --sort exit with usage error 2.
         var found = await _cli.RunAsync("raw", "find", "forced scan");
         Assert.Equal(0, found.ExitCode);
-        Assert.Contains("raw:workstation/omp/2026-12/recent#L", found.Stdout, StringComparison.Ordinal);
+        Assert.Contains($"raw:{TacitContext.Core.Configuration.ContentHash.Of("workstation/omp/2026-12/recent")[..8]}#L", found.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/omp", found.Stdout, StringComparison.Ordinal);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "bar")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("raw", "find", "forced", "--sort", "")).ExitCode);

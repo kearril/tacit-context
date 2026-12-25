@@ -109,15 +109,16 @@ public sealed class SearchIndexTests : IDisposable
 
         var first = index.Search(Layers.Raw, "turn2", null).Single();
         Assert.Equal("workstation/claude/2026-10/s1", first.Source);
-        Assert.Equal((1, 6), (first.LineFrom, first.LineTo));
+        // Exchange-aware packing keeps complete exchanges intact (turns 1-4 in chunk 0; turn 5 + tool + turn 6 in chunk 1).
+        Assert.Equal((1, 4), (first.LineFrom, first.LineTo));
         Assert.StartsWith("user: turn1 ", first.Text, StringComparison.Ordinal);
-        Assert.Contains("[1 tool]", first.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("make build", first.Text, StringComparison.Ordinal);
-        // Tool summary is searchable via FTS5 even though chunks.text folds it to [1 tool] and overlap carries dialogue only.
+        // Tool summary is searchable via FTS5 even though chunks.text folds it to [1 tool].
         var toolHits = index.Search(Layers.Raw, "make build", null);
         Assert.Single(toolHits);
-        Assert.Equal((1, 6), (toolHits[0].LineFrom, toolHits[0].LineTo));
-        Assert.All(index.Search(Layers.Raw, "xxxx", null, candidates: 100), hit => Assert.True(hit.Text.Length <= 1500));
+        Assert.Equal((5, 9), (toolHits[0].LineFrom, toolHits[0].LineTo));
+        Assert.Contains("[1 tool]", toolHits[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("make build", toolHits[0].Text, StringComparison.Ordinal);
+        Assert.All(index.Search(Layers.Raw, "xxxx", null, candidates: 100), hit => Assert.True(hit.Text.Length <= 1600));
     }
 
     [Fact]
@@ -177,18 +178,20 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var hits = index.Search(Layers.Raw, "w1 w300 w600", null);
+        var hits = index.Search(Layers.Raw, "w1 w300 w600", null).OrderBy(hit => hit.Ordinal).ToList();
         Assert.True(hits.Count >= 2);
         Assert.All(hits, hit => Assert.Equal((1, 1), (hit.LineFrom, hit.LineTo)));
-        var text = string.Join(' ', hits.OrderBy(hit => hit.Ordinal).Select(hit => hit.Text));
-        Assert.Equal(("assistant: " + words).Split(' '), text.Split(' '));
+        // Every continuation piece preserves the "assistant: " role prefix and drops no words.
+        Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
+        var restored = string.Join(' ', hits.Select(hit => hit.Text["assistant: ".Length..]));
+        Assert.Equal(words.Split(' '), restored.Split(' '));
     }
 
     [Fact]
     public void Long_unspaced_turn_is_cut_into_even_pieces_without_splitting_a_surrogate_pair()
     {
-        // 1201 characters: cut into two halves rather than 1200 + 1; the emoji sits across the halfway point.
-        var turn = new string('中', 589) + "😀" + new string('文', 599);
+        // >1600 characters: oversized exchange is split into even pieces; the emoji sits across the halfway point.
+        var turn = new string('中', 849) + "😀" + new string('文', 850);
         Transcript("workstation/claude/2026-10/s3", ("assistant", turn));
         var index = Open();
 
@@ -196,20 +199,22 @@ public sealed class SearchIndexTests : IDisposable
 
         var hits = index.Search(Layers.Raw, "中中 文文", null).OrderBy(hit => hit.Ordinal).ToList();
         Assert.Equal(2, hits.Count);
-        Assert.All(hits, hit => Assert.InRange(hit.Text.Length, 550, 650));
-        Assert.Equal("assistant: " + turn, string.Concat(hits.Select(hit => hit.Text)));
+        Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
+        Assert.All(hits, hit => Assert.InRange(hit.Text.Length, 800, 950));
+        Assert.Equal(turn, string.Concat(hits.Select(hit => hit.Text["assistant: ".Length..])));
         Assert.All(hits, hit => Assert.False(char.IsHighSurrogate(hit.Text[^1])));
     }
 
     [Fact]
-    public void Overlap_turn_is_not_carried_when_the_window_would_pass_1500_characters()
+    public void Exchange_within_hard_cap_stays_intact_and_never_exceeds_1600_characters()
     {
         Transcript("workstation/claude/2026-10/s4", ("user", "short " + new string('a', 288)), ("assistant", "long " + new string('b', 1184)));
         var index = Open();
 
         index.SyncAll();
 
-        Assert.All(index.Search(Layers.Raw, "short long", null), hit => Assert.True(hit.Text.Length <= 1500, $"{hit.Text.Length} chars"));
+        var hit = Assert.Single(index.Search(Layers.Raw, "short long", null));
+        Assert.True(hit.Text.Length <= 1600, $"{hit.Text.Length} chars");
     }
 
     [Fact]
