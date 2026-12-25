@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class RawPhase1Tests(ITestOutputHelper output) : IDisposable
+public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
 {
     private readonly TestHome _home = new();
 

@@ -2,7 +2,7 @@ using TacitContext.Core.Search;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class RawPhase3Tests : IDisposable
+public sealed class RawDecisionPoolTests : IDisposable
 {
     private readonly TestHome _home = new();
 

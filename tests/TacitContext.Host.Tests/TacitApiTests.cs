@@ -704,7 +704,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Directory.CreateDirectory(Path.GetDirectoryName(sessionPath)!);
         var rawLines = new List<string>
         {
-            """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"API Phase 1","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"API Reading","cwd":"/work/my-app"}""",
             """{"ts":"2026-12-20T09:00:00Z","role":"user","text":"Turn 1 busy_timeout question"}""",
             $$"""{"ts":"2026-12-20T09:00:10Z","role":"assistant","text":"{{longBody}}"}""",
             """{"ts":"2026-12-20T09:00:20Z","role":"tool","summary":"Bash: dotnet test"}""",

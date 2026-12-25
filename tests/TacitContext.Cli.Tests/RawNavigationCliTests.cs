@@ -6,7 +6,7 @@ using TacitContext.Core.Tests;
 namespace TacitContext.Cli.Tests;
 
 [Collection(CliCollection.Name)]
-public sealed partial class RawPhase1CliTests : IAsyncDisposable
+public sealed partial class RawNavigationCliTests : IAsyncDisposable
 {
     private readonly CliHarness _cli = new();
 

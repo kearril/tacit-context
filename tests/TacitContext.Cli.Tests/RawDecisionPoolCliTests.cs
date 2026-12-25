@@ -4,7 +4,7 @@ using TacitContext.Host.Api;
 
 namespace TacitContext.Cli.Tests;
 
-public sealed class RawPhase3CliTests
+public sealed class RawDecisionPoolCliTests
 {
     private static string StripAnsi(string text) => Regex.Replace(text, @"\x1b\[[0-9;]*m", "");
 

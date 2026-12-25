@@ -9,7 +9,7 @@ using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class RawPhase2Tests : IDisposable
+public sealed class RawIndexV2Tests : IDisposable
 {
     private readonly TestHome _home = new();
 
@@ -139,7 +139,7 @@ public sealed class RawPhase2Tests : IDisposable
         using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
         index.SyncAll();
 
-        // Inspect persisted chunks directly to verify all Phase 2 invariants.
+        // Inspect persisted chunks directly to verify schema v2 chunk invariants.
         using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString());
         conn.Open();
         var chunks = conn.Query<(int Ordinal, string Text, string Embed, int LineFrom, int LineTo, string? TsFrom, string? TsTo)>(
