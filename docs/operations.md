@@ -30,7 +30,7 @@
 | `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
 | `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要，已全部解析的纯 wikilink `## References` 小节不重复展示。 |
 | `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
-| `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间。宿主落盘前强制脱敏 PEM 私钥、Authorization、URL 账密、JWT、API Key 等为 `[REDACTED]`。片段引用格式为 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
+| `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间，`--since`/`--until` 按会话区间 `[started, ended]` 与过滤区间相交匹配。宿主落盘前强制脱敏 PEM 私钥、Authorization、URL 账密、JWT、API Key 等为 `[REDACTED]`。检索与列表默认展示确定性 8 位 hex 短句柄 `raw:<hash8>#L<from>-<to>`（碰撞时自动延长），同时兼容完整规范路径 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
 
 ## 2. 环境变量与 `config.yaml`
 
@@ -117,7 +117,7 @@ retrieval:
 
 - **原始对话采集与清理**：按 `raw.scanMinutes` 自动执行 `clients[].capture`（协议与参考脚本见 [`capture-plugins.md`](capture-plugins.md)）。常用维护：
   - `tacit raw scan [--client <name>] [--force] [--rescan] [--dry-run]`：手动触发采集；`--rescan` 忽略水位线全量重解析现存源会话并原位更新（不删已消失源的历史归档）；任意端失败以退出码 `1` 报告明细，不阻塞其他端。
-  - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`，提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
+  - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（`<id>` 支持 6 位及以上 hex 短句柄或完整规范路径，仍校验本机归属），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
   - 删除 `state/capture.db` 后，下次扫描会重读源端并依托 SHA-256 与碰撞规则平稳接管已有归档。
 - **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `/api/logs` 或 Web 设置页查看），绝不记录上下文正文、对话原文或密钥；插件 `stderr` 会记入日志便于排障。
 - **索引自愈与重建**：`cache/index.db` 打开时运行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或维度变化时执行 `tacit reindex` 重建索引并后台补算向量（绝不动 `state/capture.db`）。

@@ -57,7 +57,7 @@ flowchart LR
 
 | 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
 | :--- | :--- | :--- | :--- |
-| **派生索引 Schema** | `src/TacitContext.Core/Search/SearchIndex.cs` (`SchemaVersion`) | `"1"` | 变更 `cache/index.db` 表结构、切块/三路索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
+| **派生索引 Schema** | `src/TacitContext.Core/Search/SearchIndex.cs` (`SchemaVersion`) | `"2"` | 变更 `cache/index.db` 表结构、切块/三路索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
 | **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 

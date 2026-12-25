@@ -351,14 +351,18 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 if (i > 0)
                     text.Append('\n');
                 var item = reply.Items[i];
+                var handle = item.ShortId is { Length: > 0 } shortId ? shortId : item.Source;
                 var location = item.LineFrom is { } from && item.LineTo is { } to
-                    ? $"raw:{item.Source}#L{from}-{to}"
-                    : $"raw:{item.Source}";
-                var contextParts = new List<string>(4);
+                    ? $"raw:{handle}#L{from}-{to}"
+                    : $"raw:{handle}";
+                var contextParts = new List<string>(5);
                 if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
                     contextParts.Add(confidence);
                 if (item.Date is { Length: > 0 } date)
                     contextParts.Add(date);
+                var sourceParts = item.Source.Split('/');
+                if (sourceParts.Length >= 2 && sourceParts[0].Length > 0 && sourceParts[1].Length > 0)
+                    contextParts.Add($"{sourceParts[0]}/{sourceParts[1]}");
                 if (item.Project is { Length: > 0 } project)
                     contextParts.Add(project);
                 if (item.SessionHits is > 1)
@@ -371,6 +375,8 @@ internal sealed partial class ContextCommands(CommandRunner run)
                     text.Append("  ").Append(style.Bold(title));
                 text.Append('\n');
                 text.Append("   ").Append(style.Dim("Match:")).Append(' ').Append(item.Match).Append('\n');
+                if (item.MatchedTool is { Length: > 0 } matchedTool)
+                    text.Append("   ").Append(style.Dim("Tool:")).Append(' ').Append(matchedTool).Append('\n');
             }
         }
 
@@ -439,21 +445,26 @@ internal sealed partial class ContextCommands(CommandRunner run)
         if (!style.Interactive)
         {
             var body = string.Join('\n', reply.Sessions.Select(session =>
-                $"raw:{session.Id}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L"
-                + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
-                + (session.Title is { Length: > 0 } title ? $"  {title}" : "")));
+            {
+                var handle = session.ShortId is { Length: > 0 } shortId ? shortId : session.Id;
+                return $"raw:{handle}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L  ({session.Machine}/{session.Client})"
+                    + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
+                    + (session.Title is { Length: > 0 } title ? $"  {title}" : "");
+            }));
             return reply.Total > reply.Sessions.Count
                 ? string.Create(CultureInfo.InvariantCulture,
                     $"{body}\n\nShowing {reply.Sessions.Count} of {reply.Total} sessions (use --limit or filters to see more).")
                 : body;
         }
 
-        TableColumn[] columns = [new("TIME"), new("LINES", RightAlign: true), new("SESSION", Flex: true)];
+        TableColumn[] columns = [new("ID"), new("TIME"), new("LINES", RightAlign: true), new("SOURCE"), new("SESSION", Flex: true)];
         var rows = new List<TableRow>(reply.Sessions.Count);
         foreach (var session in reply.Sessions)
         {
+            var handle = session.ShortId is { Length: > 0 } shortId ? shortId : session.Id;
             var time = FormatLocalListTime(session.Ended ?? session.Started, zone);
             var lines = string.Create(CultureInfo.InvariantCulture, $"{session.Entries}L");
+            var source = $"({session.Machine}/{session.Client})";
             TableCell sessionCell;
             if (session.Project is { Length: > 0 } project && session.Title is { Length: > 0 } title)
                 sessionCell = new($"[{project}]", style.Accent, $" {title}", style.Bold);
@@ -464,9 +475,13 @@ internal sealed partial class ContextCommands(CommandRunner run)
             else
                 sessionCell = new("-", style.Dim);
 
-            rows.Add(new TableRow(
-                [new(time, style.Dim), new(lines, style.Dim), sessionCell],
-                $"  {style.Dim(style.Branch)} {style.Dim($"raw:{session.Id}")}"));
+            rows.Add(new TableRow([
+                new($"raw:{handle}", style.Accent),
+                new(time, style.Dim),
+                new(lines, style.Dim),
+                new(source, style.Dim),
+                sessionCell,
+            ]));
         }
 
         var text = new StringBuilder();
@@ -583,11 +598,13 @@ internal sealed partial class ContextCommands(CommandRunner run)
         bool singleLineExplicit = false)
     {
         var styled = style is { Interactive: true };
+        var handle = lines.ShortId is { Length: > 0 } shortId ? shortId : lines.Id;
         if (lines.Lines.Count == 0)
         {
+            var canonicalSuffix = lines.ShortId is { Length: > 0 } ? $"  ({lines.Id})" : "";
             return styled
-                ? $"{style!.Accent($"raw:{lines.Id}")}  {style.Dim($"no lines at L{lines.From} (total {lines.Total})")}"
-                : $"raw:{lines.Id}  no lines at L{lines.From} (total {lines.Total})";
+                ? $"{style!.Accent($"raw:{handle}")}{style.Dim(canonicalSuffix)}  {style.Dim($"no lines at L{lines.From} (total {lines.Total})")}"
+                : $"raw:{handle}{canonicalSuffix}  no lines at L{lines.From} (total {lines.Total})";
         }
 
         var parsed = new List<ParsedShowLine>(lines.Lines.Count);
@@ -667,7 +684,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
                     ? $"{style!.Dim($"L{entry.LineNumber}{timePart}")} {(entry.Role == "user" ? style.Green("user:") : style.Accent("assistant:"))}"
                     : plainHead;
                 var (renderedBody, plainBodyLength) = FormatMessageBody(
-                    entry.Content, lines.Id, entry.LineNumber, truncate: !full && !singleLineExplicit, styled, style);
+                    entry.Content, handle, entry.LineNumber, truncate: !full && !singleLineExplicit, styled, style);
                 allBlocks.Add(new ShowBlock($"{roleHead}\n{renderedBody}", plainHead.Length + 1 + plainBodyLength, entry.LineNumber));
             }
             else
@@ -681,7 +698,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         FlushTools();
 
         var project = TranscriptFiles.ProjectName(lines.Cwd);
-        var plainHeaderEstimate = BuildShowHeader(lines.Id, lines.From, lines.To, lines.Total, project, lines.Title, styled: false, style: null).Length;
+        var plainHeaderEstimate = BuildShowHeader(lines.Id, lines.ShortId, lines.From, lines.To, lines.Total, project, lines.Title, styled: false, style: null).Length;
 
         var emitted = new List<string>(allBlocks.Count);
         var usedChars = plainHeaderEstimate;
@@ -710,7 +727,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         }
 
         var shownTo = budgetTruncated ? lastEmittedLine : lines.To;
-        var header = BuildShowHeader(lines.Id, lines.From, shownTo, lines.Total, project, lines.Title, styled, style);
+        var header = BuildShowHeader(lines.Id, lines.ShortId, lines.From, shownTo, lines.Total, project, lines.Title, styled, style);
 
         if (budgetTruncated)
         {
@@ -734,13 +751,16 @@ internal sealed partial class ContextCommands(CommandRunner run)
     internal static string FormatRawOutline(RawOutline outline, bool full, TimeZoneInfo zone, TerminalStyle? style = null)
     {
         var styled = style is { Interactive: true };
+        var handle = outline.ShortId is { Length: > 0 } shortId ? shortId : outline.Id;
+        var canonicalSuffix = outline.ShortId is { Length: > 0 } ? $"  ({outline.Id})" : "";
         var project = TranscriptFiles.ProjectName(outline.Cwd);
         var header = new StringBuilder();
         var counts = string.Create(CultureInfo.InvariantCulture,
             $"{outline.TotalTurns} {(outline.TotalTurns == 1 ? "turn" : "turns")} · {outline.TotalLines} {(outline.TotalLines == 1 ? "line" : "lines")}");
         if (styled)
         {
-            header.Append(style!.Accent($"raw:{outline.Id}"))
+            header.Append(style!.Accent($"raw:{handle}"))
+                .Append(style.Dim(canonicalSuffix))
                 .Append("  ")
                 .Append(style.Dim(counts));
             if (project is { Length: > 0 })
@@ -750,7 +770,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         }
         else
         {
-            header.Append(CultureInfo.InvariantCulture, $"raw:{outline.Id}  {counts}");
+            header.Append(CultureInfo.InvariantCulture, $"raw:{handle}{canonicalSuffix}  {counts}");
             if (project is { Length: > 0 })
                 header.Append("  (").Append(project).Append(')');
             if (outline.Title is { Length: > 0 })
@@ -839,7 +859,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 AppendTurn(i);
         }
 
-        var footer = $"[Read a range with 'tacit raw show raw:{outline.Id}#L<from>-<to>' — add --around 1 for neighboring turns]";
+        var footer = $"[Read a range with 'tacit raw show raw:{handle}#L<from>-<to>' — add --around 1 for neighboring turns]";
         lines.Add(styled ? style!.Dim(footer) : footer);
 
         var output = new StringBuilder();
@@ -848,12 +868,15 @@ internal sealed partial class ContextCommands(CommandRunner run)
         return output.ToString();
     }
 
-    private static string BuildShowHeader(string id, int from, int to, int total, string? project, string? title, bool styled, TerminalStyle? style)
+    private static string BuildShowHeader(string id, string? shortId, int from, int to, int total, string? project, string? title, bool styled, TerminalStyle? style)
     {
+        var handle = shortId is { Length: > 0 } sid ? sid : id;
+        var canonicalSuffix = shortId is { Length: > 0 } ? $"  ({id})" : "";
         var header = new StringBuilder();
         if (styled)
         {
-            header.Append(style!.Accent($"raw:{id}"))
+            header.Append(style!.Accent($"raw:{handle}"))
+                .Append(style.Dim(canonicalSuffix))
                 .Append("  ")
                 .Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"lines {from}-{to} of {total}")));
             if (project is { Length: > 0 })
@@ -863,7 +886,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         }
         else
         {
-            header.Append(CultureInfo.InvariantCulture, $"raw:{id}  lines {from}-{to} of {total}");
+            header.Append(CultureInfo.InvariantCulture, $"raw:{handle}{canonicalSuffix}  lines {from}-{to} of {total}");
             if (project is { Length: > 0 })
                 header.Append("  (").Append(project).Append(')');
             if (title is { Length: > 0 })

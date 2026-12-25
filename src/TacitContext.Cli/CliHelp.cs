@@ -258,13 +258,13 @@ internal static class CliHelp
             [
                 "tacit raw find \"systemd oom\" --since 14d",
                 "tacit raw find \"migrat*\" --cwd my-app",
-                "tacit raw find \"busy_timeout\" --session raw:workstation/claude/2026-12/s1",
+                "tacit raw find \"busy_timeout\" --session raw:a3f9c20b",
                 "tacit raw find '\"connection refused\" port' --any --sort relevance --limit 20",
             ],
             Notes:
             [
                 "Unquoted ASCII alphanumeric tokens of length >= 2 ending in * match prefixes (e.g. migrat*); regex and boolean operators (AND, OR, NOT) are not supported.",
-                "All terms must appear in the same chunk (including folded tool summaries); run `tacit raw show <id>#L<from>-<to> --tools` to inspect folded calls.",
+                "All terms must appear in the same chunk (including tool summaries); when a match hits a tool summary, cards show `Tool: ...` inline. Run `tacit raw show <id>#L<from>-<to> --tools` to inspect full tool runs.",
             ],
             RequiresArguments: true),
 
@@ -295,7 +295,7 @@ internal static class CliHelp
             "Print transcript dialogue or session outline",
             "Print a captured session as readable dialogue with folded tool previews and a default 12,000-character budget. Append #L<from>-<to> to read an exact range, --around <n> to expand by logical turns, or --outline to inspect the turn-by-turn session map.",
             "tacit raw show <id> [options]",
-            [new("<id>", "Transcript id (raw:machine/client/YYYY-MM/session, optional #Lfrom-to)")],
+            [new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (raw:machine/client/YYYY-MM/session), optional #Lfrom-to")],
             [
                 new("--from", "<line>", "First line to read (1-based)"),
                 new("--to", "<line>", "Last line to read, inclusive (1-based)"),
@@ -308,10 +308,10 @@ internal static class CliHelp
                 JsonOption,
             ],
             [
-                "tacit raw show raw:workstation/claude/2026-12/s1 --outline",
-                "tacit raw show raw:workstation/claude/2026-12/s1#L40-52 --around 1",
+                "tacit raw show raw:a3f9c20b --outline",
+                "tacit raw show raw:a3f9c20b#L40-52 --around 1",
                 "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
-                "tacit raw show raw:workstation/claude/2026-12/s1#L42 --full",
+                "tacit raw show raw:a3f9c20b#L42 --full",
             ],
             Notes:
             [

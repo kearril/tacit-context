@@ -370,6 +370,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Unsupported Media Type",
             "content": {
@@ -1562,6 +1572,26 @@
               }
             }
           },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Unsupported Media Type",
             "content": {
@@ -1688,6 +1718,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal Server Error",
             "content": {
@@ -1749,6 +1789,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2753,6 +2803,12 @@
               "null",
               "string"
             ]
+          },
+          "shortId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2794,6 +2850,12 @@
             ]
           },
           "cwd": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "shortId": {
             "type": [
               "null",
               "string"
@@ -2840,6 +2902,12 @@
             "items": {
               "$ref": "#/components/schemas/RawOutlineTurn"
             }
+          },
+          "shortId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3008,6 +3076,18 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "shortId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "matchedTool": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3673,6 +3753,7 @@
           "ConfigChanged",
           "LogDateNotFound",
           "ContextNotFound",
+          "RawIdAmbiguous",
           "ApiOriginRefused",
           "ApiHostRefused",
           "ApiContentTypeRefused",

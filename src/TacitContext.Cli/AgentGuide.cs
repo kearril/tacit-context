@@ -37,10 +37,11 @@ internal static class AgentGuide
 
         ## Transcripts (`raw/`, captured dialogue)
 
-        - `tacit raw search "<query>"` — for natural-language questions or vague recall (semantic recall + decision model gating; cards show decision confidence % first when available; write a specific question or phrase with key identifiers — single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
-        - `tacit raw find "<keywords>"` — for exact identifiers, error strings, filenames or offline lookup (zero-model FTS5, newest sessions first; `--sort relevance` for BM25). Space-separated terms must all match within the same chunk (including session title, project and folded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms and unquoted `prefix*` matches ASCII prefixes (≥2 chars); no regex or `AND`/`OR`/`NOT`. Cross-session cards note `+N more in session` when a session has multiple hits; pass `--session <id>` to list every matching chunk in one session (in line order by default).
+        - Handles: `raw search`, `raw find` and `raw list` display deterministic 8-char hex short handles (`raw:<hash8>`, auto-extended on prefix collision) with `machine/client` in metadata. Pass either `raw:<hash8>` (`>=6` hex chars) or the full canonical `raw:<machine>/<client>/<YYYY-MM>/<session>` to `raw show`, `raw clear` and `raw find --session`.
+        - `tacit raw search "<query>"` — for natural-language questions or vague recall (semantic recall + decision model gating; cards show decision confidence % and chunk-level local date; write a specific question or phrase with key identifiers — single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
+        - `tacit raw find "<keywords>"` — for exact identifiers, error strings, filenames or offline lookup (zero-model FTS5, newest sessions first; `--sort relevance` for weighted BM25). Space-separated terms must all match within the same chunk (dialogue, header or bounded tool summaries) unless `--any` is set; `"quoted phrases"` match adjacent terms and unquoted `prefix*` matches ASCII prefixes (≥2 chars); no regex or `AND`/`OR`/`NOT`. Tool-summary hits show `Tool: ...` inline. Cross-session cards note `+N more in session` when a session has multiple hits; pass `--session <id>` to list every matching chunk in one session (in line order by default).
         - `tacit raw list` — list recent sessions newest active first (default 20; `--month YYYY-MM` also available) for timeline checks or getting session ids; titles only reflect the opening and topics may drift, so use `raw search`/`raw find` for content.
-        - `tacit raw show <id>[#L<from>-<to>]` — progressive dialogue reader with folded tool previews and a default 12,000-character budget (messages >3,500 chars are head/tail trimmed unless `--full` or an exact single line `#L42` is requested). Use `--outline` to scan a long session's turns (`T1..Tn` with line ranges), `--around <n>` with `#L` to expand by logical turns across tool runs, `--tools` to expand folded tools, or `--tail <n>` for the end.
+        - `tacit raw show <id>[#L<from>-<to>]` — progressive dialogue reader with folded tool previews and a default 12,000-character budget (messages >3,500 chars are head/tail trimmed unless `--full` or an exact single line `#L42` is requested). Header shows both `raw:<hash8>` and full canonical id. Use `--outline` to scan a long session's turns (`T1..Tn` with line ranges), `--around <n>` with `#L` to expand by logical turns across tool runs, `--tools` to expand folded tools, or `--tail <n>` for the end.
 
         ## Filtering `raw` (`search`, `find`, `list`)
 
@@ -51,9 +52,9 @@ internal static class AgentGuide
           tacit page search "connection pool timeout"
           tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw find "migrat* busy_timeout" --cwd my-app --since 14d
-          tacit raw find "busy_timeout" --session raw:workstation/claude/2026-12/s1
-          tacit raw show raw:workstation/claude/2026-12/s1 --outline
-          tacit raw show raw:workstation/claude/2026-12/s1#L40-52 --around 1 --tools
+          tacit raw find "busy_timeout" --session raw:a3f9c20b
+          tacit raw show raw:a3f9c20b --outline
+          tacit raw show raw:a3f9c20b#L40-52 --around 1 --tools
 
         All query commands support `--json`. Run `tacit <cmd> --help` for full options.
 

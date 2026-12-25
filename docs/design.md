@@ -48,31 +48,33 @@ Pages（短而高密度的常青结论）与 Transcripts（长、含工具调用
 
 ```mermaid
 flowchart LR
-    QP["Pages Query"] --> FTSP["Pages FTS5<br>(title + summary + chunk)"]
+    QP["Pages Query"] --> FTSP["pages_fts<br>(header · body 加权 BM25)"]
     QP --> VecP["Pages SIMD 向量"]
     FTSP & VecP --> PoolP["RRF Top-30 → 按页去重 ≤16"]
     PoolP --> GateP["单次 17 选 1 决策门控"]
     GateP --> OutP["精简卡片 + 行号与 Links"]
 
     QR["Raw Query + SQL 元数据预过滤"] --> Mode{"raw search / raw find"}
-    Mode -->|raw find（零模型）| FTSFind["单块 AND / 双引号短语 + 窗口去重<br>(正文命中优先，默认按最新排序)"]
-    Mode -->|raw search| FTSR["Raw FTS5<br>(对话 + ≤250字去重工具)"]
-    Mode -->|raw search| VecR["Raw SIMD 向量<br>(纯对话)"]
+    Mode -->|raw find（零模型）| FTSFind["raw_fts 单块 AND / 双引号短语 + 窗口去重<br>(加权 BM25，命中工具内联 Tool: 行，默认最新排序)"]
+    Mode -->|raw search| FTSR["raw_fts<br>(header · dialogue · tools 加权 BM25)"]
+    Mode -->|raw search| VecR["Raw SIMD 向量<br>(纯对话 + 局部锚点)"]
     FTSR & VecR --> PoolR["RRF Top-30 → 按会话去重 ≤16"]
-    PoolR --> GateR["单次 17 选 1 决策门控<br>(附真实本地日期与时序指令)"]
-    GateR & FTSFind --> OutR["精简卡片 + raw:id#L起-止"]
+    PoolR --> GateR["单次 17 选 1 决策门控<br>(附块级真实本地日期与时序指令)"]
+    GateR & FTSFind --> OutR["精简卡片 + raw:短句柄#L起-止"]
 ```
 
 - **切块与索引分层**：
-  - 派生索引（`cache/index.db`）采用嵌入式 SQLite FTS5 与内存零拷贝 SIMD 余弦扫描，启动自检损坏即自动删库重建；`models.embedding.queryPrefix` 仅在查询侧拼接，文档向量始终编码原文，修改前缀不重算索引。
+  - 派生索引（`cache/index.db`）采用嵌入式 SQLite FTS5 与内存零拷贝 SIMD 余弦扫描，启动自检损坏或 Schema 版本不符即自动删库重建；`models.embedding.queryPrefix` 仅在查询侧拼接，文档向量始终编码原文，修改前缀不重算索引。
+  - **双表分栏 FTS5**：Pages 与 Raw 分别独立建表为 `pages_fts(header, body)`（原生 `bm25` 列权重 `2.0, 1.0`）与 `raw_fts(header, dialogue, tools)`（列权重 `0.35, 1.0, 0.55`），避免跨层 IDF 干扰，并在词法排序阶段自然让对话正文命中优于工具或标题命中。
   - **Pages 切块**自动拼接 `title` + `summary` 上下文前缀，并精确记录 1-based 原文件行号；检索池严格限定在 `layer = 'page'`。
-  - **Raw 切块实现三路分离**：展示与裁判文本（`chunks.text`）将连续工具调用折叠为 `[N tools]`；向量编码文本（`chunks.embed`）仅含标题与纯对话，剥离工具噪音；全文索引（`chunks_fts`）轻附去重封顶 250 字的工具摘要，兼顾精确命令词法召回与语义纯度，绝不产出纯工具块。同时以 `raw_sessions` 元数据表支撑 `machine`/`client`/`cwd`/`since`/`until` SQL 前置过滤与毫秒级 `raw list`。
+  - **Raw 回合感知切块与三路分离**：将 JSONL 按确定性状态机归组为 `user → tools → assistant` 逻辑回合存入 `raw_exchanges`（同步加速 `--outline` 与 `--around`，文件变更或未索引时安全回退实时扫描）。切块优先打包完整回合（目标窗 1,200 字、硬上限 1,600 字）；超长回合拆分时续片保留 `assistant:` 角色标识并前置 ≤240 字所属 `user` 提问锚点，跨块短追问（`user` ≤60 字）继承上一回合紧凑尾摘要。展示与裁判文本（`chunks.text`）将连续工具调用折叠为 `[N tools]`；向量文本（`chunks.embed`）剥离工具噪音，仅首块（`ordinal == 0`）附会话 `title`，后续块仅附 `project` 与块内锚点；去重工具文本（封顶 1,500 字，超长按工具类型确定性轮询采样）存于 `chunks.tool_text` 并进入 `raw_fts.tools`，绝不产出纯工具块。每个切块持久化精确 UTC 时间戳 `ts_from`/`ts_to`，用于卡片与裁判头的块级本地日期展示。
+  - **短句柄与双轨解析**：`raw_sessions` 存储 `SHA256(canonical_id)`（`id_hash`）与区间过滤元数据（`since`/`until` 按会话区间 `[started, ended]` 与目标区间相交判定）。默认展示 8 位小写 hex 短句柄（`raw:<hash8>`，前缀碰撞时自动延长至最短唯一前缀），`raw show`、`raw clear`、`raw find --session` 及对应 HTTP API 同时接受 `>=6` 位 hex 短前缀与完整 4 段 canonical 路径，歧义前缀返回 `409 Conflict` 并列出候选更长唯一前缀、日期与标题。
 - **单次 17 选 1 概率门控与时间演进**：
   - 两侧各自融合前 30 条词法与向量结果（RRF `k = 60`），按来源去重取至多 16 条候选，与 `none` 拼成一次概率多选请求。
-  - Raw 候选头部附服务本地真实日期并给出时序偏好指令，由决策模型在语义层面判断新旧结论更替。
+  - Raw 候选头部附切块级服务本地真实日期并给出时序偏好指令，由决策模型在语义层面判断新旧结论更替。
   - `P(none) >= retrieval.abstainThreshold`（默认 `0.85`）时整体弃答；否则保留 `P >= 0.01` 的命中按概率降序截断返回精简卡片，并在 `raw search` 卡片元信息首位透出整数决策置信百分比（降级无概率时省略）。
 - **零模型词法查找、渐进式精读与正交降级**：
-  - `tacit raw find`（`POST /api/raw/find`）跳过嵌入与决策模型，在 SQL 层按单切块默认 `AND`（支持成对双引号短语、未加引号的 ASCII 词尾前缀通配 `prefix*`、3 字以上中文相邻短语与 `--any` 切 `OR`）检索 `chunks_fts`。跨会话检索按会话去重并附注同会话额外命中数（`+N more in session` / `sessionHits`），同会话选块优先对话正文命中、次选最佳 BM25，会话间默认按最近活跃时间倒序（`--sort relevance` 切 BM25）；传入 `--session <id>` 时关闭去重，按行号升序（或 `--sort relevance` 按 BM25）列出该会话内全部命中切块。
+  - `tacit raw find`（`POST /api/raw/find`）跳过嵌入与决策模型，在 SQL 层按单切块默认 `AND`（支持成对双引号短语、未加引号的 ASCII 词尾前缀通配 `prefix*`、3 字以上中文相邻短语与 `--any` 切 `OR`）检索 `raw_fts`。命中落在工具摘要时，卡片内联显示 `Tool: <命中工具行>`（JSON 同步返回 `matchedTool`）。跨会话检索按会话去重并附注同会话额外命中数（`+N more in session` / `sessionHits`），同会话选块取加权 BM25 最优块，会话间默认按最近活跃时间倒序（`--sort relevance` 切 BM25）；传入 `--session <id>`（支持短句柄或 canonical 路径）时关闭去重，按行号升序（或 `--sort relevance` 按 BM25）列出该会话内全部命中切块。
   - `tacit raw show` 提供渐进式会话精读：`--outline`（`GET /api/raw/outline`）以零 LLM 确定性方式按 `user` 轮次输出会话目录（超 40 轮默认展示首 10 轮与尾 20 轮，`--full` 展开全部）；`--around <n>` 围绕目标行区间按逻辑轮次前后扩读，自动跨越密集工具调用行；非 `--json` 渲染层默认折叠连续工具调用并内联前 3 条去重摘要预览（默认无界翻页时折叠工具行不消耗 50 行额度），同时启用总计 12,000 字输出预算与单条超 3,500 字头尾截断保护（`--full` 或显式单行 `#L<n>` 关闭单条截断），底层 `GET /api/raw/lines` 始终返回无损原始 JSONL 行。
   - `tacit raw search` 与 `tacit page search` 在配置层要求配齐双模型（缺配返 `503`）；配齐后运行时若嵌入模型失败则自动退化为纯 FTS5，若决策模型失败则按 RRF 排序直接返回，并附明确降级提示。
 
