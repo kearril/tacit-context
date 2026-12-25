@@ -59,6 +59,24 @@ internal sealed record RawLines(
     string? Title = null,
     string? Cwd = null);
 
+internal sealed record RawOutlineTurn(
+    int Turn,
+    int LineFrom,
+    int LineTo,
+    string? Timestamp,
+    string? UserPreview,
+    string? AssistantPreview,
+    int AssistantChars,
+    int ToolCount);
+
+internal sealed record RawOutline(
+    string Id,
+    int TotalLines,
+    int TotalTurns,
+    string? Title,
+    string? Cwd,
+    IReadOnlyList<RawOutlineTurn> Turns);
+
 /// <summary>
 /// What the CLI and the API read from context/ and raw/: pages, workstreams and persona directly from files;
 /// raw session listings from the synchronized raw_sessions index table; transcript lines directly from raw/*.jsonl.
@@ -351,11 +369,35 @@ internal sealed partial class ContextReads(
     }
 
     /// <summary>
-    /// Lines of a transcript, 1-based. Supports #L&lt;from&gt;[-&lt;to&gt;], --from, --to, --limit and --tail.
-    /// Throws <see cref="TacitException"/> with <see cref="TacitError.RequestInvalid"/> on invalid or conflicting ranges,
-    /// and returns null when the transcript does not exist.
+    /// Deterministic turn-by-turn outline of a transcript. Rejects #L fragments and returns null when the transcript does
+    /// not exist.
     /// </summary>
-    public RawLines? Raw(string id, int? from = null, int? limit = null, int? to = null, int? tail = null)
+    public RawOutline? RawOutline(string id)
+    {
+        var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
+        if (bare.Contains('#', StringComparison.Ordinal))
+            throw new TacitException(TacitError.RequestInvalid, "Cannot combine outline with a #L line range.");
+        if (!IsSafeRawId(bare))
+            return null;
+        if (ReadRawBytes(bare) is not { } bytes)
+            return null;
+        return TranscriptScanner.ScanOutline(bare, bytes);
+    }
+
+    /// <summary>
+    /// Lines of a transcript, 1-based. Supports #L&lt;from&gt;[-&lt;to&gt;], --from, --to, --limit, --tail, turn-aware
+    /// --around and non-diluting folded-tool pagination. Throws <see cref="TacitException"/> with
+    /// <see cref="TacitError.RequestInvalid"/> on invalid or conflicting ranges, and returns null when the transcript
+    /// does not exist.
+    /// </summary>
+    public RawLines? Raw(
+        string id,
+        int? from = null,
+        int? limit = null,
+        int? to = null,
+        int? tail = null,
+        int? around = null,
+        bool foldTools = false)
     {
         var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
         var hash = bare.IndexOf('#');
@@ -383,6 +425,10 @@ internal sealed partial class ContextReads(
 
         if (tail.HasValue && (from.HasValue || to.HasValue))
             throw new TacitException(TacitError.RequestInvalid, "Cannot combine tail with from or to.");
+        if (around.HasValue && tail.HasValue)
+            throw new TacitException(TacitError.RequestInvalid, "Cannot combine around with tail.");
+        if (around.HasValue && !from.HasValue && !to.HasValue)
+            throw new TacitException(TacitError.RequestInvalid, "around requires a target line range (#L<from>[-<to>], from, or to).");
         if (from is <= 0)
             throw new TacitException(TacitError.RequestInvalid, "from must be at least 1.");
         if (to is <= 0)
@@ -391,20 +437,77 @@ internal sealed partial class ContextReads(
             throw new TacitException(TacitError.RequestInvalid, "limit must be at least 1.");
         if (tail is <= 0)
             throw new TacitException(TacitError.RequestInvalid, "tail must be at least 1.");
+        if (around is <= 0)
+            throw new TacitException(TacitError.RequestInvalid, "around must be at least 1.");
         if (from.HasValue && to.HasValue && to.Value < from.Value)
             throw new TacitException(TacitError.RequestInvalid, "to must be greater than or equal to from.");
 
-        // Four plain names: no drive, separator or dot segment can lead outside raw/.
-        if (bare.Split('/') is not { Length: 4 } parts || !parts.All(part => TranscriptCollector.SafeId().IsMatch(part)))
+        if (!IsSafeRawId(bare))
             return null;
-        if (ReadLines(bare) is not { } lines)
+        if (ReadRawBytes(bare) is not { } bytes)
             return null;
+        if (TextFile.Decode(bytes) is not { } decoded)
+            return null;
+        var lines = decoded.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
         var (title, cwd) = ReadHeader(lines);
 
         int first;
         List<string> shown;
-        if (tail.HasValue)
+        if (around.HasValue)
+        {
+            var targetFrom = from ?? 1;
+            var targetTo = to ?? targetFrom;
+            if (targetFrom > lines.Length || lines.Length == 0)
+            {
+                first = targetFrom;
+                shown = [];
+            }
+            else
+            {
+                var (turns, _) = TranscriptScanner.ScanTurnBounds(bytes);
+                if (turns.Count == 0)
+                {
+                    first = targetFrom;
+                    var last = Math.Min(lines.Length, targetTo);
+                    var count = (int)Math.Min((long)last - first + 1, limit ?? int.MaxValue);
+                    shown = lines.Skip(first - 1).Take(count).ToList();
+                }
+                else
+                {
+                    var startTurn = turns.Count - 1;
+                    for (var i = 0; i < turns.Count; i++)
+                    {
+                        if (turns[i].LineTo >= targetFrom)
+                        {
+                            startTurn = i;
+                            break;
+                        }
+                    }
+
+                    var endTurn = 0;
+                    for (var i = turns.Count - 1; i >= 0; i--)
+                    {
+                        if (turns[i].LineFrom <= targetTo)
+                        {
+                            endTurn = i;
+                            break;
+                        }
+                    }
+
+                    if (endTurn < startTurn)
+                        endTurn = startTurn;
+
+                    var expandedStart = Math.Max(0, startTurn - around.Value);
+                    var expandedEnd = Math.Min(turns.Count - 1, endTurn + around.Value);
+                    first = Math.Clamp(turns[expandedStart].LineFrom, 1, lines.Length);
+                    var last = Math.Clamp(turns[expandedEnd].LineTo, first, lines.Length);
+                    var count = (int)Math.Min((long)last - first + 1, limit ?? int.MaxValue);
+                    shown = lines.Skip(first - 1).Take(count).ToList();
+                }
+            }
+        }
+        else if (tail.HasValue)
         {
             if (lines.Length == 0)
             {
@@ -426,6 +529,26 @@ internal sealed partial class ContextReads(
             var count = (int)Math.Min((long)to.Value - first + 1, limit ?? int.MaxValue);
             shown = first > lines.Length ? [] : lines.Skip(first - 1).Take(count).ToList();
         }
+        else if (foldTools && !limit.HasValue)
+        {
+            first = from ?? 1;
+            shown = [];
+            if (first <= lines.Length)
+            {
+                var nonToolCount = 0;
+                for (var i = first - 1; i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    shown.Add(line);
+                    if (!TranscriptScanner.IsToolLine(line))
+                    {
+                        nonToolCount++;
+                        if (nonToolCount >= DefaultRawLimit)
+                            break;
+                    }
+                }
+            }
+        }
         else
         {
             first = from ?? 1;
@@ -436,6 +559,10 @@ internal sealed partial class ContextReads(
         var actualTo = shown.Count == 0 ? first - 1 : first + shown.Count - 1;
         return new RawLines(bare, first, actualTo, lines.Length, shown, title, cwd);
     }
+
+    // Four plain names: no drive, separator or dot segment can lead outside raw/.
+    internal static bool IsSafeRawId(string bare) =>
+        bare.Split('/') is { Length: 4 } parts && parts.All(part => TranscriptCollector.SafeId().IsMatch(part));
 
     private static (string? Title, string? Cwd) ReadHeader(string[] lines)
     {
@@ -490,6 +617,9 @@ internal sealed partial class ContextReads(
     // Null when the file is missing or not valid UTF-8: a read shows what it can.
     private static string? Load(string path) => File.Exists(path) ? TextFile.Read(path)?.Text : null;
 
-    private string[]? ReadLines(string id) =>
-        Load(Path.Combine(rawPath, id + ".jsonl")) is { } text ? text.Split('\n', StringSplitOptions.RemoveEmptyEntries) : null;
+    private byte[]? ReadRawBytes(string id)
+    {
+        var path = Path.Combine(rawPath, id + ".jsonl");
+        return File.Exists(path) ? TextFile.ReadSharedBytes(path) : null;
+    }
 }

@@ -242,8 +242,9 @@ internal static class IndexText
                 var tokens = ExtractUnicode61Tokens(run);
                 if (tokens.Count == 0)
                     continue;
-                parts.Add(Phrase(string.Join(' ', tokens)));
-                var cleanRun = run.Trim();
+                var isPrefixWildcard = IsTrailingAsciiPrefixWildcard(run, tokens);
+                parts.Add(Phrase(string.Join(' ', tokens)) + (isPrefixWildcard ? "*" : ""));
+                var cleanRun = isPrefixWildcard ? run[..^1].Trim() : run.Trim();
                 if (cleanRun.Length > 0 && cleanRun.IndexOf('"') < 0)
                     AddDistinctIgnoreCase(excerptTerms, cleanRun);
                 foreach (var token in tokens)
@@ -261,6 +262,22 @@ internal static class IndexText
             AddDistinctIgnoreCase(excerptTerms, sub);
 
         return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
+    }
+
+    // Allows safe trailing FTS5 prefix wildcards (e.g. `migrat*`) only for unquoted ASCII alphanumeric prefixes of length >= 2.
+    private static bool IsTrailingAsciiPrefixWildcard(string run, List<string> tokens)
+    {
+        if (tokens.Count == 0 || !run.EndsWith('*') || run.Length < 3)
+            return false;
+        var last = tokens[^1];
+        if (last.Length < 2 || !run.AsSpan(0, run.Length - 1).EndsWith(last, StringComparison.Ordinal))
+            return false;
+        foreach (var c in last)
+        {
+            if (!char.IsAsciiLetterOrDigit(c))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

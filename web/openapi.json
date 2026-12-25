@@ -1630,6 +1630,21 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "around",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "foldTools",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1639,6 +1654,75 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RawLines"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/raw/outline": {
+      "get": {
+        "tags": [
+          "tacit"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawOutline"
                 }
               }
             }
@@ -2606,6 +2690,12 @@
               "null",
               "string"
             ]
+          },
+          "session": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2708,6 +2798,101 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "RawOutline": {
+        "required": [
+          "id",
+          "totalLines",
+          "totalTurns",
+          "title",
+          "cwd",
+          "turns"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "totalLines": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalTurns": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cwd": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RawOutlineTurn"
+            }
+          }
+        }
+      },
+      "RawOutlineTurn": {
+        "required": [
+          "turn",
+          "lineFrom",
+          "lineTo",
+          "timestamp",
+          "userPreview",
+          "assistantPreview",
+          "assistantChars",
+          "toolCount"
+        ],
+        "type": "object",
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lineFrom": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lineTo": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "timestamp": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "userPreview": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assistantPreview": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assistantChars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "toolCount": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -2816,6 +3001,13 @@
               "number"
             ],
             "format": "double"
+          },
+          "sessionHits": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

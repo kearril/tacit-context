@@ -631,6 +631,63 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         using var response = await _remote.SendAsync(request);
         return response.StatusCode;
     }
+
+    [Fact]
+    public async Task Raw_lines_stays_lossless_and_outline_around_and_find_session_work_over_http()
+    {
+        var longBody = new string('x', 4200);
+        var sessionId = "workstation/claude/2026-12/api-p1";
+        var sessionPath = Path.Combine(_home.TacitHome, "raw", "workstation", "claude", "2026-12", "api-p1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(sessionPath)!);
+        var rawLines = new List<string>
+        {
+            """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"API Phase 1","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-20T09:00:00Z","role":"user","text":"Turn 1 busy_timeout question"}""",
+            $$"""{"ts":"2026-12-20T09:00:10Z","role":"assistant","text":"{{longBody}}"}""",
+            """{"ts":"2026-12-20T09:00:20Z","role":"tool","summary":"Bash: dotnet test"}""",
+            """{"ts":"2026-12-20T09:01:00Z","role":"user","text":"Turn 2 follow-up"}""",
+            """{"ts":"2026-12-20T09:01:10Z","role":"assistant","text":"Turn 2 answer"}""",
+        };
+        File.WriteAllText(sessionPath, string.Join('\n', rawLines) + "\n");
+        _service.Index.SyncLayer(TacitContext.Core.Search.Layers.Raw);
+
+        // GET /api/raw/lines returns lossless raw JSONL lines (zero truncation at HTTP layer).
+        var linesReply = await GetAsync($"/api/raw/lines?id={Uri.EscapeDataString(sessionId)}");
+        var returned = linesReply["lines"]!.AsArray();
+        Assert.Equal(rawLines.Count, returned.Count);
+        for (var i = 0; i < returned.Count; i++)
+        {
+            using var doc = JsonDocument.Parse(returned[i]!.GetValue<string>());
+            Assert.Equal(JsonValueKind.Object, doc.RootElement.ValueKind);
+        }
+        Assert.Contains(longBody, returned[2]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // GET /api/raw/lines?around=1 expands across tool line to full surrounding turns.
+        var aroundReply = await GetAsync($"/api/raw/lines?id={Uri.EscapeDataString(sessionId + "#L5")}&around=1");
+        Assert.Equal(2, aroundReply["from"]!.GetValue<int>());
+        Assert.Equal(6, aroundReply["to"]!.GetValue<int>());
+
+        using var badAround = await _local.GetAsync(Url($"/api/raw/lines?id={Uri.EscapeDataString(sessionId + "#L5")}&around=0"));
+        Assert.Equal(HttpStatusCode.BadRequest, badAround.StatusCode);
+
+        // GET /api/raw/outline returns deterministic turns and rejects #L fragments.
+        var outline = await GetAsync($"/api/raw/outline?id={Uri.EscapeDataString(sessionId)}");
+        Assert.Equal(2, outline["totalTurns"]!.GetValue<int>());
+        Assert.Equal(6, outline["totalLines"]!.GetValue<int>());
+        Assert.Equal(4200, outline["turns"]![0]!["assistantChars"]!.GetValue<int>());
+        Assert.Equal(1, outline["turns"]![0]!["toolCount"]!.GetValue<int>());
+
+        using var badOutline = await _local.GetAsync(Url($"/api/raw/outline?id={Uri.EscapeDataString(sessionId + "#L1-2")}"));
+        Assert.Equal(HttpStatusCode.BadRequest, badOutline.StatusCode);
+
+        // POST /api/raw/find supports session and rejects session + cwd.
+        var (okStatus, sessionFind) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId });
+        Assert.Equal(HttpStatusCode.OK, okStatus);
+        Assert.Single(sessionFind["items"]!.AsArray());
+
+        var (badStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId, cwd = "my-app" });
+        Assert.Equal(HttpStatusCode.BadRequest, badStatus);
+    }
 }
 
 public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : TacitApiTestBase(template)

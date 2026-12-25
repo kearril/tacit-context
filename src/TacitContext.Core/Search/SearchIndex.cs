@@ -26,7 +26,14 @@ internal sealed record PageSummary(string Slug, string Title, string Summary, Da
 /// A chunk found by a search. <see cref="Source"/> is a page slug or a transcript id
 /// (&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;).
 /// </summary>
-internal sealed record ChunkHit(string Source, int Ordinal, string Text, int? LineFrom, int? LineTo, double Rrf);
+internal sealed record ChunkHit(
+    string Source,
+    int Ordinal,
+    string Text,
+    int? LineFrom,
+    int? LineTo,
+    double Rrf,
+    int? SessionHits = null);
 
 internal sealed record PageLink(string From, string To);
 
@@ -467,15 +474,19 @@ internal sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
-    /// Pure-lexical FTS5 lookup over raw transcripts, grouped per session in SQL via window functions.
-    /// Within each session, chunks whose dialogue body matches query terms take precedence over chunks matching only via
-    /// injected title/project prefixes or folded tool summaries, breaking ties by best BM25 then newer ordinal.
+    /// Pure-lexical FTS5 lookup over raw transcripts. Without <paramref name="session"/>, results are grouped per session
+    /// in SQL via window functions (body hits first, then best BM25, then newer ordinal) and carry per-session hit counts.
+    /// With <paramref name="session"/>, all matching chunks in that session are returned in ordinal order (or BM25 order
+    /// when <paramref name="sort"/> is <see cref="RawFindSort.Relevance"/>).
     /// </summary>
     public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRaw(
-        FindQuery parsed, RawFilter filter, int limit, bool matchAny, RawFindSort sort)
+        FindQuery parsed, RawFilter filter, int limit, bool matchAny, RawFindSort sort, string? session = null)
     {
         lock (_gate)
         {
+            if (!string.IsNullOrWhiteSpace(session))
+                return FindRawInSessionLocked(parsed, session, limit, sort);
+
             var (where, args) = BuildRawFilterSql(filter);
             args.Add("match", parsed.FtsMatch);
             args.Add("limit", limit);
@@ -509,7 +520,8 @@ internal sealed class SearchIndex : IDisposable
                         line_to,
                         ended,
                         score,
-                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY body_rank DESC, score ASC, ordinal DESC) AS rn
+                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY body_rank DESC, score ASC, ordinal DESC) AS rn,
+                        COUNT(*) OVER (PARTITION BY source) AS session_hits
                     FROM hits
                 ),
                 deduped AS (
@@ -521,11 +533,12 @@ internal sealed class SearchIndex : IDisposable
                         line_to,
                         ended,
                         score,
+                        session_hits,
                         COUNT(*) OVER () AS total_matches
                     FROM ranked
                     WHERE rn = 1
                 )
-                SELECT source, ordinal, text, line_from, line_to, score, total_matches
+                SELECT source, ordinal, text, line_from, line_to, score, total_matches, session_hits
                 FROM deduped
                 ORDER BY {outerOrder}
                 LIMIT @limit
@@ -543,10 +556,65 @@ internal sealed class SearchIndex : IDisposable
                     reader.GetString(2),
                     reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                    -reader.GetDouble(5)));
+                    -reader.GetDouble(5),
+                    reader.GetInt32(7)));
             }
             return (rows, total);
         }
+    }
+
+    private (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRawInSessionLocked(
+        FindQuery parsed, string session, int limit, RawFindSort sort)
+    {
+        var args = new DynamicParameters();
+        args.Add("match", parsed.FtsMatch);
+        args.Add("session", session);
+        args.Add("limit", limit);
+        var order = sort == RawFindSort.Relevance
+            ? "score ASC, ordinal ASC"
+            : "ordinal ASC";
+        var sql = $"""
+            WITH hits AS (
+                SELECT
+                    c.source,
+                    c.ordinal,
+                    c.text,
+                    c.line_from,
+                    c.line_to,
+                    bm25(chunks_fts) AS score
+                FROM chunks_fts f
+                JOIN chunks c ON c.id = f.rowid
+                JOIN raw_sessions r ON r.id = c.source
+                WHERE chunks_fts MATCH @match AND r.id = @session
+            )
+            SELECT
+                source,
+                ordinal,
+                text,
+                line_from,
+                line_to,
+                score,
+                COUNT(*) OVER () AS total_matches
+            FROM hits
+            ORDER BY {order}
+            LIMIT @limit
+            """;
+        var rows = new List<ChunkHit>();
+        var total = 0;
+        using var reader = _connection.ExecuteReader(sql, args);
+        while (reader.Read())
+        {
+            if (rows.Count == 0)
+                total = reader.GetInt32(6);
+            rows.Add(new ChunkHit(
+                reader.GetString(0),
+                reader.GetInt32(1),
+                reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                -reader.GetDouble(5)));
+        }
+        return (rows, total);
     }
 
     private static string BuildBodyRankSql(IReadOnlyList<FindClause> clauses, bool matchAny, DynamicParameters args)

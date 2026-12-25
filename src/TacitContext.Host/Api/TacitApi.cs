@@ -55,7 +55,8 @@ internal sealed record RawFindBody(
     string? Since = null,
     string? Until = null,
     bool Any = false,
-    string? Sort = null);
+    string? Sort = null,
+    string? Session = null);
 
 internal sealed record RawSearchHit(
     string Source,
@@ -65,7 +66,8 @@ internal sealed record RawSearchHit(
     string? Project,
     string? Title,
     string Match,
-    double? Probability);
+    double? Probability,
+    int? SessionHits = null);
 
 internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
@@ -338,14 +340,17 @@ internal static class TacitApi
             var limit = body.Limit ?? ContextSearch.DefaultFindLimit;
             if (ContextSearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
-            var findOptions = new RawFindOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until, body.Any, body.Sort);
+            var findOptions = new RawFindOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until, body.Any, body.Sort, body.Session);
             var answer = service.Search.FindRaw(body.Query, limit, findOptions);
             return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
         }).Accepts<RawFindBody>("application/json").Produces<RawSearchReply>()
             .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
-        api.MapGet("/raw/lines", (string id, int? from, int? to, int? limit, int? tail) =>
-            Reply(reads.Raw(id, from, limit, to, tail) ?? throw NotFound($"There is no transcript {id}.")))
+        api.MapGet("/raw/lines", (string id, int? from, int? to, int? limit, int? tail, int? around, bool? foldTools) =>
+            Reply(reads.Raw(id, from, limit, to, tail, around, foldTools ?? false) ?? throw NotFound($"There is no transcript {id}.")))
             .Produces<RawLines>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
+        api.MapGet("/raw/outline", (string id) =>
+            Reply(reads.RawOutline(id) ?? throw NotFound($"There is no transcript {id}.")))
+            .Produces<RawOutline>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
 
         api.MapGet("/graph", () => Reply(reads.Graph()))
             .Produces<ContextGraph>().Errors();
@@ -357,7 +362,7 @@ internal static class TacitApi
         item.Slug, item.Path, item.LineFrom, item.LineTo, item.Title, item.Summary, item.Updated, item.Match, item.Links, item.Probability);
 
     private static RawSearchHit RawHit(RawSearchItem item) => new(
-        item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability);
+        item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability, item.SessionHits);
 
     private static DateOnly Today(TacitOptions options) => DateOnly.FromDateTime(options.Time.GetLocalNow().DateTime);
 
