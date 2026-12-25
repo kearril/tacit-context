@@ -302,7 +302,7 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
         Assert.Equal(0, rawShowTty.ExitCode);
         Assert.Contains("\x1b[32muser:\x1b[0m", rawShowTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("\x1b[36massistant:\x1b[0m", rawShowTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("\x1b[2m[L3: 1 tool — pass --tools to expand]\x1b[0m", rawShowTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\x1b[2m[L3: 1 tool (rg timeout src/) — pass --tools to expand]\x1b[0m", rawShowTty.Stdout, StringComparison.Ordinal);
 
         // probe & check & error prefix on TTY
         var probeTty = await _cli.RunAsync(["probe"], outColor: true);

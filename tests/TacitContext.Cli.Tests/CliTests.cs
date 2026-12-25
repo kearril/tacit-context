@@ -377,8 +377,7 @@ public sealed class CliTests : IAsyncLifetime
         var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "5")).Stdout;
         Assert.Contains("raw:workstation/claude/2026-10/s1  lines 1-5 of 55  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
         Assert.Contains("L2 [09:00] user:\nLine one\nwith real newline.", folded, StringComparison.Ordinal);
-        Assert.Contains("[L3-L4: 2 tools — pass --tools to expand]", folded, StringComparison.Ordinal);
-        Assert.DoesNotContain("Edit: src/db.cs", folded, StringComparison.Ordinal);
+        Assert.Contains("[L3-L4: 2 tools (Edit: src/db.cs · Bash: dotnet test) — pass --tools to expand]", folded, StringComparison.Ordinal);
         Assert.Contains("L5 [09:01] assistant:\nFixed with WAL.", folded, StringComparison.Ordinal);
 
         var expanded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--from", "2", "--to", "5", "--tools")).Stdout;
@@ -395,9 +394,10 @@ public sealed class CliTests : IAsyncLifetime
         Assert.DoesNotContain("more line", tail, StringComparison.Ordinal);
 
         // Footer pagination hint appears only when truncated and stays out of --json output.
+        // Folded tools (L3-L4) do not consume the default 50 non-tool line budget, so L1-52 are read leaving 3 lines.
         var defaultTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1");
         Assert.Equal(0, defaultTruncated.ExitCode);
-        Assert.EndsWith("[5 more lines after L50 (total 55) — pass #L51-55 or --tail 5]", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
+        Assert.EndsWith("[3 more lines after L52 (total 55) — pass #L53-55, --tail 3, or --outline]", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
 
         var shortDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/short50");
         Assert.Equal(0, shortDefault.ExitCode);

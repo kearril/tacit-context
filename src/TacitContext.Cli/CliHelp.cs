@@ -240,28 +240,30 @@ internal static class CliHelp
         new(
             "raw find",
             "Lexical zero-model lookup over captured transcripts",
-            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default.",
+            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default. Pass --session <id> to list every matching chunk within one session in line order.",
             "tacit raw find <query> [options]",
-            [new("<query>", "Space-separated keywords or double-quoted phrases")],
+            [new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases")],
             [
                 new("--machine", "<name>", "Filter by machine name"),
                 new("--client", "<name>", "Filter by client name"),
                 new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
+                new("--session", "<id>", "List all matching chunks in one transcript (mutually exclusive with cross-session filters)"),
                 new("--limit", "<n>", "Maximum number of results to return", Default: "10"),
                 new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
-                new("--sort", "<mode>", "Sort matching sessions: recent or relevance", Default: "recent"),
+                new("--sort", "<mode>", "Sort results: recent (or line order with --session) or relevance", Default: "recent"),
                 JsonOption,
             ],
             [
                 "tacit raw find \"systemd oom\" --since 14d",
-                "tacit raw find '\"connection refused\" port' --cwd my-app",
-                "tacit raw find \"timeout timedout\" --any --sort relevance --limit 20",
+                "tacit raw find \"migrat*\" --cwd my-app",
+                "tacit raw find \"busy_timeout\" --session raw:workstation/claude/2026-12/s1",
+                "tacit raw find '\"connection refused\" port' --any --sort relevance --limit 20",
             ],
             Notes:
             [
-                "Separate distinct keywords with spaces; punctuation acts as a token separator, and regex or boolean operators (AND, OR, NOT) are not supported.",
+                "Unquoted ASCII alphanumeric tokens of length >= 2 ending in * match prefixes (e.g. migrat*); regex and boolean operators (AND, OR, NOT) are not supported.",
                 "All terms must appear in the same chunk (including folded tool summaries); run `tacit raw show <id>#L<from>-<to> --tools` to inspect folded calls.",
             ],
             RequiresArguments: true),
@@ -290,8 +292,8 @@ internal static class CliHelp
 
         new(
             "raw show",
-            "Print transcript dialogue",
-            "Print a captured session as readable dialogue with consecutive tool calls folded by default. Append #L<from>-<to> to the id to read an exact line range.",
+            "Print transcript dialogue or session outline",
+            "Print a captured session as readable dialogue with folded tool previews and a default 12,000-character budget. Append #L<from>-<to> to read an exact range, --around <n> to expand by logical turns, or --outline to inspect the turn-by-turn session map.",
             "tacit raw show <id> [options]",
             [new("<id>", "Transcript id (raw:machine/client/YYYY-MM/session, optional #Lfrom-to)")],
             [
@@ -299,12 +301,22 @@ internal static class CliHelp
                 new("--to", "<line>", "Last line to read, inclusive (1-based)"),
                 new("--limit", "<n>", "Maximum number of lines to read"),
                 new("--tail", "<n>", "Read the last N lines of the session"),
+                new("--around", "<n>", "Expand the target line range by N logical turns before and after"),
                 new("--tools", null, "Expand tool summary lines instead of folding consecutive tools"),
+                new("--outline", null, "Print a deterministic turn-by-turn outline of the session"),
+                new("--full", null, "Disable character budget and per-message truncation (or show all turns in --outline)"),
                 JsonOption,
             ],
             [
-                "tacit raw show raw:workstation/claude/2026-12/s1#L40-52",
+                "tacit raw show raw:workstation/claude/2026-12/s1 --outline",
+                "tacit raw show raw:workstation/claude/2026-12/s1#L40-52 --around 1",
                 "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
+                "tacit raw show raw:workstation/claude/2026-12/s1#L42 --full",
+            ],
+            Notes:
+            [
+                "--outline cannot be combined with #L, --from, --to, --limit, --tail, --around or --tools.",
+                "Messages over 3,500 characters are head/tail trimmed by default unless --full or an exact single line (#L42) is requested.",
             ],
             RequiresArguments: true),
 
