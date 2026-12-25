@@ -13,7 +13,7 @@
 - **会话内词法检索与增强结果（`tacit raw find`）**：支持 `--session <id>` 在单会话内不按会话去重列出全部命中切块、未加引号的 ASCII 词尾前缀通配（`prefix*`）、跨会话结果附注 `+N more in session`（`sessionHits`）以及命中工具摘要时内联显示 `Tool:` 行（`matchedTool`）。
 - **确定性 8 位十六进制短句柄（`raw:<hash8>`）**：原始会话检索、列表与交互默认展示 8 位短句柄（碰撞时自动延长），`raw show`、`raw clear`、`raw find --session` 与对应 HTTP API 同时兼容 6 位及以上短前缀与完整规范路径，歧义前缀返回 `409` 并列出候选会话。
 - **原始对话语义检索置信度与次级锚点（`tacit raw search`）**：结果卡片首位透出整数置信百分比，并在同会话存在高置信次级证据块时附注 `Also: #L起-止`（JSON 同步返回可选 `secondaryRange`）。
-- **交互终端视觉排版与慢命令进度指示**：在交互终端下启用语义状态图标、`tacit status` 向量嵌入进度条、支持中文双宽对齐的带表头无框表格、`tacit raw list` 两行会话卡片、检索结果与 `tacit raw show` 轻度着色，以及慢命令 `stderr` 转圈计时，同时保持管道、`TERM=dumb` 与 `--json` 的紧凑纯文本输出不变。
+- **交互终端视觉排版与慢命令进度指示**：在交互终端下启用语义状态图标、`tacit status` 向量嵌入进度条、支持中文双宽对齐的带表头无框表格（含 `tacit raw list`）、检索结果与 `tacit raw show` 轻度着色，以及慢命令 `stderr` 转圈计时，同时保持管道、`TERM=dumb` 与 `--json` 的紧凑纯文本输出不变。
 - **采集运行可观测性（`tacit status` 与 Web 控制台）**：持久化记录各采集客户端的最近扫描时间、最近成功时间、最近新会话落盘时间与脱敏后的末次报错摘要，并在 `tacit status`、顶部状态胶囊与概览页客户端标签中直观展示异常并直达日志排障。
 
 ### 变更
