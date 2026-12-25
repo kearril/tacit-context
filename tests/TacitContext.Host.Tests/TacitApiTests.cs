@@ -331,7 +331,9 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
 
         var (rawStatus, rawAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
         Assert.Equal(HttpStatusCode.OK, rawStatus);
-        Assert.Equal("workstation/claude/2026-10/s1", rawAnswer["items"]![0]!["source"]!.GetValue<string>());
+        var rawItem = rawAnswer["items"]![0]!.AsObject();
+        Assert.Equal("workstation/claude/2026-10/s1", rawItem["source"]!.GetValue<string>());
+        Assert.False(rawItem.ContainsKey("secondaryRange"));
 
         var (findStatus, findAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = "RECENT" });
         Assert.Equal(HttpStatusCode.OK, findStatus);
@@ -349,6 +351,67 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         var message = badFindBody["message"]!.GetValue<string>();
         Assert.Contains("recent", message, StringComparison.Ordinal);
         Assert.Contains("relevance", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Raw_search_route_serializes_secondaryRange_from_merged_multi_chunk_decision()
+    {
+        using var home = new TestHome();
+        foreach (var dir in new[] { Path.Combine(home.TacitHome, "context"), Path.Combine(home.TacitHome, "raw") })
+        {
+            Directory.CreateDirectory(dir);
+            TestHome.Git(dir, "init", "-q", "-b", "main");
+        }
+        File.WriteAllText(Path.Combine(home.TacitHome, "config.yaml"), Config);
+
+        var sessionPath = Path.Combine(home.TacitHome, "raw", "workstation", "claude", "2026-10", "multi.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(sessionPath)!);
+        var filler = new string('x', 1300);
+        File.WriteAllText(sessionPath, string.Join('\n', [
+            """{"ts":"2026-10-30T09:00:00Z","role":"meta","title":"Multi chunk","cwd":"/work/my-app"}""",
+            """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"First multi_route_marker turn"}""",
+            $$"""{"ts":"2026-10-30T09:01:00Z","role":"assistant","text":"First reply multi_route_marker {{filler}}"}""",
+            """{"ts":"2026-10-30T09:02:00Z","role":"user","text":"Second multi_route_marker turn"}""",
+            $$"""{"ts":"2026-10-30T09:03:00Z","role":"assistant","text":"Second reply multi_route_marker {{filler}}"}""",
+        ]) + "\n");
+
+        var opts = new TacitOptions
+        {
+            TacitHome = home.TacitHome,
+            UserHome = home.UserHome,
+            HostName = "workstation",
+            Time = home.Clock,
+            LatestReleaseAddress = _releases.Address,
+            WebRoot = WebRoot,
+        };
+        var settings = SettingsLoader.Load(opts);
+        await using var service = new TacitService(
+            settings,
+            home.Clock,
+            NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, options, _) =>
+            {
+                var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["none"] = 0.05 };
+                var idx = 0;
+                foreach (var key in options.Keys.Where(k => k != "none"))
+                    probs[key] = idx++ == 0 ? 0.50 : 0.25;
+                return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
+            });
+        service.Start(watch: false);
+        await service.IdleAsync();
+        await using var host = await TestHostApp.StartAsync(service, opts, restart: () => { });
+        using var client = host.CreateClient(TestHostApp.LocalIp);
+
+        var (status, body) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "multi_route_marker" }, client);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var item = Assert.Single(body["items"]!.AsArray())!.AsObject();
+        Assert.Equal("workstation/claude/2026-10/multi", item["source"]!.GetValue<string>());
+        Assert.Equal(0.75, item["probability"]!.GetValue<double>(), precision: 6);
+        var secondary = item["secondaryRange"]!.AsObject();
+        Assert.True(secondary["lineFrom"]!.GetValue<int>() > item["lineTo"]!.GetValue<int>());
+        Assert.True(secondary["lineTo"]!.GetValue<int>() >= secondary["lineFrom"]!.GetValue<int>());
+        Assert.Contains("   Also: #L", body["text"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
     [Fact]

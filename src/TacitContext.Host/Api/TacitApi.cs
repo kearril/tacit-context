@@ -69,7 +69,8 @@ internal sealed record RawSearchHit(
     double? Probability,
     int? SessionHits = null,
     string? ShortId = null,
-    string? MatchedTool = null);
+    string? MatchedTool = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RawLineRange? SecondaryRange = null);
 
 internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
@@ -364,7 +365,7 @@ internal static class TacitApi
         item.Slug, item.Path, item.LineFrom, item.LineTo, item.Title, item.Summary, item.Updated, item.Match, item.Links, item.Probability);
 
     private static RawSearchHit RawHit(RawSearchItem item) => new(
-        item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability, item.SessionHits, item.ShortId, item.MatchedTool);
+        item.Source, item.LineFrom, item.LineTo, item.Date, item.Project, item.Title, item.Match, item.Probability, item.SessionHits, item.ShortId, item.MatchedTool, item.SecondaryRange);
 
     private static DateOnly Today(TacitOptions options) => DateOnly.FromDateTime(options.Time.GetLocalNow().DateTime);
 

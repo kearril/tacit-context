@@ -2149,6 +2149,12 @@ export interface components {
             project?: null | string;
             shortId?: null | string;
         };
+        RawLineRange: {
+            /** Format: int32 */
+            lineFrom: number;
+            /** Format: int32 */
+            lineTo: number;
+        };
         RawLines: {
             id: string;
             /** Format: int32 */
@@ -2214,6 +2220,7 @@ export interface components {
             sessionHits?: null | number;
             shortId?: null | string;
             matchedTool?: null | string;
+            secondaryRange?: null | components["schemas"]["RawLineRange"];
         };
         RawSearchReply: {
             items: components["schemas"]["RawSearchHit"][];

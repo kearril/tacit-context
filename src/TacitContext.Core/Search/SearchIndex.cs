@@ -87,7 +87,11 @@ internal sealed class SearchIndex : IDisposable
     internal const string SchemaVersion = "2";
     internal const int DefaultShortIdLength = 8;
     internal const int MinShortIdPrefixLength = 6;
+    internal const int DefaultRawChannelCandidates = 80;
+    internal const int DefaultRawMaxPerSessionPerChannel = 3;
     private const int RrfK = 60;
+    // Steeper RRF smoothing for raw's 80-candidate channels so deep dual-channel tail noise (rank 35-80) cannot outrank a top single-channel semantic hit.
+    private const int RawRrfK = 15;
     private const string PagesBm25 = "bm25(pages_fts, 2.0, 1.0)";
     private const string RawBm25 = "bm25(raw_fts, 0.35, 1.0, 0.55)";
 
@@ -835,10 +839,15 @@ internal sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
-    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions, fused by RRF (k = 60)
-    /// without mathematical time decay.
+    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and per-channel
+    /// per-session caps (<see cref="DefaultRawMaxPerSessionPerChannel"/>), fused by RRF (k = 15) without mathematical
+    /// time decay.
     /// </summary>
-    public IReadOnlyList<ChunkHit> SearchRaw(string query, float[]? vector, RawFilter filter, int candidates = 30)
+    public IReadOnlyList<ChunkHit> SearchRaw(
+        string query,
+        float[]? vector,
+        RawFilter filter,
+        int candidates = DefaultRawChannelCandidates)
     {
         lock (_gate)
         {
@@ -849,26 +858,45 @@ internal sealed class SearchIndex : IDisposable
             {
                 args.Add("match", match);
                 args.Add("candidates", candidates);
+                args.Add("maxPerSession", DefaultRawMaxPerSessionPerChannel);
                 var filterClause = where.Length == 0 ? "" : " AND " + where;
                 var sql = $"""
-                    SELECT c.id
-                    FROM raw_fts f
-                    JOIN chunks c ON c.id = f.rowid
-                    JOIN raw_sessions r ON r.id = c.source
-                    WHERE raw_fts MATCH @match{filterClause}
-                    ORDER BY {RawBm25}, c.source, c.ordinal
+                    WITH matched AS (
+                        SELECT
+                            c.id,
+                            c.source,
+                            c.ordinal,
+                            {RawBm25} AS score
+                        FROM raw_fts f
+                        JOIN chunks c ON c.id = f.rowid
+                        JOIN raw_sessions r ON r.id = c.source
+                        WHERE raw_fts MATCH @match{filterClause}
+                    ),
+                    capped AS (
+                        SELECT
+                            id,
+                            source,
+                            ordinal,
+                            score,
+                            ROW_NUMBER() OVER (PARTITION BY source ORDER BY score ASC, ordinal ASC) AS rn
+                        FROM matched
+                    )
+                    SELECT id
+                    FROM capped
+                    WHERE rn <= @maxPerSession
+                    ORDER BY score ASC, source ASC, ordinal ASC
                     LIMIT @candidates
                     """;
                 var rank = 0;
                 foreach (var id in _connection.Query<long>(sql, args))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
             }
 
             if (vector is not null)
             {
                 var rank = 0;
-                foreach (var id in NearestRaw(vector, filter, candidates))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+                foreach (var id in NearestRaw(vector, filter, candidates, DefaultRawMaxPerSessionPerChannel))
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
             }
 
             return LoadRankedChunksLocked(fused);
@@ -1201,16 +1229,16 @@ internal sealed class SearchIndex : IDisposable
             "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE s.layer = @layer",
             new { layer }, query, count);
 
-    private IEnumerable<long> NearestRaw(float[] query, RawFilter filter, int count)
+    private IEnumerable<long> NearestRaw(float[] query, RawFilter filter, int count, int? maxPerSession = null)
     {
         var (where, args) = BuildRawFilterSql(filter);
         var sql = where.Length == 0
             ? "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash"
             : $"SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE {where}";
-        return ReadNearestLocked(sql, args, query, count);
+        return ReadNearestLocked(sql, args, query, count, maxPerSession);
     }
 
-    private IEnumerable<long> ReadNearestLocked(string sql, object args, float[] query, int count)
+    private IEnumerable<long> ReadNearestLocked(string sql, object args, float[] query, int count, int? maxPerSession = null)
     {
         var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
         using var reader = _connection.ExecuteReader(sql, args);
@@ -1221,8 +1249,27 @@ internal sealed class SearchIndex : IDisposable
                 scored.Add((reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
         }
 
-        return scored.OrderByDescending(item => item.Similarity).ThenBy(item => item.Source, StringComparer.Ordinal).ThenBy(item => item.Ordinal)
-            .Take(count).Select(item => item.Id);
+        var ordered = scored
+            .OrderByDescending(item => item.Similarity)
+            .ThenBy(item => item.Source, StringComparer.Ordinal)
+            .ThenBy(item => item.Ordinal);
+
+        if (maxPerSession is not { } cap)
+            return ordered.Take(count).Select(item => item.Id);
+
+        var selected = new List<long>(Math.Min(count, scored.Count));
+        var perSession = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var item in ordered)
+        {
+            var current = perSession.GetValueOrDefault(item.Source);
+            if (current >= cap)
+                continue;
+            perSession[item.Source] = current + 1;
+            selected.Add(item.Id);
+            if (selected.Count >= count)
+                break;
+        }
+        return selected;
     }
 
     /// <summary>Cosine similarity of two vectors of the same length; 0 when either is all zeros.</summary>

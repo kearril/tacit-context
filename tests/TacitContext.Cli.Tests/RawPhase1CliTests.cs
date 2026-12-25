@@ -331,12 +331,26 @@ public sealed partial class RawPhase1CliTests : IAsyncDisposable
         Assert.Equal(0, star.ExitCode);
         Assert.Contains("no indexable keywords", star.Stdout, StringComparison.Ordinal);
 
-        // Decision model returns o1=0.88, o2=0.015 -> raw search shows 88% and 2% in plain and TTY.
+        // Decision model assigns 0.88 to s1's top chunk and 0.015 to s2 -> raw search shows 88% and 2% in plain and TTY.
         _cli.Models.Choose = (_, options) =>
         {
-            var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["none"] = 0.05 };
-            if (options.ContainsKey("o1")) probs["o1"] = 0.88;
-            if (options.ContainsKey("o2")) probs["o2"] = 0.015;
+            var probs = options.Keys.ToDictionary(k => k, _ => 0.0, StringComparer.Ordinal);
+            probs["none"] = 0.05;
+            var s1Scored = false;
+            foreach (var (key, text) in options)
+            {
+                if (key == "none")
+                    continue;
+                if (text.Contains("SQLite tuning", StringComparison.Ordinal) && !s1Scored)
+                {
+                    probs[key] = 0.88;
+                    s1Scored = true;
+                }
+                else if (text.Contains("Other session", StringComparison.Ordinal))
+                {
+                    probs[key] = 0.015;
+                }
+            }
             return probs;
         };
 

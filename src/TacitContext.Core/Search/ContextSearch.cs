@@ -78,6 +78,8 @@ internal sealed record RawFindOptions(
     string? Sort = null,
     string? Session = null);
 
+internal sealed record RawLineRange(int LineFrom, int LineTo);
+
 internal sealed record RawSearchItem(
     string Source,
     int? LineFrom,
@@ -92,7 +94,9 @@ internal sealed record RawSearchItem(
     string Client,
     int? SessionHits = null,
     string? ShortId = null,
-    string? MatchedTool = null);
+    string? MatchedTool = null,
+    RawLineRange? SecondaryRange = null,
+    string? ToolText = null);
 
 internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
@@ -131,6 +135,8 @@ internal sealed record RawSearchAnswer(
             text.Append(CultureInfo.InvariantCulture, $"   Match: {item.Match}\n");
             if (item.MatchedTool is { Length: > 0 } matchedTool)
                 text.Append(CultureInfo.InvariantCulture, $"   Tool: {matchedTool}\n");
+            if (item.SecondaryRange is { } secondary)
+                text.Append(CultureInfo.InvariantCulture, $"   Also: {ContextSearch.FormatLineRange(secondary)}\n");
         }
 
         var footer = new List<string>();
@@ -158,6 +164,11 @@ internal sealed partial class ContextSearch(
 {
     public const double DefaultAbstain = 0.85;
     public const int DefaultFindLimit = 10;
+    internal const int RawPoolSize = 24;
+    internal const int RawReserveSessions = 16;
+    internal const int RawMaxChunksPerSession = 2;
+    internal const double SecondaryChunkMinProbability = 0.05;
+    internal const int MaxToolDigestLength = 160;
     private const double MinOption = 0.01;
     private const int PoolSize = 16;
     private const int Candidates = 30;
@@ -265,7 +276,7 @@ internal sealed partial class ContextSearch(
 
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = BestPerSource(index.SearchRaw(query, vector, filter, Candidates)).Take(PoolSize).ToList();
+        var pool = SelectRawPool(index.SearchRaw(query, vector, filter), RawPoolSize, RawReserveSessions, RawMaxChunksPerSession);
         if (pool.Count == 0)
             return new RawSearchAnswer([], 0, notes);
 
@@ -274,17 +285,14 @@ internal sealed partial class ContextSearch(
         if (await decide(query, RawInstructions, choiceOptions, cancellationToken) is not { } probabilities)
         {
             notes.Add(Unranked);
-            return new RawSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
+            var deduped = BestItemPerSession(items);
+            return new RawSearchAnswer(deduped.Take(limit).ToList(), deduped.Count, notes);
         }
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
             return new RawSearchAnswer([], 0, notes);
 
-        var matched = items
-            .Select((item, i) => item with { Probability = probabilities.GetValueOrDefault(Key(i)) })
-            .Where(item => item.Probability >= MinOption)
-            .OrderByDescending(item => item.Probability)
-            .ToList();
+        var matched = MergeRawDecisions(items, probabilities);
         return new RawSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
     }
 
@@ -295,6 +303,11 @@ internal sealed partial class ContextSearch(
         var pct = Math.Clamp((int)Math.Round(p * 100.0, MidpointRounding.AwayFromZero), 1, 100);
         return string.Create(CultureInfo.InvariantCulture, $"{pct}%");
     }
+
+    public static string FormatLineRange(RawLineRange range) =>
+        range.LineFrom == range.LineTo
+            ? string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}")
+            : string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}-{range.LineTo}");
 
     public static string? NormalizeSessionId(string? session, out string? error)
     {
@@ -404,7 +417,93 @@ internal sealed partial class ContextSearch(
         if (item.Project is { Length: > 0 } project)
             meta.Add(project);
         var title = item.Title is { Length: > 0 } t ? $" {t}" : "";
-        return $"[raw {string.Join(" | ", meta)}]{title}\n{item.ChunkText}";
+        var body = FormatOptionChunkText(item.ChunkText, item.ToolText);
+        return $"[raw {string.Join(" | ", meta)}]{title}\n{body}";
+    }
+
+    /// <summary>
+    /// Enriches a decision-option body with a compact tool digest (&lt;= 160 chars) built from <paramref name="toolText"/>.
+    /// Replaces only the first standalone <c>[N tools]</c> line so multi-turn chunks do not bloat and inline dialogue mentions
+    /// stay intact; appends a line when absent.
+    /// </summary>
+    internal static string FormatOptionChunkText(string chunkText, string? toolText)
+    {
+        var digest = BuildCompactToolDigest(toolText);
+        if (digest is null)
+            return chunkText;
+
+        var match = StandaloneToolPlaceholder().Match(chunkText);
+        if (match.Success)
+            return string.Concat(chunkText.AsSpan(0, match.Index), digest, chunkText.AsSpan(match.Index + match.Length));
+
+        return chunkText.Length == 0 ? digest : $"{chunkText}\n{digest}";
+    }
+
+    private static string? BuildCompactToolDigest(string? toolText)
+    {
+        if (string.IsNullOrWhiteSpace(toolText))
+            return null;
+
+        var entries = new List<string>();
+        foreach (var rawLine in toolText.Split('\n'))
+        {
+            var line = IndexText.CollapseWhitespace(rawLine);
+            if (line.Length > 0)
+                entries.Add(line);
+        }
+
+        if (entries.Count == 0)
+            return null;
+
+        const string prefix = "[tools: ";
+        const string suffix = "]";
+        var included = new List<string>();
+        var bodyLength = 0;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            var remainingAfter = entries.Count - i - 1;
+            var moreTail = remainingAfter > 0
+                ? string.Create(CultureInfo.InvariantCulture, $" (+{remainingAfter} more)")
+                : "";
+            var sep = included.Count > 0 ? 2 : 0; // "; "
+            var candidateTotal = prefix.Length + bodyLength + sep + entry.Length + moreTail.Length + suffix.Length;
+            if (candidateTotal <= MaxToolDigestLength)
+            {
+                included.Add(entry);
+                bodyLength += sep + entry.Length;
+                continue;
+            }
+
+            if (included.Count == 0)
+            {
+                var maxFirstLen = MaxToolDigestLength - prefix.Length - moreTail.Length - suffix.Length;
+                included.Add(TruncateWithEllipsis(entry, maxFirstLen));
+            }
+            break;
+        }
+
+        var remaining = entries.Count - included.Count;
+        var joined = string.Join("; ", included);
+        return remaining > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{prefix}{joined} (+{remaining} more){suffix}")
+            : $"{prefix}{joined}{suffix}";
+    }
+
+    private static string TruncateWithEllipsis(string text, int maxLength)
+    {
+        if (maxLength <= 0)
+            return "";
+        if (text.Length <= maxLength)
+            return text;
+        if (maxLength == 1)
+            return "…";
+
+        var cut = maxLength - 1;
+        if (char.IsHighSurrogate(text[cut - 1]))
+            cut--;
+        return cut > 0 ? text[..cut].TrimEnd() + "…" : "…";
     }
 
     // Hits come best first; a source keeps its best chunk.
@@ -412,6 +511,150 @@ internal sealed partial class ContextSearch(
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         return hits.Where(hit => seen.Add(hit.Source)).ToList();
+    }
+
+    private static List<RawSearchItem> BestItemPerSession(IReadOnlyList<RawSearchItem> items)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return items.Where(item => seen.Add(item.Source)).ToList();
+    }
+
+    /// <summary>
+    /// Reserve-then-Expand controlled multi-chunk pool selection for raw search:
+    /// Phase A reserves up to <paramref name="reserveSessions"/> distinct sessions (top-1 chunk each);
+    /// Phase B expands remaining slots with non-strongly-overlapping second chunks of reserved sessions (up to
+    /// <paramref name="maxPerSession"/> per session);
+    /// Phase C fills any remaining slots with additional distinct sessions.
+    /// Selected hits are returned in their original RRF order.
+    /// </summary>
+    internal static List<ChunkHit> SelectRawPool(
+        IReadOnlyList<ChunkHit> hits,
+        int poolSize = RawPoolSize,
+        int reserveSessions = RawReserveSessions,
+        int maxPerSession = RawMaxChunksPerSession)
+    {
+        if (hits.Count == 0 || poolSize <= 0)
+            return [];
+
+        var reserveTarget = Math.Min(Math.Max(0, reserveSessions), poolSize);
+        var selectedIndices = new List<int>(Math.Min(poolSize, hits.Count));
+        var chosen = new HashSet<int>();
+        var perSession = new Dictionary<string, List<ChunkHit>>(StringComparer.Ordinal);
+
+        // Phase A: distinct-session reserve (top-1 chunk per session).
+        for (var i = 0; i < hits.Count && selectedIndices.Count < reserveTarget; i++)
+        {
+            var hit = hits[i];
+            if (perSession.ContainsKey(hit.Source))
+                continue;
+            perSession[hit.Source] = [hit];
+            selectedIndices.Add(i);
+            chosen.Add(i);
+        }
+
+        // Phase B: controlled second-chunk expansion for already-reserved sessions.
+        if (selectedIndices.Count < poolSize && maxPerSession > 1)
+        {
+            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            {
+                if (chosen.Contains(i))
+                    continue;
+                var hit = hits[i];
+                if (!perSession.TryGetValue(hit.Source, out var existing) || existing.Count >= maxPerSession)
+                    continue;
+                if (existing.Any(prev => IsStronglyOverlapping(prev, hit)))
+                    continue;
+                existing.Add(hit);
+                selectedIndices.Add(i);
+                chosen.Add(i);
+            }
+        }
+
+        // Phase C: backfill any remaining slots with additional distinct sessions.
+        if (selectedIndices.Count < poolSize)
+        {
+            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            {
+                if (chosen.Contains(i))
+                    continue;
+                var hit = hits[i];
+                if (perSession.ContainsKey(hit.Source))
+                    continue;
+                perSession[hit.Source] = [hit];
+                selectedIndices.Add(i);
+                chosen.Add(i);
+            }
+        }
+
+        selectedIndices.Sort();
+        return selectedIndices.Select(i => hits[i]).ToList();
+    }
+
+    /// <summary>
+    /// Returns true when two chunks of the same session overlap by at least 50% of the shorter chunk's line span.
+    /// Under exchange-aware chunking this also prevents multiple continuations split from a single oversized line
+    /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
+    /// for a distinct turn.
+    /// </summary>
+    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b)
+    {
+        if (a.LineFrom is not { } aFrom || a.LineTo is not { } aTo || b.LineFrom is not { } bFrom || b.LineTo is not { } bTo)
+            return a.Ordinal == b.Ordinal;
+
+        var overlapStart = Math.Max(aFrom, bFrom);
+        var overlapEnd = Math.Min(aTo, bTo);
+        if (overlapEnd < overlapStart)
+            return false;
+
+        var overlapLines = overlapEnd - overlapStart + 1;
+        var minSpan = Math.Min(Math.Max(1, aTo - aFrom + 1), Math.Max(1, bTo - bFrom + 1));
+        return overlapLines * 2 >= minSpan;
+    }
+
+    /// <summary>
+    /// Aggregates mutually-exclusive Softmax probabilities across chunks of the same session by summing them,
+    /// selects the highest-probability chunk as the card's primary anchor, and attaches a secondary line range when
+    /// the runner-up chunk scores at least <see cref="SecondaryChunkMinProbability"/> on a distinct line span.
+    /// </summary>
+    internal static List<RawSearchItem> MergeRawDecisions(
+        IReadOnlyList<RawSearchItem> items,
+        IReadOnlyDictionary<string, double> probabilities)
+    {
+        var merged = new List<(RawSearchItem Item, double TotalProb, int PrimaryRrfIndex)>();
+
+        foreach (var group in items.Select((item, index) => (Item: item, Prob: probabilities.GetValueOrDefault(Key(index)), RrfIndex: index))
+            .GroupBy(entry => entry.Item.Source, StringComparer.Ordinal))
+        {
+            var ordered = group
+                .OrderByDescending(entry => entry.Prob)
+                .ThenBy(entry => entry.RrfIndex)
+                .ToList();
+            var totalProb = ordered.Sum(entry => entry.Prob);
+            if (!double.IsFinite(totalProb) || totalProb < MinOption)
+                continue;
+
+            var primary = ordered[0];
+            RawLineRange? secondaryRange = null;
+            if (ordered.Count > 1)
+            {
+                var second = ordered[1];
+                if (second.Prob >= SecondaryChunkMinProbability
+                    && second.Item.LineFrom is { } sFrom
+                    && second.Item.LineTo is { } sTo
+                    && (sFrom != primary.Item.LineFrom || sTo != primary.Item.LineTo))
+                {
+                    secondaryRange = new RawLineRange(sFrom, sTo);
+                }
+            }
+
+            merged.Add((primary.Item with { Probability = totalProb, SecondaryRange = secondaryRange }, totalProb, primary.RrfIndex));
+        }
+
+        return merged
+            .OrderByDescending(entry => entry.TotalProb)
+            .ThenBy(entry => entry.PrimaryRrfIndex)
+            .Select(entry => entry.Item)
+            .ToList();
     }
 
     private List<PageSearchItem> DescribePages(List<ChunkHit> pool, string query)
@@ -478,7 +721,9 @@ internal sealed partial class ContextSearch(
                 client,
                 hit.SessionHits,
                 shortIds.GetValueOrDefault(hit.Source),
-                matchedTool);
+                matchedTool,
+                SecondaryRange: null,
+                ToolText: hit.ToolText);
         }).ToList();
     }
 
@@ -863,4 +1108,7 @@ internal sealed partial class ContextSearch(
 
     [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
     private static partial Regex ToolPlaceholder();
+
+    [GeneratedRegex(@"^\[\d+ tools?\]$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex StandaloneToolPlaceholder();
 }
