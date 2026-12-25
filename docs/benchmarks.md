@@ -141,3 +141,4 @@ dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
 - 模型请求响应缓存在 `benchmarks/.cache/model-cache.db`（已忽略提交），嵌入缓存键按归一化端点 URL 与模型名隔离；若同一端点的实时返回向量维度与缓存条目不一致，会自动失效旧缓存并重取写入。多阈值复跑可零额外调用成本复用缓存；传入 `--no-cache` 强制直连。
 - `perf` 与 `regress` 严格校验 CLI 参数：未知选项、缺值选项、悬空位置参数及非法数值/区间均向 `stderr` 输出原因并以退出码 `1` 退出。
 - 完整选项与公开数据集路径参数见 `dotnet run --project benchmarks/TacitContext.Benchmarks -- --help`。
+- 关键参数的对照实验与已放弃方案见 [`benchmarks/experiments.md`](../benchmarks/experiments.md)。
