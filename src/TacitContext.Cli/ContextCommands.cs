@@ -22,13 +22,54 @@ internal sealed partial class ContextCommands(CommandRunner run)
     public Task<int> PageList(int? limit = null, bool verbose = false, bool json = false, CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<PagesReply>(
             await api.GetAsync("pages" + Query(("limit", Number(limit))), cancellationToken), json,
-            reply => reply.Pages.Count == 0
-                ? "No pages."
-                : string.Join('\n', reply.Pages.Select(page =>
-                    $"{page.Path}  {page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}  "
-                    + (verbose
-                        ? $"{page.Lines}L  {page.Title}" + (page.Summary.Length > 0 ? $" — {page.Summary}" : "")
-                        : page.Title)))));
+            reply => FormatPageList(reply, verbose, run.Console.OutStyle)));
+
+    private static string FormatPageList(PagesReply reply, bool verbose, TerminalStyle style)
+    {
+        if (reply.Pages.Count == 0)
+            return style.Interactive ? $"{style.IdleIcon} {style.Dim("No pages.")}" : "No pages.";
+
+        if (!style.Interactive)
+        {
+            return string.Join('\n', reply.Pages.Select(page =>
+                $"{page.Path}  {page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}  "
+                + (verbose
+                    ? $"{page.Lines}L  {page.Title}" + (page.Summary.Length > 0 ? $" — {page.Summary}" : "")
+                    : page.Title)));
+        }
+
+        TableColumn[] columns = verbose
+            ? [new("PATH"), new("UPDATED"), new("LINES", RightAlign: true), new("TITLE", Flex: true)]
+            : [new("PATH"), new("UPDATED"), new("TITLE", Flex: true)];
+
+        var rows = new List<TableRow>(reply.Pages.Count);
+        foreach (var page in reply.Pages)
+        {
+            var date = page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-";
+            if (verbose)
+            {
+                var summaryTail = page.Summary.Length > 0 ? $" — {page.Summary}" : null;
+                rows.Add(new TableRow([
+                    new(page.Path, style.Accent),
+                    new(date, style.Dim),
+                    new(string.Create(CultureInfo.InvariantCulture, $"{page.Lines}L"), style.Dim),
+                    new(page.Title, Tail: summaryTail, TailStyle: style.Dim),
+                ]));
+            }
+            else
+            {
+                rows.Add(new TableRow([
+                    new(page.Path, style.Accent),
+                    new(date, style.Dim),
+                    new(page.Title),
+                ]));
+            }
+        }
+
+        var text = new StringBuilder();
+        style.AppendTable(text, columns, rows);
+        return text.ToString();
+    }
 
     /// <summary>Print a page's Markdown body without frontmatter.</summary>
     /// <param name="slug">Page slug or pages/&lt;slug&gt;.md path.</param>
@@ -45,7 +86,48 @@ internal sealed partial class ContextCommands(CommandRunner run)
     [Command("page search")]
     public Task<int> PageSearch([Argument] string query, int? limit = null, bool json = false, CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<PageSearchReply>(
-            await api.SendAsync(HttpMethod.Post, "pages/search", new PageSearchBody(query, limit), cancellationToken), json, reply => reply.Text));
+            await run.SpinAsync("Searching pages...", json, () => api.SendAsync(HttpMethod.Post, "pages/search", new PageSearchBody(query, limit), cancellationToken)),
+            json,
+            reply => FormatPageSearch(reply, run.Console.OutStyle)));
+
+    private static string FormatPageSearch(PageSearchReply reply, TerminalStyle style)
+    {
+        if (!style.Interactive)
+            return reply.Text;
+
+        var text = new StringBuilder();
+        if (reply.Items.Count == 0)
+        {
+            text.Append(style.Dim(FirstLine(reply.Text))).Append('\n');
+        }
+        else
+        {
+            for (var i = 0; i < reply.Items.Count; i++)
+            {
+                if (i > 0)
+                    text.Append('\n');
+                var item = reply.Items[i];
+                var location = item.LineFrom is { } from && item.LineTo is { } to
+                    ? $"{item.Path}#L{from}-{to}"
+                    : item.Path;
+                var date = item.Updated is { } day ? $"  ({day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})" : "";
+                text.Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"{i + 1}."))).Append(' ')
+                    .Append(style.Accent(location))
+                    .Append(style.Dim(date))
+                    .Append("  ")
+                    .Append(style.Bold(item.Title))
+                    .Append('\n');
+                if (item.Summary.Length > 0)
+                    text.Append("   ").Append(style.Dim("Summary:")).Append(' ').Append(item.Summary).Append('\n');
+                text.Append("   ").Append(style.Dim("Match:")).Append(' ').Append(item.Match).Append('\n');
+                if (item.Links.Count > 0)
+                    text.Append("   ").Append(style.Dim("Links:")).Append(' ').Append(style.Accent(string.Join(", ", item.Links))).Append('\n');
+            }
+        }
+
+        AppendSearchFooter(text, reply.Items.Count, reply.TotalMatches, reply.Notes, style);
+        return text.ToString();
+    }
 
     /// <summary>List all workstreams grouped by status (active, paused, done) with their summary.</summary>
     /// <param name="json">Print the service's JSON.</param>
@@ -53,7 +135,38 @@ internal sealed partial class ContextCommands(CommandRunner run)
     public Task<int> WorkstreamList(bool json = false, CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<WorkstreamsReply>(
             await api.GetAsync("workstreams", cancellationToken), json,
-            reply => reply.Workstreams.Count == 0 ? "No workstreams." : string.Join('\n', reply.Workstreams.Select(ws => $"{ws.Name}  {ws.Status}  {ws.Summary}"))));
+            reply => FormatWorkstreamList(reply, run.Console.OutStyle)));
+
+    private static string FormatWorkstreamList(WorkstreamsReply reply, TerminalStyle style)
+    {
+        if (reply.Workstreams.Count == 0)
+            return style.Interactive ? $"{style.IdleIcon} {style.Dim("No workstreams.")}" : "No workstreams.";
+
+        if (!style.Interactive)
+            return string.Join('\n', reply.Workstreams.Select(ws => $"{ws.Name}  {ws.Status}  {ws.Summary}"));
+
+        TableColumn[] columns = [new("NAME"), new("STATUS"), new("SUMMARY", Flex: true)];
+        var rows = new List<TableRow>(reply.Workstreams.Count);
+        foreach (var ws in reply.Workstreams)
+        {
+            var status = ws.Status switch
+            {
+                "active" => $"{style.OkIcon} {style.Green("active")}",
+                "paused" => $"{style.IdleIcon} {style.Yellow("paused")}",
+                "done" => $"{style.OkIcon} {style.Dim("done")}",
+                _ => ws.Status,
+            };
+            rows.Add(new TableRow([
+                new(ws.Name, style.Accent),
+                TableCell.Styled(status),
+                new(ws.Summary),
+            ]));
+        }
+
+        var text = new StringBuilder();
+        style.AppendTable(text, columns, rows);
+        return text.ToString();
+    }
 
     /// <summary>Print a workstream's handoff and summaries of referenced pages.</summary>
     /// <param name="name">The workstream's name.</param>
@@ -169,9 +282,9 @@ internal sealed partial class ContextCommands(CommandRunner run)
         bool json = false,
         CancellationToken cancellationToken = default) =>
         run.WithService(async api => run.Print<RawSearchReply>(
-            await api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit, machine, client, cwd, since, until), cancellationToken),
+            await run.SpinAsync("Searching transcripts...", json, () => api.SendAsync(HttpMethod.Post, "raw/search", new RawSearchBody(query, limit, machine, client, cwd, since, until), cancellationToken)),
             json,
-            reply => reply.Text));
+            reply => FormatRawSearch(reply, run.Console.OutStyle)));
 
     /// <summary>Zero-model lexical lookup over captured transcripts (all terms in one chunk by default, newest first).</summary>
     /// <param name="query">Space-separated terms or double-quoted phrases to match.</param>
@@ -204,8 +317,67 @@ internal sealed partial class ContextCommands(CommandRunner run)
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort), cancellationToken),
                 json,
-                reply => reply.Text);
+                reply => FormatRawSearch(reply, run.Console.OutStyle));
         });
+
+    private static string FormatRawSearch(RawSearchReply reply, TerminalStyle style)
+    {
+        if (!style.Interactive)
+            return reply.Text;
+
+        var text = new StringBuilder();
+        if (reply.Items.Count == 0)
+        {
+            text.Append(style.Dim(FirstLine(reply.Text))).Append('\n');
+        }
+        else
+        {
+            for (var i = 0; i < reply.Items.Count; i++)
+            {
+                if (i > 0)
+                    text.Append('\n');
+                var item = reply.Items[i];
+                var location = item.LineFrom is { } from && item.LineTo is { } to
+                    ? $"raw:{item.Source}#L{from}-{to}"
+                    : $"raw:{item.Source}";
+                var contextParts = new List<string>(2);
+                if (item.Date is { Length: > 0 } date)
+                    contextParts.Add(date);
+                if (item.Project is { Length: > 0 } project)
+                    contextParts.Add(project);
+                var context = contextParts.Count > 0 ? $"  ({string.Join(style.Dot, contextParts)})" : "";
+                text.Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"{i + 1}."))).Append(' ')
+                    .Append(style.Accent(location))
+                    .Append(style.Dim(context));
+                if (item.Title is { Length: > 0 } title)
+                    text.Append("  ").Append(style.Bold(title));
+                text.Append('\n');
+                text.Append("   ").Append(style.Dim("Match:")).Append(' ').Append(item.Match).Append('\n');
+            }
+        }
+
+        AppendSearchFooter(text, reply.Items.Count, reply.TotalMatches, reply.Notes, style);
+        return text.ToString();
+    }
+
+    private static void AppendSearchFooter(StringBuilder text, int shown, int totalMatches, IReadOnlyList<string> notes, TerminalStyle style)
+    {
+        var hasMore = shown > 0 && totalMatches > shown;
+        if (!hasMore && notes.Count == 0)
+            return;
+
+        text.Append('\n');
+        if (hasMore)
+            text.Append(style.Dim(string.Format(CultureInfo.InvariantCulture, "Showing {0} of {1} matches (use --limit to see more).", shown, totalMatches))).Append('\n');
+        foreach (var note in notes)
+            text.Append(style.WarnIcon).Append(' ').Append(style.Yellow(note)).Append('\n');
+    }
+
+    private static string FirstLine(string text)
+    {
+        var end = text.IndexOf('\n');
+        return (end >= 0 ? text[..end] : text).TrimEnd('\r');
+    }
 
     private const int DefaultRawListLimit = 20;
 
@@ -239,20 +411,56 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 ("until", until),
                 ("limit", Number(limit ?? DefaultRawListLimit))), cancellationToken),
             json,
-            reply =>
-            {
-                if (reply.Sessions.Count == 0)
-                    return "No transcripts.";
-                var zone = run.Options.Time.LocalTimeZone;
-                var body = string.Join('\n', reply.Sessions.Select(session =>
-                    $"raw:{session.Id}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L"
-                    + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
-                    + (session.Title is { Length: > 0 } title ? $"  {title}" : "")));
-                return reply.Total > reply.Sessions.Count
-                    ? string.Create(CultureInfo.InvariantCulture,
-                        $"{body}\n\nShowing {reply.Sessions.Count} of {reply.Total} sessions (use --limit or filters to see more).")
-                    : body;
-            }));
+            reply => FormatRawList(reply, run.Options.Time.LocalTimeZone, run.Console.OutStyle)));
+
+    private static string FormatRawList(RawSessionsReply reply, TimeZoneInfo zone, TerminalStyle style)
+    {
+        if (reply.Sessions.Count == 0)
+            return style.Interactive ? $"{style.IdleIcon} {style.Dim("No transcripts.")}" : "No transcripts.";
+
+        if (!style.Interactive)
+        {
+            var body = string.Join('\n', reply.Sessions.Select(session =>
+                $"raw:{session.Id}  {FormatLocalListTime(session.Ended ?? session.Started, zone)}  {session.Entries}L"
+                + (session.Project is { Length: > 0 } project ? $"  [{project}]" : "")
+                + (session.Title is { Length: > 0 } title ? $"  {title}" : "")));
+            return reply.Total > reply.Sessions.Count
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"{body}\n\nShowing {reply.Sessions.Count} of {reply.Total} sessions (use --limit or filters to see more).")
+                : body;
+        }
+
+        TableColumn[] columns = [new("TIME"), new("LINES", RightAlign: true), new("SESSION", Flex: true)];
+        var rows = new List<TableRow>(reply.Sessions.Count);
+        foreach (var session in reply.Sessions)
+        {
+            var time = FormatLocalListTime(session.Ended ?? session.Started, zone);
+            var lines = string.Create(CultureInfo.InvariantCulture, $"{session.Entries}L");
+            TableCell sessionCell;
+            if (session.Project is { Length: > 0 } project && session.Title is { Length: > 0 } title)
+                sessionCell = new($"[{project}]", style.Accent, $" {title}", style.Bold);
+            else if (session.Project is { Length: > 0 } onlyProject)
+                sessionCell = new($"[{onlyProject}]", style.Accent);
+            else if (session.Title is { Length: > 0 } onlyTitle)
+                sessionCell = new(onlyTitle, style.Bold);
+            else
+                sessionCell = new("-", style.Dim);
+
+            rows.Add(new TableRow(
+                [new(time, style.Dim), new(lines, style.Dim), sessionCell],
+                $"  {style.Dim(style.Branch)} {style.Dim($"raw:{session.Id}")}"));
+        }
+
+        var text = new StringBuilder();
+        style.AppendTable(text, columns, rows);
+        if (reply.Total > reply.Sessions.Count)
+        {
+            text.Append('\n')
+                .Append(style.Dim(string.Create(CultureInfo.InvariantCulture,
+                    $"Showing {reply.Sessions.Count} of {reply.Total} sessions (use --limit or filters to see more).")));
+        }
+        return text.ToString();
+    }
 
     /// <summary>Print a captured session as readable dialogue with folded tools. An id ending in #L40-52 reads those lines.</summary>
     /// <param name="id">raw:machine/client/YYYY-MM/session[#L&lt;from&gt;[-&lt;to&gt;]], with or without raw:.</param>
@@ -275,7 +483,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         run.WithService(async api => run.Print<RawLines>(
             await api.GetAsync("raw/lines" + Query(("id", id), ("from", Number(from)), ("to", Number(to)), ("limit", Number(limit)), ("tail", Number(tail))), cancellationToken),
             json,
-            lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone)));
+            lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone, run.Console.OutStyle)));
 
     private static string FormatLocalListTime(string? iso, TimeZoneInfo zone) =>
         iso is not null && DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
@@ -284,18 +492,36 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
     private readonly record struct ParsedShowLine(int LineNumber, string Raw, string? Role, DateTimeOffset? LocalTime, string? Content);
 
-    internal static string FormatRawShow(RawLines lines, bool expandTools, TimeZoneInfo zone)
+    internal static string FormatRawShow(RawLines lines, bool expandTools, TimeZoneInfo zone, TerminalStyle? style = null)
     {
+        var styled = style is { Interactive: true };
         if (lines.Lines.Count == 0)
-            return $"raw:{lines.Id}  no lines at L{lines.From} (total {lines.Total})";
+        {
+            return styled
+                ? $"{style!.Accent($"raw:{lines.Id}")}  {style.Dim($"no lines at L{lines.From} (total {lines.Total})")}"
+                : $"raw:{lines.Id}  no lines at L{lines.From} (total {lines.Total})";
+        }
 
         var project = TranscriptFiles.ProjectName(lines.Cwd);
         var header = new StringBuilder();
-        header.Append(CultureInfo.InvariantCulture, $"raw:{lines.Id}  lines {lines.From}-{lines.To} of {lines.Total}");
-        if (project is { Length: > 0 })
-            header.Append("  (").Append(project).Append(')');
-        if (lines.Title is { Length: > 0 })
-            header.Append("  ").Append(lines.Title);
+        if (styled)
+        {
+            header.Append(style!.Accent($"raw:{lines.Id}"))
+                .Append("  ")
+                .Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"lines {lines.From}-{lines.To} of {lines.Total}")));
+            if (project is { Length: > 0 })
+                header.Append("  ").Append(style.Accent($"({project})"));
+            if (lines.Title is { Length: > 0 })
+                header.Append("  ").Append(style.Bold(lines.Title));
+        }
+        else
+        {
+            header.Append(CultureInfo.InvariantCulture, $"raw:{lines.Id}  lines {lines.From}-{lines.To} of {lines.Total}");
+            if (project is { Length: > 0 })
+                header.Append("  (").Append(project).Append(')');
+            if (lines.Title is { Length: > 0 })
+                header.Append("  ").Append(lines.Title);
+        }
 
         var parsed = new List<ParsedShowLine>(lines.Lines.Count);
         var days = new HashSet<DateOnly>();
@@ -317,9 +543,10 @@ internal sealed partial class ContextCommands(CommandRunner run)
         {
             if (toolCount == 0)
                 return;
-            blocks.Add(toolCount == 1
+            var folded = toolCount == 1
                 ? $"[L{toolStart}: 1 tool — pass --tools to expand]"
-                : $"[L{toolStart}-L{toolEnd}: {toolCount} tools — pass --tools to expand]");
+                : $"[L{toolStart}-L{toolEnd}: {toolCount} tools — pass --tools to expand]";
+            blocks.Add(styled ? style!.Dim(folded) : folded);
             toolCount = 0;
         }
 
@@ -336,7 +563,10 @@ internal sealed partial class ContextCommands(CommandRunner run)
             {
                 if (expandTools)
                 {
-                    blocks.Add($"L{entry.LineNumber}{timePart} tool: {entry.Content ?? ""}");
+                    var toolHead = styled
+                        ? $"{style!.Dim($"L{entry.LineNumber}{timePart}")} {style.Yellow("tool:")}"
+                        : $"L{entry.LineNumber}{timePart} tool:";
+                    blocks.Add($"{toolHead} {entry.Content ?? ""}");
                 }
                 else
                 {
@@ -351,15 +581,23 @@ internal sealed partial class ContextCommands(CommandRunner run)
             FlushTools();
 
             if (entry.Role is "user" or "assistant" && entry.Content is not null)
-                blocks.Add($"L{entry.LineNumber}{timePart} {entry.Role}:\n{entry.Content}");
+            {
+                var roleHead = styled
+                    ? $"{style!.Dim($"L{entry.LineNumber}{timePart}")} {(entry.Role == "user" ? style.Green("user:") : style.Accent("assistant:"))}"
+                    : $"L{entry.LineNumber}{timePart} {entry.Role}:";
+                blocks.Add($"{roleHead}\n{entry.Content}");
+            }
             else
-                blocks.Add($"L{entry.LineNumber}: {entry.Raw}");
+            {
+                var rawHead = styled ? style!.Dim($"L{entry.LineNumber}:") : $"L{entry.LineNumber}:";
+                blocks.Add($"{rawHead} {entry.Raw}");
+            }
         }
 
         FlushTools();
 
         if (FormatMoreLinesHint(lines) is { } moreHint)
-            blocks.Add(moreHint);
+            blocks.Add(styled ? style!.Dim(moreHint) : moreHint);
 
         if (blocks.Count == 0)
             return header.ToString();

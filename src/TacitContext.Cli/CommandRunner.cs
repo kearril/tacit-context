@@ -44,6 +44,13 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         return 0;
     }
 
+    /// <summary>Runs a potentially slow async operation under a stderr spinner when interactive and not emitting JSON.</summary>
+    public async Task<T> SpinAsync<T>(string label, bool json, Func<Task<T>> action)
+    {
+        await using var spinner = TerminalSpinner.Start(console, label, enabled: !json);
+        return await action();
+    }
+
     /// <summary>A write's result: the message on stdout when written, else Error: on stderr.</summary>
     public int Written(ServiceReply reply, bool json)
     {
@@ -51,7 +58,7 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
         if (json)
             console.Out.WriteLine(reply.Json);
         else if (result.Status == WriteStatus.Written)
-            console.Out.WriteLine(result.Message);
+            console.Out.WriteLine(console.OutStyle.Ok(result.Message));
         else
             return Error(result.Message);
         return result.Status == WriteStatus.Written ? 0 : 1;
@@ -60,7 +67,7 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
     /// <summary>Writes a failure or refusal message to stderr with a consistent Error: prefix and returns exit code 1.</summary>
     public int Error(string message)
     {
-        console.Error.WriteLine($"{console.ErrorStyle.Red("Error:")} {message}");
+        console.Error.WriteLine($"{console.ErrorStyle.ErrorPrefix} {message}");
         return 1;
     }
 }

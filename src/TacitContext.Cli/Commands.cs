@@ -62,9 +62,34 @@ internal sealed class Commands(CommandRunner run)
     public Task<int> Init(string? context = null, string? raw = null, string? contextRemote = null, string? rawRemote = null, CancellationToken cancellationToken = default) =>
         run.Execute(async () =>
         {
-            Console.Out.WriteLine(await TacitInit.RunAsync(run.Options, new InitTargets(context, raw, Remote(contextRemote), Remote(rawRemote)), cancellationToken));
+            var targets = new InitTargets(context, raw, Remote(contextRemote), Remote(rawRemote));
+            var hasRemote = targets.ContextRemote is not null || targets.RawRemote is not null;
+            var report = hasRemote
+                ? await run.SpinAsync("Initializing repositories...", json: false, () => TacitInit.RunAsync(run.Options, targets, cancellationToken))
+                : await TacitInit.RunAsync(run.Options, targets, cancellationToken);
+            Console.Out.WriteLine(FormatInitReport(report, Console.OutStyle));
             return 0;
         });
+
+    private static string FormatInitReport(string report, TerminalStyle style)
+    {
+        if (!style.Interactive)
+            return report;
+
+        var lines = report.ReplaceLineEndings("\n").Split('\n');
+        var formatted = new StringBuilder(report.Length + 64);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0)
+                formatted.Append('\n');
+            var line = lines[i];
+            if (line.StartsWith("Next:", StringComparison.Ordinal))
+                formatted.Append(style.Dim(line));
+            else if (line.Length > 0)
+                formatted.Append(style.Ok(line));
+        }
+        return formatted.ToString();
+    }
 
     private static string? Remote(string? remote) =>
         remote is not null && string.IsNullOrWhiteSpace(remote) ? throw new UsageException("A remote needs a git address, but the value is empty.") : remote?.Trim();
@@ -97,6 +122,31 @@ internal sealed class Commands(CommandRunner run)
         if (json)
         {
             Console.Out.WriteLine(JsonSerializer.Serialize(new CheckReply(path, ok, configProblems, problems), CliJson.Default.CheckReply));
+        }
+        else if (Console.OutStyle.Interactive)
+        {
+            var style = Console.OutStyle;
+            if (configProblems.Count > 0)
+            {
+                Console.Out.WriteLine(style.Bold($"{SettingsLoader.PathOf(run.Options.TacitHome)}:"));
+                foreach (var problem in configProblems)
+                    Console.Out.WriteLine($"  {style.FailIcon} {problem}");
+            }
+            if (problems.Count > 0)
+            {
+                if (configProblems.Count > 0)
+                {
+                    Console.Out.WriteLine();
+                    Console.Out.WriteLine(style.Bold($"{path}:"));
+                }
+                foreach (var problem in problems)
+                    Console.Out.WriteLine($"  {style.FailIcon} {problem}");
+            }
+            if (!ok)
+                Console.Out.WriteLine();
+            Console.Out.WriteLine(ok
+                ? $"{style.OkIcon} {path}: no problems."
+                : $"{style.FailIcon} {style.Red($"{path}: {total} problem(s).")}");
         }
         else
         {
@@ -276,63 +326,63 @@ internal sealed class Commands(CommandRunner run)
     [Command("restart")]
     public Task<int> Restart(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
     {
-        var before = (await api.GetAsync("status", cancellationToken)).Read<TacitStatus>().Generation;
-        await api.PostAsync("restart", cancellationToken);
-
-        // Wall-clock timeout matches ServiceClient and avoids stalling under FixedTime in end-to-end tests.
-        var elapsed = Stopwatch.StartNew();
-        while (true)
+        var (ok, message) = await run.SpinAsync("Restarting service...", json, async () =>
         {
-            var remaining = RestartTimeout - elapsed.Elapsed;
-            if (remaining <= TimeSpan.Zero)
-                break;
-            await Task.Delay(remaining < RestartPollInterval ? remaining : RestartPollInterval, cancellationToken);
-            remaining = RestartTimeout - elapsed.Elapsed;
-            if (remaining <= TimeSpan.Zero)
-                break;
+            var before = (await api.GetAsync("status", cancellationToken)).Read<TacitStatus>().Generation;
+            await api.PostAsync("restart", cancellationToken);
 
-            TacitStatus? status = null;
-            try
+            // Wall-clock timeout matches ServiceClient and avoids stalling under FixedTime in end-to-end tests.
+            var elapsed = Stopwatch.StartNew();
+            while (true)
             {
-                using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                pollCts.CancelAfter(remaining < RestartAttemptTimeout ? remaining : RestartAttemptTimeout);
-                status = (await api.GetAsync("status", pollCts.Token)).Read<TacitStatus>();
-            }
-            catch (ServiceException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // The listener is briefly down while swapping instances; keep polling until timeout.
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // A single poll stalled on a closing listener; retry until the overall RestartTimeout elapses.
-            }
+                var remaining = RestartTimeout - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    break;
+                await Task.Delay(remaining < RestartPollInterval ? remaining : RestartPollInterval, cancellationToken);
+                remaining = RestartTimeout - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    break;
 
-            if (status is not null && status.Generation > before)
-            {
-                if (status.RestartProblem is { } problem)
+                TacitStatus? status = null;
+                try
                 {
-                    if (json)
-                        Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(false, problem, problem), CliJson.Default.CliRestartReply));
-                    else
-                        return run.Error(problem);
-                    return 1;
+                    using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    pollCts.CancelAfter(remaining < RestartAttemptTimeout ? remaining : RestartAttemptTimeout);
+                    status = (await api.GetAsync("status", pollCts.Token)).Read<TacitStatus>();
+                }
+                catch (ServiceException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // The listener is briefly down while swapping instances; keep polling until timeout.
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A single poll stalled on a closing listener; retry until the overall RestartTimeout elapses.
                 }
 
-                const string restartedMessage = "Restarted with the saved settings.";
-                if (json)
-                    Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(true, restartedMessage, null), CliJson.Default.CliRestartReply));
-                else
-                    Console.Out.WriteLine(restartedMessage);
-                return 0;
+                if (status is not null && status.Generation > before)
+                {
+                    return status.RestartProblem is { } problem
+                        ? (false, problem)
+                        : (true, "Restarted with the saved settings.");
+                }
             }
+
+            return (false, "Timed out waiting for the service to finish restarting; check `tacit status` or the service logs.");
+        });
+
+        if (json)
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(
+                new CliRestartReply(ok, message, ok ? null : message),
+                CliJson.Default.CliRestartReply));
+            return ok ? 0 : 1;
         }
 
-        const string timeoutMessage = "Timed out waiting for the service to finish restarting; check `tacit status` or the service logs.";
-        if (json)
-            Console.Out.WriteLine(JsonSerializer.Serialize(new CliRestartReply(false, timeoutMessage, timeoutMessage), CliJson.Default.CliRestartReply));
-        else
-            return run.Error(timeoutMessage);
-        return 1;
+        if (!ok)
+            return run.Error(message);
+
+        Console.Out.WriteLine(Console.OutStyle.Ok(message));
+        return 0;
     });
 
     /// <summary>Show the service: paths, repositories, models, context counts, index coverage and clients.</summary>
@@ -355,17 +405,15 @@ internal sealed class Commands(CommandRunner run)
         {
             text.Append('\n').Append(style.Heading("Repositories:")).Append('\n');
             foreach (var repo in status.Repos)
-                text.Append("  ").Append(FormatRepoLine(repo, style, showPulled: false)).Append('\n');
+                text.Append(FormatRepoLine(repo, style, showPulled: false, indent: "  ")).Append('\n');
         }
 
         text.Append('\n').Append(style.Heading("Models:")).Append('\n');
-        text.Append("  ").Append(style.Accent("embedding")).Append("  ").Append(ModelLine(status.Embedding, style)).Append('\n');
-        text.Append("  ").Append(style.Accent("decision")).Append("   ").Append(ModelLine(status.Decision, style)).Append('\n');
+        AppendModelLine(text, "embedding", "  ", status.Embedding, style);
+        AppendModelLine(text, "decision", "   ", status.Decision, style);
 
         var ctx = status.Context;
-        var indexLine = $"{ctx.EmbeddedChunks}/{ctx.TotalChunks} chunks embedded";
-        if (status.Embedding is not null && ctx.TotalChunks > ctx.EmbeddedChunks)
-            indexLine += $" ({ctx.TotalChunks - ctx.EmbeddedChunks} pending)";
+        var indexLine = FormatIndexLine(ctx, status.Embedding is not null, style);
         text.Append('\n').Append(style.Heading("Context:")).Append('\n');
         text.Append("  ").Append(style.Accent("pages")).Append("        ").Append(ctx.Pages).Append('\n');
         text.Append("  ").Append(style.Accent("workstreams")).Append("  ").Append($"{ctx.ActiveWorkstreams} active ({ctx.TotalWorkstreams} total)").Append('\n');
@@ -375,22 +423,43 @@ internal sealed class Commands(CommandRunner run)
         if (status.Clients.Count > 0)
         {
             text.Append('\n').Append(style.Heading("Clients:")).Append('\n');
-            var nameWidth = Math.Clamp(status.Clients.Max(client => client.Name.Length), 8, 16);
+            var nameWidth = Math.Clamp(status.Clients.Max(client => TerminalStyle.DisplayWidth(client.Name)), 8, 16);
             foreach (var client in status.Clients)
             {
-                var block = client.Injected ? style.Green("block injected") : style.Yellow("block missing");
                 var (capture, errorLine) = FormatClientCapture(client, status.ScanMinutes, style, now);
-                text.Append("  ")
-                    .Append(style.Accent(client.Name))
-                    .Append(' ', Math.Max(2, nameWidth - client.Name.Length + 2))
-                    .Append(client.ContextFile)
-                    .Append(style.Dim(" · "))
-                    .Append(block)
-                    .Append(style.Dim(" · "))
-                    .Append(capture)
-                    .Append('\n');
-                if (errorLine is not null)
-                    text.Append("    ").Append(errorLine).Append('\n');
+                if (style.Interactive)
+                {
+                    var block = client.Injected
+                        ? $"{style.OkIcon} {style.Green("block injected")}"
+                        : $"{style.WarnIcon} {style.Yellow("block missing")}";
+                    text.Append("  ")
+                        .Append(style.Accent(client.Name))
+                        .Append(' ', Math.Max(2, nameWidth - TerminalStyle.DisplayWidth(client.Name) + 2))
+                        .Append(style.Dim(client.ContextFile))
+                        .Append('\n')
+                        .Append("  ").Append(style.Dim(style.Branch)).Append(' ')
+                        .Append(block)
+                        .Append(style.Dim(style.Dot))
+                        .Append(capture)
+                        .Append('\n');
+                    if (errorLine is not null)
+                        text.Append("     ").Append(style.Red(style.Branch)).Append(' ').Append(errorLine).Append('\n');
+                }
+                else
+                {
+                    var block = client.Injected ? style.Green("block injected") : style.Yellow("block missing");
+                    text.Append("  ")
+                        .Append(style.Accent(client.Name))
+                        .Append(' ', Math.Max(2, nameWidth - TerminalStyle.DisplayWidth(client.Name) + 2))
+                        .Append(client.ContextFile)
+                        .Append(style.Dim(" · "))
+                        .Append(block)
+                        .Append(style.Dim(" · "))
+                        .Append(capture)
+                        .Append('\n');
+                    if (errorLine is not null)
+                        text.Append("    ").Append(errorLine).Append('\n');
+                }
             }
         }
 
@@ -405,17 +474,51 @@ internal sealed class Commands(CommandRunner run)
         {
             text.Append('\n').Append(style.Heading("Notices:")).Append('\n');
             foreach (var notice in notices)
-                text.Append("  ").Append(style.Yellow(notice)).Append('\n');
+            {
+                text.Append("  ");
+                if (style.Interactive)
+                    text.Append(style.WarnIcon).Append(' ');
+                text.Append(style.Yellow(notice)).Append('\n');
+            }
         }
 
         return text.ToString();
+    }
+
+    private static string FormatIndexLine(ContextStatus ctx, bool hasEmbedding, TerminalStyle style)
+    {
+        if (!style.Interactive || ctx.TotalChunks <= 0)
+        {
+            var plain = $"{ctx.EmbeddedChunks}/{ctx.TotalChunks} chunks embedded";
+            if (hasEmbedding && ctx.TotalChunks > ctx.EmbeddedChunks)
+                plain += $" ({ctx.TotalChunks - ctx.EmbeddedChunks} pending)";
+            return plain;
+        }
+
+        var bar = style.ProgressBar(ctx.EmbeddedChunks, ctx.TotalChunks);
+        var counts = $"{ctx.EmbeddedChunks}/{ctx.TotalChunks} chunks embedded";
+        var pending = hasEmbedding && ctx.TotalChunks > ctx.EmbeddedChunks
+            ? " " + style.Dim($"({ctx.TotalChunks - ctx.EmbeddedChunks} pending)")
+            : "";
+        return $"{bar}  {counts}{pending}";
+    }
+
+    private static void AppendModelLine(StringBuilder text, string role, string pad, Core.Service.ModelStatus? model, TerminalStyle style)
+    {
+        text.Append("  ");
+        if (style.Interactive)
+            text.Append(model is null ? style.WarnIcon : style.OkIcon).Append(' ');
+        text.Append(style.Accent(role)).Append(pad).Append(ModelLine(model, style)).Append('\n');
     }
 
     private static (string Summary, string? ErrorLine) FormatClientCapture(
         ClientStatus client, int scanMinutes, TerminalStyle style, DateTimeOffset now)
     {
         if (!client.Captured)
-            return (style.Dim("sessions not captured"), null);
+        {
+            var summary = style.Dim("sessions not captured");
+            return (style.Interactive ? $"{style.IdleIcon} {summary}" : summary, null);
+        }
 
         var run = client.Capture;
         if (run?.LastError is { Length: > 0 } lastError)
@@ -429,8 +532,8 @@ internal sealed class Commands(CommandRunner run)
                 (null, { } o) => $"last ok {o}",
                 _ => null,
             };
-            var summary = detail is null ? "capture failed" : $"capture failed ({detail})";
-            return (style.Red(summary), $"{style.Red("error:")} {lastError}");
+            var summary = style.Red(detail is null ? "capture failed" : $"capture failed ({detail})");
+            return (style.Interactive ? $"{style.FailIcon} {summary}" : summary, $"{style.Red("error:")} {lastError}");
         }
 
         if (run?.LastOkAt is { Length: > 0 })
@@ -440,10 +543,12 @@ internal sealed class Commands(CommandRunner run)
             var detail = newRel is not null ? $"ok {okRel}, last new {newRel}" : $"ok {okRel}, no new yet";
             if (scanMinutes == 0)
                 detail += "; auto-scan off";
-            return (style.Green($"captured ({detail})"), null);
+            var summary = style.Green($"captured ({detail})");
+            return (style.Interactive ? $"{style.OkIcon} {summary}" : summary, null);
         }
 
-        return (style.Dim(scanMinutes == 0 ? "captured (auto-scan off)" : "captured (not scanned yet)"), null);
+        var idle = style.Dim(scanMinutes == 0 ? "captured (auto-scan off)" : "captured (not scanned yet)");
+        return (style.Interactive ? $"{style.IdleIcon} {idle}" : idle, null);
     }
 
     private static string? RelativeTime(string? iso, DateTimeOffset now)
@@ -469,7 +574,7 @@ internal sealed class Commands(CommandRunner run)
             _ => "API key from config.yaml",
         } + ")");
 
-    private static string FormatRepoLine(RepoStatus repo, TerminalStyle style, bool showPulled)
+    private static string FormatRepoLine(RepoStatus repo, TerminalStyle style, bool showPulled, string indent = "")
     {
         var stateText = repo.State.ToString().ToLowerInvariant();
         var styledState = repo.State switch
@@ -479,6 +584,18 @@ internal sealed class Commands(CommandRunner run)
             _ => style.Yellow(stateText),
         };
         var line = new StringBuilder();
+        line.Append(indent);
+        if (style.Interactive)
+        {
+            var icon = repo.State switch
+            {
+                RepoState.Synced or RepoState.Local => style.OkIcon,
+                RepoState.Paused => style.FailIcon,
+                _ => style.WarnIcon,
+            };
+            line.Append(icon).Append(' ');
+        }
+
         line.Append(style.Accent(repo.Repo))
             .Append(style.Dim($" ({repo.Path})"))
             .Append(": ")
@@ -488,7 +605,12 @@ internal sealed class Commands(CommandRunner run)
         if (repo.Ahead > 0)
             line.Append($", {repo.Ahead} commit{(repo.Ahead == 1 ? "" : "s")} to push");
         if (repo.Message is not null)
-            line.Append(". ").Append(repo.Message);
+        {
+            if (style.Interactive)
+                line.Append('\n').Append(indent).Append("  ").Append(style.Dim(style.Branch)).Append(' ').Append(repo.Message);
+            else
+                line.Append(". ").Append(repo.Message);
+        }
         return line.ToString();
     }
 
@@ -508,7 +630,8 @@ internal sealed class Commands(CommandRunner run)
             "raw" => SyncTarget.Raw,
             _ => throw new UsageException($"Invalid --repo '{repo}'. Valid values: context, raw, all."),
         };
-        var reply = await api.SendAsync(HttpMethod.Post, "sync", new SyncBody(target), cancellationToken);
+        var label = target == SyncTarget.All ? "Syncing repositories..." : $"Syncing {repo.ToLowerInvariant()}...";
+        var reply = await run.SpinAsync(label, json, () => api.SendAsync(HttpMethod.Post, "sync", new SyncBody(target), cancellationToken));
         var synced = reply.Read<SyncReply>();
         Console.Out.WriteLine(json
             ? reply.Json
@@ -525,11 +648,17 @@ internal sealed class Commands(CommandRunner run)
     [Command("raw scan")]
     public Task<int> Scan(string? client = null, bool force = false, bool rescan = false, bool dryRun = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
     {
-        var reply = await api.SendAsync(HttpMethod.Post, "raw/scan", new ScanBody(dryRun, force, rescan, client), cancellationToken);
+        var verb = dryRun ? "Checking" : "Scanning";
+        var label = string.IsNullOrWhiteSpace(client) ? $"{verb} transcripts..." : $"{verb} {client} transcripts...";
+        var reply = await run.SpinAsync(label, json, () => api.SendAsync(HttpMethod.Post, "raw/scan", new ScanBody(dryRun, force, rescan, client), cancellationToken));
         var scan = reply.Read<TranscriptScan>();
         if (json)
         {
             Console.Out.WriteLine(reply.Json);
+        }
+        else if (Console.OutStyle.Interactive)
+        {
+            Console.Out.WriteLine(FormatScanInteractive(scan, dryRun, Console.OutStyle));
         }
         else
         {
@@ -557,6 +686,66 @@ internal sealed class Commands(CommandRunner run)
         return scan.Clients.Any(item => item.Error is not null) ? 1 : 0;
     });
 
+    private static string FormatScanInteractive(TranscriptScan scan, bool dryRun, TerminalStyle style)
+    {
+        var hasError = scan.Clients.Any(item => item.Error is not null);
+        var text = new StringBuilder();
+        text.Append(hasError ? style.FailIcon : style.OkIcon).Append(' ')
+            .Append($"{(dryRun ? "Would add" : "Added")} {scan.Added} and {(dryRun ? "update" : "updated")} {scan.Updated} transcripts; ")
+            .Append($"{scan.Skipped} skipped; {scan.Waiting} active; {scan.Redactions} secrets redacted.");
+
+        if (scan.Clients.Count == 0)
+            return text.ToString();
+
+        var hasRedactions = scan.Clients.Any(item => item.Redactions > 0);
+        var columns = new List<TableColumn>
+        {
+            new("CLIENT"),
+            new("ADDED", RightAlign: true),
+            new("UPDATED", RightAlign: true),
+            new("SKIPPED", RightAlign: true),
+            new("ACTIVE", RightAlign: true),
+        };
+        if (hasRedactions)
+            columns.Add(new("REDACTED", RightAlign: true));
+
+        var rows = new List<TableRow>(scan.Clients.Count);
+        foreach (var item in scan.Clients)
+        {
+            if (item.Error is not null)
+            {
+                var cells = new List<TableCell>
+                {
+                    TableCell.Styled($"{style.FailIcon} {style.Accent(item.Client)}"),
+                    new("error", style.Red),
+                    TableCell.Empty,
+                    TableCell.Empty,
+                    TableCell.Empty,
+                };
+                if (hasRedactions)
+                    cells.Add(TableCell.Empty);
+                rows.Add(new TableRow(cells, $"  {style.Red(style.Branch)} {item.Error}"));
+                continue;
+            }
+
+            var okCells = new List<TableCell>
+            {
+                TableCell.Styled($"{style.OkIcon} {style.Accent(item.Client)}"),
+                new($"+{item.Added}", item.Added > 0 ? style.Green : style.Dim),
+                new($"~{item.Updated}", item.Updated > 0 ? style.Accent : style.Dim),
+                new(item.Skipped.ToString(CultureInfo.InvariantCulture), style.Dim),
+                new(item.Waiting.ToString(CultureInfo.InvariantCulture), item.Waiting > 0 ? style.Yellow : style.Dim),
+            };
+            if (hasRedactions)
+                okCells.Add(new(item.Redactions.ToString(CultureInfo.InvariantCulture), item.Redactions > 0 ? style.Yellow : style.Dim));
+            rows.Add(new TableRow(okCells));
+        }
+
+        text.Append('\n');
+        style.AppendTable(text, columns, rows, indent: 2);
+        return text.ToString().TrimEnd();
+    }
+
     /// <summary>Clear captured transcripts on this machine: one session by id, one client, or all of this machine's archives. Requires --yes.</summary>
     /// <param name="id">Single transcript id (&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;, with or without raw:).</param>
     /// <param name="client">Clear all transcripts and watermarks for this client on this machine.</param>
@@ -575,15 +764,16 @@ internal sealed class Commands(CommandRunner run)
 
         return run.Print<RawClearResult>(
             await api.SendAsync(HttpMethod.Post, "raw/clear", new ClearRawBody(id, client), cancellationToken), json,
-            result => $"Cleared {result.Removed} transcript{(result.Removed == 1 ? "" : "s")} ({result.Scope}).");
+            result => Console.OutStyle.Ok($"Cleared {result.Removed} transcript{(result.Removed == 1 ? "" : "s")} ({result.Scope})."));
     });
 
     /// <summary>Rebuild this machine's index, cache/index.db, from context/ and raw/.</summary>
     /// <param name="json">Print the service's JSON.</param>
     [Command("reindex")]
     public Task<int> Reindex(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
-        run.Print<ReindexReply>(await api.PostAsync("reindex", cancellationToken), json,
-            counts => $"Indexed {counts.Pages} pages and {counts.Transcripts} transcripts; vectors follow in the background."));
+        run.Print<ReindexReply>(
+            await run.SpinAsync("Rebuilding index...", json, () => api.PostAsync("reindex", cancellationToken)), json,
+            counts => Console.OutStyle.Ok($"Indexed {counts.Pages} pages and {counts.Transcripts} transcripts; vectors follow in the background.")));
 
     /// <summary>
     /// Send one fixed request to each configured model in config.yaml and report its latency. Needs no running service.
@@ -601,10 +791,16 @@ internal sealed class Commands(CommandRunner run)
             _ when role.Equals("decision", StringComparison.OrdinalIgnoreCase) => ModelRole.Decision,
             _ => throw new UsageException($"Invalid model role '{role}'. Valid values: embedding, decision."),
         };
-        var results = await ModelProbe.RunAsync(SettingsLoader.Load(run.Options), only, run.Options.Time, cancellationToken);
+        var settings = SettingsLoader.Load(run.Options);
+        var label = only is null ? "Probing models..." : $"Probing {ModelRoles.Name(only.Value)} model...";
+        var results = await run.SpinAsync(label, json, () => ModelProbe.RunAsync(settings, only, run.Options.Time, cancellationToken));
         if (json)
         {
             Console.Out.WriteLine(JsonSerializer.Serialize(new ProbeReply(results), TacitApi.Json.For<ProbeReply>()));
+        }
+        else if (Console.OutStyle.Interactive)
+        {
+            Console.Out.WriteLine(FormatProbeTable(results, Console.OutStyle));
         }
         else
         {
@@ -614,6 +810,54 @@ internal sealed class Commands(CommandRunner run)
         }
         return results.All(result => result.Outcome == ProbeOutcome.Succeeded) ? 0 : 1;
     });
+
+    private static string FormatProbeTable(IReadOnlyList<ProbeResult> results, TerminalStyle style)
+    {
+        TableColumn[] columns = [new("ROLE"), new("MODEL"), new("STATUS")];
+        var rows = new List<TableRow>(results.Count);
+        foreach (var result in results)
+        {
+            var name = ModelRoles.Name(result.Role);
+            var elapsed = result.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture);
+            var modelCell = result.Model is { Length: > 0 } model
+                ? new TableCell(model)
+                : new TableCell("-", style.Dim);
+
+            if (result.Outcome == ProbeOutcome.Succeeded)
+            {
+                rows.Add(new TableRow([
+                    TableCell.Styled($"{style.OkIcon} {style.Accent(name)}"),
+                    modelCell,
+                    new($"ok in {elapsed} ms", style.Green),
+                ]));
+                continue;
+            }
+
+            if (result.Outcome == ProbeOutcome.NotConfigured)
+            {
+                rows.Add(new TableRow([
+                    TableCell.Styled($"{style.WarnIcon} {style.Accent(name)}"),
+                    modelCell,
+                    new("not configured", style.Yellow),
+                ]));
+                continue;
+            }
+
+            var reason = ProbeReason(result);
+            var body = string.IsNullOrWhiteSpace(result.ResponseBody)
+                ? null
+                : $"  {style.Dim(style.Branch)} {style.Dim(result.ResponseBody.Trim().ReplaceLineEndings(" "))}";
+            rows.Add(new TableRow([
+                TableCell.Styled($"{style.FailIcon} {style.Accent(name)}"),
+                modelCell,
+                new($"failed after {elapsed} ms ({reason})", style.Red),
+            ], body));
+        }
+
+        var text = new StringBuilder();
+        style.AppendTable(text, columns, rows);
+        return text.ToString().TrimEnd();
+    }
 
     private static string ProbeLine(ProbeResult result, TerminalStyle style)
     {
@@ -626,14 +870,16 @@ internal sealed class Commands(CommandRunner run)
             return $"{prefix} {style.Green($"ok in {elapsed} ms")}";
         if (result.Outcome == ProbeOutcome.NotConfigured)
             return $"{prefix} {style.Yellow("not configured")}";
-        var reason = result.Failure switch
-        {
-            ProbeFailure.HttpStatus => $"HTTP {result.StatusCode}",
-            ProbeFailure.WrongFormat => "the answer is not in the expected format",
-            ProbeFailure.Timeout => "no answer in time",
-            _ => "could not connect",
-        };
+        var reason = ProbeReason(result);
         var tail = string.IsNullOrWhiteSpace(result.ResponseBody) ? "" : $": {result.ResponseBody.Trim()}";
         return $"{prefix} {style.Red($"failed after {elapsed} ms ({reason})")}{tail}";
     }
+
+    private static string ProbeReason(ProbeResult result) => result.Failure switch
+    {
+        ProbeFailure.HttpStatus => $"HTTP {result.StatusCode}",
+        ProbeFailure.WrongFormat => "the answer is not in the expected format",
+        ProbeFailure.Timeout => "no answer in time",
+        _ => "could not connect",
+    };
 }

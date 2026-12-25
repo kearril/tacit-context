@@ -5,19 +5,26 @@ using TacitContext.Core;
 namespace TacitContext.Cli;
 
 /// <summary>
-/// The process's output streams and terminal capabilities; <see cref="OutColor"/> and <see cref="ErrorColor"/> control
-/// ANSI styling.
+/// The process's output streams and terminal capabilities. <see cref="OutInteractive"/> and <see cref="ErrorInteractive"/>
+/// default to <see cref="OutColor"/> / <see cref="ErrorColor"/> when omitted so tests can opt into TTY formatting cleanly.
 /// </summary>
 internal sealed record CliConsole(
     TextWriter Out,
     TextWriter Error,
     bool OutColor = false,
     bool ErrorColor = false,
-    int Width = TerminalStyle.DefaultWidth)
+    int Width = TerminalStyle.DefaultWidth,
+    bool? OutInteractive = null,
+    bool? ErrorInteractive = null,
+    bool Unicode = true)
 {
-    public TerminalStyle OutStyle => new(OutColor, Width);
+    public bool IsOutInteractive => OutInteractive ?? OutColor;
 
-    public TerminalStyle ErrorStyle => new(ErrorColor, Width);
+    public bool IsErrorInteractive => ErrorInteractive ?? ErrorColor;
+
+    public TerminalStyle OutStyle => new(OutColor, Width, IsOutInteractive, Unicode);
+
+    public TerminalStyle ErrorStyle => new(ErrorColor, Width, IsErrorInteractive, Unicode);
 }
 
 internal static class CommandLine
@@ -205,34 +212,34 @@ internal static class CommandLine
 
     private static void WriteError(TextWriter error, TerminalStyle style, string message, string hint)
     {
-        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine($"{style.ErrorPrefix} {message}");
         error.WriteLine(style.Dim(hint));
     }
 
     private static void WriteRootError(TextWriter error, TerminalStyle style, string message)
     {
-        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine($"{style.ErrorPrefix} {message}");
         error.WriteLine();
         error.Write(CliHelp.RenderRoot(style));
     }
 
     private static void WriteGroupError(TextWriter error, TerminalStyle style, string message, HelpGroup group)
     {
-        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine($"{style.ErrorPrefix} {message}");
         error.WriteLine();
         error.Write(CliHelp.RenderGroup(group, style));
     }
 
     private static void WriteGuideError(TextWriter error, TerminalStyle style, string message, string guide)
     {
-        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine($"{style.ErrorPrefix} {message}");
         error.WriteLine();
         error.Write(guide);
     }
 
     internal static void WriteUsageError(TextWriter error, TerminalStyle style, string message, string? commandName)
     {
-        error.WriteLine($"{style.Red("Error:")} {message}");
+        error.WriteLine($"{style.ErrorPrefix} {message}");
         if (!string.IsNullOrWhiteSpace(commandName) && CliHelp.Commands.TryGetValue(commandName, out var command))
         {
             error.WriteLine();

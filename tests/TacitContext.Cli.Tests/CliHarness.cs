@@ -98,11 +98,14 @@ internal sealed class CliHarness : IAsyncDisposable
         bool outColor = false,
         bool errorColor = false,
         int width = TerminalStyle.DefaultWidth,
+        bool? outInteractive = null,
+        bool? errorInteractive = null,
+        bool unicode = true,
         CancellationToken cancellationToken = default)
     {
         var stdout = new CapturedText();
         var stderr = new CapturedText();
-        var console = new CliConsole(stdout, stderr, outColor, errorColor, width);
+        var console = new CliConsole(stdout, stderr, outColor, errorColor, width, outInteractive, errorInteractive, unicode);
         var exitCode = await CommandLine.RunAsync(args, Home.Options(), console, cancellationToken);
         return new CliResult(exitCode, stdout.Text, stderr.Text);
     }
