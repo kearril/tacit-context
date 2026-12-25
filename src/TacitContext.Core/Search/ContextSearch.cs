@@ -167,7 +167,6 @@ internal sealed partial class ContextSearch(
     internal const int RawPoolSize = 24;
     internal const int RawReserveSessions = 16;
     internal const int RawMaxChunksPerSession = 2;
-    internal const int RawChannelCandidates = SearchIndex.DefaultRawChannelCandidates;
     internal const double SecondaryChunkMinProbability = 0.05;
     internal const int MaxToolDigestLength = 160;
     private const double MinOption = 0.01;
@@ -277,7 +276,7 @@ internal sealed partial class ContextSearch(
 
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = SelectRawPool(index.SearchRaw(query, vector, filter, RawChannelCandidates), RawPoolSize, RawReserveSessions, RawMaxChunksPerSession);
+        var pool = SelectRawPool(index.SearchRaw(query, vector, filter), RawPoolSize, RawReserveSessions, RawMaxChunksPerSession);
         if (pool.Count == 0)
             return new RawSearchAnswer([], 0, notes);
 
@@ -424,7 +423,8 @@ internal sealed partial class ContextSearch(
 
     /// <summary>
     /// Enriches a decision-option body with a compact tool digest (&lt;= 160 chars) built from <paramref name="toolText"/>.
-    /// Replaces only the first <c>[N tools]</c> placeholder so multi-turn chunks do not bloat; appends a line when absent.
+    /// Replaces only the first standalone <c>[N tools]</c> line so multi-turn chunks do not bloat and inline dialogue mentions
+    /// stay intact; appends a line when absent.
     /// </summary>
     internal static string FormatOptionChunkText(string chunkText, string? toolText)
     {
@@ -432,7 +432,7 @@ internal sealed partial class ContextSearch(
         if (digest is null)
             return chunkText;
 
-        var match = ToolPlaceholder().Match(chunkText);
+        var match = StandaloneToolPlaceholder().Match(chunkText);
         if (match.Success)
             return string.Concat(chunkText.AsSpan(0, match.Index), digest, chunkText.AsSpan(match.Index + match.Length));
 
@@ -590,7 +590,12 @@ internal sealed partial class ContextSearch(
         return selectedIndices.Select(i => hits[i]).ToList();
     }
 
-    /// <summary>Returns true when two chunks of the same session overlap by at least 50% of the shorter chunk's line span.</summary>
+    /// <summary>
+    /// Returns true when two chunks of the same session overlap by at least 50% of the shorter chunk's line span.
+    /// Under exchange-aware chunking this also prevents multiple continuations split from a single oversized line
+    /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
+    /// for a distinct turn.
+    /// </summary>
     internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b)
     {
         if (a.LineFrom is not { } aFrom || a.LineTo is not { } aTo || b.LineFrom is not { } bFrom || b.LineTo is not { } bTo)
@@ -625,7 +630,7 @@ internal sealed partial class ContextSearch(
                 .ThenBy(entry => entry.RrfIndex)
                 .ToList();
             var totalProb = ordered.Sum(entry => entry.Prob);
-            if (totalProb < MinOption)
+            if (!double.IsFinite(totalProb) || totalProb < MinOption)
                 continue;
 
             var primary = ordered[0];
@@ -1103,4 +1108,7 @@ internal sealed partial class ContextSearch(
 
     [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
     private static partial Regex ToolPlaceholder();
+
+    [GeneratedRegex(@"^\[\d+ tools?\]$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex StandaloneToolPlaceholder();
 }

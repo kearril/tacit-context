@@ -840,70 +840,53 @@ internal sealed class SearchIndex : IDisposable
 
     /// <summary>
     /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and per-channel
-    /// per-session caps, fused by RRF (k = 15) without mathematical time decay.
+    /// per-session caps (<see cref="DefaultRawMaxPerSessionPerChannel"/>), fused by RRF (k = 15) without mathematical
+    /// time decay.
     /// </summary>
     public IReadOnlyList<ChunkHit> SearchRaw(
         string query,
         float[]? vector,
         RawFilter filter,
-        int candidates = DefaultRawChannelCandidates,
-        int maxPerSessionPerChannel = DefaultRawMaxPerSessionPerChannel)
+        int candidates = DefaultRawChannelCandidates)
     {
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
             var fused = new Dictionary<long, double>();
-            var sessionCap = maxPerSessionPerChannel > 0 ? maxPerSessionPerChannel : (int?)null;
 
             if (IndexText.ForQuery(query) is { } match)
             {
                 args.Add("match", match);
                 args.Add("candidates", candidates);
+                args.Add("maxPerSession", DefaultRawMaxPerSessionPerChannel);
                 var filterClause = where.Length == 0 ? "" : " AND " + where;
-                string sql;
-                if (sessionCap is { } cap)
-                {
-                    args.Add("maxPerSession", cap);
-                    sql = $"""
-                        WITH matched AS (
-                            SELECT
-                                c.id,
-                                c.source,
-                                c.ordinal,
-                                {RawBm25} AS score
-                            FROM raw_fts f
-                            JOIN chunks c ON c.id = f.rowid
-                            JOIN raw_sessions r ON r.id = c.source
-                            WHERE raw_fts MATCH @match{filterClause}
-                        ),
-                        capped AS (
-                            SELECT
-                                id,
-                                source,
-                                ordinal,
-                                score,
-                                ROW_NUMBER() OVER (PARTITION BY source ORDER BY score ASC, ordinal ASC) AS rn
-                            FROM matched
-                        )
-                        SELECT id
-                        FROM capped
-                        WHERE rn <= @maxPerSession
-                        ORDER BY score ASC, source ASC, ordinal ASC
-                        LIMIT @candidates
-                        """;
-                }
-                else
-                {
-                    sql = $"""
-                        SELECT c.id
+                var sql = $"""
+                    WITH matched AS (
+                        SELECT
+                            c.id,
+                            c.source,
+                            c.ordinal,
+                            {RawBm25} AS score
                         FROM raw_fts f
                         JOIN chunks c ON c.id = f.rowid
                         JOIN raw_sessions r ON r.id = c.source
                         WHERE raw_fts MATCH @match{filterClause}
-                        ORDER BY {RawBm25}, c.source, c.ordinal
-                        LIMIT @candidates
-                        """;
-                }
+                    ),
+                    capped AS (
+                        SELECT
+                            id,
+                            source,
+                            ordinal,
+                            score,
+                            ROW_NUMBER() OVER (PARTITION BY source ORDER BY score ASC, ordinal ASC) AS rn
+                        FROM matched
+                    )
+                    SELECT id
+                    FROM capped
+                    WHERE rn <= @maxPerSession
+                    ORDER BY score ASC, source ASC, ordinal ASC
+                    LIMIT @candidates
+                    """;
                 var rank = 0;
                 foreach (var id in _connection.Query<long>(sql, args))
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
@@ -912,7 +895,7 @@ internal sealed class SearchIndex : IDisposable
             if (vector is not null)
             {
                 var rank = 0;
-                foreach (var id in NearestRaw(vector, filter, candidates, sessionCap))
+                foreach (var id in NearestRaw(vector, filter, candidates, DefaultRawMaxPerSessionPerChannel))
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
             }
 

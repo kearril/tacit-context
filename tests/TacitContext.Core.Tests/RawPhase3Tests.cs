@@ -328,6 +328,51 @@ public sealed class RawPhase3Tests : IDisposable
 
         Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", null));
         Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", "   "));
+
+        // First entry exceeding 160 chars with additional entries still honors the 160-char cap and keeps (+N more).
+        var longFirstWithMore = "Bash: " + new string('a', 180) + "\nEdit: src/Other.cs\nRead: README.md";
+        var truncatedMulti = ContextSearch.FormatOptionChunkText("user: test\n[3 tools]\nassistant: ok", longFirstWithMore);
+        var digestLineMulti = truncatedMulti.Split('\n')[1];
+        Assert.StartsWith("[tools: ", digestLineMulti, StringComparison.Ordinal);
+        Assert.EndsWith(" (+2 more)]", digestLineMulti, StringComparison.Ordinal);
+        Assert.Contains("… (+2 more)]", digestLineMulti, StringComparison.Ordinal);
+        Assert.True(digestLineMulti.Length <= ContextSearch.MaxToolDigestLength);
+
+        // Multiple short entries that all fit omit (+N more).
+        var allFit = ContextSearch.FormatOptionChunkText("[2 tools]", "Edit: a.cs\nBash: dotnet test");
+        Assert.Equal("[tools: Edit: a.cs; Bash: dotnet test]", allFit);
+
+        // Inline mention of [2 tools] in dialogue text stays untouched; only the standalone placeholder line is replaced.
+        var inlineMention = "user: why did it render [2 tools] in logs?\n[2 tools]\nassistant: because of folding.";
+        var anchored = ContextSearch.FormatOptionChunkText(inlineMention, "Edit: a.cs\nBash: dotnet test");
+        Assert.Contains("user: why did it render [2 tools] in logs?", anchored, StringComparison.Ordinal);
+        Assert.Contains("\n[tools: Edit: a.cs; Bash: dotnet test]\n", anchored, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MergeRawDecisions_omits_duplicate_secondary_range_and_filters_non_finite_probabilities()
+    {
+        var items = new List<RawSearchItem>
+        {
+            new("m/c/2026-12/same-span", 20, 20, "2026-12-10", "my-app", "Same", "part 1", null, "chunk 1", "m", "c"),
+            new("m/c/2026-12/same-span", 20, 20, "2026-12-10", "my-app", "Same", "part 2", null, "chunk 2", "m", "c"),
+            new("m/c/2026-12/nan-session", 1, 5, "2026-12-10", "my-app", "Bad", "nan", null, "chunk 3", "m", "c"),
+            new("m/c/2026-12/inf-session", 1, 5, "2026-12-10", "my-app", "Inf", "inf", null, "chunk 4", "m", "c"),
+        };
+        var probs = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["o1"] = 0.40,
+            ["o2"] = 0.25,
+            ["o3"] = double.NaN,
+            ["o4"] = double.PositiveInfinity,
+            ["none"] = 0.05,
+        };
+
+        var merged = ContextSearch.MergeRawDecisions(items, probs);
+        var item = Assert.Single(merged);
+        Assert.Equal("m/c/2026-12/same-span", item.Source);
+        Assert.Equal(0.65, item.Probability!.Value, precision: 6);
+        Assert.Null(item.SecondaryRange);
     }
 
     [Fact]
