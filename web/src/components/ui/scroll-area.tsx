@@ -27,7 +27,7 @@ export function ScrollArea({
   const isHorizontal = orientation === "horizontal";
 
   return (
-    <ScrollAreaPrimitive.Root className={cn("relative overflow-hidden", className)}>
+    <ScrollAreaPrimitive.Root className={cn("relative max-w-full min-w-0 overflow-hidden", className)}>
       <ScrollAreaPrimitive.Viewport
         ref={viewportRef}
         {...(viewportTabIndex !== undefined ? { tabIndex: viewportTabIndex } : undefined)}
@@ -44,7 +44,7 @@ export function ScrollArea({
         <ScrollAreaPrimitive.Content
           // Override Base UI's default `min-width: fit-content` for vertical panes so wide children don't cause horizontal wobble.
           style={isHorizontal ? undefined : { minWidth: 0 }}
-          className={isHorizontal ? "min-w-full" : "flex min-h-full flex-col"}
+          className={isHorizontal ? "min-w-full" : "flex min-h-full w-full min-w-0 flex-col"}
         >
           {children}
         </ScrollAreaPrimitive.Content>

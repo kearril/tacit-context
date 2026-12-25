@@ -153,9 +153,9 @@ const ToolGroupRow = memo(function ToolGroupRow({
     firstTime && lastTime && firstTime !== lastTime ? `${firstTime}–${lastTime}` : firstTime || lastTime || null;
 
   return (
-    <li className="turn-row-virtual">
+    <li className="turn-row-virtual min-w-0">
       <details
-        className="raw-tool-group group rounded-2xl bg-surface/65 text-xs text-muted-foreground transition-colors open:bg-surface/75 hover:bg-surface/85"
+        className="raw-tool-group group min-w-0 rounded-2xl bg-surface/65 text-xs text-muted-foreground transition-colors open:bg-surface/75 hover:bg-surface/85"
         open={open}
         onToggle={(event) => {
           const nextOpen = event.currentTarget.open;
@@ -209,7 +209,7 @@ const TranscriptTurnRow = memo(function TranscriptTurnRow({
   return (
     <li
       className={cn(
-        "turn-row-virtual flex flex-col gap-2",
+        "turn-row-virtual flex min-w-0 flex-col gap-2",
         isUser ? "rounded-2xl bg-surface/85 px-4.5 py-3.5" : "px-1 py-0.5",
       )}
     >
@@ -886,7 +886,7 @@ export function RawPage() {
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
+    <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col px-8 py-7">
       <DetailSwap swapKey={loadedId ?? activeId}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -944,7 +944,7 @@ export function RawPage() {
           </div>
         </header>
 
-        <ol className={cn("flex flex-col gap-4 transition-opacity duration-150", isTurnsStale && "opacity-55")}>
+        <ol className={cn("flex min-w-0 flex-col gap-4 transition-opacity duration-150", isTurnsStale && "opacity-55")}>
           {transcriptEntries.map((entry) =>
             entry.kind === "tools" ? (
               <ToolGroupRow

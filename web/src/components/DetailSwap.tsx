@@ -13,7 +13,7 @@ function DetailSwapLayer({ children }: { readonly children: ReactNode }) {
       transition={VIEW_SWAP_ENTER}
       aria-hidden={!isPresent}
       inert={!isPresent}
-      className="col-start-1 row-start-1 flex w-full flex-col gap-6"
+      className="col-start-1 row-start-1 flex w-full min-w-0 flex-col gap-6"
     >
       {children}
     </m.div>
@@ -23,7 +23,7 @@ function DetailSwapLayer({ children }: { readonly children: ReactNode }) {
 /** Cross-fades swapped panel content in place: outgoing fades out while incoming rises 16px. */
 export function DetailSwap({ swapKey, children }: { readonly swapKey: string; readonly children: ReactNode }) {
   return (
-    <div className="grid w-full">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)]">
       <AnimatePresence initial={false} mode="sync">
         <DetailSwapLayer key={swapKey}>{children}</DetailSwapLayer>
       </AnimatePresence>

@@ -42,7 +42,7 @@ function MarkdownCodeBlock({ children }: { readonly children?: ReactNode }) {
   const codeText = extractText(children).replace(/\n$/, "");
 
   return (
-    <div className="prose-code-block group my-3.5 overflow-hidden rounded-2xl border border-border/60 bg-surface/55">
+    <div className="prose-code-block group my-3.5 max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-surface/55">
       <div className="flex items-center justify-between gap-2 border-b border-border/45 px-3.5 py-1.5">
         <span className="font-mono text-[11px] font-medium tracking-wide text-muted-foreground/85 lowercase select-none">
           {language ?? ""}
@@ -65,7 +65,7 @@ function MarkdownCodeBlock({ children }: { readonly children?: ReactNode }) {
 export function MarkdownView({ markdown, className }: { readonly markdown: string; readonly className?: string }) {
   const prepared = useMemo(() => rewriteWikilinks(markdown), [markdown]);
   return (
-    <div className={cn("prose-tacit", className)}>
+    <div className={cn("prose-tacit min-w-0", className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         urlTransform={(url) => (url.startsWith(WIKILINK_SCHEME) ? url : defaultUrlTransform(url))}
