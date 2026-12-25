@@ -627,6 +627,204 @@ class ReferencePluginTests(unittest.TestCase):
                     self.assertNotEqual(returncode, 0)
                     self.assertTrue(stderr.strip())
 
+    def test_command_tools_prefer_raw_command_over_description_and_keep_edit_format(self) -> None:
+        base_payload = {
+            "version": "1.1",
+            "client": "test",
+            "machine": "dev-box",
+            "idleMinutes": 5,
+            "force": True,
+            "known": {},
+        }
+        expected_cmd = "dotnet test tests/Core.Tests --filter Chunker"
+        multiline_cmd = "cd /work/my-app &&\n  cargo nextest run --workspace"
+        expected_multiline = "cd /work/my-app && cargo nextest run --workspace"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Claude Code: Bash has both description and command; Edit has description and file_path.
+            claude_dir = root / "claude"
+            claude_proj = claude_dir / "my-app"
+            claude_proj.mkdir(parents=True)
+            claude_file = claude_proj / "cmd-fidelity.jsonl"
+            claude_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "user", "cwd": "/work/my-app", "timestamp": "2026-11-12T10:00:00Z", "message": {"content": "Run Chunker tests and update Chunk.cs."}}),
+                        json.dumps(
+                            {
+                                "type": "assistant",
+                                "timestamp": "2026-11-12T10:00:05Z",
+                                "message": {
+                                    "content": [
+                                        {
+                                            "type": "tool_use",
+                                            "name": "Bash",
+                                            "input": {
+                                                "command": expected_cmd,
+                                                "description": "Run Chunker unit tests",
+                                            },
+                                        },
+                                        {
+                                            "type": "tool_use",
+                                            "name": "Bash",
+                                            "input": {
+                                                "cmd": multiline_cmd,
+                                                "description": "Run Rust workspace tests",
+                                            },
+                                        },
+                                        {
+                                            "type": "tool_use",
+                                            "name": "Edit",
+                                            "input": {
+                                                "file_path": "/work/my-app/src/Chunker.cs",
+                                                "description": "Tighten overlap window",
+                                            },
+                                        },
+                                        {"type": "text", "text": "Tests passed and overlap window updated."},
+                                    ]
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(claude_file)
+
+            claude_events = run_plugin_in_process("claude.py", base_payload, args=["--sessions-dir", str(claude_dir)])
+            claude_tools = [e["summary"] for e in claude_events[0]["entries"] if e["role"] == "tool"]
+            self.assertEqual(
+                claude_tools,
+                [
+                    f"Bash: {expected_cmd}",
+                    f"Bash: {expected_multiline}",
+                    "Edit: Tighten overlap window (src/Chunker.cs)",
+                ],
+            )
+
+            # 2. omp: bash has both intent and command; edit has intent and path.
+            omp_dir = root / "omp"
+            omp_dir.mkdir(parents=True)
+            omp_file = omp_dir / "cmd-fidelity.jsonl"
+            omp_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "session", "cwd": "/work/my-app", "timestamp": "2026-11-12T11:00:00Z"}),
+                        json.dumps({"type": "message", "timestamp": "2026-11-12T11:00:01Z", "message": {"role": "user", "content": "Run Chunker tests and update Chunk.cs."}}),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:05Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "toolCall",
+                                            "name": "bash",
+                                            "intent": "Run Chunker unit tests",
+                                            "arguments": {"command": expected_cmd},
+                                        },
+                                        {
+                                            "type": "toolCall",
+                                            "name": "shell",
+                                            "intent": "Run Rust workspace tests",
+                                            "arguments": {"cmd": multiline_cmd},
+                                        },
+                                        {
+                                            "type": "toolCall",
+                                            "name": "edit",
+                                            "intent": "Tighten overlap window",
+                                            "arguments": {"path": "/work/my-app/src/Chunker.cs"},
+                                        },
+                                        {"type": "text", "text": "Tests passed and overlap window updated."},
+                                    ],
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(omp_file)
+
+            omp_events = run_plugin_in_process("omp.py", base_payload, args=["--sessions-dir", str(omp_dir)])
+            omp_tools = [e["summary"] for e in omp_events[0]["entries"] if e["role"] == "tool"]
+            self.assertEqual(
+                omp_tools,
+                [
+                    f"bash: {expected_cmd}",
+                    f"shell: {expected_multiline}",
+                    "edit: Tighten overlap window (src/Chunker.cs)",
+                ],
+            )
+
+            # 3. Antigravity: run_command has both toolSummary and CommandLine; edit_file has toolSummary and Path.
+            agy_dir = root / "agy" / "brain"
+            agy_logs = agy_dir / "conv-cmd" / ".system_generated" / "logs"
+            agy_logs.mkdir(parents=True)
+            agy_file = agy_logs / "transcript_full.jsonl"
+            agy_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "USER_INPUT", "created_at": "2026-11-12T12:00:00Z", "content": "<USER_REQUEST>Run Chunker tests and update Chunk.cs.</USER_REQUEST>"}),
+                        json.dumps(
+                            {
+                                "type": "PLANNER_RESPONSE",
+                                "created_at": "2026-11-12T12:00:05Z",
+                                "content": "Tests passed and overlap window updated.",
+                                "tool_calls": [
+                                    {
+                                        "name": "run_command",
+                                        "args": json.dumps(
+                                            {
+                                                "CommandLine": expected_cmd,
+                                                "toolSummary": '"Run Chunker unit tests"',
+                                            }
+                                        ),
+                                    },
+                                    {
+                                        "name": "run_command",
+                                        "args": json.dumps(
+                                            {
+                                                "CommandLine": multiline_cmd,
+                                                "toolSummary": "Run Rust workspace tests",
+                                            }
+                                        ),
+                                    },
+                                    {
+                                        "name": "edit_file",
+                                        "args": json.dumps(
+                                            {
+                                                "Path": "/work/my-app/src/Chunker.cs",
+                                                "toolSummary": '"Tighten overlap window"',
+                                            }
+                                        ),
+                                    },
+                                ],
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(agy_file)
+
+            agy_events = run_plugin_in_process("antigravity.py", base_payload, args=["--sessions-dir", str(agy_dir)])
+            agy_tools = [e["summary"] for e in agy_events[0]["entries"] if e["role"] == "tool"]
+            self.assertEqual(
+                agy_tools,
+                [
+                    f"run_command: {expected_cmd}",
+                    f"run_command: {expected_multiline}",
+                    "edit_file: Tighten overlap window (src/Chunker.cs)",
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

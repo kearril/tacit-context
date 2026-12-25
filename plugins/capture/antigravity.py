@@ -32,8 +32,8 @@ ACTION_TOOLS = frozenset(
         "delete_file",
     }
 )
+COMMAND_KEYS = ("commandline", "command", "cmd")
 PATH_KEYS = ("path", "absolutepath", "targetfile", "file_path", "filepath")
-SUMMARY_KEYS = ("commandline", "command", "cmd", "path", "absolutepath", "targetfile", "file_path", "filepath")
 MIN_SINGLE_TURN_CHARS = 40
 
 USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>")
@@ -169,6 +169,12 @@ def tool_summary(name: str, raw_args: Any) -> str:
     fields = unwrap_object(raw_args)
     lower_strings = {k.lower(): v for k, v in fields.items() if isinstance(v, str)}
 
+    cmd = next((lower_strings[k] for k in COMMAND_KEYS if lower_strings.get(k, "").strip()), None)
+    if cmd:
+        line = WHITESPACE_RE.sub(" ", cmd).strip()
+        if line:
+            return f"{head}: {line}"
+
     summary = strip_outer_quotes(lower_strings.get("toolsummary"))
     clean_intent = WHITESPACE_RE.sub(" ", summary).strip() if summary else ""
     if clean_intent:
@@ -176,7 +182,7 @@ def tool_summary(name: str, raw_args: Any) -> str:
         suffix = short_path(path, clean_intent)
         return f"{head}: {clean_intent} ({suffix})" if suffix else f"{head}: {clean_intent}"
 
-    arg = next((lower_strings[k] for k in SUMMARY_KEYS if lower_strings.get(k, "").strip()), None)
+    arg = next((lower_strings[k] for k in PATH_KEYS if lower_strings.get(k, "").strip()), None)
     if arg is None:
         arg = next((v for v in lower_strings.values() if v.strip() and "\n" not in v), None)
     if arg:
