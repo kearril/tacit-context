@@ -90,6 +90,8 @@ internal sealed class SearchIndex : IDisposable
     internal const int DefaultRawChannelCandidates = 80;
     internal const int DefaultRawMaxPerSessionPerChannel = 3;
     private const int RrfK = 60;
+    // Steeper RRF smoothing for raw's 80-candidate channels so deep dual-channel tail noise (rank 35-80) cannot outrank a top single-channel semantic hit.
+    private const int RawRrfK = 15;
     private const string PagesBm25 = "bm25(pages_fts, 2.0, 1.0)";
     private const string RawBm25 = "bm25(raw_fts, 0.35, 1.0, 0.55)";
 
@@ -838,7 +840,7 @@ internal sealed class SearchIndex : IDisposable
 
     /// <summary>
     /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and per-channel
-    /// per-session caps, fused by RRF (k = 60) without mathematical time decay.
+    /// per-session caps, fused by RRF (k = 15) without mathematical time decay.
     /// </summary>
     public IReadOnlyList<ChunkHit> SearchRaw(
         string query,
@@ -904,14 +906,14 @@ internal sealed class SearchIndex : IDisposable
                 }
                 var rank = 0;
                 foreach (var id in _connection.Query<long>(sql, args))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
             }
 
             if (vector is not null)
             {
                 var rank = 0;
                 foreach (var id in NearestRaw(vector, filter, candidates, sessionCap))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
+                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
             }
 
             return LoadRankedChunksLocked(fused);

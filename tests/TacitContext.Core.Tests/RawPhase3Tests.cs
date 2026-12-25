@@ -329,4 +329,73 @@ public sealed class RawPhase3Tests : IDisposable
         Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", null));
         Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", "   "));
     }
+
+    [Fact]
+    public async Task SearchRaw_steep_rrf_prevents_deep_dual_channel_tail_from_outranking_single_channel_top1()
+    {
+        // Semantic top-1 session has zero lexical match for "common_term".
+        // 24 semantic-only sessions occupy vector ranks 2..25 (no lexical match), pushing 30 dual-channel
+        // distractors containing "common_term" into vector ranks 26..55 (while occupying FTS ranks 1..30).
+        // With k=15, single-channel rank 1 (1/16 = 0.0625) outranks most deep dual-channel distractors and stays
+        // well inside Reserve=16; with k=60, all 30 dual-channel distractors would outrank it (rank >= 31).
+        const string semanticTop1 = "workstation/claude/2026-12/semantic-top1";
+        WriteTranscript(semanticTop1, [
+            """{"ts":"2026-12-10T09:00:00Z","role":"meta","title":"Semantic winner","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"Completely paraphrased preference question."}""",
+            """{"ts":"2026-12-10T09:01:00Z","role":"assistant","text":"Distinct semantic answer with zero lexical overlap."}""",
+        ]);
+
+        for (var i = 1; i <= 24; i++)
+        {
+            var id = $"workstation/claude/2026-12/sem-mid-{i:00}";
+            WriteTranscript(id, [
+                $$"""{"ts":"2026-12-05T09:{{i:00}}:00Z","role":"meta","title":"SemMid {{i:00}}","cwd":"/work/my-app"}""",
+                $$"""{"ts":"2026-12-05T09:{{i:00}}:00Z","role":"user","text":"Paraphrased topic {{i:00}} without lexical overlap."}""",
+                $$"""{"ts":"2026-12-05T09:{{i:00}}:30Z","role":"assistant","text":"SemMid reply {{i:00}}."}""",
+            ]);
+        }
+
+        for (var i = 1; i <= 30; i++)
+        {
+            var id = $"workstation/claude/2026-12/noise-{i:00}";
+            WriteTranscript(id, [
+                $$"""{"ts":"2026-12-01T09:{{i:00}}:00Z","role":"meta","title":"Noise {{i:00}}","cwd":"/work/my-app"}""",
+                $$"""{"ts":"2026-12-01T09:{{i:00}}:00Z","role":"user","text":"Filler {{i:00}} mentioning common_term."}""",
+                $$"""{"ts":"2026-12-01T09:{{i:00}}:30Z","role":"assistant","text":"Unrelated reply {{i:00}}."}""",
+            ]);
+        }
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, "stub-embed");
+        index.SyncAll();
+
+        await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(t =>
+        {
+            if (t.Contains("Semantic winner", StringComparison.Ordinal))
+                return new[] { 1.0f, 0.0f };
+            float x;
+            if (t.Contains("SemMid ", StringComparison.Ordinal))
+            {
+                var idx = t.IndexOf("SemMid ", StringComparison.Ordinal);
+                var n = int.Parse(t.AsSpan(idx + 7, 2));
+                x = 0.95f - (n * 0.01f); // 0.94 down to 0.71 (vector ranks 2..25)
+            }
+            else
+            {
+                var idx = t.IndexOf("Noise ", StringComparison.Ordinal);
+                var n = idx >= 0 ? int.Parse(t.AsSpan(idx + 6, 2)) : 30;
+                x = 0.65f - (n * 0.015f); // 0.635 down to 0.20 (vector ranks 26..55)
+            }
+            var y = MathF.Sqrt(MathF.Max(0.0001f, 1.0f - (x * x)));
+            return new[] { x, y };
+        }).ToArray()), CancellationToken.None);
+
+        var hits = index.SearchRaw("common_term", vector: [1.0f, 0.0f], new RawFilter());
+        var rank = hits.Select((h, idx) => (h.Source, Rank: idx + 1))
+            .First(x => x.Source == semanticTop1)
+            .Rank;
+
+        // Under k=60, all 30 dual-channel distractors would outrank semantic-top1 (rank >= 31).
+        // Under k=15, semantic-top1 stays well inside Reserve=16.
+        Assert.True(rank <= 16, $"Expected semantic top-1 within Reserve=16, got rank {rank}.");
+    }
 }
