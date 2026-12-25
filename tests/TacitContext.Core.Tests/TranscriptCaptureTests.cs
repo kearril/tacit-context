@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using TacitContext.Core.Transcripts;
 
@@ -285,5 +286,159 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.False(File.Exists(Path.Combine(Raw, "dev-box/claude/2026-11/s1.jsonl")));
         Assert.False(File.Exists(Path.Combine(State, "capture.db")));
         Assert.Equal("init", TestHome.Git(Raw, "log", "-1", "--format=%s").Trim());
+    }
+
+    [Fact]
+    public async Task Capture_runs_track_success_no_change_failure_redaction_truncation_and_recovery()
+    {
+        var flagFile = _home.PathFor("fail-flag.txt");
+        var claudeScript = WriteScript("claude-obs.py", $$"""
+            import json, os, sys
+            req = json.loads(sys.stdin.read())
+            flag = {{JsonSerializer.Serialize(flagFile)}}
+            if os.path.exists(flag):
+                mode = open(flag, encoding="utf-8").read().strip()
+                if mode == "fail":
+                    sys.stderr.write(
+                        "Traceback (most recent call last):\n"
+                        + "  File \"claude.py\", line 42\n"
+                        + "Authorization: Bearer sk-secret-1234567890abcdefghijklmnop\n"
+                        + ("noise " * 60)
+                        + "\nKeyError: 'messages'\n"
+                    )
+                    sys.exit(7)
+            if req["known"].get("k1") != "c1":
+                print(json.dumps({
+                    "type": "session", "key": "k1", "id": "s1", "cursor": "c1",
+                    "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "Captured once."}]
+                }))
+            """);
+        var otherScript = WriteScript("other-obs.py", """
+            import sys
+            sys.stdin.read()
+            """);
+
+        var collector = Collector();
+        var t0 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+
+        // 1. First scan produces a new session -> all three timestamps set, lastError null.
+        var first = await collector.ScanAsync([PluginSource("claude", claudeScript), PluginSource("omp", otherScript)], dryRun: false, CancellationToken.None);
+        Assert.Equal(1, first.Added);
+        var afterFirst = collector.Marks.ReadRuns();
+        Assert.Equal(t0, afterFirst["claude"].LastRunAt);
+        Assert.Equal(t0, afterFirst["claude"].LastOkAt);
+        Assert.Equal(t0, afterFirst["claude"].LastCapturedAt);
+        Assert.Null(afterFirst["claude"].LastError);
+        Assert.Equal(t0, afterFirst["omp"].LastRunAt);
+        Assert.Equal(t0, afterFirst["omp"].LastOkAt);
+        Assert.Null(afterFirst["omp"].LastCapturedAt);
+        Assert.Null(afterFirst["omp"].LastError);
+
+        // 2. Subsequent no-change scan advances lastRunAt & lastOkAt but keeps lastCapturedAt.
+        _home.Clock.Elapse(TimeSpan.FromHours(2));
+        var t1 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+        var second = await collector.ScanAsync([PluginSource("claude", claudeScript)], dryRun: false, CancellationToken.None);
+        Assert.Equal((0, 0), (second.Added, second.Updated));
+        var afterSecond = collector.Marks.ReadRuns();
+        Assert.Equal(t1, afterSecond["claude"].LastRunAt);
+        Assert.Equal(t1, afterSecond["claude"].LastOkAt);
+        Assert.Equal(t0, afterSecond["claude"].LastCapturedAt);
+        Assert.Null(afterSecond["claude"].LastError);
+        // Single-client scan leaves other clients untouched.
+        Assert.Equal(t0, afterSecond["omp"].LastRunAt);
+
+        // 3. Dry-run failure must NOT overwrite persisted run status.
+        File.WriteAllText(flagFile, "fail");
+        _home.Clock.Elapse(TimeSpan.FromMinutes(10));
+        var dryFailed = await collector.ScanAsync([PluginSource("claude", claudeScript)], dryRun: true, CancellationToken.None);
+        Assert.NotNull(dryFailed.Clients[0].Error);
+        Assert.Equal(afterSecond["claude"], collector.Marks.ReadRuns()["claude"]);
+
+        // 4. Real failure redacts secrets, collapses newlines, keeps exit-code prefix, truncates <= 240 chars,
+        //    preserves lastOkAt/lastCapturedAt, and does not disturb healthy peers.
+        _home.Clock.Elapse(TimeSpan.FromMinutes(20));
+        var t2 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+        var failed = await collector.ScanAsync([PluginSource("claude", claudeScript), PluginSource("omp", otherScript)], dryRun: false, CancellationToken.None);
+        Assert.NotNull(failed.Clients[0].Error);
+        Assert.Null(failed.Clients[1].Error);
+        var afterFail = collector.Marks.ReadRuns();
+        var claudeFail = afterFail["claude"];
+        Assert.Equal(t2, claudeFail.LastRunAt);
+        Assert.Equal(t1, claudeFail.LastOkAt);
+        Assert.Equal(t0, claudeFail.LastCapturedAt);
+        Assert.NotNull(claudeFail.LastError);
+        Assert.StartsWith("Plugin exited with code 7: ", claudeFail.LastError, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', claudeFail.LastError);
+        Assert.DoesNotContain('\r', claudeFail.LastError);
+        Assert.True(claudeFail.LastError.Length <= 240, $"Expected <= 240 chars, got {claudeFail.LastError.Length}.");
+        Assert.DoesNotContain("sk-secret-", claudeFail.LastError, StringComparison.Ordinal);
+        Assert.Contains("KeyError: 'messages'", claudeFail.LastError, StringComparison.Ordinal);
+        Assert.Equal(t2, afterFail["omp"].LastOkAt);
+        Assert.Null(afterFail["omp"].LastError);
+
+        // Also check short stderr secret is explicitly redacted to [REDACTED].
+        var shortRedacted = TranscriptCollector.FormatRunError(
+            "Plugin exited with code 2.",
+            "Plugin exited with code 2: ",
+            "fail\nAuthorization: Bearer sk-short-1234567890abcdefghij");
+        Assert.StartsWith("Plugin exited with code 2: ", shortRedacted, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", shortRedacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-short-", shortRedacted, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', shortRedacted);
+
+        // 5. Persisted across fresh CaptureMarks instances (service restart).
+        var reloaded = new CaptureMarks(State).ReadRuns();
+        Assert.Equal(claudeFail, reloaded["claude"]);
+        Assert.Equal(afterFail["omp"], reloaded["omp"]);
+
+        // 6. Recovery clears lastError and advances lastOkAt while retaining lastCapturedAt.
+        File.Delete(flagFile);
+        _home.Clock.Elapse(TimeSpan.FromMinutes(15));
+        var t3 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+        var recovered = await collector.ScanAsync([PluginSource("claude", claudeScript)], dryRun: false, CancellationToken.None);
+        Assert.Null(recovered.Clients[0].Error);
+        var afterRecover = collector.Marks.ReadRuns()["claude"];
+        Assert.Equal(t3, afterRecover.LastRunAt);
+        Assert.Equal(t3, afterRecover.LastOkAt);
+        Assert.Equal(t0, afterRecover.LastCapturedAt);
+        Assert.Null(afterRecover.LastError);
+    }
+
+    [Fact]
+    public void Read_runs_handles_missing_db_and_legacy_db_without_side_effects()
+    {
+        var marks = new CaptureMarks(State);
+        Assert.Empty(marks.ReadRuns());
+        Assert.False(File.Exists(marks.DatabasePath));
+
+        // Simulate a legacy capture.db that has capture_marks but no capture_runs table yet.
+        Directory.CreateDirectory(State);
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = marks.DatabasePath, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE capture_marks (
+                    client TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    cursor TEXT NOT NULL,
+                    output TEXT NOT NULL,
+                    PRIMARY KEY (client, key)
+                );
+                INSERT INTO capture_marks (client, key, cursor, output) VALUES ('claude', 'k1', 'c1', 'dev-box/claude/2026-11/s1.jsonl');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Empty(marks.ReadRuns());
+
+        // ReadRuns must not have created capture_runs via write DDL on the legacy database.
+        using (var verify = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = marks.DatabasePath, Pooling = false }.ToString()))
+        {
+            verify.Open();
+            using var cmd = verify.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'capture_runs'";
+            Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
+        }
     }
 }

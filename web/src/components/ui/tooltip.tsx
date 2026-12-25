@@ -18,6 +18,7 @@ function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
 
 function TooltipContent({
   className,
+  variant = "pill",
   side = "top",
   sideOffset = 8,
   align = "center",
@@ -25,7 +26,9 @@ function TooltipContent({
   children,
   ...props
 }: TooltipPrimitive.Popup.Props &
-  Pick<TooltipPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+  Pick<TooltipPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset"> & {
+    readonly variant?: "pill" | "card";
+  }) {
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
@@ -38,7 +41,10 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "jade-glass-strong z-[70] inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] leading-snug font-medium text-foreground",
+            "jade-glass-strong z-[70] origin-(--transform-origin) text-[12px] leading-snug text-foreground",
+            variant === "card"
+              ? "flex w-fit max-w-[300px] flex-col items-start gap-1 rounded-2xl px-3.5 py-2.5 text-left font-normal break-words"
+              : "inline-flex w-fit max-w-xs items-center gap-1.5 rounded-full px-3 py-1.5 font-medium",
             className,
           )}
           {...props}
@@ -52,11 +58,13 @@ function TooltipContent({
 
 function TooltipHint({
   content,
+  variant = "pill",
   side = "top",
   sideOffset = 8,
   children,
 }: {
   readonly content: ReactNode;
+  readonly variant?: "pill" | "card";
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly sideOffset?: number;
   readonly children: ReactElement;
@@ -67,7 +75,7 @@ function TooltipHint({
   return (
     <Tooltip>
       <TooltipTrigger render={children} />
-      <TooltipContent side={side} sideOffset={sideOffset}>
+      <TooltipContent variant={variant} side={side} sideOffset={sideOffset}>
         {content}
       </TooltipContent>
     </Tooltip>

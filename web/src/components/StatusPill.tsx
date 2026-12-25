@@ -14,7 +14,7 @@ import {
 } from "@/api/queries";
 import { StatusDot } from "@/components/StatusIndicator";
 import { TooltipHint } from "@/components/ui/tooltip";
-import { copy } from "@/copy";
+import { clientDisplayName, copy } from "@/copy";
 import { resolveHealth } from "@/lib/health";
 import { JELLY_SPRING, LIQUID_SPRING } from "@/lib/motion";
 import { paths } from "@/lib/routes";
@@ -146,8 +146,13 @@ export function StatusPill() {
   function handleScan() {
     scanMutation.mutate(undefined, {
       onSuccess: (res) => {
-        const added = res.clients.reduce((sum, c) => sum + c.added, 0);
-        toast.success(copy.raw.scanDone(added));
+        const failed = res.clients.filter((c) => Boolean(c.error));
+        if (failed.length > 0) {
+          const details = failed.map((c) => `${clientDisplayName(c.client)}（${c.error}）`).join("；");
+          toast.error(copy.raw.scanFailed(details));
+          return;
+        }
+        toast.success(copy.raw.scanDone(res.added, res.updated));
       },
       onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
     });

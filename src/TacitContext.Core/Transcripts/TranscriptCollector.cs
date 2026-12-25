@@ -42,7 +42,7 @@ internal sealed partial class TranscriptCollector(
     public const string ProtocolVersion = "1.1";
     public static readonly TimeSpan DefaultPluginTimeout = TimeSpan.FromSeconds(60);
 
-    private const int MaxErrorTailChars = 500;
+    private const int MaxStatusErrorChars = 240;
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -57,28 +57,64 @@ internal sealed partial class TranscriptCollector(
         var results = new List<ClientScanResult>(sources.Count);
         var stagedWrites = new Dictionary<string, string>(StringComparer.Ordinal);
         var pendingMarks = new List<(string Client, List<CaptureMarkUpdate> Updates)>();
-        var now = time.GetUtcNow();
+        var immediateRuns = new List<CaptureRunUpdate>();
+        var committedRuns = new List<CaptureRunUpdate>();
 
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = await ScanClientAsync(source, now, force, rescan, stagedWrites, cancellationToken);
+            var outcome = await ScanClientAsync(source, force, rescan, stagedWrites, cancellationToken);
             results.Add(outcome.Result);
             if (outcome.Marks is { Count: > 0 } updates)
                 pendingMarks.Add((source.Client, updates));
+
+            var runUpdate = new CaptureRunUpdate(
+                source.Client,
+                outcome.CompletedAt,
+                Succeeded: outcome.Result.Error is null,
+                Captured: outcome.HasFileWrites,
+                Error: outcome.Result.Error);
+            if (outcome.Result.Error is not null || !outcome.HasFileWrites)
+                immediateRuns.Add(runUpdate);
+            else
+                committedRuns.Add(runUpdate);
         }
 
         if (!dryRun)
         {
-            foreach (var (fullPath, content) in stagedWrites)
-                TextFile.Write(fullPath, content, hasBom: false);
+            try
+            {
+                foreach (var (fullPath, content) in stagedWrites)
+                    TextFile.Write(fullPath, content, hasBom: false);
 
-            // Commit first so a failed commit leaves watermarks behind and the next scan retries cleanly.
-            if (stagedWrites.Count > 0)
-                await CommitAsync();
+                // Commit first so a failed commit leaves watermarks behind and the next scan retries cleanly.
+                if (stagedWrites.Count > 0)
+                    await CommitAsync();
 
-            foreach (var (client, updates) in pendingMarks)
-                _marks.CommitClient(client, updates);
+                foreach (var (client, updates) in pendingMarks)
+                    _marks.CommitClient(client, updates);
+            }
+            catch
+            {
+                // Persist plugin failures and no-write completions even when another client's disk/git commit fails.
+                try
+                {
+                    _marks.RecordRuns(immediateRuns);
+                }
+                catch (Exception recordError)
+                {
+                    logger.LogWarning(recordError, "Could not persist capture run status after commit failure.");
+                }
+                throw;
+            }
+
+            if (immediateRuns.Count > 0 || committedRuns.Count > 0)
+            {
+                var allRuns = new List<CaptureRunUpdate>(immediateRuns.Count + committedRuns.Count);
+                allRuns.AddRange(immediateRuns);
+                allRuns.AddRange(committedRuns);
+                _marks.RecordRuns(allRuns);
+            }
         }
 
         return new TranscriptScan(
@@ -90,9 +126,8 @@ internal sealed partial class TranscriptCollector(
             results);
     }
 
-    private async Task<(ClientScanResult Result, List<CaptureMarkUpdate>? Marks)> ScanClientAsync(
+    private async Task<(ClientScanResult Result, List<CaptureMarkUpdate>? Marks, bool HasFileWrites, string CompletedAt)> ScanClientAsync(
         TranscriptSource source,
-        DateTimeOffset now,
         bool force,
         bool rescan,
         Dictionary<string, string> stagedWrites,
@@ -105,6 +140,7 @@ internal sealed partial class TranscriptCollector(
         var payload = BuildRequestJson(source, force, knownForPlugin);
 
         var run = await RunPluginAsync(source, payload, cancellationToken);
+        var completedAt = Iso(time.GetUtcNow());
         if (run.Stderr.Length > 0)
         {
             if (run.Error is not null)
@@ -116,14 +152,14 @@ internal sealed partial class TranscriptCollector(
         if (run.Error is not null)
         {
             logger.LogWarning("Capture plugin for {Client} failed: {Error}", source.Client, run.Error);
-            return (new ClientScanResult(source.Client, 0, 0, 0, 0, 0, run.Error), null);
+            return (new ClientScanResult(source.Client, 0, 0, 0, 0, 0, run.Error), null, false, completedAt);
         }
 
         // Only reached on exit code 0: parse NDJSON events and stage writes atomically for this client.
         var clientWrites = new Dictionary<string, string>(StringComparer.Ordinal);
         var markUpdates = new List<CaptureMarkUpdate>();
         int added = 0, updated = 0, waiting = 0, skipped = 0, redactions = 0;
-        var fallbackTs = Iso(now);
+        var fallbackTs = completedAt;
 
         var lineNumber = 0;
         using var reader = new StringReader(run.Stdout);
@@ -188,7 +224,7 @@ internal sealed partial class TranscriptCollector(
         foreach (var (path, content) in clientWrites)
             stagedWrites[path] = content;
 
-        return (new ClientScanResult(source.Client, added, updated, waiting, skipped, redactions), markUpdates);
+        return (new ClientScanResult(source.Client, added, updated, waiting, skipped, redactions), markUpdates, clientWrites.Count > 0, completedAt);
     }
 
     private void ProcessSessionEvent(
@@ -345,37 +381,56 @@ internal sealed partial class TranscriptCollector(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new PluginRun("", "", $"Failed to start plugin \"{source.Capture[0]}\": {exception.Message}");
+            var message = FormatRunError(
+                $"Failed to start plugin \"{source.Capture[0]}\".",
+                $"Failed to start plugin \"{source.Capture[0]}\": ",
+                exception.Message);
+            return new PluginRun("", "", message);
         }
 
         var stderr = result.Stderr.Trim();
         if (result.TimedOut)
         {
-            var tail = ErrorTail(stderr);
-            var message = tail.Length > 0
-                ? $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s: {tail}"
-                : $"Plugin timed out after {(int)Math.Ceiling(_pluginTimeout.TotalSeconds)}s.";
+            var seconds = (int)Math.Ceiling(_pluginTimeout.TotalSeconds);
+            var message = FormatRunError(
+                $"Plugin timed out after {seconds}s.",
+                $"Plugin timed out after {seconds}s: ",
+                stderr);
             return new PluginRun("", stderr, message);
         }
 
         if (result.ExitCode != 0)
         {
-            var tail = ErrorTail(stderr);
-            var message = tail.Length > 0
-                ? $"Plugin exited with code {result.ExitCode}: {tail}"
-                : $"Plugin exited with code {result.ExitCode}.";
+            var message = FormatRunError(
+                $"Plugin exited with code {result.ExitCode}.",
+                $"Plugin exited with code {result.ExitCode}: ",
+                stderr);
             return new PluginRun("", stderr, message);
         }
 
         return new PluginRun(result.Stdout, stderr, null);
     }
 
-    private static string ErrorTail(string stderr)
+    internal static string FormatRunError(string emptyMessage, string prefix, string? rawDetail)
     {
-        if (string.IsNullOrWhiteSpace(stderr))
-            return "";
-        var trimmed = stderr.Trim();
-        return trimmed.Length <= MaxErrorTailChars ? trimmed : "…" + trimmed[^MaxErrorTailChars..];
+        var detail = "";
+        if (!string.IsNullOrWhiteSpace(rawDetail))
+        {
+            var hits = 0;
+            detail = CollapseWhitespace().Replace(Redaction.Apply(rawDetail, ref hits), " ").Trim();
+        }
+
+        if (detail.Length == 0)
+            return emptyMessage.Length <= MaxStatusErrorChars
+                ? emptyMessage
+                : emptyMessage[..(MaxStatusErrorChars - 1)] + "…";
+
+        var budget = MaxStatusErrorChars - prefix.Length;
+        if (budget <= 1)
+            return prefix[..(MaxStatusErrorChars - 1)] + "…";
+        return detail.Length <= budget
+            ? prefix + detail
+            : prefix + "…" + detail[^(budget - 1)..];
     }
 
     private string BuildRequestJson(TranscriptSource source, bool force, Dictionary<string, string> known)
@@ -474,4 +529,7 @@ internal sealed partial class TranscriptCollector(
 
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9._-]*$")]
     public static partial Regex SafeId();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex CollapseWhitespace();
 }

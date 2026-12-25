@@ -1,4 +1,4 @@
-import { copy } from "@/copy";
+import { clientDisplayName, copy } from "@/copy";
 import type { TacitStatus } from "@/lib/format";
 
 const t = copy.overview;
@@ -48,6 +48,16 @@ export function resolveHealth(status: TacitStatus, warningCount = 0): HealthSumm
       tone: "warn",
       shortLabel: t.statusPill.repoShort,
       title: t.repoIssue(t.side.repoNames[brokenRepo.repo] ?? brokenRepo.repo, brokenRepo.state),
+      action: "logs",
+    };
+  }
+  const failedClients = status.clients.filter((c) => Boolean(c.capture?.lastError));
+  if (failedClients.length > 0) {
+    const names = failedClients.map((c) => clientDisplayName(c.name)).join(" / ");
+    return {
+      tone: "warn",
+      shortLabel: t.statusPill.captureShort,
+      title: t.captureIssue(names),
       action: "logs",
     };
   }

@@ -21,6 +21,7 @@ export const queryKeys = {
   rawTranscript: (id: string | null) => ["raw-transcript", id] as const,
   settings: ["settings"] as const,
   logs: ["logs"] as const,
+  serviceLogsPrefix: ["service-logs"] as const,
   serviceLogs: (dates: readonly string[]) => ["service-logs", dates] as const,
   todayWarnings: ["today-warnings"] as const,
 };
@@ -100,6 +101,9 @@ export function useRawScanMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.graph });
+      void qc.invalidateQueries({ queryKey: queryKeys.todayWarnings });
+      void qc.invalidateQueries({ queryKey: queryKeys.logs });
+      void qc.invalidateQueries({ queryKey: queryKeys.serviceLogsPrefix });
     },
   });
 }

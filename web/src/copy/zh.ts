@@ -56,6 +56,7 @@ export const zh = {
     restartProblem: (problem: string) => `上次重启已回滚：${problem}`,
     modelMissing: (roles: string) => `未配置 ${roles} 模型`,
     repoIssue: (repo: string, state: string) => `${repo} 同步${state === "paused" ? "已暂停" : "离线"}`,
+    captureIssue: (clients: string) => `${clients} 采集异常`,
     goSettings: "前往设置",
     goLogs: "查看日志",
     restarting: "正在重启…",
@@ -77,6 +78,7 @@ export const zh = {
       problemShort: "重启异常",
       modelShort: "缺模型",
       repoShort: "同步异常",
+      captureShort: "采集异常",
       warningsShort: (count: number) => `${count} 告警`,
       todayWarnings: (count: number) => `今日有 ${count} 条服务日志告警`,
       pin: "钉住",
@@ -134,9 +136,17 @@ export const zh = {
       openRaw: "查看完整会话原文",
       allWorkstreams: "全部",
       clientsActiveCount: (active: number, total: number) => `${active} / ${total} 活跃`,
-      clientTipFull: "已注入上下文 · 已开启采集（悬停高亮星海）",
-      clientTipInjected: "已注入上下文 · 未开启采集",
-      clientTipCaptured: "未注入上下文 · 已开启采集（悬停高亮星海）",
+      clientInjected: "已注入上下文",
+      clientNotInjected: "未注入上下文",
+      clientCaptureOff: "未开启采集",
+      clientCaptureAutoOff: "自动扫描已关闭",
+      clientCapturePending: "尚未扫描",
+      clientCaptureNoNew: "暂无新会话",
+      clientCaptureLastOk: (time: string) => `最近成功：${time}`,
+      clientCaptureLastNew: (time: string) => `最近新会话：${time}`,
+      clientCaptureFailedAt: (time: string) => `最近失败：${time}`,
+      clientCaptureError: (error: string) => `报错：${error}`,
+      clientCaptureClickLogs: "点击查看日志排障",
       clientTipIdle: "未注入上下文 · 点击前往设置",
     },
     side: {
@@ -218,7 +228,13 @@ export const zh = {
     filterClients: "客户端",
     filterMachines: "机器",
     clearFilters: "清空",
-    scanDone: (added: number) => (added > 0 ? `新增采集 ${added} 段会话` : "没有新的会话"),
+    scanDone: (added: number, updated: number) => {
+      if (added > 0 && updated > 0) return `新增 ${added} 段、更新 ${updated} 段会话`;
+      if (added > 0) return `新增采集 ${added} 段会话`;
+      if (updated > 0) return `更新采集 ${updated} 段会话`;
+      return "没有新的会话";
+    },
+    scanFailed: (details: string) => `采集失败：${details}`,
     empty: "暂无原始会话记录。",
     emptyFiltered: "没有匹配的会话。",
     pickPrompt: "从左侧选择一段会话查看对话流。",

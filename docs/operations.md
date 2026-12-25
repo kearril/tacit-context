@@ -11,7 +11,7 @@
 ├── config.yaml                 # 配置文件（修改后运行 `tacit restart` 原地重载；改 `server.port` 需重启进程）
 ├── logs/                       # 按天滚动服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
-│   ├── capture.db              # 本机采集水位线 SQLite（与 cache/ 隔离）
+│   ├── capture.db              # 本机采集水位线与客户端运行状态 SQLite（与 cache/ 隔离）
 │   ├── journal-context.json    # 待推送服务写入日志（冲突自动重放用）
 │   └── sync-*-paused.txt       # 同步冲突暂停标记
 ├── cache/index.db              # 可随时删库重建的派生检索索引
@@ -126,7 +126,7 @@ retrieval:
 
 CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`guide`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
 
-- `tacit status`：查看版本、数据目录、双仓（`context` / `raw`）各自同步状态（`Synced` / `Local` / `Offline` / `Paused`）与待推送提交数 `Ahead`、模型配置来源、各客户端托管区块注入与采集状态，以及上下文计数与向量覆盖率（`EmbeddedChunks / TotalChunks`）。
+- `tacit status`：查看版本、数据目录、双仓（`context` / `raw`）各自同步状态（`Synced` / `Local` / `Offline` / `Paused`）与待推送提交数 `Ahead`、模型配置来源、各客户端托管区块注入与采集运行状态（含最近成功时间、最近新会话时间与末次报错摘要），以及上下文计数与向量覆盖率（`EmbeddedChunks / TotalChunks`）。
 - `tacit check`：离线只读校验 `config.yaml` 与 `context/` 的页头/结构格式、双目录 `[[slug]]` 死链、无效 `{expr}` 适用标签与高置信度秘钥。
 - `tacit probe [embedding|decision]`：独立实测当前或待配置模型端点的连通性与响应格式。
 - `tacit sync` / `tacit reindex` / `tacit raw scan|clear`：分别用于手动双仓同步与冲突解暂停、重建派生索引、触发或清理本机原始对话采集。

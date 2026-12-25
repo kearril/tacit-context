@@ -339,9 +339,9 @@ internal sealed class Commands(CommandRunner run)
     /// <param name="json">Print the service's JSON.</param>
     [Command("status")]
     public Task<int> Status(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
-        run.Print<TacitStatus>(await api.GetAsync("status", cancellationToken), json, status => StatusText(status, Console.OutStyle)));
+        run.Print<TacitStatus>(await api.GetAsync("status", cancellationToken), json, status => StatusText(status, Console.OutStyle, run.Options.Time.GetUtcNow())));
 
-    private static string StatusText(TacitStatus status, TerminalStyle style)
+    private static string StatusText(TacitStatus status, TerminalStyle style, DateTimeOffset now)
     {
         var text = new StringBuilder();
         text.Append(style.Bold($"tacit {status.Version} on {status.Machine}"));
@@ -379,7 +379,7 @@ internal sealed class Commands(CommandRunner run)
             foreach (var client in status.Clients)
             {
                 var block = client.Injected ? style.Green("block injected") : style.Yellow("block missing");
-                var capture = client.Captured ? style.Green("sessions captured") : style.Dim("sessions not captured");
+                var (capture, errorLine) = FormatClientCapture(client, status.ScanMinutes, style, now);
                 text.Append("  ")
                     .Append(style.Accent(client.Name))
                     .Append(' ', Math.Max(2, nameWidth - client.Name.Length + 2))
@@ -389,6 +389,8 @@ internal sealed class Commands(CommandRunner run)
                     .Append(style.Dim(" · "))
                     .Append(capture)
                     .Append('\n');
+                if (errorLine is not null)
+                    text.Append("    ").Append(errorLine).Append('\n');
             }
         }
 
@@ -407,6 +409,55 @@ internal sealed class Commands(CommandRunner run)
         }
 
         return text.ToString();
+    }
+
+    private static (string Summary, string? ErrorLine) FormatClientCapture(
+        ClientStatus client, int scanMinutes, TerminalStyle style, DateTimeOffset now)
+    {
+        if (!client.Captured)
+            return (style.Dim("sessions not captured"), null);
+
+        var run = client.Capture;
+        if (run?.LastError is { Length: > 0 } lastError)
+        {
+            var runRel = RelativeTime(run.LastRunAt, now);
+            var okRel = RelativeTime(run.LastOkAt, now);
+            var detail = (runRel, okRel) switch
+            {
+                ({ } r, { } o) => $"{r}; last ok {o}",
+                ({ } r, null) => r,
+                (null, { } o) => $"last ok {o}",
+                _ => null,
+            };
+            var summary = detail is null ? "capture failed" : $"capture failed ({detail})";
+            return (style.Red(summary), $"{style.Red("error:")} {lastError}");
+        }
+
+        if (run?.LastOkAt is { Length: > 0 })
+        {
+            var okRel = RelativeTime(run.LastOkAt, now) ?? "just now";
+            var newRel = RelativeTime(run.LastCapturedAt, now);
+            var detail = newRel is not null ? $"ok {okRel}, last new {newRel}" : $"ok {okRel}, no new yet";
+            if (scanMinutes == 0)
+                detail += "; auto-scan off";
+            return (style.Green($"captured ({detail})"), null);
+        }
+
+        return (style.Dim(scanMinutes == 0 ? "captured (auto-scan off)" : "captured (not scanned yet)"), null);
+    }
+
+    private static string? RelativeTime(string? iso, DateTimeOffset now)
+    {
+        if (iso is null || !DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+            return null;
+        var elapsed = now - parsed;
+        if (elapsed < TimeSpan.FromMinutes(1))
+            return "just now";
+        if (elapsed < TimeSpan.FromHours(1))
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes}m ago");
+        if (elapsed < TimeSpan.FromDays(1))
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalHours}h ago");
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalDays}d ago");
     }
 
     private static string ModelLine(Core.Service.ModelStatus? model, TerminalStyle style) => model is null
