@@ -1678,6 +1678,8 @@ export interface paths {
                     to?: number;
                     limit?: number;
                     tail?: number;
+                    around?: number;
+                    foldTools?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -1692,6 +1694,79 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["RawLines"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/raw/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RawOutline"];
                     };
                 };
                 /** @description Bad Request */
@@ -2014,6 +2089,7 @@ export interface components {
             /** @default false */
             any?: boolean;
             sort?: null | string;
+            session?: null | string;
         };
         RawItem: {
             id: string;
@@ -2039,6 +2115,31 @@ export interface components {
             title?: null | string;
             cwd?: null | string;
         };
+        RawOutline: {
+            id: string;
+            /** Format: int32 */
+            totalLines: number;
+            /** Format: int32 */
+            totalTurns: number;
+            title: null | string;
+            cwd: null | string;
+            turns: components["schemas"]["RawOutlineTurn"][];
+        };
+        RawOutlineTurn: {
+            /** Format: int32 */
+            turn: number;
+            /** Format: int32 */
+            lineFrom: number;
+            /** Format: int32 */
+            lineTo: number;
+            timestamp: null | string;
+            userPreview: null | string;
+            assistantPreview: null | string;
+            /** Format: int32 */
+            assistantChars: number;
+            /** Format: int32 */
+            toolCount: number;
+        };
         RawSearchBody: {
             query: string;
             /** Format: int32 */
@@ -2061,6 +2162,8 @@ export interface components {
             match: string;
             /** Format: double */
             probability: null | number;
+            /** Format: int32 */
+            sessionHits?: null | number;
         };
         RawSearchReply: {
             items: components["schemas"]["RawSearchHit"][];

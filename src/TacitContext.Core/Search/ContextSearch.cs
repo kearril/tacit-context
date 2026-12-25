@@ -75,7 +75,8 @@ internal sealed record RawFindOptions(
     string? Since = null,
     string? Until = null,
     bool Any = false,
-    string? Sort = null);
+    string? Sort = null,
+    string? Session = null);
 
 internal sealed record RawSearchItem(
     string Source,
@@ -88,7 +89,8 @@ internal sealed record RawSearchItem(
     double? Probability,
     string ChunkText,
     string Machine,
-    string Client);
+    string Client,
+    int? SessionHits = null);
 
 internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
@@ -109,11 +111,15 @@ internal sealed record RawSearchAnswer(
             var location = item.LineFrom is { } from && item.LineTo is { } to
                 ? $"raw:{item.Source}#L{from}-{to}"
                 : $"raw:{item.Source}";
-            var contextParts = new List<string>(2);
+            var contextParts = new List<string>(4);
+            if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
+                contextParts.Add(confidence);
             if (item.Date is { Length: > 0 } date)
                 contextParts.Add(date);
             if (item.Project is { Length: > 0 } project)
                 contextParts.Add(project);
+            if (item.SessionHits is > 1)
+                contextParts.Add(string.Create(CultureInfo.InvariantCulture, $"+{item.SessionHits.Value - 1} more in session"));
             var context = contextParts.Count > 0 ? $"  ({string.Join(" · ", contextParts)})" : "";
             var title = item.Title is { Length: > 0 } t ? $"  {t}" : "";
             text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {location}{context}{title}\n");
@@ -275,6 +281,35 @@ internal sealed partial class ContextSearch(
         return new RawSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
     }
 
+    public static string? FormatConfidencePercent(double? probability)
+    {
+        if (probability is not { } p || double.IsNaN(p) || double.IsInfinity(p))
+            return null;
+        var pct = Math.Clamp((int)Math.Round(p * 100.0, MidpointRounding.AwayFromZero), 1, 100);
+        return string.Create(CultureInfo.InvariantCulture, $"{pct}%");
+    }
+
+    public static string? NormalizeSessionId(string? session, out string? error)
+    {
+        if (session is null)
+        {
+            error = null;
+            return null;
+        }
+
+        var bare = session.Trim();
+        if (bare.StartsWith("raw:", StringComparison.Ordinal))
+            bare = bare[4..];
+        if (bare.Length == 0 || !Service.ContextReads.IsSafeRawId(bare))
+        {
+            error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session).";
+            return null;
+        }
+
+        error = null;
+        return bare;
+    }
+
     /// <summary>Zero-model lexical lookup over raw transcripts with SQL pre-filtering, AND/OR matching and sort control.</summary>
     public RawSearchAnswer FindRaw(string query, int limit = DefaultFindLimit, RawFindOptions? options = null)
     {
@@ -283,13 +318,30 @@ internal sealed partial class ContextSearch(
         if (!TryParseFindSort(options?.Sort, out var sort, out var sortError))
             throw new TacitException(TacitError.RequestInvalid, sortError!);
 
-        var filter = RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time);
+        string? normalizedSession = null;
+        if (options?.Session is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(options.Machine)
+                || !string.IsNullOrWhiteSpace(options.Client)
+                || !string.IsNullOrWhiteSpace(options.Cwd)
+                || !string.IsNullOrWhiteSpace(options.Since)
+                || !string.IsNullOrWhiteSpace(options.Until))
+                throw new TacitException(TacitError.RequestInvalid, "Cannot combine --session with --machine, --client, --cwd, --since or --until.");
+
+            normalizedSession = NormalizeSessionId(options.Session, out var sessionError);
+            if (sessionError is not null)
+                throw new TacitException(TacitError.RequestInvalid, sessionError);
+        }
+
+        var filter = normalizedSession is null
+            ? RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time)
+            : new RawFilter();
         var any = options?.Any == true;
         var parsed = IndexText.ForFind(query, any);
         if (parsed is null)
             return new RawSearchAnswer([], 0, [FindNoIndexableTermsHint], NoMatchingTranscripts);
 
-        var (hits, total) = index.FindRaw(parsed, filter, limit, any, sort);
+        var (hits, total) = index.FindRaw(parsed, filter, limit, any, sort, normalizedSession);
         if (hits.Count == 0)
             return new RawSearchAnswer([], 0, [any ? FindZeroMatchesAnyHint : FindZeroMatchesAndHint], NoMatchingTranscripts);
 
@@ -403,7 +455,8 @@ internal sealed partial class ContextSearch(
                 null,
                 hit.Text,
                 machine,
-                client);
+                client,
+                hit.SessionHits);
         }).ToList();
     }
 

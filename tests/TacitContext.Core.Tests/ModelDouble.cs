@@ -47,6 +47,8 @@ internal sealed class ModelDouble : IDisposable
 
     public bool EmbeddingDown { get; set; }
 
+    public bool DecisionDown { get; set; }
+
     /// <summary>The vector for a text; by default a bag of its character pairs, so similar wording is near.</summary>
     public Func<string, float[]> Embed { get; set; } = BagOfPairs;
 
@@ -103,6 +105,8 @@ internal sealed class ModelDouble : IDisposable
     {
         LastAuthorization = request.Headers.Authorization.FirstOrDefault();
         var body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
+        if (DecisionDown)
+            return Results.StatusCode(DownStatus);
         var answers = new JsonObject();
         foreach (var (id, node) in body["questions"]!.AsObject())
         {

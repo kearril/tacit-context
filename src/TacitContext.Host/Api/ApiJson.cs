@@ -40,6 +40,8 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(PageDocument))]
 [JsonSerializable(typeof(RawSessionsReply))]
 [JsonSerializable(typeof(RawLines))]
+[JsonSerializable(typeof(RawOutline))]
+[JsonSerializable(typeof(RawOutlineTurn))]
 [JsonSerializable(typeof(WriteResult))]
 [JsonSerializable(typeof(ContextGraph))]
 // Query parameters: the OpenAPI document reads their schemas from this context too, and a trimmed release has no other.

@@ -293,6 +293,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
     /// <param name="cwd">Only transcripts whose working directory contains this text (case-insensitive).</param>
     /// <param name="since">Only transcripts active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="until">Only transcripts active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
+    /// <param name="session">Only chunks within this single transcript id (mutually exclusive with cross-session filters).</param>
     /// <param name="limit">How many results, at most (default 10).</param>
     /// <param name="any">Match chunks containing any term (OR) instead of all terms (AND).</param>
     /// <param name="sort">Sort matching sessions by recent (default) or relevance.</param>
@@ -305,6 +306,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         string? cwd = null,
         string? since = null,
         string? until = null,
+        string? session = null,
         int? limit = null,
         bool any = false,
         string? sort = null,
@@ -314,8 +316,20 @@ internal sealed partial class ContextCommands(CommandRunner run)
         {
             if (sort is not null && !ContextSearch.TryParseFindSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: recent, relevance.");
+            if (session is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(machine)
+                    || !string.IsNullOrWhiteSpace(client)
+                    || !string.IsNullOrWhiteSpace(cwd)
+                    || !string.IsNullOrWhiteSpace(since)
+                    || !string.IsNullOrWhiteSpace(until))
+                    throw new UsageException("Cannot combine --session with --machine, --client, --cwd, --since or --until.");
+                ContextSearch.NormalizeSessionId(session, out var sessionError);
+                if (sessionError is not null)
+                    throw new UsageException(sessionError);
+            }
             return run.Print<RawSearchReply>(
-                await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort), cancellationToken),
+                await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort, session), cancellationToken),
                 json,
                 reply => FormatRawSearch(reply, run.Console.OutStyle));
         });
@@ -340,11 +354,15 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 var location = item.LineFrom is { } from && item.LineTo is { } to
                     ? $"raw:{item.Source}#L{from}-{to}"
                     : $"raw:{item.Source}";
-                var contextParts = new List<string>(2);
+                var contextParts = new List<string>(4);
+                if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
+                    contextParts.Add(confidence);
                 if (item.Date is { Length: > 0 } date)
                     contextParts.Add(date);
                 if (item.Project is { Length: > 0 } project)
                     contextParts.Add(project);
+                if (item.SessionHits is > 1)
+                    contextParts.Add(string.Create(CultureInfo.InvariantCulture, $"+{item.SessionHits.Value - 1} more in session"));
                 var context = contextParts.Count > 0 ? $"  ({string.Join(style.Dot, contextParts)})" : "";
                 text.Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"{i + 1}."))).Append(' ')
                     .Append(style.Accent(location))
@@ -462,13 +480,26 @@ internal sealed partial class ContextCommands(CommandRunner run)
         return text.ToString();
     }
 
+    internal const int DefaultShowCharBudget = 12_000;
+    internal const int SingleMessageTruncateThreshold = 3_500;
+    internal const int SingleMessageHeadChars = 2_400;
+    internal const int SingleMessageTailChars = 800;
+    private const int MaxFoldedToolPreviews = 3;
+    private const int MaxToolPreviewLength = 56;
+    private const int OutlineMaxDefaultTurns = 40;
+    private const int OutlineHeadTurns = 10;
+    private const int OutlineTailTurns = 20;
+
     /// <summary>Print a captured session as readable dialogue with folded tools. An id ending in #L40-52 reads those lines.</summary>
     /// <param name="id">raw:machine/client/YYYY-MM/session[#L&lt;from&gt;[-&lt;to&gt;]], with or without raw:.</param>
     /// <param name="from">The first line, counted from 1.</param>
     /// <param name="to">The last line, inclusive, counted from 1.</param>
     /// <param name="limit">How many lines, at most.</param>
     /// <param name="tail">Read the last N lines of the session.</param>
+    /// <param name="around">Expand the target line range by N logical turns before and after.</param>
     /// <param name="tools">Expand tool summary lines instead of folding consecutive tool runs.</param>
+    /// <param name="outline">Print a deterministic turn-by-turn outline of the entire session.</param>
+    /// <param name="full">Disable default character budget and single-message truncation (or show all turns in --outline).</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw show")]
     public Task<int> RawShow(
@@ -477,13 +508,62 @@ internal sealed partial class ContextCommands(CommandRunner run)
         int? to = null,
         int? limit = null,
         int? tail = null,
+        int? around = null,
         bool tools = false,
+        bool outline = false,
+        bool full = false,
         bool json = false,
         CancellationToken cancellationToken = default) =>
-        run.WithService(async api => run.Print<RawLines>(
-            await api.GetAsync("raw/lines" + Query(("id", id), ("from", Number(from)), ("to", Number(to)), ("limit", Number(limit)), ("tail", Number(tail))), cancellationToken),
-            json,
-            lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone, run.Console.OutStyle)));
+        run.WithService(async api =>
+        {
+            var hasHash = id.Contains('#', StringComparison.Ordinal);
+            if (outline)
+            {
+                if (hasHash || from.HasValue || to.HasValue || limit.HasValue || tail.HasValue || around.HasValue || tools)
+                    throw new UsageException("Cannot combine --outline with #L, --from, --to, --limit, --tail, --around or --tools.");
+                return run.Print<RawOutline>(
+                    await api.GetAsync("raw/outline" + Query(("id", id)), cancellationToken),
+                    json,
+                    reply => FormatRawOutline(reply, full, run.Options.Time.LocalTimeZone, run.Console.OutStyle));
+            }
+
+            if (around.HasValue)
+            {
+                if (around.Value <= 0)
+                    throw new UsageException("--around must be at least 1.");
+                if (tail.HasValue)
+                    throw new UsageException("Cannot combine --around with --tail.");
+                if (!hasHash && !from.HasValue && !to.HasValue)
+                    throw new UsageException("--around requires a target line range (#L<from>[-<to>], --from, or --to).");
+            }
+
+            var isExplicitSingleLine = !around.HasValue && !tail.HasValue
+                && (IsSingleLineFragment(id) || (from.HasValue && to.HasValue && from.Value == to.Value));
+            var foldTools = !json && !tools && !hasHash && !to.HasValue && !limit.HasValue && !tail.HasValue && !around.HasValue;
+
+            return run.Print<RawLines>(
+                await api.GetAsync("raw/lines" + Query(
+                    ("id", id),
+                    ("from", Number(from)),
+                    ("to", Number(to)),
+                    ("limit", Number(limit)),
+                    ("tail", Number(tail)),
+                    ("around", Number(around)),
+                    ("foldTools", foldTools ? "true" : null)), cancellationToken),
+                json,
+                lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone, run.Console.OutStyle, full, isExplicitSingleLine));
+        });
+
+    private static bool IsSingleLineFragment(string id)
+    {
+        var hash = id.IndexOf('#');
+        if (hash < 0)
+            return false;
+        var match = SingleLineRangeFragment().Match(id[hash..]);
+        if (!match.Success)
+            return false;
+        return !match.Groups[2].Success || string.Equals(match.Groups[1].Value, match.Groups[2].Value, StringComparison.Ordinal);
+    }
 
     private static string FormatLocalListTime(string? iso, TimeZoneInfo zone) =>
         iso is not null && DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
@@ -492,7 +572,15 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
     private readonly record struct ParsedShowLine(int LineNumber, string Raw, string? Role, DateTimeOffset? LocalTime, string? Content);
 
-    internal static string FormatRawShow(RawLines lines, bool expandTools, TimeZoneInfo zone, TerminalStyle? style = null)
+    private readonly record struct ShowBlock(string Rendered, int PlainLength, int EndLine);
+
+    internal static string FormatRawShow(
+        RawLines lines,
+        bool expandTools,
+        TimeZoneInfo zone,
+        TerminalStyle? style = null,
+        bool full = false,
+        bool singleLineExplicit = false)
     {
         var styled = style is { Interactive: true };
         if (lines.Lines.Count == 0)
@@ -500,27 +588,6 @@ internal sealed partial class ContextCommands(CommandRunner run)
             return styled
                 ? $"{style!.Accent($"raw:{lines.Id}")}  {style.Dim($"no lines at L{lines.From} (total {lines.Total})")}"
                 : $"raw:{lines.Id}  no lines at L{lines.From} (total {lines.Total})";
-        }
-
-        var project = TranscriptFiles.ProjectName(lines.Cwd);
-        var header = new StringBuilder();
-        if (styled)
-        {
-            header.Append(style!.Accent($"raw:{lines.Id}"))
-                .Append("  ")
-                .Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"lines {lines.From}-{lines.To} of {lines.Total}")));
-            if (project is { Length: > 0 })
-                header.Append("  ").Append(style.Accent($"({project})"));
-            if (lines.Title is { Length: > 0 })
-                header.Append("  ").Append(style.Bold(lines.Title));
-        }
-        else
-        {
-            header.Append(CultureInfo.InvariantCulture, $"raw:{lines.Id}  lines {lines.From}-{lines.To} of {lines.Total}");
-            if (project is { Length: > 0 })
-                header.Append("  (").Append(project).Append(')');
-            if (lines.Title is { Length: > 0 })
-                header.Append("  ").Append(lines.Title);
         }
 
         var parsed = new List<ParsedShowLine>(lines.Lines.Count);
@@ -534,20 +601,25 @@ internal sealed partial class ContextCommands(CommandRunner run)
         }
 
         var timeFormat = days.Count > 1 ? "MM-dd HH:mm" : "HH:mm";
-        var blocks = new List<string>();
+        var allBlocks = new List<ShowBlock>();
         var toolStart = 0;
         var toolEnd = 0;
         var toolCount = 0;
+        var toolPreviews = new List<string>(MaxFoldedToolPreviews);
+        var seenToolPreviews = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void FlushTools()
         {
             if (toolCount == 0)
                 return;
-            var folded = toolCount == 1
-                ? $"[L{toolStart}: 1 tool — pass --tools to expand]"
-                : $"[L{toolStart}-L{toolEnd}: {toolCount} tools — pass --tools to expand]";
-            blocks.Add(styled ? style!.Dim(folded) : folded);
+            var foldedPlain = BuildFoldedToolSummary(toolStart, toolEnd, toolCount, toolPreviews, " · ");
+            var foldedRendered = styled
+                ? style!.Dim(BuildFoldedToolSummary(toolStart, toolEnd, toolCount, toolPreviews, style.Dot))
+                : foldedPlain;
+            allBlocks.Add(new ShowBlock(foldedRendered, foldedPlain.Length, toolEnd));
             toolCount = 0;
+            toolPreviews.Clear();
+            seenToolPreviews.Clear();
         }
 
         foreach (var entry in parsed)
@@ -563,10 +635,12 @@ internal sealed partial class ContextCommands(CommandRunner run)
             {
                 if (expandTools)
                 {
+                    var content = entry.Content ?? "";
+                    var plainHead = $"L{entry.LineNumber}{timePart} tool:";
                     var toolHead = styled
                         ? $"{style!.Dim($"L{entry.LineNumber}{timePart}")} {style.Yellow("tool:")}"
-                        : $"L{entry.LineNumber}{timePart} tool:";
-                    blocks.Add($"{toolHead} {entry.Content ?? ""}");
+                        : plainHead;
+                    allBlocks.Add(new ShowBlock($"{toolHead} {content}", plainHead.Length + 1 + content.Length, entry.LineNumber));
                 }
                 else
                 {
@@ -574,6 +648,12 @@ internal sealed partial class ContextCommands(CommandRunner run)
                         toolStart = entry.LineNumber;
                     toolEnd = entry.LineNumber;
                     toolCount++;
+                    if (toolPreviews.Count < MaxFoldedToolPreviews
+                        && TranscriptScanner.PreviewFirstLine(entry.Content, MaxToolPreviewLength) is { } preview
+                        && seenToolPreviews.Add(preview))
+                    {
+                        toolPreviews.Add(preview);
+                    }
                 }
                 continue;
             }
@@ -582,31 +662,275 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
             if (entry.Role is "user" or "assistant" && entry.Content is not null)
             {
+                var plainHead = $"L{entry.LineNumber}{timePart} {entry.Role}:";
                 var roleHead = styled
                     ? $"{style!.Dim($"L{entry.LineNumber}{timePart}")} {(entry.Role == "user" ? style.Green("user:") : style.Accent("assistant:"))}"
-                    : $"L{entry.LineNumber}{timePart} {entry.Role}:";
-                blocks.Add($"{roleHead}\n{entry.Content}");
+                    : plainHead;
+                var (renderedBody, plainBodyLength) = FormatMessageBody(
+                    entry.Content, lines.Id, entry.LineNumber, truncate: !full && !singleLineExplicit, styled, style);
+                allBlocks.Add(new ShowBlock($"{roleHead}\n{renderedBody}", plainHead.Length + 1 + plainBodyLength, entry.LineNumber));
             }
             else
             {
-                var rawHead = styled ? style!.Dim($"L{entry.LineNumber}:") : $"L{entry.LineNumber}:";
-                blocks.Add($"{rawHead} {entry.Raw}");
+                var plainHead = $"L{entry.LineNumber}:";
+                var rawHead = styled ? style!.Dim(plainHead) : plainHead;
+                allBlocks.Add(new ShowBlock($"{rawHead} {entry.Raw}", plainHead.Length + 1 + entry.Raw.Length, entry.LineNumber));
             }
         }
 
         FlushTools();
 
-        if (FormatMoreLinesHint(lines) is { } moreHint)
-            blocks.Add(styled ? style!.Dim(moreHint) : moreHint);
+        var project = TranscriptFiles.ProjectName(lines.Cwd);
+        var plainHeaderEstimate = BuildShowHeader(lines.Id, lines.From, lines.To, lines.Total, project, lines.Title, styled: false, style: null).Length;
 
-        if (blocks.Count == 0)
-            return header.ToString();
+        var emitted = new List<string>(allBlocks.Count);
+        var usedChars = plainHeaderEstimate;
+        var lastEmittedLine = lines.To;
+        var budgetTruncated = false;
+
+        if (full)
+        {
+            foreach (var block in allBlocks)
+                emitted.Add(block.Rendered);
+        }
+        else
+        {
+            foreach (var block in allBlocks)
+            {
+                var separator = emitted.Count > 0 ? 2 : 0;
+                if (emitted.Count > 0 && usedChars + separator + block.PlainLength > DefaultShowCharBudget)
+                {
+                    budgetTruncated = true;
+                    break;
+                }
+                emitted.Add(block.Rendered);
+                usedChars += separator + block.PlainLength;
+                lastEmittedLine = block.EndLine;
+            }
+        }
+
+        var shownTo = budgetTruncated ? lastEmittedLine : lines.To;
+        var header = BuildShowHeader(lines.Id, lines.From, shownTo, lines.Total, project, lines.Title, styled, style);
+
+        if (budgetTruncated)
+        {
+            var hint = FormatBudgetTruncatedHint(lastEmittedLine, lines.Total);
+            emitted.Add(styled ? style!.Dim(hint) : hint);
+        }
+        else if (FormatMoreLinesHint(lines) is { } moreHint)
+        {
+            emitted.Add(styled ? style!.Dim(moreHint) : moreHint);
+        }
+
+        if (emitted.Count == 0)
+            return header;
 
         var output = new StringBuilder();
         output.Append(header).Append("\n\n");
-        output.Append(string.Join("\n\n", blocks));
+        output.Append(string.Join("\n\n", emitted));
         return output.ToString();
     }
+
+    internal static string FormatRawOutline(RawOutline outline, bool full, TimeZoneInfo zone, TerminalStyle? style = null)
+    {
+        var styled = style is { Interactive: true };
+        var project = TranscriptFiles.ProjectName(outline.Cwd);
+        var header = new StringBuilder();
+        var counts = string.Create(CultureInfo.InvariantCulture,
+            $"{outline.TotalTurns} {(outline.TotalTurns == 1 ? "turn" : "turns")} · {outline.TotalLines} {(outline.TotalLines == 1 ? "line" : "lines")}");
+        if (styled)
+        {
+            header.Append(style!.Accent($"raw:{outline.Id}"))
+                .Append("  ")
+                .Append(style.Dim(counts));
+            if (project is { Length: > 0 })
+                header.Append("  ").Append(style.Accent($"({project})"));
+            if (outline.Title is { Length: > 0 })
+                header.Append("  ").Append(style.Bold(outline.Title));
+        }
+        else
+        {
+            header.Append(CultureInfo.InvariantCulture, $"raw:{outline.Id}  {counts}");
+            if (project is { Length: > 0 })
+                header.Append("  (").Append(project).Append(')');
+            if (outline.Title is { Length: > 0 })
+                header.Append("  ").Append(outline.Title);
+        }
+
+        if (outline.Turns.Count == 0)
+            return header + "\n\n" + (styled ? style!.Dim("No conversation turns.") : "No conversation turns.");
+
+        var localTimes = new DateTimeOffset?[outline.Turns.Count];
+        var days = new HashSet<DateOnly>();
+        for (var i = 0; i < outline.Turns.Count; i++)
+        {
+            var ts = outline.Turns[i].Timestamp;
+            if (ts is not null && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedTs))
+            {
+                var local = TimeZoneInfo.ConvertTime(parsedTs, zone);
+                localTimes[i] = local;
+                days.Add(DateOnly.FromDateTime(local.DateTime));
+            }
+        }
+        var timeFormat = days.Count > 1 ? "MM-dd HH:mm" : "HH:mm";
+
+        var lines = new List<string>();
+
+        void AppendTurn(int index)
+        {
+            var turn = outline.Turns[index];
+            var turnTag = string.Create(CultureInfo.InvariantCulture, $"T{turn.Turn}");
+            var range = string.Create(CultureInfo.InvariantCulture, $"L{turn.LineFrom}-{turn.LineTo}");
+            var timePart = localTimes[index] is { } local
+                ? $" [{local.ToString(timeFormat, CultureInfo.InvariantCulture)}]"
+                : "";
+            var userText = turn.UserPreview ?? "(no user text)";
+
+            var firstLine = styled
+                ? $"{style!.Bold(turnTag)}  {style.Accent(range)}{style.Dim(timePart)}  {style.Green("user:")} {userText}"
+                : $"{turnTag}  {range}{timePart}  user: {userText}";
+
+            var metaParts = new List<string>(2);
+            if (turn.AssistantChars > 0)
+                metaParts.Add(FormatCharMagnitude(turn.AssistantChars));
+            if (turn.ToolCount > 0)
+                metaParts.Add(string.Create(CultureInfo.InvariantCulture, $"{turn.ToolCount} {(turn.ToolCount == 1 ? "tool" : "tools")}"));
+
+            if (turn.AssistantPreview is { Length: > 0 } assistantPreview)
+            {
+                var meta = metaParts.Count > 0 ? $" ({string.Join(styled ? style!.Dot : " · ", metaParts)})" : "";
+                var secondLine = styled
+                    ? $"    {style!.Accent("assistant")}{style.Dim(meta + ":")} {assistantPreview}"
+                    : $"    assistant{meta}: {assistantPreview}";
+                lines.Add($"{firstLine}\n{secondLine}");
+            }
+            else if (turn.ToolCount > 0)
+            {
+                var toolText = string.Create(CultureInfo.InvariantCulture, $"{turn.ToolCount} {(turn.ToolCount == 1 ? "tool" : "tools")}");
+                var secondLine = styled
+                    ? $"    {style!.Yellow("tools:")} {style.Dim(toolText)}"
+                    : $"    tools: {toolText}";
+                lines.Add($"{firstLine}\n{secondLine}");
+            }
+            else
+            {
+                lines.Add(firstLine);
+            }
+        }
+
+        if (!full && outline.Turns.Count > OutlineMaxDefaultTurns)
+        {
+            for (var i = 0; i < OutlineHeadTurns; i++)
+                AppendTurn(i);
+
+            var omitted = outline.Turns.Count - OutlineHeadTurns - OutlineTailTurns;
+            var firstOmitted = OutlineHeadTurns + 1;
+            var lastOmitted = outline.Turns.Count - OutlineTailTurns;
+            var omittedText = string.Create(CultureInfo.InvariantCulture,
+                $"... ({omitted} turns omitted: T{firstOmitted}-T{lastOmitted} — pass --outline --full to show all {outline.Turns.Count} turns)");
+            lines.Add(styled ? style!.Dim(omittedText) : omittedText);
+
+            for (var i = outline.Turns.Count - OutlineTailTurns; i < outline.Turns.Count; i++)
+                AppendTurn(i);
+        }
+        else
+        {
+            for (var i = 0; i < outline.Turns.Count; i++)
+                AppendTurn(i);
+        }
+
+        var footer = $"[Read a range with 'tacit raw show raw:{outline.Id}#L<from>-<to>' — add --around 1 for neighboring turns]";
+        lines.Add(styled ? style!.Dim(footer) : footer);
+
+        var output = new StringBuilder();
+        output.Append(header).Append("\n\n");
+        output.Append(string.Join('\n', lines));
+        return output.ToString();
+    }
+
+    private static string BuildShowHeader(string id, int from, int to, int total, string? project, string? title, bool styled, TerminalStyle? style)
+    {
+        var header = new StringBuilder();
+        if (styled)
+        {
+            header.Append(style!.Accent($"raw:{id}"))
+                .Append("  ")
+                .Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"lines {from}-{to} of {total}")));
+            if (project is { Length: > 0 })
+                header.Append("  ").Append(style.Accent($"({project})"));
+            if (title is { Length: > 0 })
+                header.Append("  ").Append(style.Bold(title));
+        }
+        else
+        {
+            header.Append(CultureInfo.InvariantCulture, $"raw:{id}  lines {from}-{to} of {total}");
+            if (project is { Length: > 0 })
+                header.Append("  (").Append(project).Append(')');
+            if (title is { Length: > 0 })
+                header.Append("  ").Append(title);
+        }
+        return header.ToString();
+    }
+
+    private static string BuildFoldedToolSummary(int start, int end, int count, List<string> previews, string separator)
+    {
+        var location = count == 1
+            ? string.Create(CultureInfo.InvariantCulture, $"L{start}: 1 tool")
+            : string.Create(CultureInfo.InvariantCulture, $"L{start}-L{end}: {count} tools");
+
+        if (previews.Count == 0)
+            return $"[{location} — pass --tools to expand]";
+
+        var hidden = count - previews.Count;
+        var previewText = hidden > 0
+            ? string.Join(separator, previews) + string.Create(CultureInfo.InvariantCulture, $"{separator}+{hidden} more")
+            : string.Join(separator, previews);
+        return $"[{location} ({previewText}) — pass --tools to expand]";
+    }
+
+    private static (string Rendered, int PlainLength) FormatMessageBody(
+        string content, string id, int lineNumber, bool truncate, bool styled, TerminalStyle? style)
+    {
+        if (!truncate || content.Length <= SingleMessageTruncateThreshold)
+            return (content, content.Length);
+
+        var headLen = SingleMessageHeadChars;
+        if (headLen > 0 && char.IsHighSurrogate(content[headLen - 1]))
+            headLen--;
+
+        var tailStart = content.Length - SingleMessageTailChars;
+        if (tailStart < content.Length && char.IsLowSurrogate(content[tailStart]))
+            tailStart++;
+
+        var omitted = tailStart - headLen;
+        if (omitted <= 0)
+            return (content, content.Length);
+
+        var head = content[..headLen];
+        var tail = content[tailStart..];
+        var marker = string.Create(CultureInfo.InvariantCulture,
+            $"[... {omitted} chars omitted — pass raw:{id}#L{lineNumber} --full to read full message ...]");
+        var renderedMarker = styled ? style!.Dim(marker) : marker;
+        return ($"{head}\n{renderedMarker}\n{tail}", head.Length + 1 + marker.Length + 1 + tail.Length);
+    }
+
+    private static string FormatBudgetTruncatedHint(int lastLine, int total)
+    {
+        var remaining = Math.Max(0, total - lastLine);
+        var nextFrom = lastLine + 1;
+        var nextTo = Math.Min(total, lastLine + ContextReads.DefaultRawLimit);
+        var range = nextFrom == nextTo
+            ? string.Create(CultureInfo.InvariantCulture, $"#L{nextFrom}")
+            : string.Create(CultureInfo.InvariantCulture, $"#L{nextFrom}-{nextTo}");
+        var unit = remaining == 1 ? "line" : "lines";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"[truncated at L{lastLine} ({DefaultShowCharBudget:N0}-char budget; {remaining} more {unit} of {total}) — pass {range}, --outline, or --full]");
+    }
+
+    private static string FormatCharMagnitude(int chars) =>
+        chars >= 1000
+            ? string.Create(CultureInfo.InvariantCulture, $"{chars / 1000.0:0.0}k")
+            : string.Create(CultureInfo.InvariantCulture, $"{chars}c");
 
     private static string? FormatMoreLinesHint(RawLines lines)
     {
@@ -619,7 +943,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         var unit = remaining == 1 ? "line" : "lines";
         var range = nextFrom == nextTo ? $"#L{nextFrom}" : $"#L{nextFrom}-{nextTo}";
         return string.Create(CultureInfo.InvariantCulture,
-            $"[{remaining} more {unit} after L{lines.To} (total {lines.Total}) — pass {range} or --tail {tail}]");
+            $"[{remaining} more {unit} after L{lines.To} (total {lines.Total}) — pass {range}, --tail {tail}, or --outline]");
     }
 
     private static ParsedShowLine ParseShowLine(int lineNumber, string raw, TimeZoneInfo zone)
@@ -727,6 +1051,9 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
     [GeneratedRegex(@"^[-*+]\s+\[\[([a-z0-9][a-z0-9-]*)(?:\|[^\]]+)?\]\]$")]
     private static partial Regex PureWikilinkItem();
+
+    [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
+    private static partial Regex SingleLineRangeFragment();
 
     private static void Require(params (string Option, string? Value)[] options)
     {
