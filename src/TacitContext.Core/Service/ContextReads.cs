@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TacitContext.Core.Configuration;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Injection;
 using TacitContext.Core.Search;
@@ -48,7 +49,8 @@ internal sealed record RawItem(
     int Entries,
     string? Title,
     string? Cwd = null,
-    string? Project = null);
+    string? Project = null,
+    string? ShortId = null);
 
 internal sealed record RawLines(
     string Id,
@@ -57,7 +59,8 @@ internal sealed record RawLines(
     int Total,
     IReadOnlyList<string> Lines,
     string? Title = null,
-    string? Cwd = null);
+    string? Cwd = null,
+    string? ShortId = null);
 
 internal sealed record RawOutlineTurn(
     int Turn,
@@ -75,7 +78,8 @@ internal sealed record RawOutline(
     int TotalTurns,
     string? Title,
     string? Cwd,
-    IReadOnlyList<RawOutlineTurn> Turns);
+    IReadOnlyList<RawOutlineTurn> Turns,
+    string? ShortId = null);
 
 /// <summary>
 /// What the CLI and the API read from context/ and raw/: pages, workstreams and persona directly from files;
@@ -349,6 +353,7 @@ internal sealed partial class ContextReads(
         var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until, _time);
 
         var (rows, total) = index.ListRawSessions(filter, validatedMonth, limit);
+        var shortIds = index.ShortIds(rows.Select(row => row.Id).ToList());
         var items = rows
             .Select(row =>
             {
@@ -362,26 +367,30 @@ internal sealed partial class ContextReads(
                     row.Entries,
                     row.Title.Length > 0 ? row.Title : null,
                     rowCwd,
-                    TranscriptFiles.ProjectName(rowCwd));
+                    TranscriptFiles.ProjectName(rowCwd),
+                    shortIds.GetValueOrDefault(row.Id));
             })
             .ToList();
         return (items, total);
     }
 
     /// <summary>
-    /// Deterministic turn-by-turn outline of a transcript. Rejects #L fragments and returns null when the transcript does
-    /// not exist.
+    /// Deterministic turn-by-turn outline of a transcript. Rejects #L fragments, supports canonical ids and hex short
+    /// prefixes, uses raw_exchanges when indexed and unchanged on disk, and returns null when the transcript does not exist.
     /// </summary>
     public RawOutline? RawOutline(string id)
     {
         var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
         if (bare.Contains('#', StringComparison.Ordinal))
             throw new TacitException(TacitError.RequestInvalid, "Cannot combine outline with a #L line range.");
-        if (!IsSafeRawId(bare))
+        var canonical = ResolveForRead(bare, id);
+        if (canonical is null)
             return null;
-        if (ReadRawBytes(bare) is not { } bytes)
+        if (ReadRawBytes(canonical) is not { } bytes)
             return null;
-        return TranscriptScanner.ScanOutline(bare, bytes);
+        if (index.TryGetRawOutline(canonical, ContentHash.Of(bytes)) is { } cached)
+            return cached;
+        return TranscriptScanner.ScanOutline(canonical, bytes) with { ShortId = index.ShortIdOf(canonical) };
     }
 
     /// <summary>
@@ -442,9 +451,10 @@ internal sealed partial class ContextReads(
         if (from.HasValue && to.HasValue && to.Value < from.Value)
             throw new TacitException(TacitError.RequestInvalid, "to must be greater than or equal to from.");
 
-        if (!IsSafeRawId(bare))
+        var canonical = ResolveForRead(bare, id);
+        if (canonical is null)
             return null;
-        if (ReadRawBytes(bare) is not { } bytes)
+        if (ReadRawBytes(canonical) is not { } bytes)
             return null;
         if (TextFile.Decode(bytes) is not { } decoded)
             return null;
@@ -465,7 +475,8 @@ internal sealed partial class ContextReads(
             }
             else
             {
-                var (turns, _) = TranscriptScanner.ScanTurnBounds(bytes);
+                var turns = index.TryGetRawTurnBounds(canonical, ContentHash.Of(bytes))
+                    ?? TranscriptScanner.ScanTurnBounds(bytes).Turns;
                 if (turns.Count == 0)
                 {
                     first = targetFrom;
@@ -557,7 +568,20 @@ internal sealed partial class ContextReads(
         }
 
         var actualTo = shown.Count == 0 ? first - 1 : first + shown.Count - 1;
-        return new RawLines(bare, first, actualTo, lines.Length, shown, title, cwd);
+        return new RawLines(canonical, first, actualTo, lines.Length, shown, title, cwd, index.ShortIdOf(canonical));
+    }
+
+    private string? ResolveForRead(string bare, string rawInput)
+    {
+        var resolution = index.ResolveRawId(bare, _time.LocalTimeZone);
+        return resolution.Kind switch
+        {
+            RawIdResolutionKind.Found => resolution.CanonicalId!,
+            RawIdResolutionKind.Ambiguous => throw new TacitException(
+                TacitError.RawIdAmbiguous,
+                SearchIndex.FormatAmbiguousIdMessage(rawInput, resolution.Candidates!)),
+            _ => null,
+        };
     }
 
     // Four plain names: no drive, separator or dot segment can lead outside raw/.

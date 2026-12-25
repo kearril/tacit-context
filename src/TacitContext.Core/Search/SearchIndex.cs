@@ -9,6 +9,7 @@ using TacitContext.Core.Configuration;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Index;
 using TacitContext.Core.Injection;
+using TacitContext.Core.Service;
 using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Search;
@@ -33,7 +34,10 @@ internal sealed record ChunkHit(
     int? LineFrom,
     int? LineTo,
     double Rrf,
-    int? SessionHits = null);
+    int? SessionHits = null,
+    string? ToolText = null,
+    string? TsFrom = null,
+    string? TsTo = null);
 
 internal sealed record PageLink(string From, string To);
 
@@ -48,6 +52,7 @@ internal sealed record RawFilter(
 /// <summary>Metadata stored in raw_sessions for one captured transcript; empty strings denote absent values in SQLite.</summary>
 internal sealed record RawSessionRow(
     string Id,
+    string IdHash,
     string Machine,
     string Client,
     string Cwd,
@@ -56,15 +61,35 @@ internal sealed record RawSessionRow(
     string Ended,
     int Entries);
 
+internal sealed record RawIdCandidate(string CanonicalId, string ShortId, string? Date, string? Title);
+
+internal enum RawIdResolutionKind
+{
+    Found,
+    NotFound,
+    Ambiguous,
+    Invalid,
+}
+
+internal sealed record RawIdResolution(
+    RawIdResolutionKind Kind,
+    string? CanonicalId = null,
+    IReadOnlyList<RawIdCandidate>? Candidates = null);
+
 /// <summary>
-/// The derived index of pages and transcripts at cache/index.db: chunks with FTS5 (CJK bigrams), vectors cached by the
-/// hash of the contextual text they embed, outgoing page wikilinks, and raw_sessions metadata. It can be deleted at any
-/// time and is rebuilt from context/ and raw/.
+/// The derived index of pages and transcripts at cache/index.db: chunks with independent layer FTS5 tables
+/// (pages_fts and raw_fts with column-weighted BM25 and CJK bigrams), vectors cached by the hash of the contextual
+/// text they embed, outgoing page wikilinks, raw_sessions metadata with deterministic SHA-256 short-id hashes, and
+/// raw_exchanges turn metadata. It can be deleted at any time and is rebuilt from context/ and raw/.
 /// </summary>
 internal sealed class SearchIndex : IDisposable
 {
-    internal const string SchemaVersion = "1";
+    internal const string SchemaVersion = "2";
+    internal const int DefaultShortIdLength = 8;
+    internal const int MinShortIdPrefixLength = 6;
     private const int RrfK = 60;
+    private const string PagesBm25 = "bm25(pages_fts, 2.0, 1.0)";
+    private const string RawBm25 = "bm25(raw_fts, 0.35, 1.0, 0.55)";
 
     private readonly string _contextPath;
     private readonly string _rawPath;
@@ -168,11 +193,12 @@ internal sealed class SearchIndex : IDisposable
             var page = PageText.Parse(text);
             var title = page.Title ?? slug;
             var summary = page.Summary ?? "";
-            var embedPrefix = summary.Length > 0 ? $"{title}\n{summary}" : title;
+            var header = summary.Length > 0 ? $"{title}\n{summary}" : title;
             return (
-                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), embedPrefix, null),
+                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), header, header, null),
                 Chunker.Page(text),
-                page.Links.Select(target => new PageLink(slug, target)).ToList());
+                page.Links.Select(target => new PageLink(slug, target)).ToList(),
+                []);
         });
     }
 
@@ -189,8 +215,13 @@ internal sealed class SearchIndex : IDisposable
             var lines = text.Split('\n');
             var row = ParseRawSession(id, parts[0], parts[1], lines);
             var project = TranscriptFiles.ProjectName(row.Cwd.Length > 0 ? row.Cwd : null);
-            var embedPrefix = RawEmbedPrefix(row.Title, project);
-            return (new SourceFields(row.Title, "", null, embedPrefix, row), Chunker.Transcript(lines), []);
+            var firstChunkHeader = RawEmbedPrefix(row.Title, project);
+            var chunked = Chunker.TranscriptWithExchanges(lines);
+            return (
+                new SourceFields(row.Title, "", null, firstChunkHeader, project, row),
+                chunked.Chunks,
+                [],
+                chunked.Exchanges);
         });
     }
 
@@ -240,7 +271,7 @@ internal sealed class SearchIndex : IDisposable
 
         var finalStarted = started ?? "";
         var finalEnded = ended ?? finalStarted;
-        return new RawSessionRow(id, machine, client, cwd ?? "", metaTitle ?? firstUser ?? "", finalStarted, finalEnded, entries);
+        return new RawSessionRow(id, ContentHash.Of(id), machine, client, cwd ?? "", metaTitle ?? firstUser ?? "", finalStarted, finalEnded, entries);
     }
 
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -269,9 +300,18 @@ internal sealed class SearchIndex : IDisposable
     private string PathOf(string id, string layer) =>
         layer == Layers.Page ? Path.Combine(_contextPath, "pages", id + ".md") : Path.Combine(_rawPath, id + ".jsonl");
 
-    private sealed record SourceFields(string Title, string Summary, string? Updated, string? EmbedPrefix, RawSessionRow? RawSession);
+    private sealed record SourceFields(
+        string Title,
+        string Summary,
+        string? Updated,
+        string? FirstChunkPrefix,
+        string? LaterChunkPrefix,
+        RawSessionRow? RawSession);
 
-    private string? Sync(string id, string layer, Func<string, (SourceFields Source, List<Chunk> Chunks, List<PageLink> Links)> read)
+    private string? Sync(
+        string id,
+        string layer,
+        Func<string, (SourceFields Source, List<Chunk> Chunks, List<PageLink> Links, List<RawExchange> Exchanges)> read)
     {
         var path = PathOf(id, layer);
         lock (_gate)
@@ -292,7 +332,7 @@ internal sealed class SearchIndex : IDisposable
                 return null;
             }
 
-            var (source, chunks, links) = read(decoded.Text);
+            var (source, chunks, links, exchanges) = read(decoded.Text);
             using var transaction = _connection.BeginTransaction();
             Remove(id, transaction);
             _connection.Execute(
@@ -303,25 +343,85 @@ internal sealed class SearchIndex : IDisposable
             {
                 _connection.Execute(
                     """
-                    INSERT INTO raw_sessions (id, machine, client, cwd, title, started, ended, entries)
-                    VALUES (@Id, @Machine, @Client, @Cwd, @Title, @Started, @Ended, @Entries)
+                    INSERT INTO raw_sessions (id, id_hash, machine, client, cwd, title, started, ended, entries)
+                    VALUES (@Id, @IdHash, @Machine, @Client, @Cwd, @Title, @Started, @Ended, @Entries)
                     """,
                     rawSession,
                     transaction);
+                foreach (var exchange in exchanges)
+                {
+                    _connection.Execute(
+                        """
+                        INSERT INTO raw_exchanges (source, turn, line_from, line_to, ts, user_preview, assistant_preview, assistant_chars, tool_count)
+                        VALUES (@source, @Turn, @LineFrom, @LineTo, @Ts, @UserPreview, @AssistantPreview, @AssistantChars, @ToolCount)
+                        """,
+                        new
+                        {
+                            source = id,
+                            exchange.Turn,
+                            exchange.LineFrom,
+                            exchange.LineTo,
+                            exchange.Ts,
+                            exchange.UserPreview,
+                            exchange.AssistantPreview,
+                            exchange.AssistantChars,
+                            exchange.ToolCount,
+                        },
+                        transaction);
+                }
             }
 
             for (var i = 0; i < chunks.Count; i++)
             {
                 var chunk = chunks[i];
+                var chunkHeader = i == 0 ? source.FirstChunkPrefix : source.LaterChunkPrefix;
                 var embedBody = chunk.EmbedText ?? chunk.Text;
-                var embed = source.EmbedPrefix is { Length: > 0 } prefix ? prefix + "\n" + embedBody : embedBody;
-                var ftsInput = chunk.FtsSuffix is { Length: > 0 } suffix ? embed + "\n" + suffix : embed;
+                var embed = chunkHeader is { Length: > 0 } prefix ? prefix + "\n" + embedBody : embedBody;
                 var chunkId = _connection.ExecuteScalar<long>(
-                    "INSERT INTO chunks (source, ordinal, text, embed, embed_hash, line_from, line_to) VALUES (@id, @i, @text, @embed, @embedHash, @from, @to) RETURNING id",
-                    new { id, i, text = chunk.Text, embed, embedHash = ContentHash.Of(embed), from = chunk.LineFrom, to = chunk.LineTo },
+                    """
+                    INSERT INTO chunks (source, ordinal, text, embed, embed_hash, line_from, line_to, tool_text, ts_from, ts_to)
+                    VALUES (@id, @i, @text, @embed, @embedHash, @from, @to, @toolText, @tsFrom, @tsTo)
+                    RETURNING id
+                    """,
+                    new
+                    {
+                        id,
+                        i,
+                        text = chunk.Text,
+                        embed,
+                        embedHash = ContentHash.Of(embed),
+                        from = chunk.LineFrom,
+                        to = chunk.LineTo,
+                        toolText = chunk.ToolText,
+                        tsFrom = chunk.TsFrom,
+                        tsTo = chunk.TsTo,
+                    },
                     transaction);
-                _connection.Execute("INSERT INTO chunks_fts (rowid, content) VALUES (@chunkId, @content)",
-                    new { chunkId, content = IndexText.ForIndex(ftsInput) }, transaction);
+                if (layer == Layers.Page)
+                {
+                    _connection.Execute(
+                        "INSERT INTO pages_fts (rowid, header, body) VALUES (@chunkId, @header, @body)",
+                        new
+                        {
+                            chunkId,
+                            header = IndexText.ForIndex(chunkHeader ?? ""),
+                            body = IndexText.ForIndex(chunk.Text),
+                        },
+                        transaction);
+                }
+                else
+                {
+                    _connection.Execute(
+                        "INSERT INTO raw_fts (rowid, header, dialogue, tools) VALUES (@chunkId, @header, @dialogue, @tools)",
+                        new
+                        {
+                            chunkId,
+                            header = IndexText.ForIndex(chunkHeader ?? ""),
+                            dialogue = IndexText.ForIndex(embedBody),
+                            tools = IndexText.ForIndex(chunk.ToolText ?? ""),
+                        },
+                        transaction);
+                }
             }
 
             foreach (var link in links.Distinct())
@@ -333,11 +433,253 @@ internal sealed class SearchIndex : IDisposable
 
     private void Remove(string id, SqliteTransaction? transaction)
     {
-        _connection.Execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
+        _connection.Execute("DELETE FROM pages_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
+        _connection.Execute("DELETE FROM raw_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
         _connection.Execute("DELETE FROM chunks WHERE source = @id", new { id }, transaction);
+        _connection.Execute("DELETE FROM raw_exchanges WHERE source = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM links WHERE source = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM raw_sessions WHERE id = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM sources WHERE id = @id", new { id }, transaction);
+    }
+
+    /// <summary>Whether <paramref name="bare"/> is a hex short-id prefix of length 6..64.</summary>
+    public static bool IsShortHexPrefix(string bare)
+    {
+        if (bare.Length is < MinShortIdPrefixLength or > 64)
+            return false;
+        foreach (var c in bare)
+        {
+            if (!char.IsAsciiHexDigit(c))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves a raw transcript identifier: 4-segment canonical paths pass through without consulting the index,
+    /// while hex prefixes of length >= 6 are matched against raw_sessions.id_hash.
+    /// </summary>
+    public RawIdResolution ResolveRawId(string input, TimeZoneInfo zone)
+    {
+        var bare = input.Trim();
+        if (bare.StartsWith("raw:", StringComparison.Ordinal))
+            bare = bare[4..];
+        if (bare.Length == 0)
+            return new RawIdResolution(RawIdResolutionKind.Invalid);
+
+        if (bare.Contains('/', StringComparison.Ordinal))
+            return ContextReads.IsSafeRawId(bare)
+                ? new RawIdResolution(RawIdResolutionKind.Found, bare)
+                : new RawIdResolution(RawIdResolutionKind.Invalid);
+
+        if (!IsShortHexPrefix(bare))
+            return new RawIdResolution(RawIdResolutionKind.Invalid);
+
+        var prefix = bare.ToLowerInvariant();
+        lock (_gate)
+        {
+            var matches = new List<(string Id, string IdHash, string Started, string Ended, string Title)>();
+            using (var reader = _connection.ExecuteReader(
+                "SELECT id, id_hash, started, ended, title FROM raw_sessions WHERE id_hash >= @lo AND id_hash <= @hi ORDER BY ended DESC, id ASC",
+                new { lo = prefix, hi = prefix + "z" }))
+            {
+                while (reader.Read())
+                {
+                    matches.Add((
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        reader.GetString(3),
+                        reader.GetString(4)));
+                }
+            }
+
+            if (matches.Count == 0)
+                return new RawIdResolution(RawIdResolutionKind.NotFound);
+            if (matches.Count == 1)
+                return new RawIdResolution(RawIdResolutionKind.Found, matches[0].Id);
+
+            var hashes = matches.Select(m => m.IdHash).ToList();
+            var candidates = matches
+                .Select(m => new RawIdCandidate(
+                    m.Id,
+                    ShortestUniquePrefix(m.IdHash, hashes, DefaultShortIdLength),
+                    RawTimeRange.FormatSessionDate(m.Started, m.Ended, zone),
+                    m.Title.Length > 0 ? m.Title : null))
+                .ToList();
+            return new RawIdResolution(RawIdResolutionKind.Ambiguous, Candidates: candidates);
+        }
+    }
+
+    public static string FormatAmbiguousIdMessage(string input, IReadOnlyList<RawIdCandidate> candidates)
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"Ambiguous transcript prefix \"{input}\" matches {candidates.Count} sessions:\n");
+        foreach (var candidate in candidates)
+        {
+            text.Append("  raw:").Append(candidate.ShortId);
+            if (candidate.Date is { Length: > 0 } date)
+                text.Append("  ").Append(date);
+            if (candidate.Title is { Length: > 0 } title)
+                text.Append("  ").Append(title);
+            text.Append('\n');
+        }
+        text.Append("Use a longer prefix or the full canonical id.");
+        return text.ToString();
+    }
+
+    /// <summary>Shortest unique lowercase hex prefix (>= 8 chars) for a single canonical transcript id.</summary>
+    public string ShortIdOf(string canonicalId)
+    {
+        lock (_gate)
+            return ShortIdOfLocked(canonicalId);
+    }
+
+    /// <summary>Shortest unique lowercase hex prefixes (>= 8 chars) for a batch of canonical transcript ids.</summary>
+    public Dictionary<string, string> ShortIds(IReadOnlyCollection<string> canonicalIds)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (canonicalIds.Count == 0)
+            return result;
+
+        lock (_gate)
+        {
+            var buckets = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var id in canonicalIds)
+            {
+                if (result.ContainsKey(id))
+                    continue;
+                var hash = ContentHash.Of(id);
+                var p8 = hash[..DefaultShortIdLength];
+                if (!buckets.TryGetValue(p8, out var peerHashes))
+                {
+                    peerHashes = QueryHashBucketLocked(p8);
+                    buckets[p8] = peerHashes;
+                }
+                result[id] = ShortestUniquePrefix(hash, peerHashes, DefaultShortIdLength);
+            }
+            return result;
+        }
+    }
+
+    private string ShortIdOfLocked(string canonicalId)
+    {
+        var hash = ContentHash.Of(canonicalId);
+        var peerHashes = QueryHashBucketLocked(hash[..DefaultShortIdLength]);
+        return ShortestUniquePrefix(hash, peerHashes, DefaultShortIdLength);
+    }
+
+    private List<string> QueryHashBucketLocked(string prefix8)
+    {
+        var list = new List<string>();
+        using var reader = _connection.ExecuteReader(
+            "SELECT id_hash FROM raw_sessions WHERE id_hash >= @lo AND id_hash <= @hi",
+            new { lo = prefix8, hi = prefix8 + "z" });
+        while (reader.Read())
+            list.Add(reader.GetString(0));
+        return list;
+    }
+
+    private static string ShortestUniquePrefix(string hash, IReadOnlyList<string> peers, int minLength)
+    {
+        var required = minLength;
+        foreach (var other in peers)
+        {
+            if (string.Equals(other, hash, StringComparison.Ordinal))
+                continue;
+            var common = 0;
+            var max = Math.Min(hash.Length, other.Length);
+            while (common < max && hash[common] == other[common])
+                common++;
+            if (common + 1 > required)
+                required = common + 1;
+        }
+        return hash[..Math.Min(hash.Length, required)];
+    }
+
+    /// <summary>
+    /// Returns the cached outline from raw_sessions + raw_exchanges when the file content hash matches the indexed
+    /// snapshot; otherwise returns null so the caller falls back to direct JSONL scanning.
+    /// </summary>
+    public RawOutline? TryGetRawOutline(string canonicalId, string contentHash)
+    {
+        lock (_gate)
+        {
+            var indexedHash = _connection.ExecuteScalar<string?>(
+                "SELECT hash FROM sources WHERE id = @id AND layer = @layer",
+                new { id = canonicalId, layer = Layers.Raw });
+            if (!string.Equals(indexedHash, contentHash, StringComparison.Ordinal))
+                return null;
+
+            RawSessionRow? session = null;
+            using (var reader = _connection.ExecuteReader(
+                "SELECT id, id_hash, machine, client, cwd, title, started, ended, entries FROM raw_sessions WHERE id = @id",
+                new { id = canonicalId }))
+            {
+                if (reader.Read())
+                    session = ReadRawSessionRow(reader);
+            }
+            if (session is null)
+                return null;
+
+            var turns = new List<RawOutlineTurn>();
+            using (var reader = _connection.ExecuteReader(
+                """
+                SELECT turn, line_from, line_to, ts, user_preview, assistant_preview, assistant_chars, tool_count
+                FROM raw_exchanges
+                WHERE source = @id
+                ORDER BY turn ASC
+                """,
+                new { id = canonicalId }))
+            {
+                while (reader.Read())
+                {
+                    var ts = reader.GetString(3);
+                    turns.Add(new RawOutlineTurn(
+                        reader.GetInt32(0),
+                        reader.GetInt32(1),
+                        reader.GetInt32(2),
+                        ts.Length > 0 ? ts : null,
+                        reader.IsDBNull(4) ? null : reader.GetString(4),
+                        reader.IsDBNull(5) ? null : reader.GetString(5),
+                        reader.GetInt32(6),
+                        reader.GetInt32(7)));
+                }
+            }
+
+            return new RawOutline(
+                canonicalId,
+                session.Entries,
+                turns.Count,
+                session.Title.Length > 0 ? session.Title : null,
+                session.Cwd.Length > 0 ? session.Cwd : null,
+                turns,
+                ShortIdOfLocked(canonicalId));
+        }
+    }
+
+    /// <summary>
+    /// Returns cached 1-based turn spans from raw_exchanges when the file content hash matches the indexed snapshot;
+    /// otherwise returns null so the caller falls back to direct JSONL scanning.
+    /// </summary>
+    public IReadOnlyList<TurnSpan>? TryGetRawTurnBounds(string canonicalId, string contentHash)
+    {
+        lock (_gate)
+        {
+            var indexedHash = _connection.ExecuteScalar<string?>(
+                "SELECT hash FROM sources WHERE id = @id AND layer = @layer",
+                new { id = canonicalId, layer = Layers.Raw });
+            if (!string.Equals(indexedHash, contentHash, StringComparison.Ordinal))
+                return null;
+
+            var spans = new List<TurnSpan>();
+            using var reader = _connection.ExecuteReader(
+                "SELECT line_from, line_to FROM raw_exchanges WHERE source = @id ORDER BY turn ASC",
+                new { id = canonicalId });
+            while (reader.Read())
+                spans.Add(new TurnSpan(reader.GetInt32(0), reader.GetInt32(1)));
+            return spans;
+        }
     }
 
     /// <summary>Texts still waiting for a vector, by the hash they are stored under.</summary>
@@ -401,10 +743,18 @@ internal sealed class SearchIndex : IDisposable
             var fused = new Dictionary<long, double>();
             if (IndexText.ForQuery(query) is { } match)
             {
+                var ftsTable = layer == Layers.Page ? "pages_fts" : "raw_fts";
+                var bm25Expr = layer == Layers.Page ? PagesBm25 : RawBm25;
+                var sql = $"""
+                    SELECT c.id
+                    FROM {ftsTable} f
+                    JOIN chunks c ON c.id = f.rowid
+                    WHERE {ftsTable} MATCH @match
+                    ORDER BY {bm25Expr}, c.source, c.ordinal
+                    LIMIT @candidates
+                    """;
                 var rank = 0;
-                foreach (var id in _connection.Query<long>(
-                    "SELECT c.id FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN sources s ON s.id = c.source WHERE chunks_fts MATCH @match AND s.layer = @layer ORDER BY bm25(chunks_fts), c.source, c.ordinal LIMIT @candidates",
-                    new { match, layer, candidates }))
+                foreach (var id in _connection.Query<long>(sql, new { match, candidates }))
                     fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
             }
 
@@ -450,11 +800,11 @@ internal sealed class SearchIndex : IDisposable
                 var filterClause = where.Length == 0 ? "" : " AND " + where;
                 var sql = $"""
                     SELECT c.id
-                    FROM chunks_fts f
+                    FROM raw_fts f
                     JOIN chunks c ON c.id = f.rowid
                     JOIN raw_sessions r ON r.id = c.source
-                    WHERE chunks_fts MATCH @match{filterClause}
-                    ORDER BY bm25(chunks_fts), c.source, c.ordinal
+                    WHERE raw_fts MATCH @match{filterClause}
+                    ORDER BY {RawBm25}, c.source, c.ordinal
                     LIMIT @candidates
                     """;
                 var rank = 0;
@@ -474,13 +824,14 @@ internal sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
-    /// Pure-lexical FTS5 lookup over raw transcripts. Without <paramref name="session"/>, results are grouped per session
-    /// in SQL via window functions (body hits first, then best BM25, then newer ordinal) and carry per-session hit counts.
-    /// With <paramref name="session"/>, all matching chunks in that session are returned in ordinal order (or BM25 order
-    /// when <paramref name="sort"/> is <see cref="RawFindSort.Relevance"/>).
+    /// Pure-lexical FTS5 lookup over raw transcripts using column-weighted BM25 on raw_fts(header, dialogue, tools).
+    /// Without <paramref name="session"/>, results are grouped per session in SQL via window functions (best weighted
+    /// BM25 first, then newer ordinal) and carry per-session hit counts. With <paramref name="session"/>, all matching
+    /// chunks in that session are returned in ordinal order (or BM25 order when <paramref name="sort"/> is
+    /// <see cref="RawFindSort.Relevance"/>).
     /// </summary>
     public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRaw(
-        FindQuery parsed, RawFilter filter, int limit, bool matchAny, RawFindSort sort, string? session = null)
+        FindQuery parsed, RawFilter filter, int limit, RawFindSort sort, string? session = null)
     {
         lock (_gate)
         {
@@ -491,7 +842,6 @@ internal sealed class SearchIndex : IDisposable
             args.Add("match", parsed.FtsMatch);
             args.Add("limit", limit);
             var filterClause = where.Length == 0 ? "" : " AND " + where;
-            var bodyRankExpr = BuildBodyRankSql(parsed.Clauses, matchAny, args);
             var outerOrder = sort == RawFindSort.Relevance
                 ? "score ASC, CASE WHEN ended = '' THEN 1 ELSE 0 END ASC, ended DESC, source ASC"
                 : "CASE WHEN ended = '' THEN 1 ELSE 0 END ASC, ended DESC, source ASC";
@@ -503,13 +853,15 @@ internal sealed class SearchIndex : IDisposable
                         c.text,
                         c.line_from,
                         c.line_to,
+                        c.tool_text,
+                        c.ts_from,
+                        c.ts_to,
                         r.ended,
-                        bm25(chunks_fts) AS score,
-                        {bodyRankExpr} AS body_rank
-                    FROM chunks_fts f
+                        {RawBm25} AS score
+                    FROM raw_fts f
                     JOIN chunks c ON c.id = f.rowid
                     JOIN raw_sessions r ON r.id = c.source
-                    WHERE chunks_fts MATCH @match{filterClause}
+                    WHERE raw_fts MATCH @match{filterClause}
                 ),
                 ranked AS (
                     SELECT
@@ -518,9 +870,12 @@ internal sealed class SearchIndex : IDisposable
                         text,
                         line_from,
                         line_to,
+                        tool_text,
+                        ts_from,
+                        ts_to,
                         ended,
                         score,
-                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY body_rank DESC, score ASC, ordinal DESC) AS rn,
+                        ROW_NUMBER() OVER (PARTITION BY source ORDER BY score ASC, ordinal DESC) AS rn,
                         COUNT(*) OVER (PARTITION BY source) AS session_hits
                     FROM hits
                 ),
@@ -531,6 +886,9 @@ internal sealed class SearchIndex : IDisposable
                         text,
                         line_from,
                         line_to,
+                        tool_text,
+                        ts_from,
+                        ts_to,
                         ended,
                         score,
                         session_hits,
@@ -538,7 +896,7 @@ internal sealed class SearchIndex : IDisposable
                     FROM ranked
                     WHERE rn = 1
                 )
-                SELECT source, ordinal, text, line_from, line_to, score, total_matches, session_hits
+                SELECT source, ordinal, text, line_from, line_to, tool_text, ts_from, ts_to, score, total_matches, session_hits
                 FROM deduped
                 ORDER BY {outerOrder}
                 LIMIT @limit
@@ -549,15 +907,18 @@ internal sealed class SearchIndex : IDisposable
             while (reader.Read())
             {
                 if (rows.Count == 0)
-                    total = reader.GetInt32(6);
+                    total = reader.GetInt32(9);
                 rows.Add(new ChunkHit(
                     reader.GetString(0),
                     reader.GetInt32(1),
                     reader.GetString(2),
                     reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                    -reader.GetDouble(5),
-                    reader.GetInt32(7)));
+                    -reader.GetDouble(8),
+                    reader.GetInt32(10),
+                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.IsDBNull(6) ? null : reader.GetString(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7)));
             }
             return (rows, total);
         }
@@ -581,11 +942,14 @@ internal sealed class SearchIndex : IDisposable
                     c.text,
                     c.line_from,
                     c.line_to,
-                    bm25(chunks_fts) AS score
-                FROM chunks_fts f
+                    c.tool_text,
+                    c.ts_from,
+                    c.ts_to,
+                    {RawBm25} AS score
+                FROM raw_fts f
                 JOIN chunks c ON c.id = f.rowid
                 JOIN raw_sessions r ON r.id = c.source
-                WHERE chunks_fts MATCH @match AND r.id = @session
+                WHERE raw_fts MATCH @match AND r.id = @session
             )
             SELECT
                 source,
@@ -593,6 +957,9 @@ internal sealed class SearchIndex : IDisposable
                 text,
                 line_from,
                 line_to,
+                tool_text,
+                ts_from,
+                ts_to,
                 score,
                 COUNT(*) OVER () AS total_matches
             FROM hits
@@ -605,57 +972,20 @@ internal sealed class SearchIndex : IDisposable
         while (reader.Read())
         {
             if (rows.Count == 0)
-                total = reader.GetInt32(6);
+                total = reader.GetInt32(9);
             rows.Add(new ChunkHit(
                 reader.GetString(0),
                 reader.GetInt32(1),
                 reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetInt32(3),
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                -reader.GetDouble(5)));
+                -reader.GetDouble(8),
+                SessionHits: null,
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         }
         return (rows, total);
-    }
-
-    private static string BuildBodyRankSql(IReadOnlyList<FindClause> clauses, bool matchAny, DynamicParameters args)
-    {
-        // Cap both clause count and total term predicates so huge single-clause inputs stay well below SQLite's expression depth limit (1000).
-        const int maxClauses = 16;
-        const int maxTerms = 32;
-        var clauseExprs = new List<string>();
-        var termIndex = 0;
-
-        foreach (var clause in clauses.Take(maxClauses))
-        {
-            if (termIndex >= maxTerms)
-                break;
-
-            var termExprs = new List<string>();
-            foreach (var term in clause.BodyTerms)
-            {
-                if (termIndex >= maxTerms)
-                    break;
-                var param = $"bt{termIndex++}";
-                args.Add(param, term);
-                var expr = term.Any(c => c <= 0x7F && char.IsLetter(c))
-                    ? $"instr(lower(c.text), @{param}) > 0"
-                    : $"instr(c.text, @{param}) > 0";
-                termExprs.Add(expr);
-            }
-
-            if (termExprs.Count > 0)
-                clauseExprs.Add(termExprs.Count == 1 ? termExprs[0] : $"({string.Join(" AND ", termExprs)})");
-        }
-
-        if (clauseExprs.Count == 0)
-            return "0";
-
-        if (matchAny || clauseExprs.Count == 1)
-            return $"CASE WHEN {string.Join(" OR ", clauseExprs)} THEN 1 ELSE 0 END";
-
-        var allExpr = string.Join(" AND ", clauseExprs);
-        var anyExpr = string.Join(" OR ", clauseExprs);
-        return $"CASE WHEN ({allExpr}) THEN 2 WHEN ({anyExpr}) THEN 1 ELSE 0 END";
     }
 
     /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month, along with the pre-limit total.</summary>
@@ -664,7 +994,7 @@ internal sealed class SearchIndex : IDisposable
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
-            var sql = new StringBuilder("SELECT id, machine, client, cwd, title, started, ended, entries");
+            var sql = new StringBuilder("SELECT id, id_hash, machine, client, cwd, title, started, ended, entries");
             if (month is null)
                 sql.Append(", COUNT(*) OVER () AS total_matches");
             sql.Append(" FROM raw_sessions r");
@@ -684,7 +1014,7 @@ internal sealed class SearchIndex : IDisposable
                 while (reader.Read())
                 {
                     if (month is null && list.Count == 0)
-                        total = reader.GetInt32(8);
+                        total = reader.GetInt32(9);
                     list.Add(ReadRawSessionRow(reader));
                 }
             }
@@ -717,7 +1047,7 @@ internal sealed class SearchIndex : IDisposable
         {
             var result = new Dictionary<string, RawSessionRow>(StringComparer.Ordinal);
             using var reader = _connection.ExecuteReader(
-                "SELECT id, machine, client, cwd, title, started, ended, entries FROM raw_sessions WHERE id IN @ids",
+                "SELECT id, id_hash, machine, client, cwd, title, started, ended, entries FROM raw_sessions WHERE id IN @ids",
                 new { ids = ids.ToArray() });
             while (reader.Read())
             {
@@ -737,7 +1067,8 @@ internal sealed class SearchIndex : IDisposable
             reader.GetString(4),
             reader.GetString(5),
             reader.GetString(6),
-            reader.GetInt32(7));
+            reader.GetString(7),
+            reader.GetInt32(8));
 
     private IReadOnlyList<ChunkHit> LoadRankedChunksLocked(Dictionary<long, double> fused)
     {
@@ -745,7 +1076,7 @@ internal sealed class SearchIndex : IDisposable
             return [];
         var hits = new List<ChunkHit>(fused.Count);
         using var reader = _connection.ExecuteReader(
-            "SELECT id, source, ordinal, text, line_from, line_to FROM chunks WHERE id IN @ids",
+            "SELECT id, source, ordinal, text, line_from, line_to, tool_text, ts_from, ts_to FROM chunks WHERE id IN @ids",
             new { ids = fused.Keys.ToArray() });
         while (reader.Read())
         {
@@ -755,7 +1086,11 @@ internal sealed class SearchIndex : IDisposable
                 reader.GetString(3),
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                fused[reader.GetInt64(0)]));
+                fused[reader.GetInt64(0)],
+                SessionHits: null,
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
 
         // Ties break by source and position, not by row id, so a rebuilt index answers in the same order.
@@ -791,7 +1126,8 @@ internal sealed class SearchIndex : IDisposable
 
         if (filter.SinceUtc is not null || filter.UntilExclusiveUtc is not null)
         {
-            clauses.Add("r.ended <> ''");
+            // Session interval [started, ended] intersects [sinceUtc, untilExclusiveUtc); undated sessions are excluded.
+            clauses.Add("r.started <> '' AND r.ended <> ''");
             if (filter.SinceUtc is not null)
             {
                 clauses.Add("r.ended >= @sinceUtc");
@@ -800,7 +1136,7 @@ internal sealed class SearchIndex : IDisposable
 
             if (filter.UntilExclusiveUtc is not null)
             {
-                clauses.Add("r.ended < @untilExclusiveUtc");
+                clauses.Add("r.started < @untilExclusiveUtc");
                 args.Add("untilExclusiveUtc", filter.UntilExclusiveUtc);
             }
         }
@@ -981,13 +1317,16 @@ internal sealed class SearchIndex : IDisposable
             fresh.Execute($"""
                 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
-                CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
+                CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, id_hash TEXT NOT NULL, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
+                CREATE INDEX raw_sessions_id_hash ON raw_sessions (id_hash);
                 CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
                 CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
-                CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER);
+                CREATE TABLE raw_exchanges (source TEXT NOT NULL, turn INTEGER NOT NULL, line_from INTEGER NOT NULL, line_to INTEGER NOT NULL, ts TEXT NOT NULL, user_preview TEXT, assistant_preview TEXT, assistant_chars INTEGER NOT NULL, tool_count INTEGER NOT NULL, PRIMARY KEY (source, turn));
+                CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER, tool_text TEXT, ts_from TEXT, ts_to TEXT);
                 CREATE INDEX chunks_source ON chunks (source);
                 CREATE INDEX chunks_embed ON chunks (embed_hash);
-                CREATE VIRTUAL TABLE chunks_fts USING fts5 (content, tokenize = 'unicode61');
+                CREATE VIRTUAL TABLE pages_fts USING fts5 (header, body, tokenize = 'unicode61');
+                CREATE VIRTUAL TABLE raw_fts USING fts5 (header, dialogue, tools, tokenize = 'unicode61');
                 CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
                 CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (source, target));
                 INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
