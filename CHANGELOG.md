@@ -6,6 +6,15 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## Unreleased
+
+### Added
+- **Per-client capture run observability (`tacit status` & Web UI)**: tracks each capture-enabled client's last run time, last successful scan time, last new/updated transcript time, and redacted last error across restarts and reindexing, surfacing failures in `tacit status`, the Web status pill, and Overview client badges with direct links to service logs.
+
+### Fixed
+- **Horizontal text overflow in Web detail readers**: fixed a grid width constraint in detail panes where wide code blocks or tables expanded the entire reader container and prevented dialogue paragraphs on Raw, Pages, Workstreams, and Persona pages from wrapping within the viewport.
+- **Capture plugin `stderr` redaction and Web scan toast feedback**: redacts credentials from plugin `stderr` before writing to service logs or status summaries, and updates the Web quick-scan toast to report both added and updated sessions or surface per-client plugin errors directly.
+
 ## 2.4.0 - 2026-12-24
 
 Adds asymmetric embedding query prefixes, tighter `tacit raw list` time bounds and default paging, pagination footers on `tacit raw show`, and clearer offline agent guides.
