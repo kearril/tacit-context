@@ -306,10 +306,18 @@ public sealed partial class RawPhase1CliTests : IAsyncDisposable
         Assert.Equal(3, relItems.Count);
         Assert.Contains("dense hit", relItems[0]!["match"]!.GetValue<string>(), StringComparison.Ordinal);
 
-        // Combining --session with --cwd exits 2.
+        // Combining --session with --cwd, passing empty --session "", or passing a #L fragment all exit 2.
         var conflict = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", s1, "--cwd", "my-app");
         Assert.Equal(2, conflict.ExitCode);
         Assert.Contains("Cannot combine --session", conflict.Stderr, StringComparison.Ordinal);
+
+        var emptySession = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", "");
+        Assert.Equal(2, emptySession.ExitCode);
+        Assert.Contains("not a valid transcript id", emptySession.Stderr, StringComparison.Ordinal);
+
+        var fragmentSession = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", $"raw:{s1}#L1-5");
+        Assert.Equal(2, fragmentSession.ExitCode);
+        Assert.Contains("not a valid transcript id", fragmentSession.Stderr, StringComparison.Ordinal);
 
         // Prefix wildcard migrat* matches migration / migrator; bare "*" does not crash.
         var prefix = await _cli.RunAsync("raw", "find", "migrat*");

@@ -316,13 +316,18 @@ internal sealed partial class ContextCommands(CommandRunner run)
         {
             if (sort is not null && !ContextSearch.TryParseFindSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: recent, relevance.");
-            if (!string.IsNullOrWhiteSpace(session)
-                && (!string.IsNullOrWhiteSpace(machine)
+            if (session is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(machine)
                     || !string.IsNullOrWhiteSpace(client)
                     || !string.IsNullOrWhiteSpace(cwd)
                     || !string.IsNullOrWhiteSpace(since)
-                    || !string.IsNullOrWhiteSpace(until)))
-                throw new UsageException("Cannot combine --session with --machine, --client, --cwd, --since or --until.");
+                    || !string.IsNullOrWhiteSpace(until))
+                    throw new UsageException("Cannot combine --session with --machine, --client, --cwd, --since or --until.");
+                ContextSearch.NormalizeSessionId(session, out var sessionError);
+                if (sessionError is not null)
+                    throw new UsageException(sessionError);
+            }
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort, session), cancellationToken),
                 json,

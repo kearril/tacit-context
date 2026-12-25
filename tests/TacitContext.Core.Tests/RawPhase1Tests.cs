@@ -298,4 +298,82 @@ public sealed class RawPhase1Tests(ITestOutputHelper output) : IDisposable
         Assert.Equal(heavyLines.Count, unfolded.To);
         Assert.Contains(unfolded.Lines, l => l.Contains("All 45 checks passed.", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Outline_and_around_handle_edge_cases_without_overflow_or_ghost_turns()
+    {
+        var contextDir = Path.Combine(_home.TacitHome, "context");
+        var rawDir = Path.Combine(_home.TacitHome, "raw");
+        Directory.CreateDirectory(contextDir);
+        Directory.CreateDirectory(Path.Combine(rawDir, "workstation", "claude", "2026-12"));
+
+        // 1. Meta-only + trailing CRLF blank/corrupt lines produces zero turns (no ghost T1).
+        var metaOnlyId = "workstation/claude/2026-12/meta-only";
+        File.WriteAllText(
+            Path.Combine(rawDir, metaOnlyId + ".jsonl"),
+            "{\"ts\":\"2026-12-20T08:00:00Z\",\"role\":\"meta\",\"title\":\"Empty\"}\r\n\r\n   \n{corrupt\n");
+
+        // 2. No-user session (meta + tool + assistant) + leading/trailing blank/corrupt lines.
+        var noUserId = "workstation/claude/2026-12/no-user";
+        File.WriteAllText(
+            Path.Combine(rawDir, noUserId + ".jsonl"),
+            string.Join('\n',
+                "{\"ts\":\"2026-12-20T09:00:00Z\",\"role\":\"meta\",\"title\":\"Tool only\"}",
+                "   ",
+                "{truncated",
+                "{\"ts\":\"2026-12-20T09:00:05Z\",\"role\":\"tool\",\"summary\":\"Bash: check\"}",
+                "{\"ts\":\"2026-12-20T09:00:10Z\",\"role\":\"assistant\",\"text\":\"Completed\"}",
+                "\r") + "\n");
+
+        // 3. Multi-turn session to verify around = int.MaxValue clamps cleanly and targetFrom > totalLines returns empty.
+        var twoTurnId = "workstation/claude/2026-12/two-turns";
+        File.WriteAllText(
+            Path.Combine(rawDir, twoTurnId + ".jsonl"),
+            string.Join('\n',
+                "{\"ts\":\"2026-12-20T10:00:00Z\",\"role\":\"meta\",\"title\":\"Two turns\"}",
+                "{\"ts\":\"2026-12-20T10:00:01Z\",\"role\":\"user\",\"text\":\"First\"}",
+                "{\"ts\":\"2026-12-20T10:00:02Z\",\"role\":\"assistant\",\"text\":\"Reply 1\"}",
+                "{\"ts\":\"2026-12-20T10:01:00Z\",\"role\":\"user\",\"text\":\"Second\"}",
+                "{\"ts\":\"2026-12-20T10:01:01Z\",\"role\":\"assistant\",\"text\":\"Reply 2\"}") + "\n");
+
+        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
+        var reads = new ContextReads(contextDir, rawDir, "workstation", ["claude"], index, _home.Clock);
+
+        var emptyOutline = reads.RawOutline(metaOnlyId);
+        Assert.NotNull(emptyOutline);
+        Assert.Equal(0, emptyOutline.TotalTurns);
+        Assert.Empty(emptyOutline.Turns);
+
+        var noUserOutline = reads.RawOutline(noUserId);
+        Assert.NotNull(noUserOutline);
+        Assert.Single(noUserOutline.Turns);
+        Assert.Equal(4, noUserOutline.Turns[0].LineFrom);
+        Assert.Equal(5, noUserOutline.Turns[0].LineTo);
+        Assert.Equal(1, noUserOutline.Turns[0].ToolCount);
+        Assert.Null(noUserOutline.Turns[0].UserPreview);
+        Assert.Equal("Completed", noUserOutline.Turns[0].AssistantPreview);
+
+        // around on meta-only (zero turns) falls back cleanly to requested line.
+        var metaAround = reads.Raw(metaOnlyId + "#L1", around: 1);
+        Assert.NotNull(metaAround);
+        Assert.Single(metaAround.Lines);
+
+        // around = int.MaxValue on turn 2 must not overflow int.
+        var hugeAround = reads.Raw(twoTurnId + "#L4-5", around: int.MaxValue);
+        Assert.NotNull(hugeAround);
+        Assert.Equal(2, hugeAround.From);
+        Assert.Equal(5, hugeAround.To);
+        Assert.Equal(4, hugeAround.Lines.Count);
+
+        // targetFrom beyond EOF returns empty slice without throwing.
+        var pastEof = reads.Raw(twoTurnId + "#L99", around: 1);
+        Assert.NotNull(pastEof);
+        Assert.Equal(99, pastEof.From);
+        Assert.Empty(pastEof.Lines);
+
+        // Empty or whitespace Session option is rejected rather than silently falling back to cross-session search.
+        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "")));
+        Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "   ")));
+    }
 }

@@ -291,7 +291,7 @@ internal sealed partial class ContextSearch(
 
     public static string? NormalizeSessionId(string? session, out string? error)
     {
-        if (string.IsNullOrWhiteSpace(session))
+        if (session is null)
         {
             error = null;
             return null;
@@ -300,7 +300,7 @@ internal sealed partial class ContextSearch(
         var bare = session.Trim();
         if (bare.StartsWith("raw:", StringComparison.Ordinal))
             bare = bare[4..];
-        if (!Service.ContextReads.IsSafeRawId(bare))
+        if (bare.Length == 0 || !Service.ContextReads.IsSafeRawId(bare))
         {
             error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session).";
             return null;
@@ -319,7 +319,7 @@ internal sealed partial class ContextSearch(
             throw new TacitException(TacitError.RequestInvalid, sortError!);
 
         string? normalizedSession = null;
-        if (!string.IsNullOrWhiteSpace(options?.Session))
+        if (options?.Session is not null)
         {
             if (!string.IsNullOrWhiteSpace(options.Machine)
                 || !string.IsNullOrWhiteSpace(options.Client)

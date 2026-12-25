@@ -499,7 +499,7 @@ internal sealed partial class ContextReads(
                         endTurn = startTurn;
 
                     var expandedStart = Math.Max(0, startTurn - around.Value);
-                    var expandedEnd = Math.Min(turns.Count - 1, endTurn + around.Value);
+                    var expandedEnd = (int)Math.Min(turns.Count - 1, (long)endTurn + around.Value);
                     first = Math.Clamp(turns[expandedStart].LineFrom, 1, lines.Length);
                     var last = Math.Clamp(turns[expandedEnd].LineTo, first, lines.Length);
                     var count = (int)Math.Min((long)last - first + 1, limit ?? int.MaxValue);

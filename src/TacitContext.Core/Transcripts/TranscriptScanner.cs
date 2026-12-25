@@ -77,7 +77,7 @@ internal static class TranscriptScanner
         var offset = 0;
         while (offset < data.Length)
         {
-            var line = NextNonEmptyLine(data, ref offset);
+            var line = NextLine(data, ref offset);
             if (line.IsEmpty)
                 continue;
             lineNumber++;
@@ -91,6 +91,8 @@ internal static class TranscriptScanner
                     cwd = parsed.Cwd.Replace('\\', '/').Trim();
                 continue;
             }
+            if (parsed.Role == LineRole.Other)
+                continue;
 
             if (parsed.Role == LineRole.User)
             {
@@ -157,13 +159,13 @@ internal static class TranscriptScanner
         var offset = 0;
         while (offset < data.Length)
         {
-            var line = NextNonEmptyLine(data, ref offset);
+            var line = NextLine(data, ref offset);
             if (line.IsEmpty)
                 continue;
             lineNumber++;
 
             var role = ReadRoleOnly(line);
-            if (role == LineRole.Meta)
+            if (role is LineRole.Meta or LineRole.Other)
                 continue;
 
             if (role == LineRole.User)
@@ -240,7 +242,7 @@ internal static class TranscriptScanner
     private static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> data) =>
         data.StartsWith(Utf8Bom) ? data[Utf8Bom.Length..] : data;
 
-    private static ReadOnlySpan<byte> NextNonEmptyLine(ReadOnlySpan<byte> data, ref int offset)
+    private static ReadOnlySpan<byte> NextLine(ReadOnlySpan<byte> data, ref int offset)
     {
         var remaining = data[offset..];
         var nl = remaining.IndexOf((byte)'\n');
