@@ -131,22 +131,24 @@ $ tacit page search "PostgreSQL connection pool exhausted"
    Links: pages/cloud-snapshot-backup.md, pages/incremental-watermark.md
 
 $ tacit raw find "statement_timeout" --since 30d
-1. raw:dev-box/claude/2026-10/s-042#L28-41  (2026-10-06 · api-service)  Investigate peak-hour pool timeouts
+1. raw:a1b2c3d4#L28-41  (2026-10-06 · dev-box/claude · api-service)  Investigate peak-hour pool timeouts
    Match: user: API started throwing connection pool exhausted at 9 AM ... [3 tools] ... assistant: Set statement_timeout = '15s' on the app role to cut off runaway queries.
 ```
 
 ## Benchmarks
 
-TacitContext runs **zero background LLM rewrites**. A single semantic lookup combines the embedded local engine (SQLite FTS5 + in-memory SIMD vectors) with one probabilistic gating pass (selecting from up to 16 candidates or abstaining). Measured baseline under **single-turn static retrieval without pre-filters** (local `0.6B` embedding model `microsoft/harrier-oss-v1-0.6b` + decision model TypeSafe `jev-latest`, `abstainThreshold = 0.85`):
+TacitContext runs **zero background LLM rewrites**. A single semantic lookup combines the embedded local engine (SQLite FTS5 + in-memory SIMD vectors) with one probabilistic gating pass (up to 16 candidates for Pages, up to 24 controlled multi-chunk slots for Raw, selecting or abstaining in a single call). Measured baseline under **single-turn static retrieval without pre-filters** (local `0.6B` embedding model `microsoft/harrier-oss-v1-0.6b` + decision model TypeSafe `jev-latest`, `abstainThreshold = 0.85`):
 
-- **High signal-to-noise, zero false-clue misses**: Across all 458 positive questions in LongMemEval-S, **0 (0.0%)** returned non-empty results missing the target session—whenever the gate did not abstain, the target was hit 100% of the time, with `92.6%` `Hit@1` (and only `5.5%` conservative abstention).
-- **Millisecond local engine**: On Apple Silicon with 2,000 chunks (1024-dim vectors), FTS5 P50 is `0.44 ms`, hybrid recall P50 is `4.44 ms`, and end-to-end local pipeline P50 is `4.48 ms`.
+- **High signal-to-noise, zero false-clue misses**: Across all 458 positive questions in LongMemEval-S, **0 (0.0%)** returned non-empty results missing the target session—whenever the gate did not abstain, the target was hit 100% of the time, with `95.6%` `Hit@1` and `90.0%` `All@5` (and only `2.6%` conservative abstention).
+- **Chunk-level accuracy on long coding transcripts**: On `coding-raw` (covering topic drift, 3,000+ char replies, and late reversals), session recall is `100.0%`, chunk-level `ChunkHit@1` reaches `87.0%`, and model-free `raw find` hits `100.0%`.
+- **Millisecond local engine**: On Apple Silicon with 2,000 chunks (1024-dim vectors), FTS5 P50 is `0.34 ms`, hybrid recall P50 is `4.64 ms`, and end-to-end local pipeline P50 is `4.68 ms`.
 
-| Dataset | Size | Recall@5 | Hit@1 | MRR | False Abstain |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| Built-in dual-pipeline (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **1.000** | **0.0%** |
-| LongMemEval-S (raw transcripts) | 487 (458 pos / 29 neg) | **90.1%** | **92.6%** | **0.935** | **5.5%** |
-| LoCoMo (long raw transcripts) | 1,982 (all pos) | **86.6%** | **78.8%** | **0.839** | **5.5%** |
+| Dataset | Size | Recall@5 | Hit@1 | All@5 | MRR | False Abstain |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Built-in dual-pipeline (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
+| Coding transcripts (`coding-raw`) | 28 (23 pos / 5 neg) | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
+| LongMemEval-S (raw transcripts) | 487 (458 pos / 29 neg) | **94.5%** | **95.6%** | **90.0%** | **0.965** | **2.6%** |
+| LoCoMo (long raw transcripts) | 1,982 (all pos) | **89.9%** | **81.3%** | **86.3%** | **0.863** | **4.3%** |
 
 These figures reflect the single-turn static lower bound; in practice, your primary agent can combine metadata pre-filters (`--since` / `--cwd` / `--client`), follow `[[slug]]` links, or run `tacit raw find` across multiple turns. Full category breakdowns, threshold sweeps, and reproduction steps are in [`docs/benchmarks.md`](docs/benchmarks.md) (Chinese).
 
