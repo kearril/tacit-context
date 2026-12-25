@@ -91,7 +91,6 @@ queries:
   negative: false
   targets:
   - page: rbac-audit-architecture
-  - page: rbac-audit-architecture
 - id: bi-02
   category: bilingual
   query: Why did we switch offline ETL aggregation from Pandas to DuckDB Parquet partitions?

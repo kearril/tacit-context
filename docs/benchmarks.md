@@ -10,14 +10,21 @@
 
 - **评测单跳地基而非端到端问答**：`regress` 评测的是主力 Agent 发起**单次检索调用**时，工具返回卡片的召回精度、入口覆盖率与弃答可靠性（单次 17 选 1 概率决策门控设计见 [`design.md`](design.md)）。它与论文或榜单中常见的「LLM 端到端问答得分」度量对象不同，不可直接横向对比。
 - **静态裸搜代表真实工作流的下限**：`regress` 全程采用**单轮、无元数据过滤**的裸查询。实际交互中主力 Agent 会先选定管道、叠加过滤条件，并根据首轮命中展开多轮补搜，真实检索成功率高于单轮静态基线。
-- **三套检索数据集分工明确**：`own` 验证贴近真实用法的双管道场景（显式区分 `pages` / `raw`）；`longmemeval` 与 `locomo` 作为纯 `raw` 管道的大规模长对话压力测试，检验在无人工整理 Pages、无前置过滤条件下的单轮底线表现。
+- **四套检索数据集分工明确**：`own` 验证贴近真实用法的双管道场景（显式区分 `pages` / `raw`）；`coding-raw` 聚焦编码 Agent 真实长对话形态，同时评测会话级、块级行段命中率、决策前召回池覆盖率与零模型 `raw find` 词法回归；`longmemeval` 与 `locomo` 作为纯 `raw` 管道的大规模长对话压力测试，检验在无人工整理 Pages、无前置过滤条件下的单轮底线表现。
 
 | 模式 / 数据集 | 评测角色与对象 | 关键指标 | 数据来源 |
 | :--- | :--- | :--- | :--- |
 | **`perf`**（本地性能） | 合成语料（500 / 2,000 / 10,000 切块，`1024` 维向量），使用进程内模型替身剥离外部推理耗时，验证本地索引与检索开销 | 冷建/增量同步、`FTS5`、`Hybrid`、`EndToEnd` 的 P50 / P95 延迟与托管堆分配 | 确定性合成 |
-| **`regress` · `own`** | **原生双管道场景**：真实 `ContextSearch` 按 `scope: pages` / `scope: raw` 分发至 Pages 或 Transcripts 管道，共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
-| **`regress` · `longmemeval`** | **纯 Raw 长对话压测**：LongMemEval-S 全量单层（Transcripts）单轮裸搜与弃答，共 487 题（458 正 / 29 负） | 同上（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
-| **`regress` · `locomo`** | **纯 Raw 超长对话排序压测**：LoCoMo 10 段超长对话单轮裸搜，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
+| **`regress` · `own`** | **原生双管道场景**：真实 `ContextSearch` 按 `scope: pages` / `scope: raw` 分发至 Pages 或 Transcripts 管道，共 92 题（73 正 / 19 负） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、`Pool@16/20/24/30`、正例误拒、负例弃答 | 仓库内置 `benchmarks/corpus/` |
+| **`regress` · `coding-raw`** | **纯 Raw 编码长对话消融**：11 段脱敏多轮编码长对话（单段 100–108 行 4-role JSONL，涵盖多话题漂移、3,000+ 字结构化长回复、单轮 12–18 条真实命令工具调用、跨多日时间戳与前文浅提后文推翻），含 28 道 `raw` 语义查询（23 正带 `#L<from>-<to>` 行区间标注 / 5 负）与 14 道 `raw find` 词法查询（12 正 / 2 负） | 会话级指标、块级 `ChunkRecall@5` / `ChunkHit@1`、决策前 `Pool@16/20/24/30` 与零模型 `raw find` 命中率 / 块级行段命中率 | 仓库内置 `benchmarks/corpus/coding-raw/` |
+| **`regress` · `longmemeval`** | **纯 Raw 长对话压测**：LongMemEval-S 全量单层（Transcripts）单轮裸搜与弃答，共 487 题（458 正 / 29 负） | 同 `own`（按目标 session 计分） | Hugging Face `xiaowu0162/longmemeval-cleaned`（`longmemeval_s_cleaned.json`） |
+| **`regress` · `locomo`** | **纯 Raw 超长对话排序压测**：LoCoMo 10 段超长对话单轮裸搜，共 1,982 题（全正例，含 446 对抗题） | `Recall@5`、`Hit@1`、`All@5`、`MRR`、`Pool@16/20/24/30`、正例误拒（无负例） | GitHub `snap-research/locomo`（`locomo10.json`） |
+
+除常规会话级指标外，`regress` 报告同时提供三项诊断维度：
+
+- **决策前召回池覆盖率（`Pool@16` / `Pool@20` / `Pool@24` / `Pool@30`）**：在同一轮索引上统计 RRF 融合并按源去重后的前 `K` 目标覆盖率，将召回与切块质量从决策模型判断中解耦，用于评估送检候选池容量。
+- **块级行段命中率（`ChunkRecall@5` / `ChunkHit@1`）**：对正例中标注了 1-based 行区间 `#L<from>-<to>` 的目标，只要返回切块的 `[LineFrom, LineTo]` 与目标区间存在非空交集（`LineFrom <= tTo && LineTo >= tFrom`）即记为命中，用于区分“命中会话但指错行号”与“精确指中证据段”。
+- **零模型 `raw find` 词法回归**：复用同一索引执行精确命令、符号、元数据过滤（`--machine` / `--client` / `--cwd` / `--since`）与 `--any` 词法查词，零模型调用输出会话命中率、块级行段命中率与负例弃答。
 
 ## 2. 参考基线
 
@@ -117,10 +124,16 @@ dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
   --from-config ~/.tacit/config.yaml --datasets own \
   --baseline benchmarks/results/baseline.json --save benchmarks/results/candidate.json
 
-# 3. 放入公开数据集（默认 benchmarks/.cache/datasets/）后跑全量回归与多阈值扫描
+# 3. 单独运行内置 coding-raw 编码长对话消融（零外部下载，含块级、Pool@K 与 raw find 回归）
+dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
+  --from-config ~/.tacit/config.yaml --datasets coding-raw --abstain 0.85 \
+  --save benchmarks/results/coding-raw.json
+
+# 4. 放入公开数据集（默认 benchmarks/.cache/datasets/）后跑默认全量回归（own,longmemeval,locomo）与多阈值扫描
 dotnet run -c Release --project benchmarks/TacitContext.Benchmarks -- regress \
   --from-config ~/.tacit/config.yaml --abstain 0.80,0.85
 ```
 
-- 模型请求响应自动缓存在 `benchmarks/.cache/model-cache.db`（已忽略提交），多阈值复跑可零额外调用成本复用缓存；传入 `--no-cache` 强制直连。
+- 模型请求响应缓存在 `benchmarks/.cache/model-cache.db`（已忽略提交），嵌入缓存键按归一化端点 URL 与模型名隔离；若同一端点的实时返回向量维度与缓存条目不一致，会自动失效旧缓存并重取写入。多阈值复跑可零额外调用成本复用缓存；传入 `--no-cache` 强制直连。
+- `perf` 与 `regress` 严格校验 CLI 参数：未知选项、缺值选项、悬空位置参数及非法数值/区间均向 `stderr` 输出原因并以退出码 `1` 退出。
 - 完整选项与公开数据集路径参数见 `dotnet run --project benchmarks/TacitContext.Benchmarks -- --help`。

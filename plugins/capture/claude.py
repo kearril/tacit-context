@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 ACTION_TOOLS = frozenset({"bash", "edit", "multiedit", "write", "notebookedit"})
+COMMAND_KEYS = ("commandline", "command", "cmd")
 PATH_KEYS = ("file_path", "filepath", "path", "notebook_path")
-SUMMARY_KEYS = ("command", "cmd", "file_path", "filepath", "path", "notebook_path", "description")
 MIN_SINGLE_TURN_CHARS = 40
 
 NOISE_TAG_RE = re.compile(
@@ -135,6 +135,12 @@ def tool_summary(name: str, tool_input: Any) -> str:
     fields = tool_input if isinstance(tool_input, dict) else {}
     lower_strings = {k.lower(): v for k, v in fields.items() if isinstance(v, str)}
 
+    cmd = next((lower_strings[k] for k in COMMAND_KEYS if lower_strings.get(k, "").strip()), None)
+    if cmd:
+        line = WHITESPACE_RE.sub(" ", cmd).strip()
+        if line:
+            return f"{head}: {line}"
+
     desc = lower_strings.get("description")
     clean_desc = WHITESPACE_RE.sub(" ", desc).strip() if desc else ""
     if clean_desc:
@@ -142,7 +148,7 @@ def tool_summary(name: str, tool_input: Any) -> str:
         suffix = short_path(path, clean_desc)
         return f"{head}: {clean_desc} ({suffix})" if suffix else f"{head}: {clean_desc}"
 
-    arg = next((lower_strings[k] for k in SUMMARY_KEYS if lower_strings.get(k, "").strip()), None)
+    arg = next((lower_strings[k] for k in PATH_KEYS if lower_strings.get(k, "").strip()), None)
     if arg is None:
         arg = next((v for v in lower_strings.values() if v.strip() and "\n" not in v), None)
     if arg:

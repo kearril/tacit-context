@@ -106,6 +106,8 @@ clients:
 
 `plugins/capture/{claude,omp,antigravity}.py` 默认采用统一推荐粒度：**`meta(title, cwd)` + `user` + `assistant` + 仅行动类 `tool`（执行命令与写/改文件）**，丢弃只读探测工具、`thinking`、工具原始输出、图片、框架噪音标签、子代理会话与极短无工具单轮探活。
 
+行动类 `tool` 摘要按工具入参格式分层生成：入参包含非空命令字段（`commandline` / `command` / `cmd`）时优先输出 `<tool>: <单行规整命令>`，将截断预算留给具体命令与参数以支撑精确词法召回；不含命令字段的文件编辑类工具输出 `<tool>: <意图/描述> (<parent>/<file>)`（缺描述时回退路径或单行参数）。
+
 三份参考插件面向各客户端的 CLI 版本（Claude Code、omp、Antigravity CLI），各自内置对应客户端的标准会话目录（`~/.claude/projects`、`~/.omp/agent/sessions`、`~/.gemini/antigravity-cli/brain`），并提供可选命令行参数 `--sessions-dir <路径>`（脚本内支持 `~` 展开）用于自定义目录或测试隔离；该参数属于参考脚本自身用法，而非协议约定。Desktop 版或其他客户端需按本协议自行编写或适配。目标目录不存在时静默以退出码 `0` 结束，传入未知选项时向 `stderr` 报错并以非零退出码结束。
 
 ### 本地独立调试插件

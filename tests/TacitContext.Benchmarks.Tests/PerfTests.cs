@@ -49,4 +49,37 @@ public sealed class PerfTests : IDisposable
         Assert.Equal(1, exitCode);
         Assert.Contains("Invalid scale value: 0", stderr.ToString(), StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(new[] { "perf", "--unknown-flag", "1" }, "--unknown-flag")]
+    [InlineData(new[] { "perf", "--iterations", "abc" }, "--iterations")]
+    [InlineData(new[] { "perf", "--warmup", "-1" }, "--warmup")]
+    [InlineData(new[] { "perf", "--dimension", "0" }, "--dimension")]
+    [InlineData(new[] { "perf", "extra-positional" }, "extra-positional")]
+    [InlineData(new[] { "perf", "--save" }, "--save")]
+    public async Task Perf_rejects_unknown_flags_missing_values_positionals_and_invalid_numbers(string[] args, string expectedFragment)
+    {
+        var stderr = new StringWriter();
+
+        var exitCode = await BenchmarkApp.RunAsync(args, new StringWriter(), stderr);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(expectedFragment, stderr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Perf_accepts_valid_scale_iteration_warmup_and_dimension_flags()
+    {
+        var savePath = Path.Combine(_root, "perf-valid.json");
+        var stderr = new StringWriter();
+
+        var exitCode = await BenchmarkApp.RunAsync(
+            ["perf", "--scales", "50", "--iterations", "2", "--warmup", "1", "--dimension", "8", "--save", savePath],
+            new StringWriter(),
+            stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exitCode);
+        Assert.True(File.Exists(savePath));
+    }
 }

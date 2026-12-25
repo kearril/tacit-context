@@ -1,0 +1,102 @@
+{"ts":"2026-10-12T10:20:00.000Z","role":"meta","title":"Fix TanStack Virtual scroll jitter and React 19 input lag","cwd":"~/projects/my-app"}
+{"ts":"2026-10-12T10:20:45.000Z","role":"user","text":"my-app 的日志查看页用 `@tanstack/react-virtual` 渲染 5,000 行动态高度日志，往上滚的时候滚动条老是乱跳抖动，帮我排查修一下。"}
+{"ts":"2026-10-12T10:20:52.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx"}
+{"ts":"2026-10-12T10:21:22.000Z","role":"assistant","text":"看了 `LogViewer.tsx`：`estimateSize` 写死了 `28px`，而带堆栈展开的行实际高达 `180px`，往上回滚时 `measureElement` 重新量出真实高度，没有校正上方已滚过元素的偏移。"}
+{"ts":"2026-10-12T10:22:07.000Z","role":"user","text":"先在测试里复现一下：把列表滚到第 2,000 行，再往上滚 10 行，展开其中一条 6 行堆栈，看 `scrollTop` 跳了多少像素。"}
+{"ts":"2026-10-12T10:22:14.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"upward\""}
+{"ts":"2026-10-12T10:22:44.000Z","role":"assistant","text":"复现了：`scrollTop` 向上瞬移了 142px，视觉上整屏内容往下猛跳半屏。"}
+{"ts":"2026-10-12T10:23:29.000Z","role":"user","text":"查一下 `LogViewer.tsx` 里有没有配 `getItemKey`，以及 `virtualizer` 是不是把数组下标当缓存 key 了。"}
+{"ts":"2026-10-12T10:23:36.000Z","role":"tool","summary":"bash: rg -n \"useVirtualizer|estimateSize|getItemKey|measureElement\" web/src/components/LogViewer.tsx"}
+{"ts":"2026-10-12T10:24:06.000Z","role":"assistant","text":"果然没配 `getItemKey`！默认按数组 `index` 缓存行高，切换过滤词后第 5 行内容完全变了但还沿用上一条展开行的 180px 缓存高度。"}
+{"ts":"2026-10-12T10:24:51.000Z","role":"user","text":"再看下 `overscan` 设的多少，快速拖动滚动条会不会出大块白屏。"}
+{"ts":"2026-10-12T10:24:58.000Z","role":"tool","summary":"bash: rg -n \"overscan\" web/src/components/LogViewer.tsx"}
+{"ts":"2026-10-12T10:25:28.000Z","role":"assistant","text":"当前 `overscan` 是 3，在 144Hz 屏上快速滚轮会短暂露白，提到 10 会顺滑很多且 DOM 节点仍控制在 45 个以内。"}
+{"ts":"2026-10-12T10:26:13.000Z","role":"user","text":"把动态高度校正、`getItemKey` 稳定键和动态预估行高一起改好，彻底解决往上回滚抖动。"}
+{"ts":"2026-10-12T10:26:20.000Z","role":"tool","summary":"edit: Return stable row.id from getItemKey and enable upward scroll adjustment (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T10:26:27.000Z","role":"tool","summary":"edit: Measure rows via data-index ref callback with ResizeObserver (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T10:26:34.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx"}
+{"ts":"2026-10-12T10:27:04.000Z","role":"assistant","text":"已修完虚拟滚动抖动：\n1. 补上 `getItemKey: (index) => rows[index].id`，避免过滤条件变化时复用旧行的缓存高度；\n2. 在 `shouldAdjustScrollPositionOnItemSizeChange` 中仅当 `item.start < instance.scrollOffset`（位于当前视口之上的元素发生高度修正）时返回 `true`，精确补偿滚动偏移，不再影响视口下方的平滑展开；\n3. `estimateSize` 按是否含换行符动态预估 `32px / 112px`，`overscan` 调至 10，降低首次测量误差。"}
+{"ts":"2026-10-12T10:27:49.000Z","role":"user","text":"核对一下点击“跳到最新日志”按钮时 `scrollToIndex(rows.length - 1, { align: 'end' })` 准不准。"}
+{"ts":"2026-10-12T10:27:56.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"scrollToLatest\""}
+{"ts":"2026-10-12T10:28:26.000Z","role":"assistant","text":"准确落底，不会因为末行未测量而少滚半截。"}
+{"ts":"2026-10-12T10:29:11.000Z","role":"user","text":"检查一下日志行里超长 JSON 展开后横向滚动条会不会撑破整个虚拟容器宽度。"}
+{"ts":"2026-10-12T10:29:18.000Z","role":"tool","summary":"edit: Add min-w-0 and overflow-x-auto to log line payload cell (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T10:29:48.000Z","role":"assistant","text":"加上了 `min-w-0` 与 `overflow-x-auto`，超长单行 payload 局部横向滚动，不再撑宽外层容器。"}
+{"ts":"2026-10-12T10:30:33.000Z","role":"user","text":"测一下键盘上下方向键和 PageUp/PageDown 在虚拟列表里的焦点保持。"}
+{"ts":"2026-10-12T10:30:40.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"keyboard\""}
+{"ts":"2026-10-12T10:31:10.000Z","role":"assistant","text":"方向键移动选中行并调用 `scrollToIndex` 自动跟随，焦点不丢。"}
+{"ts":"2026-10-12T10:31:55.000Z","role":"user","text":"确认一下复制单行日志的按钮点击不会冒泡触发展开/折叠。"}
+{"ts":"2026-10-12T10:32:02.000Z","role":"tool","summary":"edit: Stop event propagation on copy log line button (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T10:32:32.000Z","role":"assistant","text":"已加 `e.stopPropagation()` 并补了单测。"}
+{"ts":"2026-10-12T10:33:17.000Z","role":"user","text":"顺便看一下内存占用：5,000 行来回滚动 1 分钟后 DOM 节点数稳定在多少。"}
+{"ts":"2026-10-12T10:33:47.000Z","role":"assistant","text":"DOM 节点稳定在 42–48 个之间，无 ResizeObserver 泄漏。"}
+{"ts":"2026-10-12T11:09:57.000Z","role":"user","text":"滚动顺滑了！顺便再看一个前端卡顿：在日志过滤框快速打字（尤其是中文拼音输入法组合态）时，每敲一个键都同步过滤 5,000 行导致输入框掉帧，怎么优雅解决？"}
+{"ts":"2026-10-12T11:10:04.000Z","role":"tool","summary":"bash: rg -n \"useDeferredValue|useTransition|onComposition\" web/src/"}
+{"ts":"2026-10-12T11:10:11.000Z","role":"tool","summary":"edit: Separate immediate input state from useDeferredValue filter query (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:10:18.000Z","role":"tool","summary":"edit: Guard IME composition with isComposing before triggering filter highlight (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:10:25.000Z","role":"tool","summary":"edit: Memoize compiled RegExp and filtered row slice with useMemo (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:10:32.000Z","role":"tool","summary":"edit: Add stale indicator opacity when query !== deferredQuery (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:10:39.000Z","role":"tool","summary":"edit: Add IME composition and deferred filtering unit tests (web/src/components/LogViewer.test.tsx)"}
+{"ts":"2026-10-12T11:10:46.000Z","role":"tool","summary":"bash: bun run typecheck"}
+{"ts":"2026-10-12T11:10:53.000Z","role":"tool","summary":"bash: bun run lint"}
+{"ts":"2026-10-12T11:11:00.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx"}
+{"ts":"2026-10-12T11:11:07.000Z","role":"tool","summary":"bash: bun test"}
+{"ts":"2026-10-12T11:11:14.000Z","role":"tool","summary":"bash: bun run build"}
+{"ts":"2026-10-12T11:11:21.000Z","role":"tool","summary":"bash: git diff --stat web/"}
+{"ts":"2026-10-12T11:11:51.000Z","role":"assistant","text":"输入掉帧已修完：\n- 不再用 `setTimeout` 硬防抖（会导致输入停止后生硬停顿），而是把输入框受控值 `query` 与 `const deferredQuery = useDeferredValue(query)` 解耦，让 React 19 在空闲帧可中断渲染 5,000 行高亮列表，键入响应保持 60fps；\n- 同时监听 `onCompositionStart` / `onCompositionEnd`，中文拼音组字期间不触发高频正则重算，回车上屏后立即更新；\n- 当 `query !== deferredQuery` 时给列表轻度降低不透明度提示后台正在更新。`typecheck`、`lint`、`bun test` 与 `bun run build` 全绿。"}
+{"ts":"2026-10-12T11:12:36.000Z","role":"user","text":"确认一下如果用户在过滤框输入非法正则字符（如 `[unclosed`），`new RegExp` 会不会把页面搞白屏？"}
+{"ts":"2026-10-12T11:12:43.000Z","role":"tool","summary":"edit: Escape regex metacharacters before highlighting plain keyword matches (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:13:13.000Z","role":"assistant","text":"普通模式先转义所有正则元字符，仅勾选正则开关时 `try/catch` 编译并在输入框下提示语法错误，绝不崩组件树。"}
+{"ts":"2026-10-12T11:13:58.000Z","role":"user","text":"测一下清空按钮点下去后输入框焦点是否保持且列表瞬间恢复全部 5,000 行。"}
+{"ts":"2026-10-12T11:14:05.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"clear\""}
+{"ts":"2026-10-12T11:14:35.000Z","role":"assistant","text":"清空后焦点保持在输入框，列表立即可中断恢复全量视图。"}
+{"ts":"2026-10-12T11:15:20.000Z","role":"user","text":"顺便看一下构建出来的 bundle 体积，确认没有因为引入什么重型工具库变胖。"}
+{"ts":"2026-10-12T11:15:27.000Z","role":"tool","summary":"bash: ls -lh web/dist/assets/*.js"}
+{"ts":"2026-10-12T11:15:57.000Z","role":"assistant","text":"主包 gzip 后 94KB，零新增依赖。"}
+{"ts":"2026-10-12T11:16:42.000Z","role":"user","text":"检查一下无障碍属性：过滤结果数量变化时屏幕阅读器能不能收到温和提示？"}
+{"ts":"2026-10-12T11:16:49.000Z","role":"tool","summary":"edit: Add aria-live polite match counter badge (web/src/components/LogViewer.tsx)"}
+{"ts":"2026-10-12T11:17:19.000Z","role":"assistant","text":"已为匹配数徽章补上 `aria-live=\"polite\"`。"}
+{"ts":"2026-10-12T11:18:04.000Z","role":"user","text":"确认一下在 `prefers-reduced-motion: reduce` 下陈旧态透明度过渡不会触发多余动画。"}
+{"ts":"2026-10-12T11:18:11.000Z","role":"tool","summary":"bash: rg -n \"prefers-reduced-motion\" web/src/styles/index.css"}
+{"ts":"2026-10-12T11:18:41.000Z","role":"assistant","text":"全局样式已覆盖 `prefers-reduced-motion`，动画时长降为 0ms。"}
+{"ts":"2026-10-12T11:19:26.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：核对日志时间戳列是否使用 `tabular-nums`，防止滚动时数字宽度跳动。"}
+{"ts":"2026-10-12T11:19:33.000Z","role":"tool","summary":"bash: rg -n \"tabular-nums\" web/src/components/LogViewer.tsx"}
+{"ts":"2026-10-12T11:20:03.000Z","role":"assistant","text":"时间列已加 `font-mono tabular-nums`，横向对齐稳如磐石。"}
+{"ts":"2026-10-12T11:20:48.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：确认切换日志级别过滤（WARN / ERROR）后滚动条自动回到顶部而不是悬在空白处。"}
+{"ts":"2026-10-12T11:20:55.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"levelFilter\""}
+{"ts":"2026-10-12T11:21:25.000Z","role":"assistant","text":"切换过滤条件时重置 `scrollToOffset(0)`，单测通过。"}
+{"ts":"2026-10-12T11:22:10.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：检查长 URL 或堆栈路径在窄分屏下是否会撑破表格列宽。"}
+{"ts":"2026-10-12T11:22:17.000Z","role":"tool","summary":"bash: rg -n \"break-all|overflow-wrap\" web/src/components/LogViewer.tsx"}
+{"ts":"2026-10-12T11:22:47.000Z","role":"assistant","text":"消息列使用 `break-words min-w-0`，窄屏下自动折行且不撑破容器。"}
+{"ts":"2026-10-12T11:23:32.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：验证 SSE 实时日志流每 200ms 批量合并新行，避免高频逐行 `setState` 抢占渲染帧。"}
+{"ts":"2026-10-12T11:23:39.000Z","role":"tool","summary":"bash: rg -n \"flushInterval|batch\" web/src/hooks/useLogStream.ts"}
+{"ts":"2026-10-12T11:24:09.000Z","role":"assistant","text":"已按 200ms 环形缓冲批量合入（上限 10,000 行），滚动期间帧率稳定 60fps。"}
+{"ts":"2026-10-12T11:24:54.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：确认日志过滤框支持 `Cmd/Ctrl + K` 快捷键聚焦且在输入框内按 `Escape` 清空失焦。"}
+{"ts":"2026-10-12T11:25:01.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"shortcut\""}
+{"ts":"2026-10-12T11:25:31.000Z","role":"assistant","text":"快捷键与 Escape 行为单测全绿。"}
+{"ts":"2026-10-12T11:26:16.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：检查生产构建产物里有没有残留 React DevTools 或 sourcemap 体积异常。"}
+{"ts":"2026-10-12T11:26:23.000Z","role":"tool","summary":"bash: ls -lh web/dist/assets/"}
+{"ts":"2026-10-12T11:26:53.000Z","role":"assistant","text":"资产体积正常，无多余 polyfill。"}
+{"ts":"2026-10-12T11:27:38.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：验证高 DPI 显示器下 1px 细边框分隔线不会出现亚像素闪烁。"}
+{"ts":"2026-10-12T11:27:45.000Z","role":"tool","summary":"bash: rg -n \"border-b\" web/src/components/LogViewer.tsx"}
+{"ts":"2026-10-12T11:28:15.000Z","role":"assistant","text":"使用语义边框令牌且开启 `contain: layout style`，无亚像素闪烁。"}
+{"ts":"2026-10-12T11:29:00.000Z","role":"user","text":"[前端细节排查] 顺便核对一下：确认窗口缩放时虚拟列表的 `ResizeObserver` 会重新测量受影响的折行高度。"}
+{"ts":"2026-10-12T11:29:07.000Z","role":"tool","summary":"bash: bun test src/components/LogViewer.test.tsx --test-name-pattern \"resize\""}
+{"ts":"2026-10-12T11:29:37.000Z","role":"assistant","text":"容器宽度变动触发重新测量并保持滚动锚点，单测通过。"}
+{"ts":"2026-10-12T11:55:47.000Z","role":"user","text":"最后顺手修个视觉细节：深色模式下按 F5 刷新页面，会白屏闪一下才变黑，怎么根治？"}
+{"ts":"2026-10-12T11:55:54.000Z","role":"tool","summary":"edit: Inline synchronous theme init script in head before stylesheet (web/index.html)"}
+{"ts":"2026-10-12T11:56:01.000Z","role":"tool","summary":"edit: Define color-scheme dark light on :root in styles (web/src/styles/index.css)"}
+{"ts":"2026-10-12T11:56:08.000Z","role":"tool","summary":"bash: bun run build"}
+{"ts":"2026-10-12T11:56:38.000Z","role":"assistant","text":"在 `web/index.html` 的 `<head>` 最顶部（样式表加载之前）塞了一段 8 行同步内联脚本，直接读取 `localStorage.getItem('my-app-theme')` 与 `matchMedia('(prefers-color-scheme: dark)')`，在首次绘制前同步写入 `document.documentElement.dataset.theme` 和 `color-scheme`，彻底消除深色主题刷新闪白。"}
+{"ts":"2026-10-12T11:57:23.000Z","role":"user","text":"核对一下隐私模式（Safari / Firefox 禁用 localStorage）下那段内联脚本会不会抛 `SecurityError`。"}
+{"ts":"2026-10-12T11:57:30.000Z","role":"tool","summary":"edit: Wrap localStorage access in try-catch inside head theme script (web/index.html)"}
+{"ts":"2026-10-12T11:58:00.000Z","role":"assistant","text":"已用 `try { ... } catch {}` 包裹，禁用存储时安全回退到系统 `prefers-color-scheme`。"}
+{"ts":"2026-10-12T11:58:45.000Z","role":"user","text":"检查一下系统主题在线切换（macOS 傍晚自动切暗色）时，选了 `system` 模式会不会实时跟随。"}
+{"ts":"2026-10-12T11:58:52.000Z","role":"tool","summary":"bash: bun test web/src/hooks/useTheme.test.ts"}
+{"ts":"2026-10-12T11:59:22.000Z","role":"assistant","text":"`matchMedia` 的 `change` 监听测试通过，实时无刷新跟随系统切换。"}
+{"ts":"2026-10-12T12:00:07.000Z","role":"user","text":"扫一眼组件目录确认没有硬编码十六进制色值破坏暗色主题。"}
+{"ts":"2026-10-12T12:00:14.000Z","role":"tool","summary":"bash: rg -n \"#[0-9a-fA-F]{6}\" web/src/components/"}
+{"ts":"2026-10-12T12:00:44.000Z","role":"assistant","text":"零硬编码色值，全部走语义 CSS 变量令牌。"}
+{"ts":"2026-10-12T12:01:29.000Z","role":"user","text":"跑一次完整的 `bun run check` 收尾吧。"}
+{"ts":"2026-10-12T12:01:36.000Z","role":"tool","summary":"bash: cd web && bun run check"}
+{"ts":"2026-10-12T12:02:06.000Z","role":"assistant","text":"`typecheck`、`lint`、`format`、`bun test` 与 `bun run build` 全部通过！"}

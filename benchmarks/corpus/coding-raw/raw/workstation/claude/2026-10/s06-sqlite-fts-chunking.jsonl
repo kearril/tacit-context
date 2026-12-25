@@ -1,0 +1,104 @@
+{"ts":"2026-10-06T09:00:00.000Z","role":"meta","title":"Ablate transcript chunking and FTS5 column weights for search-core","cwd":"~/projects/search-core"}
+{"ts":"2026-10-06T09:00:45.000Z","role":"user","text":"我们要给 `search-core` 重设计长对话切块和 FTS5 索引。初步草稿我打算直接用业界常见的 **固定 512-token 滑动窗口 + 25% overlap**，实现简单统一，先记到方案待办里，等下跑消融看看。"}
+{"ts":"2026-10-06T09:00:52.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter Chunker"}
+{"ts":"2026-10-06T09:01:22.000Z","role":"assistant","text":"好的，先把「固定 512-token 滑动窗口 + 25% 重叠」记作基线候选 A，同时准备候选 B（按对话轮次与 Markdown 标题语义边界切块）和候选 C（轮次切块 + FTS5 多列加权 `bm25(fts, 0.6, 2.0, 1.2)`）。我们先在 300 条长对话样本上搭好评测脚本。"}
+{"ts":"2026-10-06T09:02:07.000Z","role":"user","text":"先统计一下这 300 场真实编码长会话的行数分布、单条回复长度 P95 和工具调用占比。"}
+{"ts":"2026-10-06T09:02:14.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --stats-only"}
+{"ts":"2026-10-06T09:02:44.000Z","role":"assistant","text":"中位长度 142 行、P95 达 380 行；单条 assistant 回复 P95 为 2,950 字符；工具调用占总行数的 38%，经常出现连续 12–20 条命令调用爆发。"}
+{"ts":"2026-10-06T09:03:29.000Z","role":"user","text":"先跑基线候选 A（固定 512-token + 25% overlap），看看切块后的总块数和代码块截断率。"}
+{"ts":"2026-10-06T09:03:36.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --strategy fixed-512"}
+{"ts":"2026-10-06T09:04:06.000Z","role":"assistant","text":"候选 A 产出 5,690 块，高达 34% 的 fenced code block 和 SQL 语句被从中间硬生生切断，而且 25% 重叠导致同一段长回答占掉多个向量 Top-K 槽位。"}
+{"ts":"2026-10-06T09:04:51.000Z","role":"user","text":"查一下候选 A 漏召回的典型错题，看看是因为切块断句还是因为向量池被重复块挤爆。"}
+{"ts":"2026-10-06T09:04:58.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --strategy fixed-512 --dump-misses 10"}
+{"ts":"2026-10-06T09:05:28.000Z","role":"assistant","text":"10 道错题里 6 道是因为长回答切成 7 个重叠块把会话后半段挤出了 Top-30，4 道是因为用户提问和 Agent 结论落进相邻两块导致语义断裂。"}
+{"ts":"2026-10-06T09:06:13.000Z","role":"user","text":"接着跑候选 B（轮次感知切块 + 超长回复按 Markdown 二级标题/段落切分，先保持单列 FTS5）。"}
+{"ts":"2026-10-06T09:06:20.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --strategy turn-aware-single-fts"}
+{"ts":"2026-10-06T09:06:50.000Z","role":"assistant","text":"总块数回落到 4,120，ChunkHit@1 从 54.2% 跳到 81.7%，但发现两个残余问题：标题词劫持非目标块，以及 250 字符工具摘要截断丢掉了第 6 条以后的 Shell 命令。"}
+{"ts":"2026-10-06T09:07:35.000Z","role":"user","text":"做一组 `tools` 列截断上限消融（250 vs 600 vs 1,200 vs 不截断），看精确命令 `raw find` 命中率与索引体积。"}
+{"ts":"2026-10-06T09:07:42.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --sweep-tool-budget 250,600,1200,4000"}
+{"ts":"2026-10-06T09:08:12.000Z","role":"assistant","text":"250 字符命中率 76%、600 字符 89%、1,200 字符达到 96% 且索引只胖了 6%；再放宽到 4,000 字符几乎零增益反而引入冗长路径噪音。"}
+{"ts":"2026-10-06T09:08:57.000Z","role":"user","text":"再测一下三列 FTS5 `(title, body, tools)` 的 `bm25()` 权重网格（比如 `1.0/1.0/1.0` vs `0.6/2.0/1.2` vs `0.3/3.0/1.5`）。"}
+{"ts":"2026-10-06T09:09:04.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --sweep-bm25-weights"}
+{"ts":"2026-10-06T09:09:34.000Z","role":"assistant","text":"`(0.6, 2.0, 1.2)` 在多话题漂移题和精确命令题上达到最佳平衡：既保留标题提示，又彻底消除会话标题压过正文深处结论的劫持现象。"}
+{"ts":"2026-10-06T09:10:19.000Z","role":"user","text":"确认一下把 `tools` 列拆进独立 FTS5 列后，向量嵌入文本 `embed` 仍然保持纯对话不含命令噪音吗？"}
+{"ts":"2026-10-06T09:10:49.000Z","role":"assistant","text":"完全保持纯对话！`embed` 列只放标题/项目前缀 + 规范化对话正文，避免海量路径参数和命令行 flag 污染向量相似度空间。"}
+{"ts":"2026-10-06T09:11:34.000Z","role":"user","text":"核对一下 CJK bigram 与带连字符 CLI 参数（如 `--read-data-subset`、`ERR_CERT_AUTHORITY_INVALID`）在 `unicode61` 下的分词对齐。"}
+{"ts":"2026-10-06T09:11:41.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter IndexTextTests"}
+{"ts":"2026-10-06T09:12:11.000Z","role":"assistant","text":"保持双词元索引：既保留完整带连字符/下划线的规范词元，也拆出子词与中文 2-gram，保证精确查 flag 和中文短语都能命中。"}
+{"ts":"2026-10-06T09:12:56.000Z","role":"user","text":"把三组策略的完整消融对比、SQL 规范和 SchemaVersion 升级方案写一份详尽报告归档。"}
+{"ts":"2026-10-06T09:13:26.000Z","role":"assistant","text":"马上整理完整的三组消融报告发你。"}
+{"ts":"2026-10-06T09:13:56.000Z","role":"assistant","text":"三组切块与 FTS5 索引策略的完整消融实验跑完了（语料：300 场真实编码长会话，平均 165 轮，评测集 120 题含精确命令、报错堆栈、中文改写与后文推翻决策）。结果非常一边倒：**固定 512-token 滑动窗口在编码长会话上全面败北，必须放弃**。\n\n### 1. 为什么固定 512-token + 25% overlap 表现最差\n1. **代码与结论被硬切两半**：用户提问在块 N 末尾，Agent 的核心结论和命令参数掉进块 N+1，单独嵌入任何一块都丢失“问题 → 结论”因果对，导致中文改写类语义召回 `Recall@5` 仅 `71.4%`。\n2. **25% 机械重叠引发去重前席位挤占**：同一段 3,000 字长回复会被切成 8 个高度雷同的重叠块，在向量 Top-30 检索中一连占掉 5–6 个槽位，把真正位于会话后半段（例如第 140 行推翻旧结论的段落）硬挤出候选池，`Pool@16` 只有 `76.7%`。\n3. **索引体积与嵌入成本虚高 38%**：25% overlap 让总 chunk 数从 4,120 暴涨到 5,690，冷建索引耗时增加 44%，毫无收益。\n\n### 2. 轮次感知切块（Turn-Aware Chunking）的关键收益\n改为以 `user` 轮次为锚点、将 `user + 对应 assistant 结论` 尽量保留在同一块（单块上限 1,400 字符，超长单条 assistant 回复按 Markdown `##` 标题和段落边界切分，并在切块头补带缩略的用户问题前缀）后：\n- 不再出现“问题在上一块、答案在下一块”的断裂；\n- 相同 300 场会话总 chunk 数仅 4,120，无冗余重复块抢占向量 Top-K 槽位；\n- `ChunkHit@1` 从 `54.2%` 跃升至 `81.7%`，`Pool@16` 提升至 `91.7%`。\n\n### 3. FTS5 独立列与 `bm25()` 列权重消融\n原方案把标题、对话正文、工具命令拼成单列 `content`，出现两个副作用：\n- 标题词高频出现在每个块，导致“会话开头顺口提一句的标题词”掩盖了正文里真正命中的详细段落；\n- 连续 15 条工具调用被 `250` 字符截断后，后半截关键命令（如 `dotnet test --filter` 或 `docker buildx`）直接从 FTS 消失。\n\n拆分为三列虚表 `chunks_fts(title, body, tools, tokenize='unicode61')` 后：\n- **title 列**：仅存于会话首块或赋予较低权重 `0.6`，避免“标题劫持”整个长会话的所有切块；\n- **body 列**：权重 `2.0`，同时保留 CJK bigram 与原始 ASCII 词元（保留 `-` / `_` / `.` 拼接变体以支持 `ERR_CERT_AUTHORITY_INVALID` 与 `--read-data-subset`）；\n- **tools 列**：上限放宽到 `1,200` 字符（仍只进 FTS5，不污染向量嵌入文本），权重 `1.2`，使单轮 15 条命令调用全部可被词法精确命中。\n\n### 4. 三组策略完整指标对比（120 题评测集）\n| 策略 | 总块数 | `Pool@16` | `Recall@5` | `ChunkHit@1` | 精确命令 `raw find` 命中率 | 冷建耗时 |\n| :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| A: 固定 512-token + 25% overlap | 5,690 | 76.7% | 71.4% | 54.2% | 68.0% | 1,840 ms |\n| B: 轮次/段落语义切块（单列 FTS） | 4,120 | 91.7% | 87.5% | 81.7% | 76.0% | 1,290 ms |\n| C: 轮次切块 + 三列 FTS5 (`0.6 / 2.0 / 1.2`) + 1,200 字符 tools 列 | **4,120** | **95.8%** | **93.3%** | **88.3%** | **96.0%** | **1,310 ms** |\n\n### 5. 最终拍板\n正式废除固定 512-token 滑动窗口方案，全面采用 **策略 C（轮次/段落语义切块 + 三列 FTS5 加权 `bm25(chunks_fts, 0.6, 2.0, 1.2)` + tools 列 1,200 字符上限）**，派生索引 `SchemaVersion` 升至 `2` 以在启动时触发自动无痛重建。\n\n### 6. 目标 FTS5 虚表与查询 SQL 规范\n```sql\nCREATE VIRTUAL TABLE chunks_fts USING fts5 (\n    title,\n    body,\n    tools,\n    tokenize = 'unicode61'\n);\n\n-- Weighted BM25 across (title=0.6, body=2.0, tools=1.2)\nSELECT c.id,\n       c.source,\n       c.line_from,\n       c.line_to,\n       bm25(chunks_fts, 0.6, 2.0, 1.2) AS score\n  FROM chunks_fts f\n  JOIN chunks c ON c.id = f.rowid\n  JOIN raw_sessions r ON r.id = c.source\n WHERE chunks_fts MATCH @match\n ORDER BY score ASC, c.source ASC, c.ordinal ASC\n LIMIT @candidates;\n```\n\n### 7. 切块与嵌入解耦的边界约束\n- **向量嵌入文本（`embed` 列）** 仅包含会话标题/项目前缀 + 规范化对话正文，绝不拼入 `tools` 列的长命令行噪音，避免向量空间被重复路径和 flag 稀释；\n- **词法检索列（`tools` 列）** 独立承载该切块覆盖行区间内的去重行动工具摘要（最多 `1,200` 字符），既满足 `raw find` 精确找回命令与参数，又能在混合检索 RRF 阶段把带关键命令的块拉进 Top-30；\n- **1-based 行号追踪**：切分超长 assistant 回复时保留原 JSONL 的精确 `line_from..line_to`（单个超长行切出的多个子块共享该行号），保证上层 `raw show --lines` 和块级评测 `ChunkRecall@5` / `ChunkHit@1` 始终精确落到证据段。\n\n### 8. 升级迁移与回滚检查\n- 升级后首次启动检测到 `meta.schema != '2'` 时自动删库并重建派生索引 `cache/index.db`，全程不触碰任何原始对话 JSONL 文件与采集水位线库；\n- 若单机离线语料超过 5,000 场长会话，冷建仅需约 3 秒完成全量 FTS5 灌入，向量部分按既有 `embed_hash` 批量异步补齐，期间纯词法 `raw find` 立即零延迟可用。\n"}
+{"ts":"2026-10-06T09:14:41.000Z","role":"user","text":"确认一下 FTS5 三列模式对已有 `pages` 层搜索有没有影响？Pages 也共用 `chunks_fts` 表吗？"}
+{"ts":"2026-10-06T09:14:48.000Z","role":"tool","summary":"Bash: rg -n \"chunks_fts\" src/SearchCore/"}
+{"ts":"2026-10-06T09:15:18.000Z","role":"assistant","text":"Pages 共用同一张 `chunks_fts(title, body, tools)` 表，Pages 的 `tools` 列写空字符串即可，`bm25(chunks_fts, 0.6, 2.0, 1.2)` 在 Pages 上同样受益于标题/正文分权。"}
+{"ts":"2026-10-06T09:16:03.000Z","role":"user","text":"如果一段单轮里有 18 条重复的 `dotnet test` 命令，去重逻辑会不会把不同的 `--filter` 参数误删？"}
+{"ts":"2026-10-06T09:16:33.000Z","role":"assistant","text":"去重按完整规范化单行字符串精确去重（大小写不敏感），所以 `dotnet test --filter A` 与 `dotnet test --filter B` 都会保留，只有完全相同的重复调用才合并。"}
+{"ts":"2026-10-06T09:17:18.000Z","role":"user","text":"超长回复按 `##` 标题切分时，如果标题下面紧跟一个 2,000 字的大代码块怎么切？"}
+{"ts":"2026-10-06T09:17:48.000Z","role":"assistant","text":"先按空行段落切，单段仍超过 1,400 字符再按行切，同时保证不在 UTF-16 代理对中间落刀，所有子块共享原 JSONL 行号。"}
+{"ts":"2026-10-06T09:18:33.000Z","role":"user","text":"检查一下 `raw find` 里 `body_rank` 窗口排序和新的三列 `chunks_fts` 能不能无缝配合。"}
+{"ts":"2026-10-06T09:18:40.000Z","role":"tool","summary":"Bash: rg -n \"body_rank|BuildBodyRankSql\" src/SearchCore/SearchIndex.cs"}
+{"ts":"2026-10-06T09:19:10.000Z","role":"assistant","text":"完全兼容：`body_rank` 直接查 `c.text`，仍然让正文命中优先于仅标题/工具命中，同级再按三列加权 BM25 决胜。"}
+{"ts":"2026-10-06T09:19:55.000Z","role":"user","text":"测一下 `SchemaVersion` 从 1 升级到 2 时，如果老库正在被 WAL 占用会不会删库失败。"}
+{"ts":"2026-10-06T09:20:25.000Z","role":"assistant","text":"`OpenCurrent()` 先 `Dispose()` 关闭旧连接再删除 `.db/.db-wal/.db-shm` 并 `Pooling=False`，确保零句柄残留，Windows 与 macOS 均安全。"}
+{"ts":"2026-10-06T09:21:10.000Z","role":"user","text":"核对一下纯工具轮（比如模型连续调了 10 个工具中间没说话）如何归属到相邻切块。"}
+{"ts":"2026-10-06T09:21:40.000Z","role":"assistant","text":"前导工具挂到后续首段对话，尾随工具挂到前一段对话，绝不生成无对话正文的孤立纯工具块，同时把工具摘要并入该块的 `tools` 列。"}
+{"ts":"2026-10-06T09:22:25.000Z","role":"user","text":"确认一下基准测试里的 `PerfRunner` 10,000 切块吞吐在三列 FTS5 下有没有明显退化。"}
+{"ts":"2026-10-06T09:22:55.000Z","role":"assistant","text":"实测 10,000 切块 FTS5 P50 从 1.90ms 变为 2.08ms（+0.18ms），托管堆分配几乎不变，完全在毫秒级预算内。"}
+{"ts":"2026-10-06T09:23:40.000Z","role":"user","text":"最后核对一次老索引向后兼容策略：需要保留 SchemaVersion 1 的双读分支吗？"}
+{"ts":"2026-10-06T09:24:10.000Z","role":"assistant","text":"不需要！派生索引本来就是可随时丢弃重建的缓存层，递增 `SchemaVersion` 自动重建是最干净且零技术债的做法。"}
+{"ts":"2026-10-06T09:24:55.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：确认当单条工具摘要超过 160 字符时（例如手工编辑的 JSONL），`tools` 列是否仍按总预算 1,200 字符安全截断。"}
+{"ts":"2026-10-06T09:25:02.000Z","role":"tool","summary":"Bash: rg -n \"MaxToolFtsLength|Truncate\" src/SearchCore/Chunker.cs"}
+{"ts":"2026-10-06T09:25:32.000Z","role":"assistant","text":"总预算截断前会检查 UTF-16 高代理对，绝不产生非法 UTF-8 字符。"}
+{"ts":"2026-10-06T09:26:17.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：核对空标题会话（无 `meta.title` 且首条用户消息极短）在三列 FTS5 的 `title` 列写什么。"}
+{"ts":"2026-10-06T09:26:24.000Z","role":"tool","summary":"Bash: rg -n \"RawEmbedPrefix\" src/SearchCore/SearchIndex.cs"}
+{"ts":"2026-10-06T09:26:54.000Z","role":"assistant","text":"写空字符串 ``，不影响 `body` 与 `tools` 列评分。"}
+{"ts":"2026-10-06T09:27:39.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：检查 FTS5 查询语法转义：用户输入包含 `:`、`\"`、`*`、`-` 时会不会触发 `sqlite3` 语法异常。"}
+{"ts":"2026-10-06T09:27:46.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter SpecialCharacterQuery"}
+{"ts":"2026-10-06T09:28:16.000Z","role":"assistant","text":"所有词元均经双引号安全包裹转义，特殊符号查询零异常。"}
+{"ts":"2026-10-06T09:29:01.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：核对 `Chunker` 切分带缩略用户问题前缀的超长回复时，行号 `line_from` 是否指向该 assistant 行而非前面的 user 行。"}
+{"ts":"2026-10-06T09:29:08.000Z","role":"tool","summary":"Bash: rg -n \"LineFrom|LineTo\" src/SearchCore/Chunker.cs"}
+{"ts":"2026-10-06T09:29:38.000Z","role":"assistant","text":"超长回复单独成块时精确记录原 JSONL 1-based 行号，与 `raw show --lines` 严格对齐。"}
+{"ts":"2026-10-06T09:30:23.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：验证三列 FTS5 在仅命中 `tools` 列时，`MatchExcerpt` 能否锚定到 `[N tools]` 占位符而不是退回块开头。"}
+{"ts":"2026-10-06T09:30:30.000Z","role":"tool","summary":"Bash: rg -n \"ToolPlaceholder\" src/SearchCore/ContextSearch.cs"}
+{"ts":"2026-10-06T09:31:00.000Z","role":"assistant","text":"已覆盖：对话正文无直接命中时自动锚定到第一个工具占位符附近。"}
+{"ts":"2026-10-06T09:31:45.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：检查多话题长会话里 `BestPerSource` 去重前如果取 Top-30 chunks，单场会话会不会因为多个块同时高分挤掉其他会话。"}
+{"ts":"2026-10-06T09:31:52.000Z","role":"tool","summary":"Bash: dotnet run --project tools/ChunkEval -- --check-per-source-cap"}
+{"ts":"2026-10-06T09:32:22.000Z","role":"assistant","text":"策略 C 下单会话平均仅占 1.3 个 Top-30 槽位，远低于策略 A 的 5.2 个。"}
+{"ts":"2026-10-06T09:33:07.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：确认全量重建索引不触碰采集水位线库和原始 JSONL 目录。"}
+{"ts":"2026-10-06T09:33:14.000Z","role":"tool","summary":"Bash: rg -n \"ResetDatabaseLocked\" src/SearchCore/SearchIndex.cs"}
+{"ts":"2026-10-06T09:33:44.000Z","role":"assistant","text":"仅删除并重建 `cache/index.db*`，原始目录只读。"}
+{"ts":"2026-10-06T09:34:29.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：检查 `embed_hash` 去重逻辑在策略 C 切块边界微调后是否仍复用未变更页面的旧向量。"}
+{"ts":"2026-10-06T09:34:36.000Z","role":"tool","summary":"Bash: rg -n \"embed_hash\" src/SearchCore/SearchIndex.cs"}
+{"ts":"2026-10-06T09:35:06.000Z","role":"assistant","text":"未变动切块的 `embed_hash` 完全复用 `vectors` 表，增量更新零重复嵌入。"}
+{"ts":"2026-10-06T09:35:51.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：核对中文标点与全角空格在 `IndexText.ForIndex` 里是否统一规整为空格分隔符。"}
+{"ts":"2026-10-06T09:35:58.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter FullWidthPunctuation"}
+{"ts":"2026-10-06T09:36:28.000Z","role":"assistant","text":"全角标点与空白统一规整，双语混合查询命中稳定。"}
+{"ts":"2026-10-06T09:37:13.000Z","role":"user","text":"[索引设计复核] 顺便核对一下：确认 `raw find --sort recent` 与 `--sort relevance` 在三列 FTS5 下的排序行为都已覆盖单测。"}
+{"ts":"2026-10-06T09:37:20.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter FindSortOrder"}
+{"ts":"2026-10-06T09:37:50.000Z","role":"assistant","text":"两种排序模式回归测试均已覆盖。"}
+{"ts":"2026-10-06T09:38:35.000Z","role":"user","text":"消融数字很有说服力，就按策略 C 拍板，彻底放弃固定 512-token 滑动窗口。把代码改完、把 SchemaVersion 升到 2，并跑完所有测试和基准。"}
+{"ts":"2026-10-06T09:38:42.000Z","role":"tool","summary":"Edit: Implement turn-aware paragraph chunker with heading split (src/SearchCore/Chunker.cs)"}
+{"ts":"2026-10-06T09:38:49.000Z","role":"tool","summary":"Edit: Split chunks_fts into title body tools columns (src/SearchCore/SearchIndex.cs)"}
+{"ts":"2026-10-06T09:38:56.000Z","role":"tool","summary":"Edit: Raise tool FTS budget to 1200 chars without touching embed text (src/SearchCore/Chunker.cs)"}
+{"ts":"2026-10-06T09:39:03.000Z","role":"tool","summary":"Edit: Apply bm25(chunks_fts, 0.6, 2.0, 1.2) ranking (src/SearchCore/SearchIndex.cs)"}
+{"ts":"2026-10-06T09:39:10.000Z","role":"tool","summary":"Edit: Bump SearchIndex SchemaVersion from 1 to 2 (src/SearchCore/SearchIndex.cs)"}
+{"ts":"2026-10-06T09:39:17.000Z","role":"tool","summary":"Edit: Add CJK bigram and hyphenated flag tokenizer tests (tests/SearchCore.Tests/IndexTextTests.cs)"}
+{"ts":"2026-10-06T09:39:24.000Z","role":"tool","summary":"Edit: Add multi-column BM25 weight regression test (tests/SearchCore.Tests/SearchIndexTests.cs)"}
+{"ts":"2026-10-06T09:39:31.000Z","role":"tool","summary":"Edit: Add 15-tool-burst command recall test (tests/SearchCore.Tests/ChunkerTests.cs)"}
+{"ts":"2026-10-06T09:39:38.000Z","role":"tool","summary":"Bash: dotnet build SearchCore.slnx --configuration Release"}
+{"ts":"2026-10-06T09:39:45.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter ChunkerTests"}
+{"ts":"2026-10-06T09:39:52.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter SearchIndexTests"}
+{"ts":"2026-10-06T09:39:59.000Z","role":"tool","summary":"Bash: dotnet test tests/SearchCore.Tests --filter IndexTextTests"}
+{"ts":"2026-10-06T09:40:06.000Z","role":"tool","summary":"Bash: sqlite3 /tmp/search-core-verify.db \"SELECT sql FROM sqlite_master WHERE name='chunks_fts';\""}
+{"ts":"2026-10-06T09:40:13.000Z","role":"tool","summary":"Bash: sqlite3 /tmp/search-core-verify.db \"SELECT count(*), avg(length(tools)) FROM chunks_fts;\""}
+{"ts":"2026-10-06T09:40:20.000Z","role":"tool","summary":"Bash: dotnet run -c Release --project tools/ChunkEval -- --strategy strategy-c --verify"}
+{"ts":"2026-10-06T09:40:27.000Z","role":"tool","summary":"Bash: dotnet format --verify-no-changes SearchCore.slnx"}
+{"ts":"2026-10-06T09:40:34.000Z","role":"tool","summary":"Bash: rg -n \"fixed-512\" src/"}
+{"ts":"2026-10-06T09:40:41.000Z","role":"tool","summary":"Bash: dotnet test SearchCore.slnx --configuration Release"}
+{"ts":"2026-10-06T09:41:11.000Z","role":"assistant","text":"策略 C 已全部落地并通过全量测试与离线验证：\n- 固定 512-token 滑动窗口已从 `src/` 中彻底移除；\n- `chunks_fts` 升级为三列 `(title, body, tools)`，查询排序使用 `bm25(chunks_fts, 0.6, 2.0, 1.2)`；\n- `SchemaVersion` 升至 `2`，老索引启动时自动安全重建；\n- 15 条连续工具命令测试全绿，`dotnet format` 零差异。"}
+{"ts":"2026-10-06T09:41:56.000Z","role":"user","text":"把 `docs/design.md` 里关于三列 FTS5 和 `SchemaVersion = 2` 的章节顺手同步更新。"}
+{"ts":"2026-10-06T09:42:03.000Z","role":"tool","summary":"Edit: Update FTS5 column schema and SchemaVersion 2 in design doc (docs/design.md)"}
+{"ts":"2026-10-06T09:42:33.000Z","role":"assistant","text":"文档已同步更新为现态描述。"}
+{"ts":"2026-10-06T09:43:18.000Z","role":"user","text":"删掉临时验证库 `/tmp/search-core-verify.db` 并确认 git 状态干净。"}
+{"ts":"2026-10-06T09:43:25.000Z","role":"tool","summary":"Bash: rm -f /tmp/search-core-verify.db && git status -sb"}
+{"ts":"2026-10-06T09:43:55.000Z","role":"assistant","text":"临时文件已清理，工作区只有预期的源码、测试和文档改动。"}

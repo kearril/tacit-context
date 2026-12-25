@@ -13,6 +13,26 @@ public static class Program
 /// <summary>In-process entry point for the benchmark CLI, shared by <see cref="Program"/> and tests.</summary>
 public static class BenchmarkApp
 {
+    private static readonly HashSet<string> PerfValueFlags = new(StringComparer.Ordinal)
+    {
+        "--scales", "--iterations", "--warmup", "--dimension", "--save",
+    };
+
+    private static readonly HashSet<string> PerfBoolFlags = new(StringComparer.Ordinal);
+
+    private static readonly HashSet<string> RegressValueFlags = new(StringComparer.Ordinal)
+    {
+        "--from-config",
+        "--embedding-url", "--embedding-model", "--embedding-key", "--embedding-provider", "--embedding-query-prefix",
+        "--decision-url", "--decision-model", "--decision-key", "--decision-provider",
+        "--datasets", "--abstain", "--corpus", "--datasets-dir", "--longmemeval-file", "--cache-dir", "--save", "--baseline",
+    };
+
+    private static readonly HashSet<string> RegressBoolFlags = new(StringComparer.Ordinal)
+    {
+        "--no-cache",
+    };
+
     public static async Task<int> RunAsync(
         string[] args,
         TextWriter output,
@@ -26,21 +46,28 @@ public static class BenchmarkApp
         }
 
         var command = args[0];
-        var options = ParseFlags(args[1..]);
         return command switch
         {
-            "perf" => await RunPerfAsync(options, output, error, cancellationToken),
-            "regress" => await RunRegressionAsync(options, output, error, cancellationToken),
+            "perf" => await RunPerfAsync(args[1..], output, error, cancellationToken),
+            "regress" => await RunRegressionAsync(args[1..], output, error, cancellationToken),
             _ => Fail(error, $"Unknown command: {command}"),
         };
     }
 
     private static async Task<int> RunPerfAsync(
-        Dictionary<string, string?> flags,
+        string[] args,
         TextWriter output,
         TextWriter error,
         CancellationToken cancellationToken)
     {
+        if (!TryParseFlags(args, PerfValueFlags, PerfBoolFlags, error, out var flags, out var showHelp))
+            return 1;
+        if (showHelp)
+        {
+            PrintUsage(output);
+            return 0;
+        }
+
         var scalesText = flags.GetValueOrDefault("--scales") ?? "500,2000,10000";
         var scales = new List<int>();
         foreach (var part in scalesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -49,33 +76,62 @@ public static class BenchmarkApp
                 return Fail(error, $"Invalid scale value: {part}");
             scales.Add(parsed);
         }
+        if (scales.Count == 0)
+            return Fail(error, "Invalid value for --scales: give at least one positive integer.");
 
-        var iterations = ParseInt(flags.GetValueOrDefault("--iterations")) ?? 30;
-        var warmup = ParseInt(flags.GetValueOrDefault("--warmup")) ?? 5;
-        var dimension = ParseInt(flags.GetValueOrDefault("--dimension")) ?? 1024;
-        var savePath = flags.GetValueOrDefault("--save");
+        if (!TryParseIntOption(flags, "--iterations", defaultValue: 30, minValue: 1, error, out var iterations)
+            || !TryParseIntOption(flags, "--warmup", defaultValue: 5, minValue: 0, error, out var warmup)
+            || !TryParseIntOption(flags, "--dimension", defaultValue: 1024, minValue: 1, error, out var dimension))
+            return 1;
+
+        if (flags.TryGetValue("--save", out var savePath) && string.IsNullOrWhiteSpace(savePath))
+            return Fail(error, "Invalid value for --save: path must not be empty.");
 
         var runOptions = new PerfRunOptions(scales, iterations, warmup, dimension, savePath);
         return await PerfRunner.RunAsync(runOptions, output, error, cancellationToken);
     }
 
     private static async Task<int> RunRegressionAsync(
-        Dictionary<string, string?> flags,
+        string[] args,
         TextWriter output,
         TextWriter error,
         CancellationToken cancellationToken)
     {
+        if (!TryParseFlags(args, RegressValueFlags, RegressBoolFlags, error, out var flags, out var showHelp))
+            return 1;
+        if (showHelp)
+        {
+            PrintUsage(output);
+            return 0;
+        }
+
+        foreach (var nonEmptyFlag in (string[])
+            ["--from-config", "--embedding-url", "--embedding-model", "--embedding-provider",
+             "--decision-url", "--decision-model", "--decision-provider",
+             "--datasets", "--abstain", "--corpus", "--datasets-dir", "--longmemeval-file", "--cache-dir", "--save", "--baseline"])
+        {
+            if (flags.TryGetValue(nonEmptyFlag, out var raw) && string.IsNullOrWhiteSpace(raw))
+                return Fail(error, $"Invalid value for {nonEmptyFlag}: value must not be empty.");
+        }
+
         var cacheDir = flags.GetValueOrDefault("--cache-dir") ?? BenchmarkPaths.DefaultCacheDir();
         var thresholds = new List<double>();
         foreach (var part in (flags.GetValueOrDefault("--abstain") ?? "0.8,0.85").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold) || threshold is <= 0 or > 1)
+            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold)
+                || double.IsNaN(threshold) || double.IsInfinity(threshold) || threshold is <= 0 or > 1)
                 return Fail(error, $"Invalid abstain threshold: {part}");
             if (!thresholds.Contains(threshold))
                 thresholds.Add(threshold);
         }
         if (thresholds.Count == 0)
             return Fail(error, "Give at least one abstain threshold.");
+
+        var datasets = (flags.GetValueOrDefault("--datasets") ?? $"{RegressionRunner.Own},{RegressionRunner.LongMemEval},{RegressionRunner.Locomo}")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (datasets.Count == 0)
+            return Fail(error, "Give at least one dataset.");
 
         ModelEndpoint? embedding = null;
         ModelEndpoint? decision = null;
@@ -87,8 +143,9 @@ public static class BenchmarkApp
             (embedding, decision) = loaded.Value;
         }
 
-        embedding = ApplyExplicitOverrides(embedding, flags, "embedding");
-        decision = ApplyExplicitOverrides(decision, flags, "decision");
+        if (!TryApplyExplicitOverrides(embedding, flags, "embedding", error, out embedding)
+            || !TryApplyExplicitOverrides(decision, flags, "decision", error, out decision))
+            return 1;
         if (embedding is null || decision is null)
             return Fail(error, "regress needs the embedding and decision endpoints (--from-config and/or explicit flags).");
 
@@ -101,9 +158,7 @@ public static class BenchmarkApp
             CacheDir: cacheDir,
             NoCache: flags.ContainsKey("--no-cache"),
             AbstainThresholds: thresholds,
-            Datasets: (flags.GetValueOrDefault("--datasets") ?? $"{RegressionRunner.Own},{RegressionRunner.LongMemEval},{RegressionRunner.Locomo}")
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase),
+            Datasets: datasets,
             SavePath: flags.GetValueOrDefault("--save"),
             BaselinePath: flags.GetValueOrDefault("--baseline"));
         return await RegressionRunner.RunAsync(runOptions, output, error, cancellationToken);
@@ -153,20 +208,47 @@ public static class BenchmarkApp
         return Path.GetFullPath(path);
     }
 
-    private static ModelEndpoint? ApplyExplicitOverrides(ModelEndpoint? baseEndpoint, Dictionary<string, string?> flags, string role)
+    private static bool TryApplyExplicitOverrides(
+        ModelEndpoint? baseEndpoint,
+        Dictionary<string, string?> flags,
+        string role,
+        TextWriter error,
+        out ModelEndpoint? endpoint)
     {
-        var urlText = flags.GetValueOrDefault($"--{role}-url");
+        endpoint = null;
+        var urlFlag = $"--{role}-url";
+        var providerFlag = $"--{role}-provider";
+        var urlText = flags.GetValueOrDefault(urlFlag);
         var model = flags.GetValueOrDefault($"--{role}-model");
         var apiKey = flags.GetValueOrDefault($"--{role}-key");
-        var providerText = flags.GetValueOrDefault($"--{role}-provider");
+        var providerText = flags.GetValueOrDefault(providerFlag);
 
-        var url = !string.IsNullOrWhiteSpace(urlText) ? new Uri(urlText) : baseEndpoint?.Url;
+        Uri? url = baseEndpoint?.Url;
+        if (!string.IsNullOrWhiteSpace(urlText))
+        {
+            if (!Uri.TryCreate(urlText, UriKind.Absolute, out url))
+            {
+                error.WriteLine($"Invalid value for {urlFlag}: {urlText}");
+                return false;
+            }
+        }
+
+        ModelProvider provider = baseEndpoint?.Provider ?? ModelProvider.Generic;
+        if (!string.IsNullOrWhiteSpace(providerText))
+        {
+            if (string.Equals(providerText, "cloudflare", StringComparison.OrdinalIgnoreCase))
+                provider = ModelProvider.Cloudflare;
+            else if (string.Equals(providerText, "generic", StringComparison.OrdinalIgnoreCase))
+                provider = ModelProvider.Generic;
+            else
+            {
+                error.WriteLine($"Invalid value for {providerFlag}: {providerText} (expected generic or cloudflare).");
+                return false;
+            }
+        }
+
         if (url is null)
-            return null;
-
-        var provider = !string.IsNullOrWhiteSpace(providerText)
-            ? (string.Equals(providerText, "cloudflare", StringComparison.OrdinalIgnoreCase) ? ModelProvider.Cloudflare : ModelProvider.Generic)
-            : baseEndpoint?.Provider ?? ModelProvider.Generic;
+            return true;
 
         var queryPrefix = role == "embedding"
             ? (flags.TryGetValue("--embedding-query-prefix", out var prefixFlag)
@@ -174,37 +256,98 @@ public static class BenchmarkApp
                 : baseEndpoint?.QueryPrefix)
             : null;
 
-        return new ModelEndpoint(
+        endpoint = new ModelEndpoint(
             url,
             !string.IsNullOrWhiteSpace(model) ? model : baseEndpoint?.Model ?? $"benchmark-{role}",
             !string.IsNullOrWhiteSpace(apiKey) ? apiKey : baseEndpoint?.ApiKey,
             provider,
             queryPrefix);
+        return true;
     }
 
-    private static Dictionary<string, string?> ParseFlags(string[] args)
+    private static bool TryParseFlags(
+        string[] args,
+        HashSet<string> valueFlags,
+        HashSet<string> boolFlags,
+        TextWriter error,
+        out Dictionary<string, string?> parsed,
+        out bool showHelp)
     {
-        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        parsed = new Dictionary<string, string?>(StringComparer.Ordinal);
+        showHelp = false;
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
+            if (arg is "-h" or "--help")
+            {
+                showHelp = true;
+                return true;
+            }
             if (!arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                error.WriteLine(arg.StartsWith("-", StringComparison.Ordinal)
+                    ? $"Unknown option: {arg}"
+                    : $"Unexpected positional argument: {arg}");
+                return false;
+            }
+
+            var eq = arg.IndexOf('=');
+            var name = eq >= 0 ? arg[..eq] : arg;
+            var hasInlineValue = eq >= 0;
+            var inlineValue = eq >= 0 ? arg[(eq + 1)..] : null;
+
+            if (boolFlags.Contains(name))
+            {
+                if (hasInlineValue)
+                {
+                    error.WriteLine($"Option {name} does not take a value.");
+                    return false;
+                }
+                parsed[name] = null;
                 continue;
-            if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
-            {
-                result[arg] = args[i + 1];
-                i++;
             }
-            else
+
+            if (valueFlags.Contains(name))
             {
-                result[arg] = null;
+                if (hasInlineValue)
+                {
+                    parsed[name] = inlineValue;
+                    continue;
+                }
+                if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    error.WriteLine($"Missing value for option {name}.");
+                    return false;
+                }
+                parsed[name] = args[++i];
+                continue;
             }
+
+            error.WriteLine($"Unknown option: {name}");
+            return false;
         }
-        return result;
+        return true;
     }
 
-    private static int? ParseInt(string? value) =>
-        value is not null && int.TryParse(value, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+    private static bool TryParseIntOption(
+        Dictionary<string, string?> flags,
+        string flag,
+        int defaultValue,
+        int minValue,
+        TextWriter error,
+        out int value)
+    {
+        value = defaultValue;
+        if (!flags.TryGetValue(flag, out var raw))
+            return true;
+        if (!int.TryParse(raw, CultureInfo.InvariantCulture, out var parsed) || parsed < minValue)
+        {
+            error.WriteLine($"Invalid value for {flag}: {raw} (must be an integer >= {minValue}).");
+            return false;
+        }
+        value = parsed;
+        return true;
+    }
 
     private static int Fail(TextWriter error, string message)
     {
@@ -217,9 +360,9 @@ public static class BenchmarkApp
         output.WriteLine("Usage: TacitContext.Benchmarks <perf|regress> [options]");
         output.WriteLine("  perf     Run scale and latency benchmarks across synthetic corpora");
         output.WriteLine("           --scales <500,2000,10000> --iterations <30> --warmup <5> --dimension <1024> --save <json>");
-        output.WriteLine("  regress  Run the v2 search on the built-in corpus, LongMemEval-S and LoCoMo with real models and report recall and abstention");
+        output.WriteLine("  regress  Run the v2 search on the built-in corpus, coding-raw, LongMemEval-S and LoCoMo with real models and report recall and abstention");
         output.WriteLine("           --from-config <path> | --embedding-url <url> --embedding-model <name> [--embedding-query-prefix <text>] --decision-url <url> --decision-model <name>");
-        output.WriteLine("           --datasets <own,longmemeval,locomo> --abstain <0.8,0.85> --corpus <dir> --datasets-dir <dir> --cache-dir <dir> --no-cache");
+        output.WriteLine("           --datasets <own,longmemeval,locomo[,coding-raw]> --abstain <0.8,0.85> --corpus <dir> --datasets-dir <dir> --cache-dir <dir> --no-cache");
         output.WriteLine("           --longmemeval-file <name in the datasets dir, default longmemeval_s_cleaned.json>");
         output.WriteLine("           --baseline <json> --save <json>");
     }

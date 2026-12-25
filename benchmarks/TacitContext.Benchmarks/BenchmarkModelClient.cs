@@ -23,14 +23,17 @@ internal sealed class BenchmarkModelClient : IDisposable
 
     private readonly ModelEndpoint _embedding;
     private readonly ModelEndpoint _decision;
+    private readonly string _embeddingEndpointKey;
     private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly SqliteConnection? _db;
     private readonly Lock _dbGate = new();
+    private int? _liveEmbeddingDimensions;
 
     public BenchmarkModelClient(ModelEndpoint embedding, ModelEndpoint decision, string cacheDir, bool noCache)
     {
         _embedding = embedding;
         _decision = decision;
+        _embeddingEndpointKey = NormalizeEndpointUrl(embedding.Url);
         if (noCache)
             return;
 
@@ -62,36 +65,129 @@ internal sealed class BenchmarkModelClient : IDisposable
 
     public async Task<float[][]> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
+        if (texts.Count == 0)
+            return [];
+
         var vectors = new float[texts.Count][];
+        var cachedIndices = new List<int>();
         var missed = new List<string>();
+        var missedSet = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < texts.Count; i++)
         {
-            if (Cached(CacheKey(_embedding.Model, texts[i])) is byte[] bytes)
+            var key = EmbeddingCacheKey(texts[i]);
+            if (TryReadCachedVector(key) is { } cached && (_liveEmbeddingDimensions is null || cached.Length == _liveEmbeddingDimensions))
             {
-                vectors[i] = MemoryMarshal.Cast<byte, float>(bytes.AsSpan()).ToArray();
-                EmbeddingHits++;
+                vectors[i] = cached;
+                cachedIndices.Add(i);
             }
-            else if (!missed.Contains(texts[i]))
+            else if (missedSet.Add(texts[i]))
             {
                 missed.Add(texts[i]);
             }
         }
 
-        var fetched = new Dictionary<string, float[]>(StringComparer.Ordinal);
-        foreach (var batch in missed.Chunk(128))
+        // If cached entries in one call disagree on dimension, invalidate and re-fetch them all.
+        if (cachedIndices.Count > 1)
         {
-            var answer = await FetchEmbeddingsAsync(batch, cancellationToken);
-            for (var i = 0; i < batch.Length; i++)
+            var firstDim = vectors[cachedIndices[0]].Length;
+            if (cachedIndices.Any(idx => vectors[idx].Length != firstDim))
             {
-                fetched[batch[i]] = answer[i];
-                Store(CacheKey(_embedding.Model, batch[i]), MemoryMarshal.AsBytes(answer[i].AsSpan()).ToArray());
+                foreach (var idx in cachedIndices)
+                {
+                    DeleteEmbedding(EmbeddingCacheKey(texts[idx]));
+                    vectors[idx] = null!;
+                    if (missedSet.Add(texts[idx]))
+                        missed.Add(texts[idx]);
+                }
+                cachedIndices.Clear();
             }
-            EmbeddingMisses += batch.Length;
         }
 
+        var fetched = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        if (missed.Count > 0)
+            await FetchAndStoreBatchesAsync(missed, fetched, cancellationToken);
+
+        // If the live endpoint returned a different dimension than cached hits in this batch, invalidate and re-fetch those hits.
+        if (_liveEmbeddingDimensions is { } expectedDim && cachedIndices.Count > 0)
+        {
+            var staleTexts = new List<string>();
+            var staleSet = new HashSet<string>(StringComparer.Ordinal);
+            var validHits = new List<int>(cachedIndices.Count);
+            foreach (var idx in cachedIndices)
+            {
+                if (vectors[idx].Length != expectedDim)
+                {
+                    DeleteEmbedding(EmbeddingCacheKey(texts[idx]));
+                    vectors[idx] = null!;
+                    if (staleSet.Add(texts[idx]))
+                        staleTexts.Add(texts[idx]);
+                }
+                else
+                {
+                    validHits.Add(idx);
+                }
+            }
+            cachedIndices = validHits;
+            if (staleTexts.Count > 0)
+                await FetchAndStoreBatchesAsync(staleTexts, fetched, cancellationToken);
+        }
+
+        EmbeddingHits += cachedIndices.Count;
         for (var i = 0; i < texts.Count; i++)
             vectors[i] ??= fetched[texts[i]];
         return vectors;
+    }
+
+    private async Task FetchAndStoreBatchesAsync(
+        List<string> texts,
+        Dictionary<string, float[]> fetched,
+        CancellationToken cancellationToken)
+    {
+        foreach (var batch in texts.Chunk(128))
+        {
+            var answer = await FetchEmbeddingsAsync(batch, cancellationToken);
+            var dim = answer[0].Length;
+            if (dim == 0 || answer.Any(vector => vector.Length != dim))
+                throw new InvalidOperationException("The embedding model answered vectors with empty or mismatched dimensions.");
+            _liveEmbeddingDimensions = dim;
+            for (var i = 0; i < batch.Length; i++)
+            {
+                fetched[batch[i]] = answer[i];
+                Store(EmbeddingCacheKey(batch[i]), MemoryMarshal.AsBytes(answer[i].AsSpan()).ToArray());
+            }
+            EmbeddingMisses += batch.Length;
+        }
+    }
+
+    private float[]? TryReadCachedVector(string key)
+    {
+        if (Cached(key) is not byte[] bytes || bytes.Length == 0 || bytes.Length % sizeof(float) != 0)
+            return null;
+        return MemoryMarshal.Cast<byte, float>(bytes.AsSpan()).ToArray();
+    }
+
+    private void DeleteEmbedding(string key)
+    {
+        lock (_dbGate)
+        {
+            if (_db is null)
+                return;
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "DELETE FROM embedding_cache WHERE cache_key = $key";
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private string EmbeddingCacheKey(string text) => CacheKey(_embeddingEndpointKey, _embedding.Model, text);
+
+    internal static string NormalizeEndpointUrl(Uri url)
+    {
+        var builder = new UriBuilder(url) { Fragment = "" };
+        builder.Scheme = builder.Scheme.ToLowerInvariant();
+        builder.Host = builder.Host.ToLowerInvariant();
+        builder.Path = builder.Path.TrimEnd('/');
+        return builder.Uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.PathAndQuery, UriFormat.UriEscaped);
     }
 
     /// <summary>One choice question: the probability of each option key.</summary>

@@ -3,7 +3,11 @@ using TacitContext.Core;
 namespace TacitContext.Benchmarks;
 
 /// <summary>Resolved HTTP endpoint configuration for an auxiliary model used during a benchmark run.</summary>
-internal sealed record ModelEndpoint(Uri Url, string Model, string? ApiKey, ModelProvider Provider, string? QueryPrefix = null);
+internal sealed record ModelEndpoint(Uri Url, string Model, string? ApiKey, ModelProvider Provider, string? QueryPrefix = null)
+{
+    public static ModelEndpoint Generic(Uri url, string model, string? apiKey = null, string? queryPrefix = null) =>
+        new(url, model, apiKey, ModelProvider.Generic, queryPrefix);
+}
 
 /// <summary>Default workspace paths for the benchmark corpus, model cache and output snapshots.</summary>
 internal static class BenchmarkPaths
