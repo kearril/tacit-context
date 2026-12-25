@@ -9,6 +9,7 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 ## Unreleased
 
 ### Added
+- **Interactive terminal formatting and progress indicators**: renders semantic status icons, a vector-embedding progress bar in `tacit status`, CJK-aware borderless tables with headers, two-line `tacit raw list` cards, light coloring on search results and `tacit raw show`, and `stderr` progress spinners on slow commands when running in an interactive terminal, while keeping piped, `TERM=dumb`, and `--json` output compact plain text.
 - **Per-client capture run observability (`tacit status` & Web UI)**: tracks each capture-enabled client's last run time, last successful scan time, last new/updated transcript time, and redacted last error across restarts and reindexing, surfacing failures in `tacit status`, the Web status pill, and Overview client badges with direct links to service logs.
 
 ### Fixed
