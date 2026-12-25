@@ -434,4 +434,302 @@ public sealed class RegressionTests : IDisposable
         Assert.Contains("query: SQLite WAL", overridden);
         Assert.DoesNotContain(overridden, text => text.Contains("Instruct:", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Embedding_cache_isolates_endpoints_and_invalidates_dimension_mismatches()
+    {
+        var cacheDir = Path.Combine(_root, "embed-cache");
+        var decision = ModelEndpoint.Generic(_models.DecisionUrl, "double-decision");
+
+        // 1. Different endpoint URLs with the same model name and text must not share cache entries.
+        using var secondServer = new ModelDouble();
+        _models.Embed = _ => [1f, 0f, 0f, 0f];
+        secondServer.Embed = _ => [0f, 1f, 0f, 0f];
+
+        using (var clientA = new BenchmarkModelClient(
+            ModelEndpoint.Generic(_models.EmbeddingUrl, "shared-model"),
+            decision,
+            cacheDir,
+            noCache: false))
+        {
+            var vecA = await clientA.EmbedAsync(["same text"], CancellationToken.None);
+            Assert.Equal([1f, 0f, 0f, 0f], vecA[0]);
+            Assert.Equal(0, clientA.EmbeddingHits);
+            Assert.Equal(1, clientA.EmbeddingMisses);
+        }
+
+        using (var clientB = new BenchmarkModelClient(
+            ModelEndpoint.Generic(secondServer.EmbeddingUrl, "shared-model"),
+            decision,
+            cacheDir,
+            noCache: false))
+        {
+            var vecB = await clientB.EmbedAsync(["same text"], CancellationToken.None);
+            Assert.Equal([0f, 1f, 0f, 0f], vecB[0]);
+            Assert.Equal(0, clientB.EmbeddingHits);
+            Assert.Equal(1, clientB.EmbeddingMisses);
+            Assert.Equal(1, secondServer.EmbeddingCalls);
+        }
+
+        // 2. Same endpoint URL switching from 4-dim to 8-dim must invalidate stale 4-dim cache entries
+        //    and return all 8-dim vectors in a mixed hit+miss batch.
+        _models.Embed = text => text == "same text"
+            ? [1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f]
+            : [8f, 7f, 6f, 5f, 4f, 3f, 2f, 1f];
+
+        using (var clientUpgraded = new BenchmarkModelClient(
+            ModelEndpoint.Generic(_models.EmbeddingUrl, "shared-model"),
+            decision,
+            cacheDir,
+            noCache: false))
+        {
+            var mixed = await clientUpgraded.EmbedAsync(["same text", "new text"], CancellationToken.None);
+            Assert.All(mixed, v => Assert.Equal(8, v.Length));
+            Assert.Equal([1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f], mixed[0]);
+            Assert.Equal([8f, 7f, 6f, 5f, 4f, 3f, 2f, 1f], mixed[1]);
+        }
+
+        // Subsequent call hits the refreshed 8-dim cache entry without calling the server again.
+        var callsBefore = _models.EmbeddingCalls;
+        using (var clientRefreshed = new BenchmarkModelClient(
+            ModelEndpoint.Generic(_models.EmbeddingUrl, "shared-model"),
+            decision,
+            cacheDir,
+            noCache: false))
+        {
+            var cached = await clientRefreshed.EmbedAsync(["same text"], CancellationToken.None);
+            Assert.Equal(8, cached[0].Length);
+            Assert.Equal(1, clientRefreshed.EmbeddingHits);
+            Assert.Equal(0, clientRefreshed.EmbeddingMisses);
+            Assert.Equal(callsBefore, _models.EmbeddingCalls);
+        }
+    }
+
+    [Fact]
+    public async Task Corpus_validation_rejects_duplicate_targets_and_builtin_bi01_has_unique_targets()
+    {
+        var builtin = RegressionRunner.Corpus(Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus"), Console.Error);
+        Assert.NotNull(builtin);
+        var bi01 = Assert.Single(builtin, q => q.Id == "bi-01");
+        Assert.Single(bi01.Targets);
+
+        var corpus = Path.Combine(_root, "dup-target-corpus");
+        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "pages", "dup-page.md"),
+            "---\ntitle: Dup Page\nsummary: Test duplicate targets\nupdated: 2026-11-05\n---\nBody text.\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(corpus, "queries.yaml"),
+            """
+            queries:
+              - id: dup-01
+                category: lookup
+                query: Body text
+                scope: pages
+                negative: false
+                targets:
+                  - page: dup-page
+                  - page: dup-page
+            """);
+
+        var stderr = new StringWriter();
+        var loaded = RegressionRunner.Corpus(corpus, stderr);
+
+        Assert.Null(loaded);
+        Assert.Contains("dup-01", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("duplicate", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(new[] { "regress", "--unknown-flag" }, "--unknown-flag")]
+    [InlineData(new[] { "regress", "--from-config" }, "--from-config")]
+    [InlineData(new[] { "regress", "extra-positional" }, "extra-positional")]
+    [InlineData(new[] { "regress", "--no-cache", "unexpected" }, "unexpected")]
+    public async Task Regress_rejects_unknown_flags_missing_values_and_positionals(string[] args, string expectedFragment)
+    {
+        var stderr = new StringWriter();
+
+        var exitCode = await BenchmarkApp.RunAsync(args, new StringWriter(), stderr);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(expectedFragment, stderr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CodingRaw_corpus_passes_validation_and_meets_shape_constraints()
+    {
+        var codingRawDir = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus", RegressionRunner.CodingRaw);
+        var stderr = new StringWriter();
+
+        var loaded = RegressionRunner.CodingRawCorpus(codingRawDir, stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.NotNull(loaded);
+        var (queries, findQueries) = loaded.Value;
+        Assert.InRange(queries.Count, 25, 30);
+        Assert.InRange(findQueries.Count, 12, 15);
+        Assert.Contains(queries, q => q.Negative);
+        Assert.Contains(queries, q => !q.Negative && q.TargetSpans is { Count: > 0 } spans && spans.All(s => s.HasLineRange));
+
+        var transcripts = Directory.EnumerateFiles(Path.Combine(codingRawDir, "raw"), "*.jsonl", SearchOption.AllDirectories).ToList();
+        Assert.InRange(transcripts.Count, 10, 12);
+        foreach (var file in transcripts)
+        {
+            var lines = File.ReadAllLines(file);
+            Assert.InRange(lines.Length, 100, 260);
+        }
+    }
+
+    [Fact]
+    public async Task CodingRaw_regression_reports_session_chunk_pool_and_raw_find_metrics()
+    {
+        var codingRawDir = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus", RegressionRunner.CodingRaw);
+        var (queries, findQueries) = RegressionRunner.CodingRawCorpus(codingRawDir, Console.Error)!.Value;
+        // Pick the option matching the target session's title so the oracle exercises session and chunk scoring.
+        var titles = Directory.EnumerateFiles(Path.Combine(codingRawDir, "raw"), "*.jsonl", SearchOption.AllDirectories)
+            .ToDictionary(
+                path => Path.GetRelativePath(Path.Combine(codingRawDir, "raw"), path).Replace('\\', '/')[..^".jsonl".Length],
+                path => JsonDocument.Parse(File.ReadLines(path).First()).RootElement.GetProperty("title").GetString()!,
+                StringComparer.Ordinal);
+        Oracle(queries.ToDictionary(query => query.Query, query => query.Targets), rawMarkers: titles);
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", RegressionRunner.CodingRaw, "--abstain", "0.85"), stdout, stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+
+        var text = stdout.ToString();
+        Assert.Contains("=== coding-raw ===", text, StringComparison.Ordinal);
+        Assert.Contains("Pool@16=", text, StringComparison.Ordinal);
+        Assert.Contains("Pool@20=", text, StringComparison.Ordinal);
+        Assert.Contains("Pool@24=", text, StringComparison.Ordinal);
+        Assert.Contains("Pool@30=", text, StringComparison.Ordinal);
+        Assert.Contains("ChunkRecall@5", text, StringComparison.Ordinal);
+        Assert.Contains("ChunkHit@1", text, StringComparison.Ordinal);
+        Assert.Contains("Raw find lexical", text, StringComparison.Ordinal);
+
+        var report = await ReportAsync();
+        var dataset = report["datasets"]![0]!;
+        Assert.Equal(RegressionRunner.CodingRaw, dataset["dataset"]!.GetValue<string>());
+
+        var overall = dataset["thresholds"]![0]!["overall"]!;
+        Assert.Equal(queries.Count(q => !q.Negative), overall["positives"]!.GetValue<int>());
+        Assert.Equal(queries.Count(q => q.Negative), overall["negatives"]!.GetValue<int>());
+        Assert.NotNull(overall["recallAt5"]);
+        Assert.NotNull(overall["hitAt1"]);
+        Assert.NotNull(overall["allAt5"]);
+        Assert.NotNull(overall["mrr"]);
+        Assert.NotNull(overall["falseRejection"]);
+        Assert.NotNull(overall["abstention"]);
+        Assert.True(overall["chunkPositives"]!.GetValue<int>() > 0);
+        Assert.NotNull(overall["chunkRecallAt5"]);
+        Assert.NotNull(overall["chunkHitAt1"]);
+        Assert.InRange(overall["poolAt16"]!.GetValue<double>(), 0.0, 1.0);
+        Assert.InRange(overall["poolAt20"]!.GetValue<double>(), 0.0, 1.0);
+        Assert.InRange(overall["poolAt24"]!.GetValue<double>(), 0.0, 1.0);
+        Assert.InRange(overall["poolAt30"]!.GetValue<double>(), 0.0, 1.0);
+        Assert.True(overall["poolAt30"]!.GetValue<double>() >= overall["poolAt16"]!.GetValue<double>());
+
+        var rawFind = dataset["rawFind"]!["overall"]!;
+        Assert.Equal(findQueries.Count(q => !q.Negative), rawFind["positives"]!.GetValue<int>());
+        Assert.Equal(findQueries.Count(q => q.Negative), rawFind["negatives"]!.GetValue<int>());
+        Assert.True(rawFind["hitRate"]!.GetValue<double>() > 0.7, text);
+        Assert.True(rawFind["chunkHitRate"]!.GetValue<double>() > 0.5, text);
+        Assert.Equal(1.0, rawFind["abstention"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public void Measure_decouples_session_hit_from_chunk_line_range_overlap_and_scores_pool_cutoffs()
+    {
+        var session = "workstation/claude/2026-10/s01";
+        var pool = Enumerable.Range(1, 30).Select(i => i == 18 ? session : $"other/s{i:D2}").ToList();
+
+        // Same session returned at rank 1, but wrong chunk line range [1, 20] vs target #L100-115.
+        QueryOutcome[] wrongChunk =
+        [
+            new(
+                "q-wrong-chunk",
+                "drift",
+                false,
+                [session],
+                [session],
+                [],
+                [new TargetSpan(session, 100, 115)],
+                [new ReturnedHit(session, 1, 20)],
+                pool),
+        ];
+
+        var wrongMetrics = RegressionRunner.Measure(wrongChunk);
+        Assert.Equal(1.0, wrongMetrics.HitAt1, 6);
+        Assert.Equal(1.0, wrongMetrics.RecallAt5, 6);
+        Assert.Equal(1, wrongMetrics.ChunkPositives);
+        Assert.Equal(0.0, wrongMetrics.ChunkHitAt1!.Value, 6);
+        Assert.Equal(0.0, wrongMetrics.ChunkRecallAt5!.Value, 6);
+        Assert.Equal(0.0, wrongMetrics.PoolAt16!.Value, 6);
+        Assert.Equal(1.0, wrongMetrics.PoolAt20!.Value, 6);
+        Assert.Equal(1.0, wrongMetrics.PoolAt24!.Value, 6);
+        Assert.Equal(1.0, wrongMetrics.PoolAt30!.Value, 6);
+
+        // Same session returned at rank 1 with overlapping chunk [95, 105] vs target #L100-115.
+        QueryOutcome[] overlappingChunk =
+        [
+            new(
+                "q-right-chunk",
+                "drift",
+                false,
+                [session],
+                [session],
+                [],
+                [new TargetSpan(session, 100, 115)],
+                [new ReturnedHit(session, 95, 105)],
+                pool),
+        ];
+
+        var rightMetrics = RegressionRunner.Measure(overlappingChunk);
+        Assert.Equal(1.0, rightMetrics.HitAt1, 6);
+        Assert.Equal(1.0, rightMetrics.ChunkHitAt1!.Value, 6);
+        Assert.Equal(1.0, rightMetrics.ChunkRecallAt5!.Value, 6);
+    }
+
+    [Fact]
+    public async Task CodingRaw_validation_rejects_out_of_bounds_line_range_and_malformed_jsonl()
+    {
+        var dir = Path.Combine(_root, "bad-coding-raw");
+        var sessionDir = Path.Combine(dir, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(sessionDir, "bad.jsonl"),
+            "{\"ts\":\"2026-10-01T10:00:00.000Z\",\"role\":\"user\",\"text\":\"hello\"}\n"
+            + "{\"ts\":\"2026-10-01T10:00:05.000Z\",\"role\":\"unknown\",\"text\":\"nope\"}\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(dir, "queries.yaml"),
+            """
+            queries:
+              - id: q1
+                category: test
+                query: hello
+                scope: raw
+                negative: false
+                targets:
+                  - raw: workstation/claude/2026-10/bad#L1-50
+              - id: q2
+                category: test
+                query: hello
+                scope: raw
+                negative: false
+                targets:
+                  - raw: workstation/claude/2026-10/bad#L5-2
+            """);
+
+        var stderr = new StringWriter();
+        var loaded = RegressionRunner.CodingRawCorpus(dir, stderr);
+
+        Assert.Null(loaded);
+        var text = stderr.ToString();
+        Assert.Contains("role 'unknown'", text, StringComparison.Ordinal);
+        Assert.Contains("exceeds file length", text, StringComparison.Ordinal);
+        Assert.Contains("invalid line range", text, StringComparison.Ordinal);
+    }
 }

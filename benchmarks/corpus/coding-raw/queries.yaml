@@ -1,0 +1,286 @@
+# De-personalized long-session coding agent regression corpus (raw semantic + raw find lexical).
+# Targets support optional 1-based inclusive line spans (#L<from>-<to>) for chunk-level overlap scoring.
+queries:
+- id: cr-drift-01
+  category: topic-drift
+  query: Jaeger 里 5xx 报错链路为什么经常丢失，OpenTelemetry Collector 尾部采样和 memory_limiter 怎么配的
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-09/s01-api-ratelimit-drift#L64-72
+- id: cr-drift-02
+  category: topic-drift
+  query: my-app Docker 镜像每次改代码都重新 dotnet restore 耗时 4 分钟，BuildKit NuGet 缓存层怎么修的
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-09/s01-api-ratelimit-drift#L82-97
+- id: cr-drift-03
+  category: topic-drift
+  query: GNOME Wayland 200% 缩放屏幕下托盘图标发虚还有白边，怎么改尺寸和 Alpha 预乘的
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/agy/2026-09/s03-rust-ipc-deadlock#L91-96
+- id: cr-drift-04
+  category: topic-drift
+  query: Arrow Flight RPC 跨地域 VPN 传 200MB RecordBatch 太慢，为什么最终选了 ZSTD level 3 而不是 LZ4
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s05-duckdb-parquet-oom#L88-92
+- id: cr-drift-05
+  category: topic-drift
+  query: 深色主题按 F5 刷新白屏闪一下的问题在 index.html 里怎么根治的
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/omp/2026-10/s08-react-virtual-scroll#L86-90
+- id: cr-rev-01
+  category: reversal
+  query: order_events 最终为什么放弃了最初计划的 HASH(tenant_id) 16 分区，最后拍板用什么分区与自动维护方案
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-09/s02-postgres-partition-reversal#L88-102
+- id: cr-rev-02
+  category: reversal
+  query: search-core 为什么废除了最初设想的固定 512-token 滑动窗口切块，最终拍板的三列 FTS5 权重和 tools 上限是多少
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s06-sqlite-fts-chunking#L79-98
+- id: cr-rev-03
+  category: reversal
+  query: S3 冷备为什么推翻了每周全量 restic check --read-data，现在改成了什么校验分片与重打包上限
+  scope: raw
+  negative: false
+  targets:
+  - raw: build-node/agy/2026-10/s09-backup-restic-verify#L73-88
+- id: cr-rev-04
+  category: reversal
+  query: ops-infra CI 缓存命中率暴跌到 15% 原本怀疑是 Actions 10GB 驱逐，后来查出的真正根因和 sccache 修复是什么
+  scope: raw
+  negative: false
+  targets:
+  - raw: build-node/claude/2026-09/s04-ci-cache-crossmonth#L70-87
+- id: cr-long-01
+  category: long-reply
+  query: desktop-tool 连续点刷新为什么会触发 Tokio RwLock 写优先重入死锁，为什么拒绝换成递归同步锁
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/agy/2026-09/s03-rust-ipc-deadlock#L26-26
+- id: cr-long-02
+  category: long-reply
+  query: dev-box 跑 90 天 DuckDB Parquet 宽表聚合 OOM，preserve_insertion_order 和 /tmp tmpfs 溢出陷阱是怎么排查的
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s05-duckdb-parquet-oom#L23-23
+- id: cr-long-03
+  category: long-reply
+  query: edge-gateway gRPC 双向流慢消费者内存飙到 4GB 的背压失效根因，有界 Channel 容量和 Kestrel HTTP/2 窗口各改成多少
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s10-grpc-streaming-backpressure#L23-24
+- id: cr-long-04
+  category: long-reply
+  query: search-core 消融实验里三列 chunks_fts 的 bm25 权重为什么给 title 配 0.6 而 body 配 2.0
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s06-sqlite-fts-chunking#L30-30
+- id: cr-cmd-01
+  category: tool-actions
+  query: Caddy 私有 CA 双根无感轮换为什么要关闭 ocsp_stapling，以及重启上游节点零 502 配了哪些 lb_try 参数
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/agy/2026-10/s07-caddy-mtls-failover#L28-42
+- id: cr-cmd-02
+  category: tool-actions
+  query: edge-gateway 的 systemd 内存控制怎么通过 MemoryHigh 和 MemoryMax 实现平滑节流而不是一过线就 SIGKILL
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/agy/2026-10/s07-caddy-mtls-failover#L89-93
+- id: cr-cmd-03
+  category: tool-actions
+  query: React 19 日志过滤框打中文拼音输入法掉帧卡顿，useDeferredValue 和 onCompositionStart 怎么配合修的
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/omp/2026-10/s08-react-virtual-scroll#L33-46
+- id: cr-cmd-04
+  category: tool-actions
+  query: 无桌面 Linux 服务器缺少 Secret Service D-Bus 时，my-app-cli 的凭证安全降级加密文件怎么实现的
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s11-auth-pkce-session-migration#L86-90
+- id: cr-multi-01
+  category: multi-session
+  query: my-app 令牌族在 Valkey 里怎么用 SHA-256 键、随机 TTL 抖动和 Lua 脚本原子吊销重放会话的
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s11-auth-pkce-session-migration#L21-35
+- id: cr-multi-02
+  category: multi-session
+  query: data-pipeline 层面既解决 PostgreSQL 历史大表无锁淘汰又解决 DuckDB 宽表聚合 OOM，两边分别落地了什么方案
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-09/s02-postgres-partition-reversal#L88-102
+  - raw: dev-box/omp/2026-10/s05-duckdb-parquet-oom#L23-23
+- id: cr-multi-03
+  category: multi-session
+  query: edge-gateway 在传输层既做了 Caddy 上游 502 自动故障转移又做了 gRPC 双向流 HTTP/2 背压限流，分别是怎么配的
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/agy/2026-10/s07-caddy-mtls-failover#L28-42
+  - raw: workstation/claude/2026-10/s10-grpc-streaming-backpressure#L23-24
+- id: cr-bi-01
+  category: bilingual
+  query: How did we fix the Tokio RwLock write-preferring reentrant deadlock in desktop-tool and verify it with cargo nextest?
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/agy/2026-09/s03-rust-ipc-deadlock#L27-43
+- id: cr-bi-02
+  category: bilingual
+  query: Why did we switch PostgreSQL order_events from HASH partitioning to daily RANGE partitioning with pg_partman?
+  scope: raw
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-09/s02-postgres-partition-reversal#L64-64
+- id: cr-bi-03
+  category: bilingual
+  query: How did we stop upward scroll jumping in TanStack Virtual dynamic row measurement?
+  scope: raw
+  negative: false
+  targets:
+  - raw: workstation/omp/2026-10/s08-react-virtual-scroll#L14-18
+- id: cr-neg-01
+  category: negative
+  query: Kubernetes Istio Envoy sidecar mTLS STRICT 模式导致 Pod 健康探针失败怎么配 PeerAuthentication
+  scope: raw
+  negative: true
+- id: cr-neg-02
+  category: negative
+  query: ClickHouse ReplicatedReplacingMergeTree 后台合并太慢导致 FINAL 查询超时的优化参数
+  scope: raw
+  negative: true
+- id: cr-neg-03
+  category: negative
+  query: Xcode notarytool 公证 macOS Universal Binary 时报 hardened runtime 签名缺失怎么修
+  scope: raw
+  negative: true
+- id: cr-neg-04
+  category: negative
+  query: Apache Kafka Consumer Group 触发 CooperativeStickyAssignor 再均衡风暴的 max.poll.interval.ms 调优
+  scope: raw
+  negative: true
+- id: cr-neg-05
+  category: negative
+  query: Elasticsearch ILM 温冷分层迁移报错 high disk watermark 的分片路由恢复步骤
+  scope: raw
+  negative: true
+
+find_queries:
+- id: find-cmd-01
+  category: exact-cmd
+  query: read-data-subset
+  negative: false
+  targets:
+  - raw: build-node/agy/2026-10/s09-backup-restic-verify#L73-88
+- id: find-cmd-02
+  category: exact-cmd
+  query: remap-path-prefix CARGO_INCREMENTAL
+  negative: false
+  targets:
+  - raw: build-node/claude/2026-09/s04-ci-cache-crossmonth#L70-87
+- id: find-cmd-03
+  category: exact-cmd
+  query: preserve_insertion_order temp_directory
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s05-duckdb-parquet-oom#L23-23
+- id: find-cmd-04
+  category: exact-cmd
+  query: ipc_deadlock_regression
+  negative: false
+  targets:
+  - raw: workstation/agy/2026-09/s03-rust-ipc-deadlock#L26-26
+- id: find-cmd-05
+  category: exact-cmd
+  query: dotnet trace collect
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s10-grpc-streaming-backpressure#L78-94
+- id: find-err-01
+  category: exact-symbol
+  query: DETACH PARTITION CONCURRENTLY
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-09/s02-postgres-partition-reversal#L88-102
+- id: find-err-02
+  category: exact-symbol
+  query: BoundedChannelFullMode
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s10-grpc-streaming-backpressure#L23-24
+- id: find-err-03
+  category: exact-symbol
+  query: lb_try_duration ocsp_stapling
+  negative: false
+  targets:
+  - raw: dev-box/agy/2026-10/s07-caddy-mtls-failover#L28-42
+- id: find-flt-01
+  category: filtered-find
+  query: Argon2id credentials.enc
+  machine: dev-box
+  client: omp
+  cwd: my-app
+  since: 2026-10-01
+  sort: relevance
+  negative: false
+  targets:
+  - raw: dev-box/omp/2026-10/s11-auth-pkce-session-migration#L86-90
+- id: find-flt-02
+  category: filtered-find
+  query: tail_sampling memory_limiter
+  machine: workstation
+  client: claude
+  cwd: my-app
+  sort: relevance
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-09/s01-api-ratelimit-drift#L64-72
+- id: find-any-01
+  category: any-mode
+  query: useDeferredValue nonexistent_virtual_flag
+  sort: relevance
+  any: true
+  negative: false
+  targets:
+  - raw: workstation/omp/2026-10/s08-react-virtual-scroll#L33-46
+- id: find-any-02
+  category: any-mode
+  query: SchemaVersion chunks_fts
+  sort: relevance
+  any: true
+  negative: false
+  targets:
+  - raw: workstation/claude/2026-10/s06-sqlite-fts-chunking#L79-98
+- id: find-neg-01
+  category: find-negative
+  query: kubectl rollout undo
+  negative: true
+- id: find-neg-02
+  category: find-negative
+  query: pg_drop_replication_slot
+  negative: true
