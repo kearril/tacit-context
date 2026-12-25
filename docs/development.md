@@ -61,4 +61,4 @@ flowchart LR
 | **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 
-`state/capture.db`（`capture_marks` 表）、`state/journal-context.json`、`config.yaml` 与仓库正文文件均不设独立版本号。
+`state/capture.db`（`capture_marks` 与 `capture_runs` 表）、`state/journal-context.json`、`config.yaml` 与仓库正文文件均不设独立版本号。

@@ -15,7 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
-import { formatShortDate } from "@/lib/format";
+import { formatDateTime, formatShortDate } from "@/lib/format";
 import { JELLY_SPRING, PANEL_EXIT, PANEL_SPRING, PANEL_SWAP } from "@/lib/motion";
 import { pagePath, paths, rawSessionPath, workstreamPath } from "@/lib/routes";
 import { usePrefersReducedMotion } from "@/lib/theme";
@@ -449,6 +449,10 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
                             {clients.map((client) => {
+                              const capture = client.capture ?? null;
+                              const captureError = capture?.lastError ?? null;
+                              const hasCaptureError = Boolean(captureError);
+                              const scanMinutes = status.data.scanMinutes;
                               const state =
                                 client.injected && client.captured
                                   ? "full"
@@ -457,20 +461,74 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                     : client.captured
                                       ? "captured"
                                       : "idle";
-                              const tip =
-                                state === "full"
-                                  ? g.clientTipFull
+                              const dotTone = hasCaptureError
+                                ? "error"
+                                : state === "full"
+                                  ? "ok"
                                   : state === "injected"
-                                    ? g.clientTipInjected
+                                    ? "info"
                                     : state === "captured"
-                                      ? g.clientTipCaptured
-                                      : g.clientTipIdle;
-                              const target = client.captured
-                                ? `${paths.raw}?client=${encodeURIComponent(client.name)}`
-                                : paths.settings;
+                                      ? "warn"
+                                      : "muted";
+                              const target = hasCaptureError
+                                ? `${paths.settings}#logs`
+                                : client.captured
+                                  ? `${paths.raw}?client=${encodeURIComponent(client.name)}`
+                                  : paths.settings;
+
+                              const tip =
+                                !client.captured && !client.injected ? (
+                                  <span>{g.clientTipIdle}</span>
+                                ) : (
+                                  <>
+                                    <span className="font-medium text-foreground">
+                                      {client.injected ? g.clientInjected : g.clientNotInjected}
+                                      {!client.captured ? ` · ${g.clientCaptureOff}` : ""}
+                                    </span>
+                                    {client.captured && (
+                                      <div className="flex flex-col gap-0.5 text-[11.5px] text-muted-foreground">
+                                        {captureError ? (
+                                          <>
+                                            {capture?.lastRunAt && (
+                                              <span>{g.clientCaptureFailedAt(formatDateTime(capture.lastRunAt))}</span>
+                                            )}
+                                            {capture?.lastOkAt && (
+                                              <span>{g.clientCaptureLastOk(formatDateTime(capture.lastOkAt))}</span>
+                                            )}
+                                            {capture?.lastCapturedAt && (
+                                              <span>
+                                                {g.clientCaptureLastNew(formatDateTime(capture.lastCapturedAt))}
+                                              </span>
+                                            )}
+                                            <span className="mt-0.5 font-mono text-[11px] break-all text-status-error">
+                                              {g.clientCaptureError(captureError)}
+                                            </span>
+                                            <span className="mt-0.5 font-medium text-primary">
+                                              {g.clientCaptureClickLogs}
+                                            </span>
+                                          </>
+                                        ) : capture?.lastOkAt ? (
+                                          <>
+                                            <span>{g.clientCaptureLastOk(formatDateTime(capture.lastOkAt))}</span>
+                                            <span>
+                                              {capture.lastCapturedAt
+                                                ? g.clientCaptureLastNew(formatDateTime(capture.lastCapturedAt))
+                                                : g.clientCaptureNoNew}
+                                            </span>
+                                            {scanMinutes === 0 && <span>{g.clientCaptureAutoOff}</span>}
+                                          </>
+                                        ) : (
+                                          <span>
+                                            {scanMinutes === 0 ? g.clientCaptureAutoOff : g.clientCapturePending}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </>
+                                );
 
                               return (
-                                <TooltipHint key={client.name} content={tip} side="top">
+                                <TooltipHint key={client.name} content={tip} variant="card" side="top">
                                   <m.button
                                     type="button"
                                     whileHover={{ y: -1, scale: 1.02 }}
@@ -483,7 +541,12 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                     onClick={() => void navigate(target)}
                                     className={cn(
                                       "inline-flex h-7.5 items-center gap-1.5 rounded-full border border-border/80 bg-background/55 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-card",
-                                      hoveredClient === client.name && "border-primary/60 bg-card",
+                                      hasCaptureError &&
+                                        "border-status-error/50 bg-status-error/6 hover:border-status-error/70",
+                                      hoveredClient === client.name &&
+                                        (hasCaptureError
+                                          ? "border-status-error/70 bg-card"
+                                          : "border-primary/60 bg-card"),
                                       state === "idle" && "opacity-60",
                                     )}
                                   >
@@ -492,18 +555,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                       className="size-3.5 shrink-0 text-muted-foreground"
                                     />
                                     <span>{clientDisplayName(client.name)}</span>
-                                    <StatusDot
-                                      tone={
-                                        state === "full"
-                                          ? "ok"
-                                          : state === "injected"
-                                            ? "info"
-                                            : state === "captured"
-                                              ? "warn"
-                                              : "muted"
-                                      }
-                                      size="sm"
-                                    />
+                                    <StatusDot tone={dotTone} size="sm" />
                                   </m.button>
                                 </TooltipHint>
                               );

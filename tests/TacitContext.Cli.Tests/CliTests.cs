@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using TacitContext.Core.Tests;
 
@@ -676,5 +677,102 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("--yes", clearHelp.Stdout, StringComparison.Ordinal);
         var guideWrite = await _cli.RunAsync("guide", "write");
         Assert.Contains("raw clear", guideWrite.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Status_reports_capture_observability_relative_times_errors_and_auto_scan_off()
+    {
+        var sessionsDir = Path.Combine(_cli.Home.TacitHome, "sessions-obs");
+        Directory.CreateDirectory(sessionsDir);
+        var ompPlugin = TestHome.RepoPlugin("omp.py");
+        var failFlag = Path.Combine(_cli.Home.TacitHome, "broken-flag.txt");
+        File.WriteAllText(failFlag, "fail");
+        var brokenScript = Path.Combine(_cli.Home.TacitHome, "obs-broken.py");
+        File.WriteAllText(brokenScript, $$"""
+            import os, sys
+            sys.stdin.read()
+            if os.path.exists({{JsonSerializer.Serialize(failFlag)}}):
+                sys.stderr.write("line1\nAuthorization: Bearer sk-cli-secret-1234567890abcdef\nKeyError: 'turns'\n")
+                sys.exit(3)
+            """);
+
+        var configPath = Path.Combine(_cli.Home.TacitHome, "config.yaml");
+        var yaml = File.ReadAllText(configPath)
+            .Replace(
+                "  - name: claude\n    contextFile: ~/CLAUDE.md",
+                $"  - name: claude\n    contextFile: ~/CLAUDE.md\n  - name: omp\n    contextFile: ~/OMP.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{ompPlugin}'\n      - '--sessions-dir'\n      - '{sessionsDir}'\n  - name: broken\n    contextFile: ~/BROKEN.md\n    capture:\n      - '{TestHome.PythonExecutable}'\n      - '{brokenScript}'",
+                StringComparison.Ordinal)
+            + "\nraw:\n  scanMinutes: 0\n";
+        File.WriteAllText(configPath, yaml);
+
+        await _cli.StartServiceAsync();
+
+        var fresh = Path.Combine(sessionsDir, "chat.jsonl");
+        File.WriteAllText(fresh, """
+            {"type":"session","cwd":"/tmp/my-app","timestamp":"2026-12-01T09:00:00Z"}
+            {"type":"title_change","title":"Observability chat"}
+            {"type":"message","timestamp":"2026-12-01T09:00:00Z","message":{"role":"user","content":"Check capture status output."}}
+            {"type":"message","timestamp":"2026-12-01T09:05:00Z","message":{"role":"assistant","content":"Status output is visible."}}
+            """ + "\n");
+        File.SetLastWriteTimeUtc(fresh, DateTime.UtcNow.AddMinutes(-1));
+
+        // Initial state with scanMinutes: 0 and no scans yet.
+        var initialText = await _cli.RunAsync("status");
+        var initialJson = JsonNode.Parse((await _cli.RunAsync("status", "--json")).Stdout)!;
+        Assert.Equal(0, initialText.ExitCode);
+        Assert.Equal(0, initialJson["scanMinutes"]!.GetValue<int>());
+        Assert.Contains("sessions not captured", initialText.Stdout, StringComparison.Ordinal);
+        Assert.Contains("captured (auto-scan off)", initialText.Stdout, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_cli.Home.TacitHome, "state", "capture.db")));
+
+        var initClients = initialJson["clients"]!.AsArray();
+        Assert.Null(initClients.Single(c => c!["name"]!.GetValue<string>() == "claude")!["capture"]);
+        var initOmp = initClients.Single(c => c!["name"]!.GetValue<string>() == "omp")!["capture"]!;
+        Assert.Null(initOmp["lastRunAt"]);
+        Assert.Null(initOmp["lastOkAt"]);
+        Assert.Null(initOmp["lastCapturedAt"]);
+        Assert.Null(initOmp["lastError"]);
+
+        // Dry-run does not touch run status or create capture.db.
+        Assert.Equal(1, (await _cli.RunAsync("raw", "scan", "--dry-run")).ExitCode);
+        Assert.False(File.Exists(Path.Combine(_cli.Home.TacitHome, "state", "capture.db")));
+
+        // Single-client scan updates only omp.
+        Assert.Equal(0, (await _cli.RunAsync("raw", "scan", "--client", "omp", "--force")).ExitCode);
+        var afterOmp = await _cli.RunAsync("status");
+        Assert.Contains("captured (ok just now, last new just now; auto-scan off)", afterOmp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("captured (auto-scan off)", afterOmp.Stdout, StringComparison.Ordinal);
+
+        // Advance injected clock by 2 hours, scan all -> omp has no new sessions, broken fails with redacted error.
+        _cli.Home.Clock.Elapse(TimeSpan.FromHours(2));
+        Assert.Equal(1, (await _cli.RunAsync("raw", "scan")).ExitCode);
+
+        var afterAll = await _cli.RunAsync("status");
+        Assert.Equal(0, afterAll.ExitCode);
+        Assert.Contains("captured (ok just now, last new 2h ago; auto-scan off)", afterAll.Stdout, StringComparison.Ordinal);
+        Assert.Contains("capture failed (just now)", afterAll.Stdout, StringComparison.Ordinal);
+        Assert.Contains("    error: Plugin exited with code 3:", afterAll.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", afterAll.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-cli-secret-", afterAll.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notices:", afterAll.Stdout, StringComparison.Ordinal);
+
+        var failedJson = JsonNode.Parse((await _cli.RunAsync("status", "--json")).Stdout)!;
+        var brokenCapture = failedJson["clients"]!.AsArray().Single(c => c!["name"]!.GetValue<string>() == "broken")!["capture"]!;
+        var ompBeforeClear = failedJson["clients"]!.AsArray().Single(c => c!["name"]!.GetValue<string>() == "omp")!["capture"]!.ToJsonString();
+        Assert.StartsWith("Plugin exited with code 3: ", brokenCapture["lastError"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // raw clear (by client and machine) and reindex preserve capture run status.
+        Assert.Equal(0, (await _cli.RunAsync("raw", "clear", "--client", "omp", "--yes")).ExitCode);
+        Assert.Equal(0, (await _cli.RunAsync("raw", "clear", "--yes")).ExitCode);
+        Assert.Equal(0, (await _cli.RunAsync("reindex")).ExitCode);
+        var afterClearJson = JsonNode.Parse((await _cli.RunAsync("status", "--json")).Stdout)!;
+        Assert.Equal(ompBeforeClear, afterClearJson["clients"]!.AsArray().Single(c => c!["name"]!.GetValue<string>() == "omp")!["capture"]!.ToJsonString());
+
+        // Fixing broken plugin clears lastError and restores healthy output.
+        File.Delete(failFlag);
+        Assert.Equal(0, (await _cli.RunAsync("raw", "scan", "--client", "broken")).ExitCode);
+        var recovered = await _cli.RunAsync("status");
+        Assert.DoesNotContain("capture failed", recovered.Stdout, StringComparison.Ordinal);
+        Assert.Contains("captured (ok just now, no new yet; auto-scan off)", recovered.Stdout, StringComparison.Ordinal);
     }
 }

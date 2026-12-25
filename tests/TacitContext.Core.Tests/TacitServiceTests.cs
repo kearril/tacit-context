@@ -487,4 +487,88 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         Assert.Equal("", TestHome.Git(settings.ContextPath, "status", "--porcelain").Trim());
         Assert.Equal("", TestHome.Git(settings.RawPath, "status", "--porcelain").Trim());
     }
+
+    [Fact]
+    public async Task Status_exposes_capture_runs_preserves_across_clear_and_hides_removed_plugins()
+    {
+        var claudeBlock = _home.PathFor("box-obs-claude.md");
+        var plainBlock = _home.PathFor("box-obs-plain.md");
+        var scriptPath = _home.PathFor("box-obs-plugin.py");
+        File.WriteAllText(scriptPath, """
+            import json, sys
+            req = json.loads(sys.stdin.read())
+            if req["known"].get("k1") != "c1":
+                print(json.dumps({
+                    "type": "session", "key": "k1", "id": "s1", "cursor": "c1",
+                    "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "Service status capture test."}]
+                }))
+            """);
+
+        var settings = Settings("box-obs") with
+        {
+            ScanMinutes = 0,
+            PullMinutes = 0,
+            Embedding = null,
+            Decision = null,
+            Clients =
+            [
+                new ClientSettings("claude", claudeBlock, [TestHome.PythonExecutable, scriptPath]),
+                new ClientSettings("notes", plainBlock, null),
+            ],
+        };
+
+        await using (var service = new TacitService(settings, _home.Clock, NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null)))
+        {
+            service.Start(watch: false);
+            await service.IdleAsync();
+
+            // Fresh service with scanMinutes: 0 has not created capture.db yet; Status() is side-effect-free.
+            var initial = service.Status();
+            Assert.Equal(0, initial.ScanMinutes);
+            Assert.False(File.Exists(Path.Combine(settings.TacitHome, "state", "capture.db")));
+
+            var claudeInit = Assert.Single(initial.Clients, c => c.Name == "claude");
+            Assert.True(claudeInit.Captured);
+            Assert.Equal(CaptureRunStatus.Empty, claudeInit.Capture);
+            var notesInit = Assert.Single(initial.Clients, c => c.Name == "notes");
+            Assert.False(notesInit.Captured);
+            Assert.Null(notesInit.Capture);
+
+            // Real scan populates run status; ClearRawAsync (by client and machine) and Reindex preserve it.
+            var scan = await service.ScanAsync(dryRun: false, CancellationToken.None);
+            Assert.Equal(1, scan.Added);
+            var afterScan = Assert.Single(service.Status().Clients, c => c.Name == "claude").Capture!;
+            Assert.NotNull(afterScan.LastRunAt);
+            Assert.Equal(afterScan.LastRunAt, afterScan.LastOkAt);
+            Assert.Equal(afterScan.LastRunAt, afterScan.LastCapturedAt);
+            Assert.Null(afterScan.LastError);
+
+            await service.ClearRawAsync(null, "claude", CancellationToken.None);
+            Assert.Equal(afterScan, Assert.Single(service.Status().Clients, c => c.Name == "claude").Capture);
+
+            await service.ClearRawAsync(null, null, CancellationToken.None);
+            Assert.Equal(afterScan, Assert.Single(service.Status().Clients, c => c.Name == "claude").Capture);
+
+            service.Reindex();
+            Assert.Equal(afterScan, Assert.Single(service.Status().Clients, c => c.Name == "claude").Capture);
+        }
+
+        // Removing capture config on restart hides stale DB rows instead of surfacing ghost status.
+        var withoutCapture = settings with
+        {
+            Clients = [new ClientSettings("claude", claudeBlock, null)],
+        };
+        await using (var restarted = new TacitService(withoutCapture, _home.Clock, NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null)))
+        {
+            restarted.Start(watch: false);
+            await restarted.IdleAsync();
+            var claudeRemoved = Assert.Single(restarted.Status().Clients, c => c.Name == "claude");
+            Assert.False(claudeRemoved.Captured);
+            Assert.Null(claudeRemoved.Capture);
+        }
+    }
 }

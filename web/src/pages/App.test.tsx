@@ -32,6 +32,8 @@ interface MockBackend {
   workstreamGetHold: { name: string; promise: Promise<void> } | null;
   lastClearRawBody: { id?: string | null; client?: string | null } | null;
   clearRawCalled: number;
+  scanReply: components["schemas"]["TranscriptScan"];
+  logsGetCount: number;
 }
 
 function setting<T>(value: T, def: T = value, source: "default" | "file" = "default", editable = true) {
@@ -53,6 +55,7 @@ function createMockBackend(): MockBackend {
       embedding: { url: "http://127.0.0.1:8000/v1", model: "bge-m3", key: null },
       decision: { url: "http://127.0.0.1:8001/v1", model: "jev-latest", key: "configFile" },
       transcripts: 12,
+      scanMinutes: 15,
       context: {
         pages: 7,
         activeWorkstreams: 2,
@@ -65,7 +68,20 @@ function createMockBackend(): MockBackend {
         { repo: "context", path: "/home/dev/.tacit/context", state: "synced", ahead: 0, message: null },
         { repo: "raw", path: "/home/dev/.tacit/raw", state: "local", ahead: 0, message: null },
       ],
-      clients: [{ name: "claude", contextFile: "~/.claude/CLAUDE.md", injected: true, captured: true }],
+      clients: [
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          injected: true,
+          captured: true,
+          capture: {
+            lastRunAt: "2026-11-12T09:50:00.000Z",
+            lastOkAt: "2026-11-12T09:50:00.000Z",
+            lastCapturedAt: "2026-11-12T09:30:00.000Z",
+            lastError: null,
+          },
+        },
+      ],
       files: {
         home: "/home/dev/.tacit",
         config: "/home/dev/.tacit/config.yaml",
@@ -303,6 +319,15 @@ function createMockBackend(): MockBackend {
     workstreamGetHold: null,
     lastClearRawBody: null,
     clearRawCalled: 0,
+    scanReply: {
+      added: 1,
+      updated: 0,
+      waiting: 0,
+      skipped: 0,
+      redactions: 0,
+      clients: [{ client: "claude", added: 1, updated: 0, skipped: 0, waiting: 0, redactions: 0, error: null }],
+    },
+    logsGetCount: 0,
   };
 }
 
@@ -398,9 +423,7 @@ function installFetchMock(backend: MockBackend) {
       });
     }
     if (method === "POST" && pathname === "/api/raw/scan") {
-      return jsonResponse({
-        clients: [{ client: "claude", added: 1, skipped: 0, waiting: 0, error: null }],
-      });
+      return jsonResponse(backend.scanReply);
     }
     if (method === "POST" && pathname === "/api/raw/clear") {
       backend.clearRawCalled += 1;
@@ -425,6 +448,7 @@ function installFetchMock(backend: MockBackend) {
       return jsonResponse(backend.graph);
     }
     if (method === "GET" && pathname === "/api/logs") {
+      backend.logsGetCount += 1;
       const dates = Object.keys(backend.logDays).sort().reverse();
       return jsonResponse({ today: dateKey(new Date()), dates });
     }
@@ -991,5 +1015,76 @@ describe("TacitContext Web UI", () => {
     renderAt("/raw");
     expect(await screen.findByText("Survived null line")).toBeTruthy();
     expect(screen.getByText("null")).toBeTruthy();
+  });
+
+  it("surfaces capture plugin errors in StatusPill, scan toast, and Overview client capsule", async () => {
+    const user = userEvent.setup();
+    backend.status = {
+      ...backend.status,
+      clients: [
+        {
+          name: "claude",
+          contextFile: "~/.claude/CLAUDE.md",
+          injected: true,
+          captured: true,
+          capture: {
+            lastRunAt: "2026-11-12T10:00:00.000Z",
+            lastOkAt: "2026-11-12T09:00:00.000Z",
+            lastCapturedAt: "2026-11-12T08:00:00.000Z",
+            lastError: "Plugin exited with code 2: KeyError: 'messages'",
+          },
+        },
+      ],
+    };
+    backend.scanReply = {
+      added: 0,
+      updated: 0,
+      waiting: 0,
+      skipped: 0,
+      redactions: 0,
+      clients: [
+        {
+          client: "claude",
+          added: 0,
+          updated: 0,
+          waiting: 0,
+          skipped: 0,
+          redactions: 0,
+          error: "Plugin exited with code 2: KeyError: 'messages'",
+        },
+      ],
+    };
+
+    renderAt("/");
+
+    // StatusPill surfaces capture error ahead of generic today warning count.
+    expect(await screen.findByText("采集异常")).toBeTruthy();
+
+    // Overview client capsule shows error status dot and clicking it routes to Settings logs.
+    const claudeBtn = screen.getByRole("button", { name: "Claude Code" });
+    expect(claudeBtn.querySelector(".text-status-error")).not.toBeNull();
+
+    // Manual scan button in StatusPill surfaces plugin error toast and invalidates logs queries.
+    const logsBeforeScan = backend.logsGetCount;
+    await user.click(screen.getByRole("button", { name: "采集异常" }));
+    await user.click(await screen.findByRole("button", { name: "扫描会话" }));
+    expect(await screen.findByText(/采集失败：Claude Code（Plugin exited with code 2/)).toBeTruthy();
+    await waitFor(() => expect(backend.logsGetCount).toBeGreaterThan(logsBeforeScan));
+
+    // Updated-only scan reports updated count cleanly.
+    backend.scanReply = {
+      added: 0,
+      updated: 2,
+      waiting: 0,
+      skipped: 0,
+      redactions: 0,
+      clients: [{ client: "claude", added: 0, updated: 2, waiting: 0, skipped: 0, redactions: 0, error: null }],
+    };
+    await user.click(screen.getByRole("button", { name: "扫描会话" }));
+    expect(await screen.findByText("更新采集 2 段会话")).toBeTruthy();
+
+    // Clicking the error client capsule navigates directly to Settings logs section.
+    await user.click(claudeBtn);
+    expect(await screen.findByRole("radiogroup", { name: "日志级别过滤" })).toBeTruthy();
   });
 });

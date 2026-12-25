@@ -163,6 +163,7 @@ internal sealed class TacitService : IAsyncDisposable
             }
         }
         var (embeddedChunks, totalChunks) = Index.ChunkStats();
+        var captureRuns = _collector.Marks.ReadRuns();
         return new TacitStatus(
             ProductVersion.Current,
             new TacitFiles(
@@ -180,8 +181,15 @@ internal sealed class TacitService : IAsyncDisposable
                 totalTranscripts,
                 embeddedChunks,
                 totalChunks),
-            _settings.Clients.Select(client => new ClientStatus(
-                client.Name, client.ContextFile, HasBlock(client.ContextFile), client.Capture is { Count: > 0 })).ToList(),
+            _settings.Clients.Select(client =>
+            {
+                var captured = client.Capture is { Count: > 0 };
+                var capture = captured
+                    ? (captureRuns.TryGetValue(client.Name, out var run) ? run : CaptureRunStatus.Empty)
+                    : null;
+                return new ClientStatus(client.Name, client.ContextFile, HasBlock(client.ContextFile), captured, capture);
+            }).ToList(),
+            _settings.ScanMinutes,
             ListenerProblem,
             RestartNeeded(),
             restart.Problem,

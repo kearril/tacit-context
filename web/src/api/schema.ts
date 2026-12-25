@@ -1805,6 +1805,12 @@ export interface components {
             source: null | components["schemas"]["SecretSource"];
             variable: string;
         };
+        CaptureRunStatus: {
+            lastRunAt: null | string;
+            lastOkAt: null | string;
+            lastCapturedAt: null | string;
+            lastError: null | string;
+        };
         ClearRawBody: {
             id?: null | string;
             client?: null | string;
@@ -1838,6 +1844,7 @@ export interface components {
             contextFile: string;
             injected: boolean;
             captured: boolean;
+            capture?: null | components["schemas"]["CaptureRunStatus"];
         };
         ContextGraph: {
             nodes: components["schemas"]["GraphNode"][];
@@ -2241,6 +2248,8 @@ export interface components {
             transcripts: number;
             context: components["schemas"]["ContextStatus"];
             clients: components["schemas"]["ClientStatus"][];
+            /** Format: int32 */
+            scanMinutes: number;
             listener: null | string;
             restartNeeded: boolean;
             restartProblem: null | string;

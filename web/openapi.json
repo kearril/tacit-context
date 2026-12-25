@@ -1765,6 +1765,41 @@
           }
         }
       },
+      "CaptureRunStatus": {
+        "required": [
+          "lastRunAt",
+          "lastOkAt",
+          "lastCapturedAt",
+          "lastError"
+        ],
+        "type": "object",
+        "properties": {
+          "lastRunAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastOkAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastCapturedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastError": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ClearRawBody": {
         "type": "object",
         "properties": {
@@ -1888,6 +1923,16 @@
           },
           "captured": {
             "type": "boolean"
+          },
+          "capture": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CaptureRunStatus"
+              }
+            ]
           }
         }
       },
@@ -3478,6 +3523,7 @@
           "transcripts",
           "context",
           "clients",
+          "scanMinutes",
           "listener",
           "restartNeeded",
           "restartProblem",
@@ -3538,6 +3584,10 @@
             "items": {
               "$ref": "#/components/schemas/ClientStatus"
             }
+          },
+          "scanMinutes": {
+            "type": "integer",
+            "format": "int32"
           },
           "listener": {
             "type": [
