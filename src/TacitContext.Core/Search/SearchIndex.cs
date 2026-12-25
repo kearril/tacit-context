@@ -542,14 +542,34 @@ internal sealed class SearchIndex : IDisposable
         if (canonicalIds.Count == 0)
             return result;
 
+        var unique = new List<(string Id, string Hash)>(canonicalIds.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in canonicalIds)
+        {
+            if (seen.Add(id))
+                unique.Add((id, ContentHash.Of(id)));
+        }
+
         lock (_gate)
         {
-            var buckets = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var id in canonicalIds)
+            if (unique.Count > 16)
             {
-                if (result.ContainsKey(id))
-                    continue;
-                var hash = ContentHash.Of(id);
+                // Single covering-index scan avoids N+1 SQLite round-trips when listing large transcript libraries.
+                var allHashes = new List<string>();
+                using (var reader = _connection.ExecuteReader("SELECT id_hash FROM raw_sessions ORDER BY id_hash"))
+                {
+                    while (reader.Read())
+                        allHashes.Add(reader.GetString(0));
+                }
+
+                foreach (var (id, hash) in unique)
+                    result[id] = ShortestUniquePrefixInSorted(hash, allHashes, DefaultShortIdLength);
+                return result;
+            }
+
+            var buckets = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var (id, hash) in unique)
+            {
                 var p8 = hash[..DefaultShortIdLength];
                 if (!buckets.TryGetValue(p8, out var peerHashes))
                 {
@@ -560,6 +580,38 @@ internal sealed class SearchIndex : IDisposable
             }
             return result;
         }
+    }
+
+    private static string ShortestUniquePrefixInSorted(string hash, List<string> sortedHashes, int minLength)
+    {
+        if (sortedHashes.Count == 0)
+            return hash[..Math.Min(hash.Length, minLength)];
+
+        var idx = sortedHashes.BinarySearch(hash, StringComparer.Ordinal);
+        var required = minLength;
+
+        var left = idx >= 0 ? idx - 1 : (~idx) - 1;
+        while (left >= 0 && string.Equals(sortedHashes[left], hash, StringComparison.Ordinal))
+            left--;
+        if (left >= 0)
+            required = Math.Max(required, CommonPrefixLength(hash, sortedHashes[left]) + 1);
+
+        var right = idx >= 0 ? idx + 1 : ~idx;
+        while (right < sortedHashes.Count && string.Equals(sortedHashes[right], hash, StringComparison.Ordinal))
+            right++;
+        if (right < sortedHashes.Count)
+            required = Math.Max(required, CommonPrefixLength(hash, sortedHashes[right]) + 1);
+
+        return hash[..Math.Min(hash.Length, required)];
+    }
+
+    private static int CommonPrefixLength(string a, string b)
+    {
+        var max = Math.Min(a.Length, b.Length);
+        var common = 0;
+        while (common < max && a[common] == b[common])
+            common++;
+        return common;
     }
 
     private string ShortIdOfLocked(string canonicalId)

@@ -496,19 +496,16 @@ internal sealed partial class ContextSearch(
             var line = rawLine.Trim();
             if (line.Length == 0)
                 continue;
+            var lineTokens = IndexText.ExtractUnicode61Tokens(line);
             var matchedClauses = 0;
             var exactMatches = 0;
             foreach (var clause in clauses)
             {
+                if (!ClauseMatchesToolLine(clause, line, lineTokens))
+                    continue;
+                matchedClauses++;
                 if (clause.ExcerptTerms.Count > 0 && line.Contains(clause.ExcerptTerms[0], StringComparison.OrdinalIgnoreCase))
-                {
-                    matchedClauses++;
                     exactMatches++;
-                }
-                else if (clause.BodyTerms.Count > 0 && clause.BodyTerms.All(term => line.Contains(term, StringComparison.OrdinalIgnoreCase)))
-                {
-                    matchedClauses++;
-                }
             }
 
             if (matchedClauses > bestClauses || (matchedClauses == bestClauses && matchedClauses > 0 && exactMatches > bestExact))
@@ -520,6 +517,83 @@ internal sealed partial class ContextSearch(
         }
 
         return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
+    }
+
+    private static bool ClauseMatchesToolLine(FindClause clause, string line, IReadOnlyList<string> lineTokens)
+    {
+        if (clause.BodyTerms.Count == 0)
+            return false;
+
+        // Quoted phrases (single FTS5 phrase without AND) with multiple non-CJK tokens must match consecutively.
+        var isSinglePhrase = !clause.NeedsParensInOr && !clause.FtsExpression.Contains(" AND ", StringComparison.Ordinal);
+        var isTrailingPrefix = clause.FtsExpression.EndsWith("\"*", StringComparison.Ordinal);
+
+        if (isSinglePhrase && clause.BodyTerms.Count > 1 && clause.BodyTerms.All(t => !ContainsCjk(t)))
+            return ContainsConsecutiveTokens(lineTokens, clause.BodyTerms, trailingPrefix: isTrailingPrefix);
+
+        for (var i = 0; i < clause.BodyTerms.Count; i++)
+        {
+            var term = clause.BodyTerms[i];
+            if (ContainsCjk(term))
+            {
+                if (!line.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                continue;
+            }
+
+            var allowPrefix = isTrailingPrefix && i == clause.BodyTerms.Count - 1;
+            var found = false;
+            for (var j = 0; j < lineTokens.Count; j++)
+            {
+                if (allowPrefix
+                    ? lineTokens[j].StartsWith(term, StringComparison.OrdinalIgnoreCase)
+                    : lineTokens[j].Equals(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool ContainsConsecutiveTokens(IReadOnlyList<string> lineTokens, IReadOnlyList<string> phraseTokens, bool trailingPrefix)
+    {
+        var count = phraseTokens.Count;
+        if (count == 0 || lineTokens.Count < count)
+            return false;
+        for (var start = 0; start <= lineTokens.Count - count; start++)
+        {
+            var matched = true;
+            for (var k = 0; k < count; k++)
+            {
+                var allowPrefix = trailingPrefix && k == count - 1;
+                var ok = allowPrefix
+                    ? lineTokens[start + k].StartsWith(phraseTokens[k], StringComparison.OrdinalIgnoreCase)
+                    : lineTokens[start + k].Equals(phraseTokens[k], StringComparison.OrdinalIgnoreCase);
+                if (!ok)
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsCjk(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c is (>= '\u3400' and <= '\u9FFF') or (>= '\uF900' and <= '\uFAFF') or (>= '\u3040' and <= '\u30FF') or (>= '\uAC00' and <= '\uD7AF'))
+                return true;
+        }
+        return false;
     }
 
     internal static string MatchExcerpt(

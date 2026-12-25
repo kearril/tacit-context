@@ -391,4 +391,140 @@ public sealed class RawPhase2Tests : IDisposable
         Assert.Equal("session", cleared.Scope);
         Assert.False(File.Exists(Path.Combine(rawPath, localId + ".jsonl")));
     }
+
+    [Fact]
+    public void Oversized_exchange_with_1050_char_user_keeps_user_intact_without_duplicate_role_prefix()
+    {
+        var longUser = "Explain every detail about the connection pool failover sequence: "
+            + string.Join(' ', Enumerable.Range(1, 62).Select(i => $"clause{i:D2}_detail"));
+        Assert.InRange(longUser.Length, 970, 1180);
+        var assistant = "Failover drains active leases first. " + new string('b', 750);
+
+        var lines = new[]
+        {
+            $$"""{"ts":"2026-12-10T09:00:00Z","role":"user","text":"{{longUser}}"}""",
+            $$"""{"ts":"2026-12-10T09:00:30Z","role":"assistant","text":"{{assistant}}"}""",
+        };
+
+        var result = Chunker.TranscriptWithExchanges(lines);
+        Assert.True(result.Chunks.Count >= 2);
+        // Chunk 0 keeps the user turn intact (single "user: " prefix, never split and re-merged into two user lines).
+        var userLineCount = result.Chunks[0].Text.Split('\n').Count(l => l.StartsWith("user: ", StringComparison.Ordinal));
+        Assert.Equal(1, userLineCount);
+        Assert.Contains("clause62_detail", result.Chunks[0].Text, StringComparison.Ordinal);
+        // Continuation chunk carries bounded user anchor + assistant role prefix.
+        Assert.Contains("user: ", result.Chunks[1].Text, StringComparison.Ordinal);
+        Assert.Contains("assistant: ", result.Chunks[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Tool_text_round_robins_when_exceeding_1500_chars_and_find_enforces_token_boundaries()
+    {
+        const string id = "workstation/claude/2026-12/tool-budget";
+        var lines = new List<string>
+        {
+            """{"ts":"2026-12-10T09:00:00Z","role":"meta","title":"Large tool burst","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"Check port and id settings in cargo workspace"}""",
+        };
+        // 30 verbose Bash commands (~2,100 chars total) followed by a distinct Edit tool summary that round-robin must preserve.
+        for (var i = 1; i <= 30; i++)
+            lines.Add($$"""{"ts":"2026-12-10T09:00:{{i:D2}}Z","role":"tool","summary":"Bash: cargo run --bin worker --step {{i:D2}} --config /work/my-app/config/validation-{{i:D2}}.toml"}""");
+        lines.Add("""{"ts":"2026-12-10T09:00:40Z","role":"tool","summary":"Edit: src/export/sentinel_router_xyz.cs"}""");
+        lines.Add("""{"ts":"2026-12-10T09:01:00Z","role":"assistant","text":"Verified port binding and id routing with foobar fallback."}""");
+        WriteTranscript(id, lines);
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        index.SyncAll();
+
+        // tool_text must respect the 1,500-char cap while preserving the Edit tool via type round-robin.
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            var toolText = conn.ExecuteScalar<string>("SELECT tool_text FROM chunks WHERE source = @s", new { s = id })!;
+            Assert.InRange(toolText.Length, 100, Chunker.MaxToolFtsLength);
+            Assert.Contains("sentinel_router_xyz.cs", toolText, StringComparison.Ordinal);
+        }
+
+        var search = new ContextSearch(
+            index,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
+            time: _home.Clock);
+
+        // Late Edit tool is recalled and shown inline as Tool: ...
+        var editHit = Assert.Single(search.FindRaw("sentinel_router_xyz").Items);
+        Assert.Contains("Edit: src/export/sentinel_router_xyz.cs", editHit.MatchedTool, StringComparison.Ordinal);
+
+        // Short ASCII words matching only inside dialogue must NOT false-match substrings in tool paths/commands
+        // ("id" in "validation", "port" in "export", "go" in "cargo").
+        Assert.Null(Assert.Single(search.FindRaw("id").Items).MatchedTool);
+        Assert.Null(Assert.Single(search.FindRaw("port").Items).MatchedTool);
+        // Prefix wildcard matches tool tokens by token prefix.
+        var prefixHit = Assert.Single(search.FindRaw("validat*").Items);
+        Assert.Contains("validation-", prefixHit.MatchedTool, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Around_uses_raw_exchanges_cache_with_live_fallback_and_bulk_short_ids_handle_collisions()
+    {
+        // Create 20 sessions (> 16 bulk threshold) to exercise the covering-index ShortIds path.
+        var ids = new List<string>();
+        for (var i = 1; i <= 20; i++)
+        {
+            var sid = $"workstation/claude/2026-12/bulk-{i:D2}";
+            ids.Add(sid);
+            WriteTranscript(sid, [
+                """{"ts":"2026-12-10T09:00:00Z","role":"meta","title":"Bulk","cwd":"/work/my-app"}""",
+                """{"ts":"2026-12-10T09:00:00Z","role":"system","text":"Ignored non-dialogue role"}""",
+                """{"ts":"2026-12-10T09:00:01Z","role":"user","text":"Turn 1"}""",
+                """{"ts":"2026-12-10T09:00:02Z","role":"assistant","text":"Answer 1"}""",
+                """{"ts":"2026-12-10T09:01:00Z","role":"user","text":"Turn 2"}""",
+                """{"ts":"2026-12-10T09:01:02Z","role":"assistant","text":"Answer 2"}""",
+            ]);
+        }
+
+        // Unindexed canonical ID still reads directly from disk without SearchIndex rows.
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, _home.Clock);
+        var direct = reads.Raw(ids[0] + "#L3-4", around: 1);
+        Assert.NotNull(direct);
+        Assert.Equal(3, direct!.From);
+        Assert.Equal(6, direct.To);
+
+        // Index all 20 sessions; raw_exchanges skips the unknown "system" role identically to TranscriptScanner.
+        index.SyncAll();
+        var cachedOutline = reads.RawOutline(ids[0]);
+        Assert.NotNull(cachedOutline);
+        Assert.Equal(2, cachedOutline!.TotalTurns);
+        Assert.Equal(3, cachedOutline.Turns[0].LineFrom);
+
+        var cachedAround = reads.Raw(ids[0] + "#L3-4", around: 1);
+        Assert.NotNull(cachedAround);
+        Assert.Equal(3, cachedAround!.From);
+        Assert.Equal(6, cachedAround.To);
+
+        // Append turn 3 without reindexing -> around falls back to TranscriptScanner and includes turn 3.
+        File.AppendAllText(Path.Combine(RawDir, ids[0] + ".jsonl"),
+            """{"ts":"2026-12-10T09:02:00Z","role":"user","text":"Turn 3"}""" + "\n"
+            + """{"ts":"2026-12-10T09:02:02Z","role":"assistant","text":"Answer 3"}""" + "\n");
+        var liveAround = reads.Raw(ids[0] + "#L5-6", around: 1);
+        Assert.NotNull(liveAround);
+        Assert.Equal(3, liveAround!.From);
+        Assert.Equal(8, liveAround.To);
+
+        // Inject an 8-char hash collision on ids[19] in raw_sessions and verify bulk ShortIds (>16) extends uniquely.
+        var targetHash = ContentHash.Of(ids[0]);
+        var collidingHash = targetHash[..8] + (targetHash[8] == 'a' ? 'b' : 'a') + targetHash[9..];
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            conn.Execute("UPDATE raw_sessions SET id_hash = @hash WHERE id = @id", new { hash = collidingHash, id = ids[19] });
+        }
+
+        var bulkMap = index.ShortIds(ids);
+        Assert.Equal(20, bulkMap.Count);
+        Assert.Equal(9, bulkMap[ids[0]].Length);
+        Assert.Equal(targetHash[..9], bulkMap[ids[0]]);
+        Assert.Equal(8, bulkMap[ids[1]].Length);
+    }
 }

@@ -193,9 +193,6 @@ internal static class Chunker
         public string? TailSummary { get; set; }
     }
 
-    public static List<Chunk> Transcript(IReadOnlyList<string> jsonl) =>
-        TranscriptWithExchanges(jsonl).Chunks;
-
     public static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<string> jsonl)
     {
         var (rawGroups, exchanges) = ParseExchangeGroups(jsonl);
@@ -336,21 +333,24 @@ internal static class Chunker
                 continue;
             }
 
-            if (!hasOpenTurn)
+            if (parsed.Role is "user" or "assistant" or "tool")
             {
-                hasOpenTurn = true;
-                turnFrom = lineNumber;
-                turnTo = lineNumber;
-                turnTs = parsed.Ts;
-                turnUserPreview = null;
-                turnAssistantPreview = null;
-                turnAssistantChars = 0;
-                turnToolCount = 0;
-            }
-            else
-            {
-                turnTo = lineNumber;
-                turnTs ??= parsed.Ts;
+                if (!hasOpenTurn)
+                {
+                    hasOpenTurn = true;
+                    turnFrom = lineNumber;
+                    turnTo = lineNumber;
+                    turnTs = parsed.Ts;
+                    turnUserPreview = null;
+                    turnAssistantPreview = null;
+                    turnAssistantChars = 0;
+                    turnToolCount = 0;
+                }
+                else
+                {
+                    turnTo = lineNumber;
+                    turnTs ??= parsed.Ts;
+                }
             }
 
             if (current is null)
@@ -380,6 +380,8 @@ internal static class Chunker
             }
             else if (parsed.Text.Length > 0)
             {
+                // Non-standard speaker roles (e.g. named participants in multi-party transcripts) stay indexed in chunks
+                // without creating turns in raw_exchanges, keeping raw_exchanges aligned with TranscriptScanner.
                 current.Entries.Add(new ParsedEntry(parsed.Role, lineNumber, parsed.Ts, parsed.Text));
                 current.HasDialogue = true;
                 current.LastDialogueRole = parsed.Role;
@@ -513,20 +515,44 @@ internal static class Chunker
         var continuationTarget = Math.Max(400, TranscriptWindow - continuationOverhead);
 
         // Expand any individual dialogue item that is too large to fit on its own.
-        var expanded = new List<ExchangeItem>();
-        foreach (var item in group.Items)
+        // Keep leading items that fit intact within TranscriptWindow whole for sub-chunk 0; track source item index so
+        // pre-split pieces of the same item never merge back together into a single sub-chunk.
+        var expanded = new List<(ExchangeItem Item, int SourceIndex, bool WasSplit)>();
+        var firstChunkUsed = 0;
+        var stillInFirstChunk = true;
+        for (var idx = 0; idx < group.Items.Count; idx++)
         {
-            if (item.IsTool || item.DisplayText.Length <= continuationTarget)
+            var item = group.Items[idx];
+            if (item.IsTool)
             {
-                expanded.Add(item);
+                expanded.Add((item, idx, false));
+                if (stillInFirstChunk)
+                    firstChunkUsed += (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length;
                 continue;
             }
 
+            var fitsIntactInFirstChunk = stillInFirstChunk
+                && firstChunkUsed + (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length <= TranscriptWindow;
+            if (fitsIntactInFirstChunk || item.DisplayText.Length <= continuationTarget)
+            {
+                expanded.Add((item, idx, false));
+                if (stillInFirstChunk)
+                {
+                    var nextUsed = firstChunkUsed + (firstChunkUsed > 0 ? 1 : 0) + item.DisplayText.Length;
+                    if (nextUsed <= TranscriptWindow)
+                        firstChunkUsed = nextUsed;
+                    else
+                        stillInFirstChunk = false;
+                }
+                continue;
+            }
+
+            stillInFirstChunk = false;
             var rolePrefix = $"{item.Role}: ";
             var maxBody = Math.Max(200, continuationTarget - rolePrefix.Length);
             foreach (var piece in Split(item.RawText, maxBody))
             {
-                expanded.Add(new ExchangeItem(
+                expanded.Add((new ExchangeItem(
                     IsTool: false,
                     Role: item.Role,
                     FirstLine: item.FirstLine,
@@ -535,7 +561,7 @@ internal static class Chunker
                     TsTo: item.TsTo,
                     RawText: piece,
                     DisplayText: rolePrefix + piece,
-                    ToolSummaries: null));
+                    ToolSummaries: null), idx, true));
             }
         }
 
@@ -543,6 +569,7 @@ internal static class Chunker
         var subHasDialogue = false;
         var subLen = 0;
         var subIndex = 0;
+        var lastSplitSourceIndex = -1;
         ExchangeItem? pendingTool = null;
 
         string? PrefixForSubChunk(int index, List<ExchangeItem> items)
@@ -566,12 +593,13 @@ internal static class Chunker
             subItems.Clear();
             subHasDialogue = false;
             subLen = 0;
+            lastSplitSourceIndex = -1;
             subIndex++;
         }
 
         for (var i = 0; i < expanded.Count; i++)
         {
-            var item = expanded[i];
+            var (item, sourceIndex, wasSplit) = expanded[i];
             var targetBudget = subIndex == 0 ? TranscriptWindow : continuationTarget;
 
             if (item.IsTool)
@@ -579,7 +607,7 @@ internal static class Chunker
                 var hasLaterDialogue = false;
                 for (var j = i + 1; j < expanded.Count; j++)
                 {
-                    if (!expanded[j].IsTool)
+                    if (!expanded[j].Item.IsTool)
                     {
                         hasLaterDialogue = true;
                         break;
@@ -601,7 +629,8 @@ internal static class Chunker
             }
 
             var addedLen = (subItems.Count > 0 ? 1 : 0) + item.DisplayText.Length;
-            if (subHasDialogue && subLen + addedLen > targetBudget)
+            var sameSplitSource = wasSplit && lastSplitSourceIndex == sourceIndex;
+            if (subHasDialogue && (sameSplitSource || subLen + addedLen > targetBudget))
             {
                 FlushSub();
                 if (pendingTool is not null)
@@ -625,6 +654,8 @@ internal static class Chunker
             subItems.Add(item);
             subHasDialogue = true;
             subLen += item.DisplayText.Length;
+            if (wasSplit)
+                lastSplitSourceIndex = sourceIndex;
         }
 
         if (pendingTool is not null && subHasDialogue)
@@ -724,8 +755,8 @@ internal static class Chunker
 
     /// <summary>
     /// Deduplicates tool summaries and caps at <see cref="MaxToolFtsLength"/> characters (joined by '\n').
-    /// When the deduplicated list exceeds the budget, deterministically round-robins across distinct tool types
-    /// (and distinct targets within each type) so long runs of one tool do not crowd out others.
+    /// When the deduplicated list exceeds the budget, deterministically round-robins across distinct tool-type
+    /// prefixes (before ':') in first-appearance order so long runs of one tool do not crowd out others.
     /// </summary>
     internal static string? BuildToolText(IReadOnlyList<string> rawSummaries)
     {
@@ -843,9 +874,16 @@ internal static class Chunker
                 var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
                 return ("tool", ts, summary);
             }
-            if (role.Length > 0 && record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String)
+            if (role is "user" or "assistant")
             {
-                var words = said.GetString()?.Trim() ?? "";
+                var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
+                    ? said.GetString()?.Trim() ?? ""
+                    : "";
+                return (role, ts, words);
+            }
+            if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
+            {
+                var words = otherText.GetString()?.Trim() ?? "";
                 return (role, ts, words);
             }
             return null;
