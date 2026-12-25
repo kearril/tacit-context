@@ -376,7 +376,7 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(t2, afterFail["omp"].LastOkAt);
         Assert.Null(afterFail["omp"].LastError);
 
-        // Also check short stderr secret is explicitly redacted to [REDACTED].
+        // Also check short stderr secret is explicitly redacted to [REDACTED], and logged stderr is redacted too.
         var shortRedacted = TranscriptCollector.FormatRunError(
             "Plugin exited with code 2.",
             "Plugin exited with code 2: ",
@@ -385,6 +385,20 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Contains("[REDACTED]", shortRedacted, StringComparison.Ordinal);
         Assert.DoesNotContain("sk-short-", shortRedacted, StringComparison.Ordinal);
         Assert.DoesNotContain('\n', shortRedacted);
+        Assert.Contains(_logs.Entries, entry => entry.Message.Contains("[REDACTED]", StringComparison.Ordinal));
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains("sk-secret-", StringComparison.Ordinal));
+
+        // Surrogate-pair boundary safety: emoji spanning the truncation cut must never yield an unpaired surrogate.
+        var emojiDetail = new string('a', 50) + string.Concat(Enumerable.Repeat("🔥", 140));
+        var emojiTruncated = TranscriptCollector.FormatRunError("Plugin exited with code 1.", "Plugin exited with code 1: ", emojiDetail);
+        Assert.True(emojiTruncated.Length <= 240);
+        for (var i = 0; i < emojiTruncated.Length; i++)
+        {
+            if (char.IsHighSurrogate(emojiTruncated[i]))
+                Assert.True(i + 1 < emojiTruncated.Length && char.IsLowSurrogate(emojiTruncated[i + 1]));
+            else if (char.IsLowSurrogate(emojiTruncated[i]))
+                Assert.True(i > 0 && char.IsHighSurrogate(emojiTruncated[i - 1]));
+        }
 
         // 5. Persisted across fresh CaptureMarks instances (service restart).
         var reloaded = new CaptureMarks(State).ReadRuns();
@@ -402,6 +416,60 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(t3, afterRecover.LastOkAt);
         Assert.Equal(t0, afterRecover.LastCapturedAt);
         Assert.Null(afterRecover.LastError);
+    }
+
+    [Fact]
+    public async Task Commit_failure_still_persists_plugin_errors_and_no_write_runs_without_advancing_uncommitted_client()
+    {
+        var writerScript = WriteScript("commit-writer.py", """
+            import json, sys
+            req = json.loads(sys.stdin.read())
+            if req["known"].get("k1") != "c1":
+                print(json.dumps({
+                    "type": "session", "key": "k1", "id": "s1", "cursor": "c1",
+                    "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "Initial committed session."}]
+                }))
+            elif req["known"].get("k2") != "c2":
+                print(json.dumps({
+                    "type": "session", "key": "k2", "id": "s2", "cursor": "c2",
+                    "entries": [{"ts": "2026-11-01T11:00:00Z", "role": "user", "text": "Session blocked by index.lock."}]
+                }))
+            """);
+        var noopScript = WriteScript("commit-noop.py", "import sys\nsys.stdin.read()\n");
+        var brokenScript = WriteScript("commit-broken.py", "import sys\nsys.stdin.read()\nsys.stderr.write('parser crash')\nsys.exit(4)\n");
+
+        var collector = Collector();
+        var t0 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+        await collector.ScanAsync([PluginSource("writer", writerScript), PluginSource("noop", noopScript)], dryRun: false, CancellationToken.None);
+        var writerBefore = collector.Marks.ReadRuns()["writer"];
+        Assert.Equal(t0, writerBefore.LastCapturedAt);
+
+        // Lock raw/.git so CommitAsync fails while writer has a new session to commit.
+        _home.Clock.Elapse(TimeSpan.FromHours(1));
+        var t1 = TranscriptCollector.Iso(_home.Clock.GetUtcNow());
+        var lockFile = Path.Combine(Raw, ".git", "index.lock");
+        File.WriteAllText(lockFile, "locked");
+        try
+        {
+            await Assert.ThrowsAsync<TacitContext.Core.TacitException>(() => collector.ScanAsync(
+                [PluginSource("writer", writerScript), PluginSource("noop", noopScript), PluginSource("broken", brokenScript)],
+                dryRun: false,
+                CancellationToken.None));
+        }
+        finally
+        {
+            File.Delete(lockFile);
+        }
+
+        var after = new CaptureMarks(State).ReadRuns();
+        // Writer failed during host git commit: keep prior run status untouched (neither advanced nor blamed as plugin error).
+        Assert.Equal(writerBefore, after["writer"]);
+        // No-write and plugin-error siblings still persisted their runs cleanly.
+        Assert.Equal(t1, after["noop"].LastRunAt);
+        Assert.Equal(t1, after["noop"].LastOkAt);
+        Assert.Null(after["noop"].LastError);
+        Assert.Equal(t1, after["broken"].LastRunAt);
+        Assert.Contains("code 4", after["broken"].LastError, StringComparison.Ordinal);
     }
 
     [Fact]

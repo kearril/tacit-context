@@ -388,7 +388,9 @@ internal sealed partial class TranscriptCollector(
             return new PluginRun("", "", message);
         }
 
-        var stderr = result.Stderr.Trim();
+        var rawStderr = result.Stderr.Trim();
+        var stderrHits = 0;
+        var stderr = rawStderr.Length > 0 ? Redaction.Apply(rawStderr, ref stderrHits) : "";
         if (result.TimedOut)
         {
             var seconds = (int)Math.Ceiling(_pluginTimeout.TotalSeconds);
@@ -421,16 +423,28 @@ internal sealed partial class TranscriptCollector(
         }
 
         if (detail.Length == 0)
-            return emptyMessage.Length <= MaxStatusErrorChars
-                ? emptyMessage
-                : emptyMessage[..(MaxStatusErrorChars - 1)] + "…";
+            return TruncateHead(emptyMessage, MaxStatusErrorChars);
 
         var budget = MaxStatusErrorChars - prefix.Length;
         if (budget <= 1)
-            return prefix[..(MaxStatusErrorChars - 1)] + "…";
-        return detail.Length <= budget
-            ? prefix + detail
-            : prefix + "…" + detail[^(budget - 1)..];
+            return TruncateHead(prefix, MaxStatusErrorChars);
+        if (detail.Length <= budget)
+            return prefix + detail;
+
+        var start = detail.Length - (budget - 1);
+        if (char.IsLowSurrogate(detail[start]))
+            start++;
+        return prefix + "…" + detail[start..];
+    }
+
+    private static string TruncateHead(string text, int maxChars)
+    {
+        if (text.Length <= maxChars)
+            return text;
+        var cut = maxChars - 1;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+            cut--;
+        return text[..cut] + "…";
     }
 
     private string BuildRequestJson(TranscriptSource source, bool force, Dictionary<string, string> known)

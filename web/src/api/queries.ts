@@ -97,10 +97,12 @@ export function useRawScanMutation() {
   return useMutation({
     mutationFn: () => call(api.POST("/api/raw/scan", { body: {} })),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.graph });
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.todayWarnings });
       void qc.invalidateQueries({ queryKey: queryKeys.logs });
       void qc.invalidateQueries({ queryKey: queryKeys.serviceLogsPrefix });

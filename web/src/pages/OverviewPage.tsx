@@ -487,7 +487,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                     </span>
                                     {client.captured && (
                                       <div className="flex flex-col gap-0.5 text-[11.5px] text-muted-foreground">
-                                        {hasCaptureError ? (
+                                        {captureError ? (
                                           <>
                                             {capture?.lastRunAt && (
                                               <span>{g.clientCaptureFailedAt(formatDateTime(capture.lastRunAt))}</span>
@@ -501,7 +501,7 @@ export function OverviewPage({ active = true }: { readonly active?: boolean }) {
                                               </span>
                                             )}
                                             <span className="mt-0.5 font-mono text-[11px] break-all text-status-error">
-                                              {g.clientCaptureError(captureError ?? "")}
+                                              {g.clientCaptureError(captureError)}
                                             </span>
                                             <span className="mt-0.5 font-medium text-primary">
                                               {g.clientCaptureClickLogs}
