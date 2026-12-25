@@ -1,0 +1,332 @@
+using TacitContext.Core.Search;
+
+namespace TacitContext.Core.Tests;
+
+public sealed class RawPhase3Tests : IDisposable
+{
+    private readonly TestHome _home = new();
+
+    public void Dispose() => _home.Dispose();
+
+    private string ContextDir => _home.PathFor("context");
+    private string RawDir => _home.PathFor("raw");
+    private string IndexDb => _home.PathFor("cache/index.db");
+
+    private void WriteTranscript(string id, IEnumerable<string> lines)
+    {
+        var path = Path.Combine(RawDir, id + ".jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, string.Join('\n', lines) + "\n");
+    }
+
+    private static List<string> MakeMultiChunkTranscript(string title, string topicToken, int turns, int fillerChars = 1100, string day = "2026-12-10")
+    {
+        var lines = new List<string>
+        {
+            $$"""{"ts":"{{day}}T09:00:00Z","role":"meta","title":"{{title}}","cwd":"/work/my-app"}""",
+        };
+        for (var i = 0; i < turns; i++)
+        {
+            var minute = (i * 2) % 60;
+            var hour = 9 + ((i * 2) / 60);
+            lines.Add($$"""{"ts":"{{day}}T{{hour:00}}:{{minute:00}}:00Z","role":"user","text":"Turn {{i}} discussing {{topicToken}} details."}""");
+            lines.Add($$"""{"ts":"{{day}}T{{hour:00}}:{{minute + 1:00}}:00Z","role":"assistant","text":"Analysis for {{topicToken}} turn {{i}}: {{new string('a', fillerChars)}}"}""");
+        }
+        return lines;
+    }
+
+    [Fact]
+    public async Task SearchRaw_caps_per_session_chunks_in_both_fts_and_vector_channels()
+    {
+        const string longId = "workstation/claude/2026-12/long-session";
+        const string peerA = "workstation/claude/2026-12/peer-alpha";
+        const string peerB = "workstation/claude/2026-12/peer-beta";
+
+        WriteTranscript(longId, MakeMultiChunkTranscript("Long session", "monopoly_token", turns: 6));
+        WriteTranscript(peerA, [
+            """{"ts":"2026-12-11T09:00:00Z","role":"meta","title":"Peer A","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-11T09:00:00Z","role":"user","text":"Check monopoly_token on peer A."}""",
+            """{"ts":"2026-12-11T09:00:30Z","role":"tool","summary":"Bash: dotnet test --filter PeerA"}""",
+            """{"ts":"2026-12-11T09:01:00Z","role":"assistant","text":"Resolved peer A."}""",
+        ]);
+        WriteTranscript(peerB, [
+            """{"ts":"2026-12-12T09:00:00Z","role":"meta","title":"Peer B","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-12T09:00:00Z","role":"user","text":"Check monopoly_token on peer B."}""",
+            """{"ts":"2026-12-12T09:01:00Z","role":"assistant","text":"Resolved peer B."}""",
+        ]);
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, "stub-embed");
+        index.SyncAll();
+
+        // Give long-session chunks higher vector similarity than peers so without per-session cap they would fill LIMIT 5.
+        await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(t =>
+            t.Contains("Long session", StringComparison.Ordinal) || t.Contains("Analysis for monopoly_token", StringComparison.Ordinal)
+                ? new[] { 1.0f, 0.0f }
+                : new[] { 0.8f, 0.6f }).ToArray()), CancellationToken.None);
+
+        // FTS-only channel cap: candidates=5 must keep <=3 chunks from longId and still include both peers.
+        var ftsHits = index.SearchRaw("monopoly_token", vector: null, new RawFilter(), candidates: 5);
+        Assert.True(ftsHits.Count(h => h.Source == longId) <= 3);
+        Assert.Contains(ftsHits, h => h.Source == peerA);
+        Assert.Contains(ftsHits, h => h.Source == peerB);
+
+        // ToolText is preserved on returned ChunkHits for downstream RawOption digest construction.
+        var peerAHit = Assert.Single(ftsHits, h => h.Source == peerA);
+        Assert.Equal("Bash: dotnet test --filter PeerA", peerAHit.ToolText);
+
+        // Vector-only channel cap: query has no FTS hit, so recall comes purely from NearestRaw.
+        var vecHits = index.SearchRaw("zzzz_unmatched_fts_term", vector: [1.0f, 0.0f], new RawFilter(), candidates: 5);
+        Assert.True(vecHits.Count(h => h.Source == longId) <= 3);
+        Assert.Contains(vecHits, h => h.Source == peerA);
+        Assert.Contains(vecHits, h => h.Source == peerB);
+    }
+
+    [Fact]
+    public void SelectRawPool_reserves_distinct_sessions_expands_non_overlapping_second_chunks_and_backfills()
+    {
+        // Case 1: 20 sessions, first 10 have 3 non-overlapping chunks each; pool=24, reserve=16, maxPerSession=2.
+        var hits = new List<ChunkHit>();
+        var rrf = 1.0;
+        for (var s = 1; s <= 10; s++)
+        {
+            var src = $"workstation/claude/2026-12/s{s:00}";
+            hits.Add(new ChunkHit(src, 0, $"s{s} c0", 1, 10, rrf -= 0.001));
+            hits.Add(new ChunkHit(src, 1, $"s{s} c1", 20, 30, rrf -= 0.001));
+            hits.Add(new ChunkHit(src, 2, $"s{s} c2", 40, 50, rrf -= 0.001));
+        }
+        for (var s = 11; s <= 20; s++)
+        {
+            var src = $"workstation/claude/2026-12/s{s:00}";
+            hits.Add(new ChunkHit(src, 0, $"s{s} c0", 1, 10, rrf -= 0.001));
+        }
+
+        var pool = ContextSearch.SelectRawPool(hits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        Assert.Equal(24, pool.Count);
+        var distinctSessions = pool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count();
+        Assert.Equal(16, distinctSessions);
+        Assert.All(pool.GroupBy(h => h.Source), g => Assert.True(g.Count() <= 2));
+
+        // Output preserves original RRF ordering.
+        for (var i = 1; i < pool.Count; i++)
+            Assert.True(pool[i - 1].Rrf >= pool[i].Rrf);
+
+        // Case 2: Strong overlap rejects second chunks and Phase C backfills with additional distinct sessions.
+        var overlapHits = new List<ChunkHit>();
+        rrf = 1.0;
+        for (var s = 1; s <= 16; s++)
+        {
+            var src = $"workstation/claude/2026-12/ov{s:00}";
+            overlapHits.Add(new ChunkHit(src, 0, $"ov{s} c0", 10, 20, rrf -= 0.001));
+            if (s <= 2)
+            {
+                // Borderline touch at line 20: overlap=1 out of 11 (< 50%), allowed.
+                overlapHits.Add(new ChunkHit(src, 1, $"ov{s} c1", 20, 30, rrf -= 0.001));
+            }
+            else
+            {
+                // Overlap [15..20] = 6 lines out of 11 (>= 50%), strongly overlapping -> rejected.
+                overlapHits.Add(new ChunkHit(src, 1, $"ov{s} c1", 15, 25, rrf -= 0.001));
+            }
+        }
+        for (var s = 17; s <= 20; s++)
+            overlapHits.Add(new ChunkHit($"workstation/claude/2026-12/ov{s:00}", 0, $"ov{s} c0", 1, 10, rrf -= 0.001));
+
+        var overlapPool = ContextSearch.SelectRawPool(overlapHits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        // 16 reserved + 2 non-overlapping 2nd chunks + 4 backfilled distinct sessions = 22.
+        Assert.Equal(22, overlapPool.Count);
+        Assert.Equal(20, overlapPool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(2, overlapPool.Count(h => h.Source == "workstation/claude/2026-12/ov01"));
+        Assert.Equal(2, overlapPool.Count(h => h.Source == "workstation/claude/2026-12/ov02"));
+        Assert.Equal(1, overlapPool.Count(h => h.Source == "workstation/claude/2026-12/ov03"));
+    }
+
+    [Fact]
+    public async Task SearchRaw_sums_same_session_softmax_probabilities_attaches_secondary_range_and_dedupes_on_degrade()
+    {
+        const string sessionA = "workstation/claude/2026-12/session-a";
+        const string sessionB = "workstation/claude/2026-12/session-b";
+
+        WriteTranscript(sessionA, MakeMultiChunkTranscript("Session A deep conclusion", "merge_target", turns: 2, fillerChars: 1300, day: "2026-12-10"));
+        WriteTranscript(sessionB, [
+            """{"ts":"2026-12-11T09:00:00Z","role":"meta","title":"Session B single mention","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-11T09:00:00Z","role":"user","text":"Quick merge_target question"}""",
+            """{"ts":"2026-12-11T09:01:00Z","role":"assistant","text":"Short merge_target answer."}""",
+        ]);
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        index.SyncAll();
+
+        // Assign probabilities: session A chunk 0 = 0.38, session A chunk 1 = 0.32 (sum = 0.70), session B = 0.45.
+        Decide splitDecision = (_, _, options, _) =>
+        {
+            var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["none"] = 0.05 };
+            var aSeen = 0;
+            foreach (var (key, text) in options)
+            {
+                if (key == "none")
+                    continue;
+                if (text.Contains("Session A deep conclusion", StringComparison.Ordinal))
+                    probs[key] = aSeen++ == 0 ? 0.38 : 0.32;
+                else if (text.Contains("Session B single mention", StringComparison.Ordinal))
+                    probs[key] = 0.45;
+            }
+            return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
+        };
+
+        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), splitDecision, time: _home.Clock);
+        var answer = await search.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
+
+        Assert.Equal(2, answer.Items.Count);
+        Assert.Equal(2, answer.TotalMatches);
+
+        // Session A ranks #1 via summed probability 0.70 > 0.45, keeps 0.38 chunk as primary, attaches 0.32 chunk as SecondaryRange.
+        var first = answer.Items[0];
+        Assert.Equal(sessionA, first.Source);
+        Assert.Equal(0.70, first.Probability!.Value, precision: 6);
+        Assert.NotNull(first.SecondaryRange);
+        Assert.NotEqual((first.LineFrom, first.LineTo), (first.SecondaryRange!.LineFrom, first.SecondaryRange.LineTo));
+
+        var second = answer.Items[1];
+        Assert.Equal(sessionB, second.Source);
+        Assert.Equal(0.45, second.Probability!.Value, precision: 6);
+        Assert.Null(second.SecondaryRange);
+
+        var rendered = answer.Render();
+        Assert.Contains("70%", rendered, StringComparison.Ordinal);
+        Assert.Contains($"   Also: {ContextSearch.FormatLineRange(first.SecondaryRange!)}", rendered, StringComparison.Ordinal);
+        Assert.Contains("45%", rendered, StringComparison.Ordinal);
+
+        // Secondary chunk below 0.05 threshold contributes to total probability but does not emit SecondaryRange or "Also:".
+        Decide weakSecondDecision = (_, _, options, _) =>
+        {
+            var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["none"] = 0.10 };
+            var aSeen = 0;
+            foreach (var (key, text) in options)
+            {
+                if (key == "none")
+                    continue;
+                if (text.Contains("Session A deep conclusion", StringComparison.Ordinal))
+                    probs[key] = aSeen++ == 0 ? 0.38 : 0.04;
+            }
+            return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
+        };
+
+        var weakSearch = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), weakSecondDecision, time: _home.Clock);
+        var weakAnswer = await weakSearch.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
+        var weakItem = Assert.Single(weakAnswer.Items);
+        Assert.Equal(0.42, weakItem.Probability!.Value, precision: 6);
+        Assert.Null(weakItem.SecondaryRange);
+        Assert.DoesNotContain("Also:", weakAnswer.Render(), StringComparison.Ordinal);
+
+        // Degraded path (decision model unavailable) deduplicates by session so no duplicate cards appear.
+        var degradedSearch = new ContextSearch(
+            index,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
+            time: _home.Clock);
+        var degraded = await degradedSearch.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
+        Assert.Equal(2, degraded.Items.Count);
+        Assert.Equal(2, degraded.Items.Select(i => i.Source).Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains(ContextSearch.Unranked, degraded.Notes);
+    }
+
+    [Fact]
+    public void MergeRawDecisions_formats_single_line_secondary_range_without_dash()
+    {
+        var items = new List<RawSearchItem>
+        {
+            new("m/c/2026-12/s1", 10, 20, "2026-12-10", "my-app", "Title", "match a", null, "chunk a", "m", "c"),
+            new("m/c/2026-12/s1", 42, 42, "2026-12-10", "my-app", "Title", "match b", null, "chunk b", "m", "c"),
+        };
+        var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["o1"] = 0.50, ["o2"] = 0.15, ["none"] = 0.05 };
+        var merged = ContextSearch.MergeRawDecisions(items, probs);
+        var item = Assert.Single(merged);
+        Assert.Equal(new RawLineRange(42, 42), item.SecondaryRange);
+        var rendered = new RawSearchAnswer(merged, merged.Count, []).Render();
+        Assert.Contains("   Also: #L42\n", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("#L42-42", rendered, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RawOption_includes_chunk_level_date_and_compact_bounded_tool_digest_without_polluting_match()
+    {
+        const string sessionId = "workstation/claude/2026-12/tool-digest-session";
+        WriteTranscript(sessionId, [
+            """{"ts":"2026-12-08T09:00:00Z","role":"meta","title":"Build pipeline fix","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-08T09:00:00Z","role":"user","text":"Investigate build_digest_marker failure in first turn."}""",
+            """{"ts":"2026-12-08T09:00:10Z","role":"tool","summary":"Edit: src/SearchIndex.cs"}""",
+            """{"ts":"2026-12-08T09:00:12Z","role":"tool","summary":"Bash: dotnet test tests/TacitContext.Core.Tests --filter SearchIndex"}""",
+            """{"ts":"2026-12-08T09:00:15Z","role":"assistant","text":"First turn done."}""",
+            """{"ts":"2026-12-08T09:01:00Z","role":"user","text":"Also run the linter and inspect extra files."}""",
+            """{"ts":"2026-12-08T09:01:05Z","role":"tool","summary":"Bash: dotnet format --verify-no-changes TacitContext.slnx"}""",
+            """{"ts":"2026-12-08T09:01:08Z","role":"tool","summary":"Edit: src/ContextSearch.cs"}""",
+            """{"ts":"2026-12-08T09:01:10Z","role":"tool","summary":"Bash: git diff --stat 🚀"}""",
+            """{"ts":"2026-12-08T09:01:20Z","role":"assistant","text":"Second turn done."}""",
+            $$"""{"ts":"2026-12-12T18:00:00Z","role":"user","text":"Later unrelated day: {{new string('z', 1400)}}"}""",
+            """{"ts":"2026-12-12T18:01:00Z","role":"assistant","text":"Unrelated later reply."}""",
+        ]);
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        index.SyncAll();
+
+        IReadOnlyDictionary<string, string>? capturedOptions = null;
+        Decide captureDecision = (_, _, options, _) =>
+        {
+            capturedOptions = options;
+            return Task.FromResult<IReadOnlyDictionary<string, double>?>(
+                new Dictionary<string, double>(StringComparer.Ordinal) { ["o1"] = 0.90, ["none"] = 0.05 });
+        };
+
+        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), captureDecision, time: _home.Clock);
+        var answer = await search.SearchRawAsync("build_digest_marker", limit: 5, CancellationToken.None);
+
+        Assert.NotNull(capturedOptions);
+        var optionText = capturedOptions!["o1"];
+
+        // Header carries the chunk's own date (2026-12-08), not the session's later 2026-12-12 end date.
+        var headerLine = optionText.Split('\n')[0];
+        Assert.Contains("2026-12-08", headerLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-12-12", headerLine, StringComparison.Ordinal);
+
+        // First [2 tools] placeholder is replaced with a compact [tools: ...] digest <= 160 chars;
+        // subsequent [3 tools] placeholder stays unexpanded to prevent duplicate bloat.
+        var digestStart = optionText.IndexOf("[tools: ", StringComparison.Ordinal);
+        Assert.True(digestStart >= 0, $"Expected compact tool digest in RawOption:\n{optionText}");
+        var digestEnd = optionText.IndexOf(']', digestStart);
+        Assert.True(digestEnd > digestStart);
+        var digest = optionText[digestStart..(digestEnd + 1)];
+        Assert.True(digest.Length <= ContextSearch.MaxToolDigestLength, $"Digest length {digest.Length} exceeded {ContextSearch.MaxToolDigestLength}: {digest}");
+        Assert.Contains("Edit: src/SearchIndex.cs", digest, StringComparison.Ordinal);
+        Assert.Contains("more)", digest, StringComparison.Ordinal);
+        Assert.Equal(digestStart, optionText.LastIndexOf("[tools: ", StringComparison.Ordinal));
+        Assert.Contains("[3 tools]", optionText, StringComparison.Ordinal);
+
+        // Card Match display is never polluted by [tools: ...].
+        var item = Assert.Single(answer.Items);
+        Assert.DoesNotContain("[tools: ", item.Match, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FormatOptionChunkText_appends_when_placeholder_missing_and_truncates_surrogate_safely()
+    {
+        var emojiHeavy = "Bash: " + new string('x', 142) + "🚀" + new string('y', 40);
+        var formatted = ContextSearch.FormatOptionChunkText("user: run it\nassistant: done", emojiHeavy);
+        var lines = formatted.Split('\n');
+        var digestLine = lines[^1];
+        Assert.StartsWith("[tools: ", digestLine, StringComparison.Ordinal);
+        Assert.EndsWith("]", digestLine, StringComparison.Ordinal);
+        Assert.True(digestLine.Length <= ContextSearch.MaxToolDigestLength);
+
+        // Ensure no unpaired UTF-16 surrogates remain after truncation.
+        for (var i = 0; i < digestLine.Length; i++)
+        {
+            if (char.IsHighSurrogate(digestLine[i]))
+                Assert.True(i + 1 < digestLine.Length && char.IsLowSurrogate(digestLine[i + 1]));
+            else if (char.IsLowSurrogate(digestLine[i]))
+                Assert.True(i > 0 && char.IsHighSurrogate(digestLine[i - 1]));
+        }
+
+        Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", null));
+        Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", "   "));
+    }
+}

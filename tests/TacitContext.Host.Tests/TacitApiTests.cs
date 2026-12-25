@@ -331,7 +331,17 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
 
         var (rawStatus, rawAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
         Assert.Equal(HttpStatusCode.OK, rawStatus);
-        Assert.Equal("workstation/claude/2026-10/s1", rawAnswer["items"]![0]!["source"]!.GetValue<string>());
+        var rawItem = rawAnswer["items"]![0]!.AsObject();
+        Assert.Equal("workstation/claude/2026-10/s1", rawItem["source"]!.GetValue<string>());
+        Assert.False(rawItem.ContainsKey("secondaryRange"));
+
+        var serializedWithSecondary = JsonNode.Parse(JsonSerializer.Serialize(
+            new TacitContext.Host.Api.RawSearchHit(
+                "workstation/claude/2026-10/s1", 10, 20, "2026-10-30", "my-app", "Title", "match", 0.70,
+                SecondaryRange: new TacitContext.Core.Search.RawLineRange(118, 132)),
+            TacitContext.Host.Api.TacitApi.Json))!.AsObject();
+        Assert.Equal(118, serializedWithSecondary["secondaryRange"]!["lineFrom"]!.GetValue<int>());
+        Assert.Equal(132, serializedWithSecondary["secondaryRange"]!["lineTo"]!.GetValue<int>());
 
         var (findStatus, findAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = "RECENT" });
         Assert.Equal(HttpStatusCode.OK, findStatus);

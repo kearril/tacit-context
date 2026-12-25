@@ -334,7 +334,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 reply => FormatRawSearch(reply, run.Console.OutStyle));
         });
 
-    private static string FormatRawSearch(RawSearchReply reply, TerminalStyle style)
+    internal static string FormatRawSearch(RawSearchReply reply, TerminalStyle style)
     {
         if (!style.Interactive)
             return reply.Text;
@@ -377,6 +377,8 @@ internal sealed partial class ContextCommands(CommandRunner run)
                 text.Append("   ").Append(style.Dim("Match:")).Append(' ').Append(item.Match).Append('\n');
                 if (item.MatchedTool is { Length: > 0 } matchedTool)
                     text.Append("   ").Append(style.Dim("Tool:")).Append(' ').Append(matchedTool).Append('\n');
+                if (item.SecondaryRange is { } secondary)
+                    text.Append("   ").Append(style.Dim("Also:")).Append(' ').Append(style.Accent(ContextSearch.FormatLineRange(secondary))).Append('\n');
             }
         }
 

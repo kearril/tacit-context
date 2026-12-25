@@ -2812,6 +2812,23 @@
           }
         }
       },
+      "RawLineRange": {
+        "required": [
+          "lineFrom",
+          "lineTo"
+        ],
+        "type": "object",
+        "properties": {
+          "lineFrom": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lineTo": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "RawLines": {
         "required": [
           "id",
@@ -3087,6 +3104,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "secondaryRange": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RawLineRange"
+              }
             ]
           }
         }
