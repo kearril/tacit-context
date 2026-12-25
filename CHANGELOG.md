@@ -9,10 +9,20 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 ## Unreleased
 
 ### Added
+- **Progressive long-session reading (`tacit raw show --outline` / `--around` / `--full`)**: adds deterministic turn outlines, logical-turn expansion around target lines, a 12,000-character output budget with head/tail folding for oversized entries, and folded tool-call previews inline while keeping `GET /api/raw/lines` lossless JSONL.
+- **In-session lexical lookup and enriched `tacit raw find` results**: supports `--session <id>` to list every matching chunk within one transcript without session deduplication, unquoted ASCII trailing prefix wildcards (`prefix*`), `+N more in session` (`sessionHits`) counts on cross-session hits, and inline `Tool:` lines (`matchedTool`) when matches land in tool summaries.
+- **Deterministic 8-character hex short handles (`raw:<hash8>`)**: displays compact 8-character hex handles (extending automatically on collision) across raw search and listing output while accepting both 6+ character hex prefixes and full canonical paths across CLI commands and HTTP routes, returning `409 Conflict` with candidates when a prefix is ambiguous.
+- **Confidence percentages and secondary anchors on `tacit raw search`**: surfaces integer confidence percentages at the front of each card and appends `Also: #Lfrom-to` (`secondaryRange` in JSON) when a second chunk from the same session also scores strongly.
 - **Interactive terminal formatting and progress indicators**: renders semantic status icons, a vector-embedding progress bar in `tacit status`, CJK-aware borderless tables with headers, two-line `tacit raw list` cards, light coloring on search results and `tacit raw show`, and `stderr` progress spinners on slow commands when running in an interactive terminal, while keeping piped, `TERM=dumb`, and `--json` output compact plain text.
 - **Per-client capture run observability (`tacit status` & Web UI)**: tracks each capture-enabled client's last run time, last successful scan time, last new/updated transcript time, and redacted last error across restarts and reindexing, surfacing failures in `tacit status`, the Web status pill, and Overview client badges with direct links to service logs.
 
+### Changed
+- **Derived index upgraded to Schema v2 (automatic lossless rebuild)**: chunks transcripts along logical turns with local question anchors, separates `pages_fts` and weighted three-column `raw_fts`, persists chunk-level timestamps, and raises per-chunk tool indexing to 1,500 characters; upgrades rebuild `cache/index.db` automatically without touching `state/capture.db` cursors.
+- **Controlled multi-chunk decision pooling and same-session probability merging for `raw search`**: applies per-session channel caps with steeper RRF fusion, feeds a 24-slot decision pool (16 distinct sessions reserved plus non-overlapping second chunks) enriched with chunk dates and compact tool digests, and sums same-session Softmax probabilities to improve long-session chunk accuracy and multi-session recall.
+
 ### Fixed
+- **Shell commands dropped by reference capture plugins**: fixed `claude.py`, `omp.py`, and `antigravity.py` preferring generic descriptions over actual shell command strings when summarizing command tool calls.
+- **Cross-day sessions missed by `--until` filters**: aligned `--since`/`--until` filtering across `tacit raw list`, `raw search`, and `raw find` to test session-interval intersection so multi-day transcripts are not excluded by end-date bounds.
 - **Horizontal text overflow in Web detail readers**: fixed a grid width constraint in detail panes where wide code blocks or tables expanded the entire reader container and prevented dialogue paragraphs on Raw, Pages, Workstreams, and Persona pages from wrapping within the viewport.
 - **Capture plugin `stderr` redaction and Web scan toast feedback**: redacts credentials from plugin `stderr` before writing to service logs or status summaries, and updates the Web quick-scan toast to report both added and updated sessions or surface per-client plugin errors directly.
 
