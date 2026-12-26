@@ -48,9 +48,10 @@ internal static class ManagedBlock
 
         Section(block, "Context", null, [
             "- Verify what current files, commands or tools show before relying on memory.",
-            "- Before guessing past decisions, preferences, setup details, prior fixes or earlier conversations not visible in current files, run `tacit guide search` and look them up.",
-            "- Update workstreams on milestones or pauses, save durable decisions, troubleshooting lessons and lookup facts to `pages/`, and write right away when the user asks; run `tacit guide write` before creating or editing any context.",
+            "- Before guessing past decisions, preferences, setup details, prior fixes or earlier conversations not visible in current files, run `tacit docs how-to-search` and look them up.",
+            "- Update workstreams on milestones or pauses, save durable decisions, troubleshooting lessons and lookup facts to `pages/`, and write right away when the user asks; run `tacit docs how-to-write` before creating or editing any context.",
             "- Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.",
+            "- When the user asks how to use TacitContext (e.g. writing `persona.md`, creating pages or daily workflow), run `tacit docs how-to-use` first.",
         ]);
         block.Append(ResidentBlock.EndMarker);
         return block.ToString();

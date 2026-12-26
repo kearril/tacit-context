@@ -286,14 +286,13 @@ internal sealed partial class ContextCommands(CommandRunner run)
             json,
             reply => FormatRawSearch(reply, run.Console.OutStyle)));
 
-    /// <summary>Zero-model lexical lookup over captured transcripts (all terms in one chunk by default, newest first).</summary>
+    /// <summary>Zero-model cross-session lexical lookup over captured transcripts (all terms in one chunk by default, newest first).</summary>
     /// <param name="query">Space-separated terms or double-quoted phrases to match.</param>
     /// <param name="machine">Only transcripts from this machine.</param>
     /// <param name="client">Only transcripts from this client.</param>
     /// <param name="cwd">Only transcripts whose working directory contains this text (case-insensitive).</param>
     /// <param name="since">Only transcripts active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="until">Only transcripts active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
-    /// <param name="session">Only chunks within this single transcript id (mutually exclusive with cross-session filters).</param>
     /// <param name="limit">How many results, at most (default 10).</param>
     /// <param name="any">Match chunks containing any term (OR) instead of all terms (AND).</param>
     /// <param name="sort">Sort matching sessions by recent (default) or relevance.</param>
@@ -306,7 +305,6 @@ internal sealed partial class ContextCommands(CommandRunner run)
         string? cwd = null,
         string? since = null,
         string? until = null,
-        string? session = null,
         int? limit = null,
         bool any = false,
         string? sort = null,
@@ -316,20 +314,36 @@ internal sealed partial class ContextCommands(CommandRunner run)
         {
             if (sort is not null && !ContextSearch.TryParseFindSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: recent, relevance.");
-            if (session is not null)
-            {
-                if (!string.IsNullOrWhiteSpace(machine)
-                    || !string.IsNullOrWhiteSpace(client)
-                    || !string.IsNullOrWhiteSpace(cwd)
-                    || !string.IsNullOrWhiteSpace(since)
-                    || !string.IsNullOrWhiteSpace(until))
-                    throw new UsageException("Cannot combine --session with --machine, --client, --cwd, --since or --until.");
-                ContextSearch.NormalizeSessionId(session, out var sessionError);
-                if (sessionError is not null)
-                    throw new UsageException(sessionError);
-            }
             return run.Print<RawSearchReply>(
-                await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort, session), cancellationToken),
+                await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort), cancellationToken),
+                json,
+                reply => FormatRawSearch(reply, run.Console.OutStyle));
+        });
+
+    /// <summary>Zero-model lexical chunk lookup inside a single transcript.</summary>
+    /// <param name="id">Transcript short id (raw:&lt;hash8&gt;) or canonical id.</param>
+    /// <param name="query">Space-separated terms, prefix* wildcards or double-quoted phrases to match.</param>
+    /// <param name="limit">How many chunks to return, at most (default 10).</param>
+    /// <param name="any">Match chunks containing any term (OR) instead of all terms (AND).</param>
+    /// <param name="sort">Sort matching chunks by lines (default) or relevance.</param>
+    /// <param name="json">Print the service's JSON.</param>
+    [Command("raw locate")]
+    public Task<int> RawLocate(
+        [Argument] string id,
+        [Argument] string query,
+        int? limit = null,
+        bool any = false,
+        string? sort = null,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
+        run.WithService(async api =>
+        {
+            if (sort is not null && !ContextSearch.TryParseLocateSort(sort, out _, out _))
+                throw new UsageException($"Invalid --sort '{sort}'. Valid values: lines, relevance.");
+            if (!ContextSearch.TryNormalizeSessionId(id, out _, out var idError))
+                throw new UsageException(idError);
+            return run.Print<RawSearchReply>(
+                await api.SendAsync(HttpMethod.Post, "raw/locate", new RawLocateBody(id, query, limit, any, sort), cancellationToken),
                 json,
                 reply => FormatRawSearch(reply, run.Console.OutStyle));
         });
@@ -507,16 +521,35 @@ internal sealed partial class ContextCommands(CommandRunner run)
     private const int OutlineHeadTurns = 10;
     private const int OutlineTailTurns = 20;
 
-    /// <summary>Print a captured session as readable dialogue with folded tools. An id ending in #L40-52 reads those lines.</summary>
-    /// <param name="id">raw:machine/client/YYYY-MM/session[#L&lt;from&gt;[-&lt;to&gt;]], with or without raw:.</param>
-    /// <param name="from">The first line, counted from 1.</param>
-    /// <param name="to">The last line, inclusive, counted from 1.</param>
-    /// <param name="limit">How many lines, at most.</param>
+    /// <summary>Print a deterministic turn-by-turn outline of a transcript.</summary>
+    /// <param name="id">Transcript short id (raw:&lt;hash8&gt;) or canonical id.</param>
+    /// <param name="full">Show all turns instead of truncating long sessions.</param>
+    /// <param name="json">Print the service's JSON.</param>
+    [Command("raw outline")]
+    public Task<int> RawOutline(
+        [Argument] string id,
+        bool full = false,
+        bool json = false,
+        CancellationToken cancellationToken = default) =>
+        run.WithService(async api =>
+        {
+            if (id.Contains('#', StringComparison.Ordinal))
+                throw new UsageException("Transcript outline does not accept a #L line range.");
+            return run.Print<RawOutline>(
+                await api.GetAsync("raw/outline" + Query(("id", id)), cancellationToken),
+                json,
+                reply => FormatRawOutline(reply, full, run.Options.Time.LocalTimeZone, run.Console.OutStyle));
+        });
+
+    /// <summary>Print a transcript as readable dialogue.</summary>
+    /// <param name="id">Transcript short id (raw:&lt;hash8&gt;) or canonical id, optional #Lfrom-to.</param>
+    /// <param name="from">First line to read (1-based).</param>
+    /// <param name="to">Last line to read, inclusive (1-based).</param>
+    /// <param name="limit">Maximum number of lines to read.</param>
     /// <param name="tail">Read the last N lines of the session.</param>
     /// <param name="around">Expand the target line range by N logical turns before and after.</param>
     /// <param name="tools">Expand tool summary lines instead of folding consecutive tool runs.</param>
-    /// <param name="outline">Print a deterministic turn-by-turn outline of the entire session.</param>
-    /// <param name="full">Disable default character budget and single-message truncation (or show all turns in --outline).</param>
+    /// <param name="full">Disable default character budget and single-message truncation.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw show")]
     public Task<int> RawShow(
@@ -527,23 +560,12 @@ internal sealed partial class ContextCommands(CommandRunner run)
         int? tail = null,
         int? around = null,
         bool tools = false,
-        bool outline = false,
         bool full = false,
         bool json = false,
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
             var hasHash = id.Contains('#', StringComparison.Ordinal);
-            if (outline)
-            {
-                if (hasHash || from.HasValue || to.HasValue || limit.HasValue || tail.HasValue || around.HasValue || tools)
-                    throw new UsageException("Cannot combine --outline with #L, --from, --to, --limit, --tail, --around or --tools.");
-                return run.Print<RawOutline>(
-                    await api.GetAsync("raw/outline" + Query(("id", id)), cancellationToken),
-                    json,
-                    reply => FormatRawOutline(reply, full, run.Options.Time.LocalTimeZone, run.Console.OutStyle));
-            }
-
             if (around.HasValue)
             {
                 if (around.Value <= 0)
@@ -733,10 +755,10 @@ internal sealed partial class ContextCommands(CommandRunner run)
 
         if (budgetTruncated)
         {
-            var hint = FormatBudgetTruncatedHint(lastEmittedLine, lines.Total);
+            var hint = FormatBudgetTruncatedHint(handle, lastEmittedLine, lines.Total);
             emitted.Add(styled ? style!.Dim(hint) : hint);
         }
-        else if (FormatMoreLinesHint(lines) is { } moreHint)
+        else if (FormatMoreLinesHint(handle, lines) is { } moreHint)
         {
             emitted.Add(styled ? style!.Dim(moreHint) : moreHint);
         }
@@ -849,7 +871,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
             var firstOmitted = OutlineHeadTurns + 1;
             var lastOmitted = outline.Turns.Count - OutlineTailTurns;
             var omittedText = string.Create(CultureInfo.InvariantCulture,
-                $"... ({omitted} turns omitted: T{firstOmitted}-T{lastOmitted} — pass --outline --full to show all {outline.Turns.Count} turns)");
+                $"... ({omitted} turns omitted: T{firstOmitted}-T{lastOmitted} — pass --full to show all {outline.Turns.Count} turns)");
             lines.Add(styled ? style!.Dim(omittedText) : omittedText);
 
             for (var i = outline.Turns.Count - OutlineTailTurns; i < outline.Turns.Count; i++)
@@ -939,7 +961,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         return ($"{head}\n{renderedMarker}\n{tail}", head.Length + 1 + marker.Length + 1 + tail.Length);
     }
 
-    private static string FormatBudgetTruncatedHint(int lastLine, int total)
+    private static string FormatBudgetTruncatedHint(string handle, int lastLine, int total)
     {
         var remaining = Math.Max(0, total - lastLine);
         var nextFrom = lastLine + 1;
@@ -949,7 +971,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
             : string.Create(CultureInfo.InvariantCulture, $"#L{nextFrom}-{nextTo}");
         var unit = remaining == 1 ? "line" : "lines";
         return string.Create(CultureInfo.InvariantCulture,
-            $"[truncated at L{lastLine} ({DefaultShowCharBudget:N0}-char budget; {remaining} more {unit} of {total}) — pass {range}, --outline, or --full]");
+            $"[truncated at L{lastLine} ({DefaultShowCharBudget:N0}-char budget; {remaining} more {unit} of {total}) — pass {range} or --full, or run 'tacit raw outline raw:{handle}']");
     }
 
     private static string FormatCharMagnitude(int chars) =>
@@ -957,7 +979,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
             ? string.Create(CultureInfo.InvariantCulture, $"{chars / 1000.0:0.0}k")
             : string.Create(CultureInfo.InvariantCulture, $"{chars}c");
 
-    private static string? FormatMoreLinesHint(RawLines lines)
+    private static string? FormatMoreLinesHint(string handle, RawLines lines)
     {
         var remaining = lines.Total - lines.To;
         if (remaining <= 0)
@@ -968,7 +990,7 @@ internal sealed partial class ContextCommands(CommandRunner run)
         var unit = remaining == 1 ? "line" : "lines";
         var range = nextFrom == nextTo ? $"#L{nextFrom}" : $"#L{nextFrom}-{nextTo}";
         return string.Create(CultureInfo.InvariantCulture,
-            $"[{remaining} more {unit} after L{lines.To} (total {lines.Total}) — pass {range}, --tail {tail}, or --outline]");
+            $"[{remaining} more {unit} after L{lines.To} (total {lines.Total}) — pass {range} or --tail {tail}, or run 'tacit raw outline raw:{handle}']");
     }
 
     private static ParsedShowLine ParseShowLine(int lineNumber, string raw, TimeZoneInfo zone)

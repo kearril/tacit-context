@@ -555,10 +555,10 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.Equal("2026-12-10T09:00:01.000Z", cached.Turns[0].Timestamp);
         Assert.Equal("alpha beta explained".Length, cached.Turns[0].AssistantChars);
 
-        // Nonexistent canonical --session must throw ContextNotFound (matching short-id 404).
+        // Nonexistent canonical id in LocateRaw must throw ContextNotFound (matching short-id 404).
         var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var missingEx = Assert.Throws<TacitException>(() =>
-            search.FindRaw("alpha", options: new RawFindOptions(Session: "raw:workstation/claude/2026-12/nope")));
+            search.LocateRaw("raw:workstation/claude/2026-12/nope", "alpha"));
         Assert.Equal(TacitError.ContextNotFound, missingEx.Error);
 
         // When body already satisfies both "alpha" and "beta", a tool line matching only "alpha" must NOT be shown.

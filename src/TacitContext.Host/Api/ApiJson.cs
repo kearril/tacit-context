@@ -30,6 +30,7 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(PageSearchReply))]
 [JsonSerializable(typeof(RawSearchBody))]
 [JsonSerializable(typeof(RawFindBody))]
+[JsonSerializable(typeof(RawLocateBody))]
 [JsonSerializable(typeof(RawSearchReply))]
 [JsonSerializable(typeof(PersonaReply))]
 [JsonSerializable(typeof(DomainRules))]

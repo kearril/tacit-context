@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -9,6 +10,12 @@ namespace TacitContext.Core.Search;
 internal enum RawFindSort
 {
     Recent,
+    Relevance,
+}
+
+internal enum RawLocateSort
+{
+    Lines,
     Relevance,
 }
 
@@ -67,7 +74,7 @@ internal sealed record RawSearchOptions(
     string? Since = null,
     string? Until = null);
 
-/// <summary>Optional pre-filters, match mode and sort order for lexical raw transcript lookup.</summary>
+/// <summary>Optional pre-filters, match mode and sort order for cross-session lexical raw transcript lookup.</summary>
 internal sealed record RawFindOptions(
     string? Machine = null,
     string? Client = null,
@@ -75,8 +82,7 @@ internal sealed record RawFindOptions(
     string? Since = null,
     string? Until = null,
     bool Any = false,
-    string? Sort = null,
-    string? Session = null);
+    string? Sort = null);
 
 internal sealed record RawLineRange(int LineFrom, int LineTo);
 
@@ -151,8 +157,8 @@ internal sealed record RawSearchAnswer(
 
 /// <summary>
 /// Independent search pipelines for pages and raw transcripts. Pages run FTS5 + embedding RRF recall and Decision
-/// reranking. Raw transcripts support SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>) and
-/// zero-model lexical lookup (<see cref="FindRaw"/>).
+/// reranking. Raw transcripts support SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>),
+/// zero-model cross-session lexical lookup (<see cref="FindRaw"/>), and single-session chunk lookup (<see cref="LocateRaw"/>).
 /// </summary>
 internal sealed partial class ContextSearch(
     SearchIndex index,
@@ -179,9 +185,13 @@ internal sealed partial class ContextSearch(
 
     public const string NoContext = "No relevant context.";
     public const string NoMatchingTranscripts = "No matching transcripts.";
+    public const string NoMatchingChunks = "No matching chunks in this transcript.";
     public const string FindNoIndexableTermsHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw search'.";
     public const string FindZeroMatchesAndHint = "Hint: raw find matches exact terms in one chunk (AND). Try 'tacit raw search' for natural-language queries, fewer keywords, or --any.";
     public const string FindZeroMatchesAnyHint = "Hint: raw find matches exact terms only. Try 'tacit raw search' for natural-language queries, or broader keywords.";
+    public const string LocateNoIndexableTermsHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw outline <id>'.";
+    public const string LocateZeroMatchesAndHint = "Hint: raw locate matches exact terms in one chunk (AND). Try fewer keywords, --any, or 'tacit raw outline <id>'.";
+    public const string LocateZeroMatchesAnyHint = "Hint: raw locate matches exact terms only. Try broader keywords or 'tacit raw outline <id>'.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
 
@@ -225,6 +235,32 @@ internal sealed partial class ContextSearch(
             default:
                 sort = RawFindSort.Recent;
                 error = $"Invalid sort '{value}'. Valid values: recent, relevance.";
+                return false;
+        }
+    }
+
+    public static bool TryParseLocateSort(string? value, out RawLocateSort sort, out string? error)
+    {
+        if (value is null)
+        {
+            sort = RawLocateSort.Lines;
+            error = null;
+            return true;
+        }
+
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "lines":
+                sort = RawLocateSort.Lines;
+                error = null;
+                return true;
+            case "relevance":
+                sort = RawLocateSort.Relevance;
+                error = null;
+                return true;
+            default:
+                sort = RawLocateSort.Lines;
+                error = $"Invalid sort '{value}'. Valid values: lines, relevance.";
                 return false;
         }
     }
@@ -309,28 +345,34 @@ internal sealed partial class ContextSearch(
             ? string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}")
             : string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}-{range.LineTo}");
 
-    public static string? NormalizeSessionId(string? session, out string? error)
+    public static bool TryNormalizeSessionId(
+        string id,
+        [NotNullWhen(true)] out string? normalized,
+        [NotNullWhen(false)] out string? error)
     {
-        if (session is null)
+        if (string.IsNullOrWhiteSpace(id))
         {
-            error = null;
-            return null;
+            normalized = null;
+            error = "The transcript id is empty.";
+            return false;
         }
 
-        var bare = session.Trim();
+        var bare = id.Trim();
         if (bare.StartsWith("raw:", StringComparison.Ordinal))
             bare = bare[4..];
         if (bare.Length == 0 || (!Service.ContextReads.IsSafeRawId(bare) && !SearchIndex.IsShortHexPrefix(bare)))
         {
-            error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
-            return null;
+            normalized = null;
+            error = $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
+            return false;
         }
 
+        normalized = bare;
         error = null;
-        return bare;
+        return true;
     }
 
-    /// <summary>Zero-model lexical lookup over raw transcripts with SQL pre-filtering, AND/OR matching and sort control.</summary>
+    /// <summary>Zero-model cross-session lexical lookup over raw transcripts with SQL pre-filtering, AND/OR matching and sort control.</summary>
     public RawSearchAnswer FindRaw(string query, int limit = DefaultFindLimit, RawFindOptions? options = null)
     {
         if (ValidateQuery(query, limit) is { } problem)
@@ -338,45 +380,49 @@ internal sealed partial class ContextSearch(
         if (!TryParseFindSort(options?.Sort, out var sort, out var sortError))
             throw new TacitException(TacitError.RequestInvalid, sortError!);
 
-        string? resolvedSession = null;
-        if (options?.Session is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(options.Machine)
-                || !string.IsNullOrWhiteSpace(options.Client)
-                || !string.IsNullOrWhiteSpace(options.Cwd)
-                || !string.IsNullOrWhiteSpace(options.Since)
-                || !string.IsNullOrWhiteSpace(options.Until))
-                throw new TacitException(TacitError.RequestInvalid, "Cannot combine --session with --machine, --client, --cwd, --since or --until.");
-
-            var normalized = NormalizeSessionId(options.Session, out var sessionError);
-            if (sessionError is not null)
-                throw new TacitException(TacitError.RequestInvalid, sessionError);
-
-            var resolution = index.ResolveRawId(normalized!, _time.LocalTimeZone);
-            resolvedSession = resolution.Kind switch
-            {
-                RawIdResolutionKind.Found => index.RawSessionExists(resolution.CanonicalId!)
-                    ? resolution.CanonicalId!
-                    : throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {options.Session}."),
-                RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {options.Session}."),
-                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(options.Session, resolution.Candidates!)),
-                _ => throw new TacitException(TacitError.RequestInvalid, $"\"{options.Session}\" is not a valid transcript id."),
-            };
-        }
-
-        var filter = resolvedSession is null
-            ? RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time)
-            : new RawFilter();
+        var filter = RawTimeRange.BuildFilter(options?.Machine, options?.Client, options?.Cwd, options?.Since, options?.Until, _time);
         var any = options?.Any == true;
         var parsed = IndexText.ForFind(query, any);
         if (parsed is null)
             return new RawSearchAnswer([], 0, [FindNoIndexableTermsHint], NoMatchingTranscripts);
 
-        var (hits, total) = index.FindRaw(parsed, filter, limit, sort, resolvedSession);
+        var (hits, total) = index.FindRaw(parsed, filter, limit, sort);
         if (hits.Count == 0)
             return new RawSearchAnswer([], 0, [any ? FindZeroMatchesAnyHint : FindZeroMatchesAndHint], NoMatchingTranscripts);
 
         return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingTranscripts);
+    }
+
+    /// <summary>Zero-model lexical chunk lookup inside a single transcript, sorted by line order or BM25 relevance.</summary>
+    public RawSearchAnswer LocateRaw(string id, string query, int limit = DefaultFindLimit, bool any = false, string? sort = null)
+    {
+        if (ValidateQuery(query, limit) is { } problem)
+            throw new ArgumentException(problem, nameof(query));
+        if (!TryParseLocateSort(sort, out var parsedSort, out var sortError))
+            throw new TacitException(TacitError.RequestInvalid, sortError!);
+        if (!TryNormalizeSessionId(id, out var normalized, out var sessionError))
+            throw new TacitException(TacitError.RequestInvalid, sessionError);
+
+        var resolution = index.ResolveRawId(normalized, _time.LocalTimeZone);
+        var resolvedSession = resolution.Kind switch
+        {
+            RawIdResolutionKind.Found => index.RawSessionExists(resolution.CanonicalId!)
+                ? resolution.CanonicalId!
+                : throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
+            RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
+            RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(id, resolution.Candidates!)),
+            _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id."),
+        };
+
+        var parsed = IndexText.ForFind(query, any);
+        if (parsed is null)
+            return new RawSearchAnswer([], 0, [LocateNoIndexableTermsHint], NoMatchingChunks);
+
+        var (hits, total) = index.LocateRaw(parsed, resolvedSession, limit, parsedSort);
+        if (hits.Count == 0)
+            return new RawSearchAnswer([], 0, [any ? LocateZeroMatchesAnyHint : LocateZeroMatchesAndHint], NoMatchingChunks);
+
+        return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingChunks);
     }
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)

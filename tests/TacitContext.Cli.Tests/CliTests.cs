@@ -14,22 +14,22 @@ public sealed class CliTests : IAsyncLifetime
     public async Task DisposeAsync() => await _cli.DisposeAsync();
 
     [Fact]
-    public async Task Guide_resolves_configured_memory_path_and_falls_back_when_config_is_missing()
+    public async Task Docs_resolve_configured_context_path_and_fall_back_when_config_is_missing()
     {
         var customContext = _cli.Home.PathFor("custom-context");
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"context:\n  path: {customContext}\n");
 
-        foreach (var sub in new[] { "search", "write" })
+        foreach (var sub in new[] { "how-to-use", "how-to-search", "how-to-write" })
         {
-            var configured = await _cli.RunAsync("guide", sub);
+            var configured = await _cli.RunAsync("docs", sub);
             Assert.Equal(0, configured.ExitCode);
             Assert.Contains($"Context directory: {Path.GetFullPath(customContext)}", configured.Stdout, StringComparison.Ordinal);
         }
 
         File.Delete(Path.Combine(_cli.Home.TacitHome, "config.yaml"));
-        foreach (var sub in new[] { "search", "write" })
+        foreach (var sub in new[] { "how-to-use", "how-to-search", "how-to-write" })
         {
-            var fallback = await _cli.RunAsync("guide", sub);
+            var fallback = await _cli.RunAsync("docs", sub);
             Assert.Equal(0, fallback.ExitCode);
             Assert.Contains($"Context directory: {Path.GetFullPath(Path.Combine(_cli.Home.TacitHome, "context"))}", fallback.Stdout, StringComparison.Ordinal);
         }
@@ -398,7 +398,8 @@ public sealed class CliTests : IAsyncLifetime
         // Folded tools (L3-L4) do not consume the default 50 non-tool line budget, so L1-52 are read leaving 3 lines.
         var defaultTruncated = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1");
         Assert.Equal(0, defaultTruncated.ExitCode);
-        Assert.EndsWith("[3 more lines after L52 (total 55) — pass #L53-55, --tail 3, or --outline]", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
+        var s1Short = TacitContext.Core.Configuration.ContentHash.Of("workstation/claude/2026-10/s1")[..8];
+        Assert.EndsWith($"[3 more lines after L52 (total 55) — pass #L53-55 or --tail 3, or run 'tacit raw outline raw:{s1Short}']", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
 
         var shortDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/short50");
         Assert.Equal(0, shortDefault.ExitCode);
@@ -679,8 +680,9 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("--rescan", scanHelp.Stdout, StringComparison.Ordinal);
         var clearHelp = await _cli.RunAsync("raw", "clear", "--help");
         Assert.Contains("--yes", clearHelp.Stdout, StringComparison.Ordinal);
-        var guideWrite = await _cli.RunAsync("guide", "write");
-        Assert.Contains("raw clear", guideWrite.Stdout, StringComparison.Ordinal);
+        var docsWrite = await _cli.RunAsync("docs", "how-to-write");
+        Assert.Equal(0, docsWrite.ExitCode);
+        Assert.Contains("raw clear", docsWrite.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

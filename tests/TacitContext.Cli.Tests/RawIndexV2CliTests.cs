@@ -52,17 +52,17 @@ public sealed class RawIndexV2CliTests : IAsyncDisposable
         Assert.Equal(localShort, hitNode["shortId"]!.GetValue<string>());
         Assert.Equal("Edit: src/patch-10.cs", hitNode["matchedTool"]!.GetValue<string>());
 
-        // raw find --session accepts short handle (raw:<hash8> and bare <hash8>).
-        var sessionFind = await _cli.RunAsync("raw", "find", "patch-10", "--session", $"raw:{localShort}");
+        // raw locate accepts short handle (raw:<hash8> and bare <hash8>) and preserves full #L range anchor.
+        var sessionFind = await _cli.RunAsync("raw", "locate", $"raw:{localShort}", "patch-10");
         Assert.Equal(0, sessionFind.ExitCode);
-        Assert.Contains($"raw:{localShort}", sessionFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains($"raw:{localShort}#L2-18", sessionFind.Stdout, StringComparison.Ordinal);
 
         // raw show accepts short handle with #L range and prints dual-track header (shortId + canonical id).
         var showRange = await _cli.RunAsync("raw", "show", $"raw:{localShort}#L2-2");
         Assert.Equal(0, showRange.ExitCode);
         Assert.Contains($"raw:{localShort}  ({localId})  lines 2-2 of 18", showRange.Stdout, StringComparison.Ordinal);
 
-        var showOutline = await _cli.RunAsync("raw", "show", localShort, "--outline");
+        var showOutline = await _cli.RunAsync("raw", "outline", localShort);
         Assert.Equal(0, showOutline.ExitCode);
         Assert.Contains($"raw:{localShort}  ({localId})", showOutline.Stdout, StringComparison.Ordinal);
 

@@ -9,14 +9,16 @@
 ## 未发布
 
 ### 新增
-- **渐进式长对话精读（`tacit raw show --outline` / `--around` / `--full`）**：支持零模型生成按轮次折叠的会话目录、围绕命中行按逻辑轮次扩读、12,000 字总输出预算与超长单条头尾折叠，并默认折叠连续工具调用且内联前 3 条摘要预览（`GET /api/raw/lines` 仍保持原始 JSONL 无损）。
-- **会话内词法检索与增强结果（`tacit raw find`）**：支持 `--session <id>` 在单会话内不按会话去重列出全部命中切块、未加引号的 ASCII 词尾前缀通配（`prefix*`）、跨会话结果附注 `+N more in session`（`sessionHits`）以及命中工具摘要时内联显示 `Tool:` 行（`matchedTool`）。
-- **确定性 8 位十六进制短句柄（`raw:<hash8>`）**：原始会话检索、列表与交互默认展示 8 位短句柄（碰撞时自动延长），`raw show`、`raw clear`、`raw find --session` 与对应 HTTP API 同时兼容 6 位及以上短前缀与完整规范路径，歧义前缀返回 `409` 并列出候选会话。
+- **渐进式长对话精读（`tacit raw outline` 与 `tacit raw show --around` / `--full`）**：新增独立 `tacit raw outline <id> [--full]` 生成按轮次折叠的零模型会话目录，`tacit raw show` 支持围绕命中行按逻辑轮次扩读、12,000 字总输出预算与超长单条头尾折叠，并默认折叠连续工具调用且内联前 3 条摘要预览（`GET /api/raw/lines` 仍保持原始 JSONL 无损）。
+- **单会话定位与增强词法检索（`tacit raw locate` 与 `tacit raw find`）**：新增独立 `tacit raw locate <id> <query>`（`POST /api/raw/locate`，`--sort lines|relevance`）在单会话内不按会话去重列出全部命中切块；`tacit raw find` 支持未加引号的 ASCII 词尾前缀通配（`prefix*`）、跨会话结果附注 `+N more in session`（`sessionHits`）以及命中工具摘要时内联显示 `Tool:` 行（`matchedTool`）。
+- **确定性 8 位十六进制短句柄（`raw:<hash8>`）**：原始会话检索、列表与交互默认展示 8 位短句柄（碰撞时自动延长），`raw outline`、`raw locate`、`raw show`、`raw clear` 与对应 HTTP API 同时兼容 6 位及以上短前缀与完整规范路径，歧义前缀返回 `409` 并列出候选会话。
+- **内置使用说明文档（`tacit docs how-to-use`）**：新增面向新用户上手讲解的离线手册，并更新客户端托管区块引导 Agent 在用户询问用法时优先读取。
 - **原始对话语义检索置信度与次级锚点（`tacit raw search`）**：结果卡片首位透出整数置信百分比，并在同会话存在高置信次级证据块时附注 `Also: #L起-止`（JSON 同步返回可选 `secondaryRange`）。
 - **交互终端视觉排版与慢命令进度指示**：在交互终端下启用语义状态图标、`tacit status` 向量嵌入进度条、支持中文双宽对齐的带表头无框表格（含 `tacit raw list`）、检索结果与 `tacit raw show` 轻度着色，以及慢命令 `stderr` 转圈计时，同时保持管道、`TERM=dumb` 与 `--json` 的紧凑纯文本输出不变。
 - **采集运行可观测性（`tacit status` 与 Web 控制台）**：持久化记录各采集客户端的最近扫描时间、最近成功时间、最近新会话落盘时间与脱敏后的末次报错摘要，并在 `tacit status`、顶部状态胶囊与概览页客户端标签中直观展示异常并直达日志排障。
 
 ### 变更
+- **两层 `help` 结构与 `tacit docs how-to-*` 命令重命名**：`tacit --help` 直接平铺全量命令与核心签名，组帮助（`tacit <group> --help`）直接展示各子命令参数而组级报错保持精简；离线文档统一为 `tacit docs how-to-use` / `how-to-search` / `how-to-write` 并移除旧 `tacit guide` 命令组。
 - **Raw 派生索引升级至 Schema v2（自动无损重建）**：按逻辑回合切块并前置局部提问锚点、拆分为独立 `pages_fts` 与加权三栏 `raw_fts`、记录切块级精确日期并将单块工具索引上限提升至 1,500 字；启动升级时自动重建 `cache/index.db`，绝不触碰 `state/capture.db` 水位线。
 - **Raw 语义检索多块受控入池与同源概率归并**：双通道各自按单会话上限召回并采用陡峭 RRF 融合，以 24 槽位（16 异源会话保底 + 非重叠同会话第 2 块）附切块级日期与紧凑工具摘要送检，决策后对同源多块 Softmax 概率求和排序，兼顾长对话块级定位精度与多目标召回。
 

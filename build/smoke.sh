@@ -74,8 +74,9 @@ if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
 fi
 echo "version: $version"
 
-"$tacit" guide search | grep -q "tacit page search" || fail "tacit guide search did not print the search reference"
-"$tacit" guide write | grep -q "tacit ws update" || fail "tacit guide write did not print the write reference"
+"$tacit" docs how-to-use | grep -q "How to Use" || fail "tacit docs how-to-use did not print the usage guide"
+"$tacit" docs how-to-search | grep -q "tacit page search" || fail "tacit docs how-to-search did not print the search reference"
+"$tacit" docs how-to-write | grep -q "tacit ws update" || fail "tacit docs how-to-write did not print the write reference"
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
 for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
@@ -292,12 +293,12 @@ case $(cli raw find "plugin capture") in
     *"raw:$short_id#L"*) ;;
     *) fail "tacit raw find did not find the captured session with short handle raw:$short_id" ;;
 esac
-cli raw find "plugin capture" --session "raw:$short_id" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw find --session with short handle did not return matches"
+cli raw locate "raw:$short_id" "plugin capture" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw locate with short handle did not return matches"
 cli raw find "plugin capture" --json | jq -e '.totalMatches >= 1 and (.items | length >= 1)' > /dev/null || fail "tacit raw find --json did not return matches"
 cli raw search "plugin capture" --json > /dev/null
-case $(cli raw show "raw:$short_id" --outline) in
+case $(cli raw outline "raw:$short_id") in
     *"raw:$short_id"*"turn"*) ;;
-    *) fail "tacit raw show --outline did not render the turn outline" ;;
+    *) fail "tacit raw outline did not render the turn outline" ;;
 esac
 case $(cli raw show raw:smoke-box/smoke-client/2026-12/smoke-s1) in
     *'Verify trimmed plugin capture pipeline.'*"[L3: 1 tool"*) ;;

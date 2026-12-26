@@ -29,39 +29,59 @@ internal sealed record HelpCommand(
 internal sealed record HelpGroup(
     string Name,
     string Description,
-    IReadOnlyList<string> Subcommands);
+    IReadOnlyList<string> Subcommands,
+    IReadOnlyList<string>? SharedFilterNames = null,
+    IReadOnlyList<string>? SharedFilterSubcommands = null,
+    string? SharedFilterNote = null);
 
 /// <summary>
-/// Single source of truth for CLI command discovery, canonical command names, and three-level help rendering
-/// (root overview, command group, and individual subcommand).
+/// Single source of truth for CLI command discovery, canonical command names, and two-level help rendering
+/// (flat root overview with signatures, group overview with options, and detailed subcommand help).
 /// </summary>
 internal static class CliHelp
 {
     private static readonly HelpOption JsonOption = new("--json", null, "Print raw JSON from the service");
     private static readonly HelpOption OfflineJsonOption = new("--json", null, "Print machine-readable JSON");
     private static readonly HelpOption ConfirmNoSecretOption = new("--confirm-no-secret", null, "Confirm the text only looks like a secret");
+    private static readonly string[] RawSharedFilterNames = ["--machine", "--client", "--cwd", "--since", "--until"];
 
-    public static IReadOnlyList<(string Heading, IReadOnlyList<(string Name, string Summary)> Entries)> RootSections { get; } =
+    public static IReadOnlyList<(string Heading, IReadOnlyList<(string Signature, string Summary)> Entries)> RootSections { get; } =
     [
         ("Context", [
-            ("page", "List, show and search knowledge pages (list, show, search)"),
-            ("ws", "Manage workstream handoffs (list, show, new, update)"),
-            ("persona", "Read filtered persona rules for a domain"),
-            ("raw", "Transcripts (search, find, list, show, scan, clear)"),
+            ("page list [--limit] [--verbose]", "List knowledge pages"),
+            ("page show <slug>", "Print a knowledge page"),
+            ("page search <query> [--limit]", "Search knowledge pages semantically"),
+            ("ws list", "List workstreams by status"),
+            ("ws show <name>", "Print a workstream handoff"),
+            ("ws new <name> --summary <text> [...]", "Create a new workstream"),
+            ("ws update <name> [fields...]", "Update an existing workstream"),
+            ("persona <domain> [--client]", "Read filtered persona rules"),
+        ]),
+        ("Transcripts (raw/)", [
+            ("raw search <query> [filters...]", "Semantic recall + gating"),
+            ("raw find <query> [filters...] [--any]", "Cross-session FTS5 lookup"),
+            ("raw list [filters...] [--month]", "List recent sessions"),
+            ("raw outline <id> [--full]", "Turn-by-turn session map"),
+            ("raw locate <id> <query> [--any] [--sort]", "In-session FTS5 lookup"),
+            ("raw show <id>[#Lfrom-to] [--around] [...]", "Print transcript dialogue"),
+            ("raw scan [--client] [--force] [...]", "Scan and capture sessions"),
+            ("raw clear [<id>|--client] --yes", "Clear local transcripts"),
         ]),
         ("Service & Setup", [
-            ("serve", "Run the background HTTP API, watcher, sync and capture"),
-            ("status", "Show service health, repos, models, context counts and clients"),
-            ("restart", "Reload config.yaml in the running service"),
-            ("sync", "Pull and push context/ and raw/ repositories now"),
-            ("init", "Initialize ~/.tacit config and git repositories (offline)"),
-            ("check", "Validate context repository and config (offline)"),
-            ("probe", "Test embedding and decision models (offline)"),
+            ("serve", "Run HTTP API, watcher, sync and capture"),
+            ("status", "Show health, repos, models and clients"),
+            ("restart", "Reload config.yaml in running service"),
+            ("sync [--repo]", "Pull and push git repositories now"),
             ("reindex", "Rebuild the local SQLite search index"),
+            ("init [...]", "Initialize config and git repos (offline)"),
+            ("check [--context]", "Validate context repo and config (offline)"),
+            ("probe [embedding|decision]", "Test configured models (offline)"),
         ]),
-        ("Help", [
-            ("guide", "Print offline agent references (search, write)"),
-            ("help", "Show help for a command or group (offline)"),
+        ("Docs & Help", [
+            ("docs how-to-use", "Explain daily usage to users (offline)"),
+            ("docs how-to-search", "Agent search & reading reference (offline)"),
+            ("docs how-to-write", "Agent writing & validation reference (offline)"),
+            ("help [command...]", "Show help for a command or group (offline)"),
         ]),
     ];
 
@@ -77,12 +97,15 @@ internal static class CliHelp
             ["list", "show", "new", "update"]),
         new(
             "raw",
-            "Search or lexically find captured transcripts, list sessions, read dialogue, scan sources and clear local archives.",
-            ["search", "find", "list", "show", "scan", "clear"]),
+            "Search, find, list, outline, locate, read, scan and clear captured transcripts in raw/.",
+            ["search", "find", "list", "outline", "locate", "show", "scan", "clear"],
+            SharedFilterNames: RawSharedFilterNames,
+            SharedFilterSubcommands: ["search", "find", "list"],
+            SharedFilterNote: "Shared filters (search, find, list): --machine <name>  --client <name>  --cwd <text>  --since <time>  --until <time>"),
         new(
-            "guide",
-            "Print concise offline agent references for searching and writing context.",
-            ["search", "write"]),
+            "docs",
+            "Print built-in offline reference docs for TacitContext (no query arguments; use 'page search' or 'raw search' to search context).",
+            ["how-to-use", "how-to-search", "how-to-write"]),
     }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, HelpCommand> Commands { get; } = new HelpCommand[]
@@ -239,8 +262,8 @@ internal static class CliHelp
 
         new(
             "raw find",
-            "Lexical zero-model lookup over captured transcripts",
-            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default. Pass --session <id> to list matching chunks within one session in line order (up to --limit, default 10).",
+            "Cross-session zero-model lexical lookup",
+            "Find captured transcripts across sessions in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default.",
             "tacit raw find <query> [options]",
             [new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases")],
             [
@@ -249,22 +272,21 @@ internal static class CliHelp
                 new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
-                new("--session", "<id>", "List matching chunks in one transcript (up to --limit; mutually exclusive with cross-session filters)"),
                 new("--limit", "<n>", "Maximum number of results to return", Default: "10"),
                 new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
-                new("--sort", "<mode>", "Sort results: recent (or line order with --session) or relevance", Default: "recent"),
+                new("--sort", "<mode>", "Sort matching sessions: recent or relevance", Default: "recent"),
                 JsonOption,
             ],
             [
                 "tacit raw find \"systemd oom\" --since 14d",
                 "tacit raw find \"migrat*\" --cwd my-app",
-                "tacit raw find \"busy_timeout\" --session raw:a3f9c20b",
                 "tacit raw find '\"connection refused\" port' --any --sort relevance --limit 20",
             ],
             Notes:
             [
                 "Unquoted ASCII alphanumeric tokens of length >= 2 ending in * match prefixes (e.g. migrat*); regex and boolean operators (AND, OR, NOT) are not supported.",
-                "All terms must appear in the same chunk (including tool summaries); when a match hits a tool summary, cards show `Tool: ...` inline. Run `tacit raw show <id>#L<from>-<to> --tools` to inspect full tool runs.",
+                "When a card shows `+N more in session`, run `tacit raw locate <id> \"<query>\"` to list every matching chunk inside that session.",
+                "When a match hits a tool summary, cards show `Tool: ...` inline. Run `tacit raw show <id>#L<from>-<to> --tools` to inspect full tool runs.",
             ],
             RequiresArguments: true),
 
@@ -291,9 +313,55 @@ internal static class CliHelp
             ]),
 
         new(
+            "raw outline",
+            "Print a turn-by-turn session outline",
+            "Print a deterministic turn-by-turn map of a captured transcript (`T1..Tn` with 1-based line ranges). Sessions over 40 turns show the first 10 and last 20 turns by default unless --full is passed.",
+            "tacit raw outline <id> [options]",
+            [new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (no #L range)")],
+            [
+                new("--full", null, "Show all turns without truncating the middle"),
+                JsonOption,
+            ],
+            [
+                "tacit raw outline raw:a3f9c20b",
+                "tacit raw outline raw:a3f9c20b --full",
+            ],
+            Notes:
+            [
+                "Read any turn range from the outline with `tacit raw show <id>#L<from>-<to>` (add `--around 1` for neighboring turns).",
+            ],
+            RequiresArguments: true),
+
+        new(
+            "raw locate",
+            "In-session zero-model chunk lookup",
+            "Find all matching chunks inside one captured transcript using pure FTS5 without deduplication or calling models. Sorted in line order by default, or by BM25 with --sort relevance.",
+            "tacit raw locate <id> <query> [options]",
+            [
+                new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (no #L range)"),
+                new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases"),
+            ],
+            [
+                new("--limit", "<n>", "Maximum number of chunks to return", Default: "10"),
+                new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
+                new("--sort", "<mode>", "Sort matching chunks: lines or relevance", Default: "lines"),
+                JsonOption,
+            ],
+            [
+                "tacit raw locate raw:a3f9c20b \"busy_timeout\"",
+                "tacit raw locate raw:a3f9c20b \"migrat* lock\" --any --sort relevance --limit 20",
+            ],
+            Notes:
+            [
+                "Unquoted ASCII alphanumeric tokens of length >= 2 ending in * match prefixes (e.g. migrat*); regex and boolean operators (AND, OR, NOT) are not supported.",
+                "Cards preserve full `raw:<hash8>#L<from>-<to>` handles so you can pass them directly to `tacit raw show`.",
+            ],
+            RequiresArguments: true),
+
+        new(
             "raw show",
-            "Print transcript dialogue or session outline",
-            "Print a captured session as readable dialogue with folded tool previews and a default 12,000-character budget. Append #L<from>-<to> to read an exact range, --around <n> to expand by logical turns, or --outline to inspect the turn-by-turn session map.",
+            "Print transcript dialogue",
+            "Print a captured session as readable dialogue with folded tool previews and a default 12,000-character budget. Append #L<from>-<to> to read an exact range, or add --around <n> to expand by logical turns.",
             "tacit raw show <id> [options]",
             [new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (raw:machine/client/YYYY-MM/session), optional #Lfrom-to")],
             [
@@ -303,19 +371,17 @@ internal static class CliHelp
                 new("--tail", "<n>", "Read the last N lines of the session"),
                 new("--around", "<n>", "Expand the target line range by N logical turns before and after"),
                 new("--tools", null, "Expand tool summary lines instead of folding consecutive tools"),
-                new("--outline", null, "Print a deterministic turn-by-turn outline of the session"),
-                new("--full", null, "Disable character budget and per-message truncation (or show all turns in --outline)"),
+                new("--full", null, "Disable character budget and per-message truncation"),
                 JsonOption,
             ],
             [
-                "tacit raw show raw:a3f9c20b --outline",
                 "tacit raw show raw:a3f9c20b#L40-52 --around 1",
                 "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
                 "tacit raw show raw:a3f9c20b#L42 --full",
             ],
             Notes:
             [
-                "--outline cannot be combined with #L, --from, --to, --limit, --tail, --around or --tools.",
+                "Use `tacit raw outline <id>` to browse a long session's turn map before reading ranges.",
                 "Messages over 3,500 characters are head/tail trimmed by default unless --full or an exact single line (#L42) is requested.",
             ],
             RequiresArguments: true),
@@ -462,34 +528,43 @@ internal static class CliHelp
             ]),
 
         new(
-            "guide search",
-            "Print the agent search reference",
-            "Print the concise offline reference for searching, filtering and inspecting pages and transcripts.",
-            "tacit guide search",
+            "docs how-to-use",
+            "Print the offline guide for explaining daily usage",
+            "Print the offline guide for AI agents explaining TacitContext concepts, persona writing, pages, workstreams and daily workflow to users.",
+            "tacit docs how-to-use",
             [],
             [],
-            ["tacit guide search"]),
+            ["tacit docs how-to-use"]),
 
         new(
-            "guide write",
-            "Print the agent write reference",
+            "docs how-to-search",
+            "Print the offline agent search reference",
+            "Print the concise offline reference for searching, filtering and inspecting pages and transcripts.",
+            "tacit docs how-to-search",
+            [],
+            [],
+            ["tacit docs how-to-search"]),
+
+        new(
+            "docs how-to-write",
+            "Print the offline agent write reference",
             "Print the concise offline reference for creating, updating and validating workstreams, pages and persona.",
-            "tacit guide write",
+            "tacit docs how-to-write",
             [],
             [],
-            ["tacit guide write"]),
+            ["tacit docs how-to-write"]),
 
         new(
             "help",
             "Show help for a command or group",
-            "Show root help, group subcommands, or detailed help for any command. Runs offline.",
+            "Show root help, group subcommands with options, or detailed help for any command. Runs offline.",
             "tacit help [command...]",
-            [new("[command...]", "Optional group or command name (e.g. page, page search)")],
+            [new("[command...]", "Optional group or command name (e.g. raw, raw show)")],
             [],
             [
                 "tacit help",
-                "tacit help page",
-                "tacit help page search",
+                "tacit help raw",
+                "tacit help raw show",
             ]),
     }.ToDictionary(command => command.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -508,9 +583,9 @@ internal static class CliHelp
         {
             text.Append('\n').Append(style.Heading(heading + ":")).Append('\n');
             var rows = entries
-                .Select(entry => (entry.Name, style.Accent(entry.Name), entry.Summary, (string?)null, (string?)null))
+                .Select(entry => (entry.Signature, style.Accent(entry.Signature), entry.Summary, (string?)null, (string?)null))
                 .ToList();
-            style.AppendRows(text, rows, minLeftWidth: 10, maxLeftWidth: 12);
+            style.AppendRows(text, rows, minLeftWidth: 28, maxLeftWidth: 42);
         }
 
         text.Append('\n').Append(style.Heading("Global Options:")).Append('\n');
@@ -521,7 +596,8 @@ internal static class CliHelp
         ], minLeftWidth: 14, maxLeftWidth: 16);
 
         text.Append('\n');
-        text.Append(style.Dim("Run 'tacit <command> --help' for details; 'tacit guide search|write' for agents.")).Append('\n');
+        text.Append(style.Dim("Raw filters (search/find/list): --machine, --client, --cwd, --since, --until, --limit.")).Append('\n');
+        text.Append(style.Dim("Most query, write and diagnostic commands support --json. Run 'tacit <cmd> --help' for examples and notes.")).Append('\n');
         text.Append(style.Dim("Exit codes: 0 success, 1 failed or refused, 2 usage error.")).Append('\n');
         return text.ToString();
     }
@@ -534,17 +610,53 @@ internal static class CliHelp
         text.Append(style.Heading("Usage:")).Append('\n');
         text.Append("  ").Append(style.Accent($"tacit {group.Name} <subcommand> [options]")).Append('\n');
 
+        if (group.SharedFilterNote is { Length: > 0 } sharedNote)
+            text.Append('\n').Append(style.Dim(sharedNote)).Append('\n');
+
         text.Append('\n').Append(style.Heading("Subcommands:")).Append('\n');
+        var sharedSet = group.SharedFilterNames is { Count: > 0 } names
+            ? new HashSet<string>(names, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var sharedSubs = group.SharedFilterSubcommands is { Count: > 0 } subs
+            ? new HashSet<string>(subs, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        for (var i = 0; i < group.Subcommands.Count; i++)
+        {
+            if (i > 0)
+                text.Append('\n');
+            var sub = group.Subcommands[i];
+            var command = Commands[$"{group.Name} {sub}"];
+            text.Append("  ").Append(style.Accent(command.Usage)).Append("  ").Append(style.Dim(command.Summary)).Append('\n');
+            var stripShared = sharedSet is not null && (sharedSubs is null || sharedSubs.Contains(sub));
+            var options = stripShared
+                ? command.Options.Where(option => !sharedSet!.Contains(option.Name)).ToList()
+                : command.Options;
+            if (options.Count > 0)
+            {
+                var line = string.Join("  ", options.Select(FormatCompactOption));
+                style.AppendWrapped(text, line, indent: 4);
+            }
+        }
+
+        text.Append('\n');
+        text.Append(style.Dim($"Run 'tacit {group.Name} <subcommand> --help' for full details, notes and examples.")).Append('\n');
+        return text.ToString();
+    }
+
+    public static string RenderGroupSummary(HelpGroup group, TerminalStyle style)
+    {
+        var text = new StringBuilder();
+        text.Append(style.Heading("Subcommands:")).Append('\n');
         var rows = group.Subcommands.Select(sub =>
         {
             var full = $"{group.Name} {sub}";
             var summary = Commands[full].Summary;
             return (sub, style.Accent(sub), summary, (string?)null, (string?)null);
         }).ToList();
-        style.AppendRows(text, rows, minLeftWidth: 12, maxLeftWidth: 16);
-
+        style.AppendRows(text, rows, minLeftWidth: 14, maxLeftWidth: 18);
         text.Append('\n');
-        text.Append(style.Dim($"Run 'tacit {group.Name} <subcommand> --help' for details.")).Append('\n');
+        text.Append(style.Dim($"Run 'tacit {group.Name} --help' for options.")).Append('\n');
         return text.ToString();
     }
 
@@ -579,6 +691,14 @@ internal static class CliHelp
         text.Append('\n');
         text.Append(style.Dim($"Run 'tacit {command.Name} --help' for details.")).Append('\n');
         return text.ToString();
+    }
+
+    private static string FormatCompactOption(HelpOption option)
+    {
+        var name = option.Placeholder is null ? option.Name : $"{option.Name} {option.Placeholder}";
+        if (option.Required)
+            return $"{name} (required)";
+        return option.Default is not null ? $"{name} [default: {option.Default}]" : name;
     }
 
     private static void AppendUsageSections(StringBuilder text, HelpCommand command, TerminalStyle style)

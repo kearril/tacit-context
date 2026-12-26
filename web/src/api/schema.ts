@@ -1646,6 +1646,81 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
+                /** @description Unsupported Media Type */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/raw/locate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RawLocateBody"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RawSearchReply"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
                 /** @description Not Found */
                 404: {
                     headers: {
@@ -2134,7 +2209,6 @@ export interface components {
             /** @default false */
             any?: boolean;
             sort?: null | string;
-            session?: null | string;
         };
         RawItem: {
             id: string;
@@ -2167,6 +2241,15 @@ export interface components {
             title?: null | string;
             cwd?: null | string;
             shortId?: null | string;
+        };
+        RawLocateBody: {
+            id: string;
+            query: string;
+            /** Format: int32 */
+            limit?: null | number;
+            /** @default false */
+            any?: boolean;
+            sort?: null | string;
         };
         RawOutline: {
             id: string;
