@@ -22,6 +22,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="AppIcon.icns" LogicalName="TacitContext.Cli.AppIcon.icns" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="TacitContext.Cli.Tests" />
   </ItemGroup>
 

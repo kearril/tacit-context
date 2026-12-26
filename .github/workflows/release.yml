@@ -51,6 +51,8 @@ jobs:
         with:
           bun-version: 1.5.0
 
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
       - name: Package
         id: package
         # Forward slashes, so Git Bash on Windows reads the runner's temporary folder too.
@@ -205,10 +207,12 @@ jobs:
             def install
               libexec.install Dir["*"]
               bin.install_symlink libexec/"tacit"
+              bin.install_symlink libexec/"tacit-tray"
             end
 
             test do
               assert_match version.to_s, shell_output("#{bin}/tacit --version")
+              assert_match version.to_s, shell_output("#{bin}/tacit-tray --version")
             end
           end
           EOF
@@ -237,7 +241,16 @@ jobs:
                       "hash": "${win_sha}"
                   }
               },
-              "bin": "tacit.exe",
+              "bin": [
+                  "tacit.exe",
+                  "tacit-tray.exe"
+              ],
+              "shortcuts": [
+                  [
+                      "tacit-tray.exe",
+                      "TacitContext"
+                  ]
+              ],
               "checkver": {
                   "github": "https://github.com/kearril/tacit-context"
               },

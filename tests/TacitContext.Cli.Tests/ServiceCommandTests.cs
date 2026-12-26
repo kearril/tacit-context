@@ -51,6 +51,23 @@ public sealed class ServiceCommandTests : IDisposable
         Assert.Equal(
             @"C:\Users\dev\scoop\apps\tacit\current\tacit.exe",
             ServiceTemplates.NormalizeExecutablePath(winSys.ExecutablePath, ServicePlatform.Windows, winSys));
+
+        // Homebrew libexec layout resolves to <prefix>/opt/<formula>/libexec/<exe>
+        var macLibexec = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/Cellar/tacit/2.5.0/libexec/tacit",
+        };
+        macLibexec.ExistingFiles.Add("/opt/homebrew/opt/tacit/libexec/tacit");
+        macLibexec.ExistingFiles.Add("/opt/homebrew/Cellar/tacit/2.5.0/libexec/tacit-tray");
+        macLibexec.ExistingFiles.Add("/opt/homebrew/opt/tacit/libexec/tacit-tray");
+        macLibexec.Symlinks["/opt/homebrew/bin/tacit"] = "/opt/homebrew/Cellar/tacit/2.5.0/libexec/tacit";
+
+        Assert.Equal(
+            "/opt/homebrew/opt/tacit/libexec/tacit",
+            ServiceTemplates.NormalizeExecutablePath(macLibexec.ExecutablePath, ServicePlatform.MacOS, macLibexec));
+        Assert.Equal(
+            "/opt/homebrew/opt/tacit/libexec/tacit-tray",
+            ServiceTemplates.ResolveTrayExecutablePath("/opt/homebrew/bin/tacit", ServicePlatform.MacOS, macLibexec));
     }
 
     [Fact]
@@ -398,12 +415,13 @@ public sealed class ServiceCommandTests : IDisposable
         return (exit, stdout.ToString(), stderr.ToString());
     }
 
-    private static TacitOptions OptionsFor(TestHome home) => new()
+    private static TacitOptions OptionsFor(TestHome home, string? serviceNameOverride = null) => new()
     {
         TacitHome = home.TacitHome,
         UserHome = home.UserHome,
         HostName = "workstation",
         Time = home.Clock,
+        ServiceNameOverride = serviceNameOverride,
     };
 
     private static TacitStatus FakeStatus(string home, int pid, bool managed) => new(
@@ -425,29 +443,183 @@ public sealed class ServiceCommandTests : IDisposable
         pid,
         managed);
 
+    [Fact]
+    public async Task MacOS_install_with_tray_writes_plist_and_app_bundle_and_uninstall_cleans_up()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/bin/tacit",
+            PathEnv = "/opt/homebrew/bin:/usr/bin:/bin",
+        };
+        sys.ExistingFiles.Add("/opt/homebrew/bin/tacit-tray");
+        var opts = OptionsFor(_home, serviceNameOverride: "io.tacitcontext.test");
+
+        var install = await RunServiceAsync(opts, sys, "service", "install", "--tray", "--json");
+        Assert.Equal(0, install.ExitCode);
+        var installJson = JsonNode.Parse(install.Stdout)!;
+        Assert.True(installJson["trayInstalled"]!.GetValue<bool>());
+
+        var trayPlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.tray.plist");
+        Assert.True(sys.WrittenFiles.TryGetValue(trayPlistPath, out var trayPlist));
+        Assert.Contains("<key>KeepAlive</key>", trayPlist, StringComparison.Ordinal);
+        Assert.Contains("<false/>", trayPlist, StringComparison.Ordinal);
+        Assert.Contains("<key>LimitLoadToSessionType</key>", trayPlist, StringComparison.Ordinal);
+        Assert.Contains("<string>Aqua</string>", trayPlist, StringComparison.Ordinal);
+        Assert.Contains("/opt/homebrew/bin/tacit-tray", trayPlist, StringComparison.Ordinal);
+
+        var appDir = Path.Combine(opts.UserHome, "Applications", "io.tacitcontext.test.app");
+        var infoPlistPath = Path.Combine(appDir, "Contents", "Info.plist");
+        var launcherPath = Path.Combine(appDir, "Contents", "MacOS", "io.tacitcontext.test");
+        var iconPath = Path.Combine(appDir, "Contents", "Resources", "AppIcon.icns");
+
+        Assert.True(sys.WrittenFiles.TryGetValue(infoPlistPath, out var infoPlist));
+        Assert.Contains("<key>CFBundlePackageType</key>", infoPlist, StringComparison.Ordinal);
+        Assert.Contains("<string>APPL</string>", infoPlist, StringComparison.Ordinal);
+        Assert.Contains("<key>LSUIElement</key>", infoPlist, StringComparison.Ordinal);
+        Assert.Contains("<key>LSRequiresNativeExecution</key>", infoPlist, StringComparison.Ordinal);
+        Assert.Contains("<key>LSArchitecturePriority</key>", infoPlist, StringComparison.Ordinal);
+
+        Assert.True(sys.WrittenFiles.TryGetValue(launcherPath, out var launcher));
+        Assert.Contains("exec '/opt/homebrew/bin/tacit-tray'", launcher, StringComparison.Ordinal);
+        Assert.Contains(launcherPath, sys.ExecutableFiles);
+        Assert.True(sys.WrittenBytes.TryGetValue(iconPath, out var iconBytes) && iconBytes.Length > 100);
+
+        var status = await RunServiceAsync(opts, sys, "service", "status", "--json");
+        Assert.Equal(0, status.ExitCode);
+        var statusJson = JsonNode.Parse(status.Stdout)!;
+        Assert.True(statusJson["trayInstalled"]!.GetValue<bool>());
+        Assert.Equal(trayPlistPath, statusJson["trayConfigPath"]!.GetValue<string>());
+
+        var uninstall = await RunServiceAsync(opts, sys, "service", "uninstall", "--json");
+        Assert.Equal(0, uninstall.ExitCode);
+        Assert.False(sys.FileExists(trayPlistPath));
+        Assert.Contains(appDir, sys.DeletedDirectories);
+    }
+
+    [Fact]
+    public async Task MacOS_half_installed_service_adds_tray_without_restarting_and_tolerates_non_aqua_bootstrap()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/bin/tacit",
+            LaunchdLoaded = true,
+            FailTrayBootstrap = true,
+        };
+        sys.ExistingFiles.Add("/opt/homebrew/bin/tacit-tray");
+        var opts = OptionsFor(_home);
+        var servicePlist = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.service.plist");
+        sys.ExistingFiles.Add(servicePlist);
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 4242, managed: true), false, null);
+
+        var install = await RunServiceAsync(opts, sys, "service", "install", "--tray", "--json");
+        Assert.Equal(0, install.ExitCode);
+        // Existing managed service was not booted out or restarted.
+        Assert.DoesNotContain(sys.Commands, c => c.Contains("bootout gui/501/io.tacitcontext.service", StringComparison.Ordinal));
+        // Tray plist and .app bundle were still written despite non-Aqua bootstrap failure.
+        Assert.True(sys.FileExists(Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.tray.plist")));
+        Assert.True(sys.WrittenBytes.ContainsKey(Path.Combine(opts.UserHome, "Applications", "TacitContext.app", "Contents", "Resources", "AppIcon.icns")));
+    }
+
+    [Fact]
+    public async Task Windows_and_Linux_install_with_tray_and_uninstall_manage_platform_autostart()
+    {
+        var winSys = new FakeServiceSystem(ServicePlatform.Windows)
+        {
+            ExecutablePath = @"C:\Users\dev\scoop\apps\tacit\2.5.0\tacit.exe",
+        };
+        winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\current\tacit.exe");
+        winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\2.5.0\tacit-tray.exe");
+        winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\current\tacit-tray.exe");
+        var winOpts = OptionsFor(_home, serviceNameOverride: @"\TacitContext\TestSvc");
+
+        var winInstall = await RunServiceAsync(winOpts, winSys, "service", "install", "--tray", "--json");
+        Assert.Equal(0, winInstall.ExitCode);
+        Assert.Contains(winSys.Commands, c => c.StartsWith("reg add ", StringComparison.Ordinal) && c.Contains("TacitContext-TestSvcTray", StringComparison.Ordinal) && c.Contains(@"current\tacit-tray.exe", StringComparison.Ordinal));
+
+        var winStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
+        Assert.Equal(0, winStatus.ExitCode);
+        Assert.True(JsonNode.Parse(winStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
+
+        var winUninstall = await RunServiceAsync(winOpts, winSys, "service", "uninstall", "--json");
+        Assert.Equal(0, winUninstall.ExitCode);
+        Assert.Contains(winSys.Commands, c => c.StartsWith("reg delete ", StringComparison.Ordinal) && c.Contains("TacitContext-TestSvcTray", StringComparison.Ordinal));
+
+        var linuxSys = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+        };
+        linuxSys.ExistingFiles.Add("/usr/local/bin/tacit-tray");
+        var linuxOpts = OptionsFor(_home, serviceNameOverride: "tacit-test");
+
+        var linuxInstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "install", "--tray", "--json");
+        Assert.Equal(0, linuxInstall.ExitCode);
+        var desktopPath = Path.Combine(linuxOpts.UserHome, ".config", "autostart", "tacit-test-tray.desktop");
+        Assert.True(linuxSys.WrittenFiles.TryGetValue(desktopPath, out var desktop));
+        Assert.Contains("Type=Application", desktop, StringComparison.Ordinal);
+        Assert.Contains("/usr/local/bin/tacit-tray", desktop, StringComparison.Ordinal);
+
+        var linuxUninstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "uninstall", "--json");
+        Assert.Equal(0, linuxUninstall.ExitCode);
+        Assert.False(linuxSys.FileExists(desktopPath));
+    }
+
+    [Fact]
+    public async Task Missing_tray_binary_fails_cleanly_and_tacit_tray_launches_detached()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+        };
+        var opts = OptionsFor(_home);
+
+        var installFail = await RunServiceAsync(opts, sys, "service", "install", "--tray");
+        Assert.Equal(1, installFail.ExitCode);
+        Assert.Contains("tacit-tray", installFail.Stderr, StringComparison.Ordinal);
+        Assert.Empty(sys.WrittenFiles);
+
+        var launchFail = await RunServiceAsync(opts, sys, "tray");
+        Assert.Equal(1, launchFail.ExitCode);
+        Assert.Contains("tacit-tray", launchFail.Stderr, StringComparison.Ordinal);
+
+        sys.ExistingFiles.Add("/usr/local/bin/tacit-tray");
+        var launchOk = await RunServiceAsync(opts, sys, "tray", "--no-autostart");
+        Assert.Equal(0, launchOk.ExitCode);
+        var detached = Assert.Single(sys.DetachedLaunches);
+        Assert.Equal("/usr/local/bin/tacit-tray", detached.FileName);
+        Assert.Contains("--no-autostart", detached.Arguments);
+    }
+
     private sealed class FakeServiceSystem(ServicePlatform platform) : IServiceSystem
     {
         public ServicePlatform Platform { get; } = platform;
         public string ExecutablePath { get; set; } = "/usr/local/bin/tacit";
         public string? PathEnv { get; set; } = "/usr/local/bin:/usr/bin:/bin";
         public bool LaunchdLoaded { get; set; }
+        public bool FailTrayBootstrap { get; set; }
         public bool SystemdAvailable { get; set; } = true;
         public bool SystemdActive { get; set; }
         public bool WindowsTaskExists { get; set; }
+        public bool WindowsRunExists { get; set; }
         public bool ShutdownStopsPort { get; set; } = true;
         public bool KillStopsPort { get; set; } = true;
         public int ShutdownCalls { get; private set; }
         public List<int> KilledPids { get; } = [];
         public List<string> Commands { get; } = [];
         public HashSet<string> ExistingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> ExistingDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> DeletedDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> ExecutableFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> WrittenFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, byte[]> WrittenBytes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Symlinks { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<(string FileName, IReadOnlyList<string> Arguments)> DetachedLaunches { get; } = [];
         public PortProbeResult Probe { get; set; } = new(false, null, false, null);
 
         public string GetUnixUid() => "501";
         public string GetWindowsUserSid() => "S-1-5-21-1000-2000-3000-1001";
-        public bool FileExists(string path) => ExistingFiles.Contains(path) || WrittenFiles.ContainsKey(path);
-        public void EnsureDirectory(string path) { }
+        public bool FileExists(string path) => ExistingFiles.Contains(path) || WrittenFiles.ContainsKey(path) || WrittenBytes.ContainsKey(path);
+        public bool DirectoryExists(string path) => ExistingDirectories.Contains(path);
+        public void EnsureDirectory(string path) => ExistingDirectories.Add(path);
 
         public void WriteAllText(string path, string content, Encoding encoding)
         {
@@ -455,13 +627,34 @@ public sealed class ServiceCommandTests : IDisposable
             ExistingFiles.Add(path);
         }
 
+        public void WriteAllBytes(string path, byte[] content)
+        {
+            WrittenBytes[path] = content;
+            ExistingFiles.Add(path);
+        }
+
+        public void SetExecutableBit(string path) => ExecutableFiles.Add(path);
+
         public void DeleteFileIfExists(string path)
         {
             WrittenFiles.Remove(path);
+            WrittenBytes.Remove(path);
             ExistingFiles.Remove(path);
         }
 
+        public void DeleteDirectoryIfExists(string path)
+        {
+            DeletedDirectories.Add(path);
+            ExistingDirectories.Remove(path);
+        }
+
         public string? ResolveLinkTarget(string path) => Symlinks.TryGetValue(path, out var target) ? target : null;
+
+        public bool StartDetached(string fileName, IReadOnlyList<string> arguments)
+        {
+            DetachedLaunches.Add((fileName, arguments.ToArray()));
+            return true;
+        }
 
         public Task<ProcessOutcome> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         {
@@ -474,16 +667,37 @@ public sealed class ServiceCommandTests : IDisposable
                     return Task.FromResult(new ProcessOutcome(LaunchdLoaded ? 0 : 113, string.Empty, string.Empty));
                 if (arguments[0] == "bootout")
                 {
-                    LaunchdLoaded = false;
-                    Probe = new PortProbeResult(false, null, false, null);
+                    if (!arguments[1].EndsWith(".tray", StringComparison.Ordinal))
+                    {
+                        LaunchdLoaded = false;
+                        Probe = new PortProbeResult(false, null, false, null);
+                    }
                     return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
                 }
                 if (arguments[0] == "bootstrap")
                 {
+                    if (FailTrayBootstrap && arguments[2].EndsWith(".tray.plist", StringComparison.Ordinal))
+                        return Task.FromResult(new ProcessOutcome(5, string.Empty, "Bootstrap failed: 5: Input/output error"));
                     LaunchdLoaded = true;
                     return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
                 }
                 return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            if (fileName == "reg")
+            {
+                if (arguments[0] == "query")
+                    return Task.FromResult(new ProcessOutcome(WindowsRunExists ? 0 : 1, string.Empty, string.Empty));
+                if (arguments[0] == "add")
+                {
+                    WindowsRunExists = true;
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
+                if (arguments[0] == "delete")
+                {
+                    WindowsRunExists = false;
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
             }
 
             if (fileName == "systemctl")

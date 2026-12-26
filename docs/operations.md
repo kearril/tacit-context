@@ -115,6 +115,11 @@ retrieval:
   - **Linux**：`~/.config/systemd/user/tacit.service`（`Restart=on-failure`；无头服务器长期常驻需执行 `loginctl enable-linger $USER`）；
   - **Windows**：当前用户登录触发的计划任务 `\TacitContext\Service`（无运行时间与电池限制，自动隐藏独立控制台窗口）。
 - 常用控制命令：`tacit service status`、`tacit service start`、`tacit service stop`、`tacit service restart`（进程级重启，改 `server.port` 或升级二进制后使用）、`tacit service uninstall`；全部支持 `--json`，`install --no-start` 仅写配置不立即启动。
+- **系统托盘伴生应用（`tacit-tray`）**：发行包随 `tacit` 并排提供轻量纯托盘可执行文件 `tacit-tray`（Windows 为 `tacit-tray.exe`），可通过 `tacit tray [--no-autostart]` 分离启动，或在桌面机上执行 `tacit service install --tray` 一并注册登录自启（`tacit service uninstall` 幂等清理两者）：
+  - **macOS**：图形会话 LaunchAgent（`~/Library/LaunchAgents/io.tacitcontext.tray.plist`，`KeepAlive: false`、`LimitLoadToSessionType: Aqua`）与本机免公证快捷壳 `~/Applications/TacitContext.app`（支持 Spotlight 搜索启动）；
+  - **Linux**：XDG 桌面自启文件 `~/.config/autostart/tacit-tray.desktop`（采用纯 Rust `ksni` D-Bus StatusNotifierItem 后端，零 GTK 依赖）；
+  - **Windows**：当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TacitContextTray`（Scoop 安装同步创建开始菜单快捷方式）。
+  - 托盘通过混合附着自动识别 `Service` / `Tray` / `External` / `Stopped` / `Conflict` 五态：启动时若未运行则默认自动拉起（已装服务走 `tacit service start`，未装则拉起无黑窗子进程）；退出时仅停止托盘自己拉起的子进程，不中断 OS 托管服务或外部手动启动的 `tacit serve`；每 6 小时低频调用 `GET /api/update-check` 检查更新并在菜单与状态点提示。
 - `install` 会将当前 `PATH` 与非默认 `TACIT_HOME` 写入服务环境，但绝不将 `TACIT_EMBEDDING_API_KEY` / `TACIT_DECISION_API_KEY` 写入明文服务文件；若用环境变量提供模型密钥，请按系统方式单独注入或写入 `config.yaml`。
 
 ## 4. 采集、日志与索引维护
@@ -155,7 +160,7 @@ CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法
 - **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-context`），**清空安装目录**后解压新版。
 
 ### 本地打包与自动发布
-版本号由 `v*` Git tag 推导（需完整 Git 历史）。本地打包自包含裁剪包需 .NET 11 SDK、Bun、`jq` 与 bash（Windows 用 Git Bash），在目标平台执行：
+版本号由 `v*` Git tag 推导（需完整 Git 历史）。本地打包自包含裁剪包（同时产出自包含 `tacit` 与 Rust 托盘伴生程序 `tacit-tray` 并自动审计第三方许可证写入 `THIRD-PARTY-NOTICES.txt`）需 .NET 11 SDK、Rust（MSRV >= 1.90）、Bun、`jq` 与 bash（Windows 用 Git Bash），在目标平台执行：
 
 ```bash
 build/package.sh <win-x64|osx-arm64|linux-x64|linux-arm64> <输出目录>

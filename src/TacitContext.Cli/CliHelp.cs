@@ -69,7 +69,8 @@ internal static class CliHelp
         ]),
         ("Service & Setup", [
             ("serve [--managed] [--home <path>]", "Run HTTP API, watcher, sync and capture"),
-            ("service install [--no-start]", "Register user background service (offline)"),
+            ("tray [--no-autostart]", "Launch the system tray companion (offline)"),
+            ("service install [--no-start] [--tray]", "Register user background service (offline)"),
             ("service uninstall", "Remove user background service (offline)"),
             ("service start", "Start installed background service (offline)"),
             ("service stop", "Stop installed background service (offline)"),
@@ -449,17 +450,33 @@ internal static class CliHelp
             ]),
 
         new(
+            "tray",
+            "Launch the system tray companion",
+            "Start the companion `tacit-tray` executable beside `tacit` in the background and return immediately. Exits 1 when `tacit-tray` is not present.",
+            "tacit tray [options]",
+            [],
+            [
+                new("--no-autostart", null, "Launch the tray without starting the background service if it is stopped"),
+            ],
+            [
+                "tacit tray",
+                "tacit tray --no-autostart",
+            ]),
+
+        new(
             "service install",
             "Register and start the user background service",
-            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Idempotent: re-running refreshes the executable path and config.",
+            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Pass --tray to also register tray autostart at login (and ~/Applications/TacitContext.app on macOS). Idempotent: re-running refreshes the executable path and config.",
             "tacit service install [options]",
             [],
             [
                 new("--no-start", null, "Write and register the service configuration without starting it"),
+                new("--tray", null, "Also register the system tray companion to start at login"),
                 OfflineJsonOption,
             ],
             [
                 "tacit service install",
+                "tacit service install --tray",
                 "tacit service install --no-start",
                 "tacit service install --json",
             ]),

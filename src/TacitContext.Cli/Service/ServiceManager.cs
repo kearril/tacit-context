@@ -24,7 +24,9 @@ internal sealed record ServiceStatusReply(
     int? Pid,
     bool Managed,
     string? Version,
-    string? Detail);
+    string? Detail,
+    bool TrayInstalled = false,
+    string? TrayConfigPath = null);
 
 internal sealed record ServiceActionReply(
     string Action,
@@ -33,7 +35,8 @@ internal sealed record ServiceActionReply(
     string? ServiceName = null,
     string? ConfigPath = null,
     string? ExecutablePath = null,
-    bool? Started = null);
+    bool? Started = null,
+    bool? TrayInstalled = null);
 
 /// <summary>
 /// Manages user-level background daemon registration and lifecycle across macOS (LaunchAgent), Linux (systemd --user),
@@ -61,6 +64,26 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
         _ => ServiceName,
     };
 
+    public string TrayServiceName => system.Platform switch
+    {
+        ServicePlatform.MacOS => ServiceTemplates.TrayMacLabel(options.ServiceNameOverride),
+        ServicePlatform.Linux => ServiceTemplates.TrayLinuxDesktopFile(options.ServiceNameOverride),
+        ServicePlatform.Windows => ServiceTemplates.TrayWindowsRunValue(options.ServiceNameOverride),
+        _ => ServiceTemplates.DefaultLinuxTrayDesktop,
+    };
+
+    public string TrayConfigPath => system.Platform switch
+    {
+        ServicePlatform.MacOS => Path.Combine(options.UserHome, "Library", "LaunchAgents", $"{TrayServiceName}.plist"),
+        ServicePlatform.Linux => Path.Combine(options.UserHome, ".config", "autostart", TrayServiceName),
+        ServicePlatform.Windows => $@"{ServiceTemplates.WindowsRunRegistryKey}\{TrayServiceName}",
+        _ => TrayServiceName,
+    };
+
+    public string MacAppName => ServiceTemplates.TrayMacAppName(options.ServiceNameOverride);
+
+    public string MacAppPath => Path.Combine(options.UserHome, "Applications", $"{MacAppName}.app");
+
     public string PlatformName => system.Platform switch
     {
         ServicePlatform.MacOS => "macos",
@@ -81,6 +104,7 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
     {
         var port = ReadPort();
         var (managerAvailable, installed) = await QueryServiceRegistrationAsync(cancellationToken);
+        var trayInstalled = await QueryTrayRegistrationAsync(cancellationToken);
         var probe = await system.ProbeStatusAsync(port, cancellationToken);
         var (ownership, detail) = ClassifyProbe(probe, port);
 
@@ -98,66 +122,121 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
             probe.Status?.Pid,
             probe.Status?.Managed ?? false,
             probe.Status?.Version,
-            detail);
+            detail,
+            trayInstalled,
+            TrayConfigPath);
     }
 
-    public async Task<ServiceActionReply> InstallAsync(bool noStart, CancellationToken cancellationToken)
+    public async Task<ServiceActionReply> InstallAsync(bool noStart, bool withTray, CancellationToken cancellationToken)
     {
+        string? trayExecutablePath = null;
+        if (withTray)
+        {
+            trayExecutablePath = ServiceTemplates.ResolveTrayExecutablePath(system.ExecutablePath, system.Platform, system)
+                ?? throw new ServiceException(
+                    $"Could not find '{ServiceTemplates.TrayExecutableName(system.Platform)}' beside '{system.ExecutablePath}'.");
+        }
+
         var port = ReadPort();
+        var (_, installed) = await QueryServiceRegistrationAsync(cancellationToken);
+        var trayAlreadyInstalled = await QueryTrayRegistrationAsync(cancellationToken);
         var probe = await system.ProbeStatusAsync(port, cancellationToken);
         var (ownership, detail) = ClassifyProbe(probe, port);
 
-        if (!noStart && ownership is ServiceOwnership.External or ServiceOwnership.Conflict)
+        // Half-installed state: when the managed service is already installed and running and the caller is adding
+        // `--tray`, register tray autostart without needlessly restarting the running service.
+        var skipServiceReinstall = withTray && installed && !trayAlreadyInstalled && ownership == ServiceOwnership.Managed;
+
+        if (!skipServiceReinstall && !noStart && ownership is ServiceOwnership.External or ServiceOwnership.Conflict)
             throw new ServiceException(RefusalForOccupiedPort(port, ownership, probe.Status?.Pid, detail));
 
         var executablePath = ServiceTemplates.NormalizeExecutablePath(system.ExecutablePath, system.Platform, system);
 
-        switch (system.Platform)
+        if (!skipServiceReinstall)
         {
-            case ServicePlatform.MacOS:
-                await InstallMacOSAsync(executablePath, port, ownership, noStart, cancellationToken);
-                break;
-            case ServicePlatform.Linux:
-                await InstallLinuxAsync(executablePath, noStart, cancellationToken);
-                break;
-            case ServicePlatform.Windows:
-                await InstallWindowsAsync(executablePath, port, ownership, probe.Status?.Pid, noStart, cancellationToken);
-                break;
+            switch (system.Platform)
+            {
+                case ServicePlatform.MacOS:
+                    await InstallMacOSAsync(executablePath, port, ownership, noStart, cancellationToken);
+                    break;
+                case ServicePlatform.Linux:
+                    await InstallLinuxAsync(executablePath, noStart, cancellationToken);
+                    break;
+                case ServicePlatform.Windows:
+                    await InstallWindowsAsync(executablePath, port, ownership, probe.Status?.Pid, noStart, cancellationToken);
+                    break;
+            }
         }
 
-        var message = noStart
-            ? $"Installed service '{ServiceName}' ({ConfigPath}) without starting it."
-            : $"Installed and started service '{ServiceName}' ({ConfigPath}).";
-        return new ServiceActionReply("install", true, message, ServiceName, ConfigPath, executablePath, !noStart);
+        if (withTray)
+            await InstallTrayAsync(trayExecutablePath!, noStart, cancellationToken);
+
+        var message = skipServiceReinstall
+            ? $"Installed tray autostart '{TrayServiceName}' ({TrayConfigPath}); service '{ServiceName}' kept running."
+            : withTray
+                ? noStart
+                    ? $"Installed service '{ServiceName}' ({ConfigPath}) and tray autostart ({TrayConfigPath}) without starting them."
+                    : $"Installed and started service '{ServiceName}' ({ConfigPath}) with tray autostart ({TrayConfigPath})."
+                : noStart
+                    ? $"Installed service '{ServiceName}' ({ConfigPath}) without starting it."
+                    : $"Installed and started service '{ServiceName}' ({ConfigPath}).";
+        return new ServiceActionReply("install", true, message, ServiceName, ConfigPath, executablePath, !noStart, withTray ? true : trayAlreadyInstalled);
     }
 
     public async Task<ServiceActionReply> UninstallAsync(CancellationToken cancellationToken)
     {
         var port = ReadPort();
         var (managerAvailable, installed) = await QueryServiceRegistrationAsync(cancellationToken);
-        if (!managerAvailable)
+        var trayInstalled = await QueryTrayRegistrationAsync(cancellationToken);
+        if (!managerAvailable && !trayInstalled)
             throw new ServiceException("User service manager is not available in this session; run `tacit serve` directly.");
 
-        if (!installed)
-            return new ServiceActionReply("uninstall", true, $"Service '{ServiceName}' is not installed.", ServiceName, ConfigPath);
+        if (!installed && !trayInstalled)
+            return new ServiceActionReply("uninstall", true, $"Service '{ServiceName}' is not installed.", ServiceName, ConfigPath, TrayInstalled: false);
 
-        var probe = await system.ProbeStatusAsync(port, cancellationToken);
-        var (ownership, _) = ClassifyProbe(probe, port);
-
-        switch (system.Platform)
+        if (installed)
         {
-            case ServicePlatform.MacOS:
-                await UninstallMacOSAsync(port, ownership, cancellationToken);
-                break;
-            case ServicePlatform.Linux:
-                await UninstallLinuxAsync(cancellationToken);
-                break;
-            case ServicePlatform.Windows:
-                await UninstallWindowsAsync(port, ownership, probe.Status?.Pid, cancellationToken);
-                break;
+            var probe = await system.ProbeStatusAsync(port, cancellationToken);
+            var (ownership, _) = ClassifyProbe(probe, port);
+
+            switch (system.Platform)
+            {
+                case ServicePlatform.MacOS:
+                    await UninstallMacOSAsync(port, ownership, cancellationToken);
+                    break;
+                case ServicePlatform.Linux:
+                    await UninstallLinuxAsync(cancellationToken);
+                    break;
+                case ServicePlatform.Windows:
+                    await UninstallWindowsAsync(port, ownership, probe.Status?.Pid, cancellationToken);
+                    break;
+            }
         }
 
-        return new ServiceActionReply("uninstall", true, $"Uninstalled service '{ServiceName}'.", ServiceName, ConfigPath);
+        await UninstallTrayAsync(cancellationToken);
+
+        return new ServiceActionReply("uninstall", true, $"Uninstalled service '{ServiceName}'.", ServiceName, ConfigPath, TrayInstalled: false);
+    }
+
+    public ServiceActionReply LaunchTray(bool noAutostart)
+    {
+        var trayExecutablePath = ServiceTemplates.ResolveTrayExecutablePath(system.ExecutablePath, system.Platform, system)
+            ?? throw new ServiceException(
+                $"Could not find '{ServiceTemplates.TrayExecutableName(system.Platform)}' beside '{system.ExecutablePath}'.");
+
+        var args = new List<string>();
+        if (IsCustomTacitHome)
+        {
+            args.Add("--home");
+            args.Add(options.TacitHome);
+        }
+        if (noAutostart)
+            args.Add("--no-autostart");
+
+        if (!system.StartDetached(trayExecutablePath, args))
+            throw new ServiceException($"Failed to launch '{trayExecutablePath}'.");
+
+        return new ServiceActionReply("tray", true, $"Launched '{trayExecutablePath}'.", ExecutablePath: trayExecutablePath, Started: true);
     }
 
     public async Task<ServiceActionReply> StartAsync(CancellationToken cancellationToken)
@@ -435,6 +514,113 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
         }
 
         throw new ServiceException($"Failed to stop service '{ServiceName}' (PID {verifiedPid}) on port {port}.");
+    }
+
+    private async Task InstallTrayAsync(string trayExecutablePath, bool noStart, CancellationToken cancellationToken)
+    {
+        switch (system.Platform)
+        {
+            case ServicePlatform.MacOS:
+                await InstallTrayMacOSAsync(trayExecutablePath, noStart, cancellationToken);
+                break;
+            case ServicePlatform.Linux:
+                system.EnsureDirectory(Path.GetDirectoryName(TrayConfigPath)!);
+                var desktop = ServiceTemplates.RenderLinuxTrayDesktop(trayExecutablePath, options.TacitHome, IsCustomTacitHome);
+                system.WriteAllText(TrayConfigPath, desktop, Utf8NoBom);
+                break;
+            case ServicePlatform.Windows:
+                var command = ServiceTemplates.RenderWindowsTrayRunCommand(trayExecutablePath, options.TacitHome, IsCustomTacitHome);
+                await RequireSuccessAsync(
+                    "reg",
+                    ["add", ServiceTemplates.WindowsRunRegistryKey, "/v", TrayServiceName, "/t", "REG_SZ", "/d", command, "/f"],
+                    "Failed to register tray autostart in HKCU Run",
+                    cancellationToken);
+                break;
+        }
+    }
+
+    private async Task InstallTrayMacOSAsync(string trayExecutablePath, bool noStart, CancellationToken cancellationToken)
+    {
+        var uid = system.GetUnixUid();
+        var domainTarget = $"gui/{uid}/{TrayServiceName}";
+        if (await IsLaunchdLoadedAsync(domainTarget, cancellationToken))
+            await system.RunAsync("launchctl", ["bootout", domainTarget], cancellationToken);
+
+        system.EnsureDirectory(Path.GetDirectoryName(TrayConfigPath)!);
+        var plist = ServiceTemplates.RenderMacTrayLaunchdPlist(TrayServiceName, trayExecutablePath, options.TacitHome, IsCustomTacitHome, system.PathEnv);
+        system.WriteAllText(TrayConfigPath, plist, Utf8NoBom);
+
+        WriteMacAppBundle(trayExecutablePath);
+
+        if (!noStart)
+        {
+            // Non-graphical SSH sessions do not have an Aqua GUI domain; keep the plist and .app bundle on disk so
+            // they take effect on the next graphical login without failing installation.
+            await system.RunAsync("launchctl", ["bootstrap", $"gui/{uid}", TrayConfigPath], cancellationToken);
+        }
+    }
+
+    private void WriteMacAppBundle(string trayExecutablePath)
+    {
+        var contentsDir = Path.Combine(MacAppPath, "Contents");
+        var macOsDir = Path.Combine(contentsDir, "MacOS");
+        var resourcesDir = Path.Combine(contentsDir, "Resources");
+        system.EnsureDirectory(macOsDir);
+        system.EnsureDirectory(resourcesDir);
+
+        var infoPlist = ServiceTemplates.RenderMacAppInfoPlist(TrayServiceName, MacAppName, MacAppName);
+        system.WriteAllText(Path.Combine(contentsDir, "Info.plist"), infoPlist, Utf8NoBom);
+
+        var launcherPath = Path.Combine(macOsDir, MacAppName);
+        var script = ServiceTemplates.RenderMacAppLauncherScript(trayExecutablePath, options.TacitHome, IsCustomTacitHome);
+        system.WriteAllText(launcherPath, script, Utf8NoBom);
+        system.SetExecutableBit(launcherPath);
+
+        system.WriteAllBytes(Path.Combine(resourcesDir, "AppIcon.icns"), ReadEmbeddedMacAppIcon());
+    }
+
+    private async Task UninstallTrayAsync(CancellationToken cancellationToken)
+    {
+        switch (system.Platform)
+        {
+            case ServicePlatform.MacOS:
+                var domainTarget = $"gui/{system.GetUnixUid()}/{TrayServiceName}";
+                if (await IsLaunchdLoadedAsync(domainTarget, cancellationToken))
+                    await system.RunAsync("launchctl", ["bootout", domainTarget], cancellationToken);
+                system.DeleteFileIfExists(TrayConfigPath);
+                system.DeleteDirectoryIfExists(MacAppPath);
+                break;
+            case ServicePlatform.Linux:
+                system.DeleteFileIfExists(TrayConfigPath);
+                break;
+            case ServicePlatform.Windows:
+                await system.RunAsync("reg", ["delete", ServiceTemplates.WindowsRunRegistryKey, "/v", TrayServiceName, "/f"], cancellationToken);
+                break;
+        }
+    }
+
+    private async Task<bool> QueryTrayRegistrationAsync(CancellationToken cancellationToken)
+    {
+        switch (system.Platform)
+        {
+            case ServicePlatform.MacOS:
+            case ServicePlatform.Linux:
+                return system.FileExists(TrayConfigPath);
+            case ServicePlatform.Windows:
+                var query = await system.RunAsync("reg", ["query", ServiceTemplates.WindowsRunRegistryKey, "/v", TrayServiceName], cancellationToken);
+                return query.ExitCode == 0;
+            default:
+                return false;
+        }
+    }
+
+    private static byte[] ReadEmbeddedMacAppIcon()
+    {
+        using var stream = typeof(ServiceManager).Assembly.GetManifestResourceStream("TacitContext.Cli.AppIcon.icns")
+            ?? throw new InvalidOperationException("Embedded AppIcon.icns resource is missing.");
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return memory.ToArray();
     }
 
     private async Task<(bool ManagerAvailable, bool Installed)> QueryServiceRegistrationAsync(CancellationToken cancellationToken)
