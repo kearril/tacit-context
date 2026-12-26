@@ -308,8 +308,12 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--summary", "line1\nline2")).ExitCode);
 
         const string secret = "sk-" + "abcdefghijklmnop1234";
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret)).ExitCode);
-        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
+        var summaryPath = Path.Combine(_cli.Context, "workstreams", "secret-summary.md");
+        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "secret-summary", "--summary", "DB_PASSWORD=" + "hunter22")).ExitCode);
+        Assert.Contains("DB_PASSWORD=hunter22", File.ReadAllText(summaryPath), StringComparison.Ordinal);
+        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret)).ExitCode);
+        Assert.Contains(secret, File.ReadAllText(summaryPath), StringComparison.Ordinal);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "x", "--confirm-no-secret")).ExitCode);
 
         // Help flag text inside an option value is written, not intercepted.
