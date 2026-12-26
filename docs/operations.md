@@ -94,7 +94,7 @@ retrieval:
 | `models.embedding` | 空 | 是 | OpenAI Embeddings 协议（禁写 `provider`）；配置时 `url`（完整地址）与 `model` 均必填，`apiKey` 与 `queryPrefix` 可选（`queryPrefix` 仅拼在查询侧、保留前后空格与换行，修改不重算文档向量） |
 | `models.decision` | 空 | 是 | System One 协议或 `provider: cloudflare`（禁写 `queryPrefix`）；配置时 `url` 与 `model` 均必填，`apiKey` 可选 |
 | `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
-| `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-latest` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
+| `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-1.14.0` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
 
 - **模型留空与探测**：模型未配齐时服务可正常启动，主线读写、只读命令与 `tacit raw find` 均可用，语义检索（`page search` / `raw search`）返回 `503 ModelsNotConfigured`；`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
 

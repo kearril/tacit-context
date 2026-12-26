@@ -4,7 +4,7 @@
 
 > **记录口径**：自 2026-12 起仅收录同一模型组合、同一基准工具与统一语料口径下的可比实测结果，不回填早期口径不一致的历史跑分。除特别说明外，以下实验统一使用：
 > - 嵌入模型：`microsoft/harrier-oss-v1-0.6b`（BF16，1024 维，查询与文档原样编码）
-> - 决策模型：`jev-latest`
+> - 决策模型：`jev-1.14.0`
 > - 默认弃答阈值：`retrieval.abstainThreshold = 0.85`
 > - 语料：`own`（92 题）、`coding-raw`（28 语义 + 14 `raw find`）、`longmemeval`（LongMemEval-S，487 题）、`locomo`（LoCoMo，1,982 题）
 

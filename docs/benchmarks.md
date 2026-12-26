@@ -28,7 +28,7 @@
 
 ## 2. 参考基线
 
-测试环境与模型：Apple Silicon M6（macOS，Release 构建），嵌入模型 `microsoft/harrier-oss-v1-0.6b`（BF16，1024 维；查询与文档均原样编码，未附加额外任务前缀），决策模型 `jev-latest`，默认 `retrieval.abstainThreshold = 0.85`。
+测试环境与模型：Apple Silicon M6（macOS，Release 构建），嵌入模型 `microsoft/harrier-oss-v1-0.6b`（BF16，1024 维；查询与文档均原样编码，未附加额外任务前缀），决策模型 TypeSafe `jev-1.14.0`，默认 `retrieval.abstainThreshold = 0.85`。
 
 ### 召回与弃答基线（`regress`，默认 `abstain = 0.85`）
 

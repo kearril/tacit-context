@@ -137,7 +137,7 @@ $ tacit raw find "statement_timeout" --since 30d
 
 ## Benchmarks
 
-TacitContext runs **zero background LLM rewrites**. A single semantic lookup combines the embedded local engine (SQLite FTS5 + in-memory SIMD vectors) with one probabilistic gating pass (up to 16 candidates for Pages, up to 24 controlled multi-chunk slots for Raw, selecting or abstaining in a single call). Measured baseline under **single-turn static retrieval without pre-filters** (local `0.6B` embedding model `microsoft/harrier-oss-v1-0.6b` + decision model TypeSafe `jev-latest`, `abstainThreshold = 0.85`):
+TacitContext runs **zero background LLM rewrites**. A single semantic lookup combines the embedded local engine (SQLite FTS5 + in-memory SIMD vectors) with one probabilistic gating pass (up to 16 candidates for Pages, up to 24 controlled multi-chunk slots for Raw, selecting or abstaining in a single call). Measured baseline under **single-turn static retrieval without pre-filters** (local `0.6B` embedding model `microsoft/harrier-oss-v1-0.6b` + decision model TypeSafe `jev-1.14.0`, `abstainThreshold = 0.85`):
 
 - **High signal-to-noise, zero false-clue misses**: Across all 458 positive questions in LongMemEval-S, **0 (0.0%)** returned non-empty results missing the target session—whenever the gate did not abstain, the target was hit 100% of the time, with `95.6%` `Hit@1` and `90.0%` `All@5` (and only `2.6%` conservative abstention).
 - **Chunk-level accuracy on long coding transcripts**: On `coding-raw` (covering topic drift, 3,000+ char replies, and late reversals), session recall is `100.0%`, chunk-level `ChunkHit@1` reaches `87.0%`, and model-free `raw find` hits `100.0%`.

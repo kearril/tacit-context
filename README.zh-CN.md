@@ -137,7 +137,7 @@ $ tacit raw find "statement_timeout" --since 30d
 
 ## 基准表现
 
-TacitContext **零后台大模型改写**，单次语义检索仅依靠本地嵌入式引擎（SQLite FTS5 + 内存 SIMD 向量）与一次概率门控（Pages 至多 16 条候选、Raw 至多 24 槽受控多块候选，单次择优或整体弃答）完成。以下为生产检索管线在**单轮静态裸搜**口径下的实测基线（本地 `0.6B` 嵌入模型 `microsoft/harrier-oss-v1-0.6b` + 决策模型 TypeSafe `jev-latest`，`abstainThreshold = 0.85`）：
+TacitContext **零后台大模型改写**，单次语义检索仅依靠本地嵌入式引擎（SQLite FTS5 + 内存 SIMD 向量）与一次概率门控（Pages 至多 16 条候选、Raw 至多 24 槽受控多块候选，单次择优或整体弃答）完成。以下为生产检索管线在**单轮静态裸搜**口径下的实测基线（本地 `0.6B` 嵌入模型 `microsoft/harrier-oss-v1-0.6b` + 决策模型 TypeSafe `jev-1.14.0`，`abstainThreshold = 0.85`）：
 
 - **高信噪比、不塞假线索**：LongMemEval-S 全量 458 道正例中，返回结果但不含目标的**漏检数为 0（0.0%）**——只要未弃答即 100% 命中目标会话，首条命中率 `95.6%`、多目标全中 `All@5` 达 `90.0%`（仅 `2.6%` 保守弃答）。
 - **编码长对话块级精准定位**：在涵盖多话题漂移、3,000+ 字长回复与前文浅提后文推翻的 `coding-raw` 长对话集上，会话命中率 `100.0%`、块级 `ChunkHit@1` 达 `87.0%`，零模型 `raw find` 命中率 `100.0%`。
