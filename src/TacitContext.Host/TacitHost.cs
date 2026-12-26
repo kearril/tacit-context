@@ -32,18 +32,18 @@ internal sealed class TacitHost : IAsyncDisposable
     /// <summary>The loopback address the CLI calls, such as http://127.0.0.1:18888/.</summary>
     public Uri Endpoint { get; }
 
-    /// <summary>Null when the port is taken. <paramref name="restart"/> runs once a restart request has been answered.</summary>
+    /// <summary>Null when the port is taken. <paramref name="restart"/> and <paramref name="shutdown"/> run once their request has been answered.</summary>
     public static Task<TacitHost?> TryStartAsync(
         TacitService service, TacitOptions options, int port, ILoggerProvider logs, IReadOnlyList<string>? allowedHosts = null,
-        Action? restart = null, CancellationToken cancellationToken = default) =>
-        TryStartAsync(service, options, port, IPAddress.Any, logs, IsLoopback, allowedHosts, restart, cancellationToken);
+        Action? restart = null, Action? shutdown = null, CancellationToken cancellationToken = default) =>
+        TryStartAsync(service, options, port, IPAddress.Any, logs, IsLoopback, allowedHosts, restart, shutdown, cancellationToken);
 
     /// <summary>
     /// Internal entry point allowing tests to listen on <see cref="IPAddress.Loopback"/> alone with a custom locality check.
     /// </summary>
     internal static async Task<TacitHost?> TryStartAsync(
         TacitService service, TacitOptions options, int port, IPAddress listen, ILoggerProvider logs, Func<IPAddress?, bool> isLocal,
-        IReadOnlyList<string>? allowedHosts = null, Action? restart = null, CancellationToken cancellationToken = default)
+        IReadOnlyList<string>? allowedHosts = null, Action? restart = null, Action? shutdown = null, CancellationToken cancellationToken = default)
     {
         // Loopback is always listened on: a port taken there means another service runs.
         if (port != 0 && PortTaken(port))
@@ -51,7 +51,7 @@ internal sealed class TacitHost : IAsyncDisposable
         var everywhere = listen.Equals(IPAddress.Any);
         try
         {
-            return await StartOnAsync(service, options, port, everywhere, logs, isLocal, allowedHosts ?? [], restart, cancellationToken);
+            return await StartOnAsync(service, options, port, everywhere, logs, isLocal, allowedHosts ?? [], restart, shutdown, cancellationToken);
         }
         catch (IOException e) when (e.InnerException is AddressInUseException)
         {
@@ -65,7 +65,7 @@ internal sealed class TacitHost : IAsyncDisposable
 
         try
         {
-            var host = await StartOnAsync(service, options, port, everywhere: false, logs, isLocal, allowedHosts ?? [], restart, cancellationToken);
+            var host = await StartOnAsync(service, options, port, everywhere: false, logs, isLocal, allowedHosts ?? [], restart, shutdown, cancellationToken);
             host._app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TacitContext.Api").LogWarning("{Problem}", service.ListenerProblem);
             return host;
         }
@@ -77,7 +77,7 @@ internal sealed class TacitHost : IAsyncDisposable
 
     private static async Task<TacitHost> StartOnAsync(
         TacitService service, TacitOptions options, int port, bool everywhere, ILoggerProvider logs, Func<IPAddress?, bool> isLocal,
-        IReadOnlyList<string> allowedHosts, Action? restart, CancellationToken cancellationToken)
+        IReadOnlyList<string> allowedHosts, Action? restart, Action? shutdown, CancellationToken cancellationToken)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -94,7 +94,7 @@ internal sealed class TacitHost : IAsyncDisposable
         TacitApi.AddOpenApi(builder.Services);
         var app = builder.Build();
         var releases = new ReleaseCheck(options.LatestReleaseAddress, options.Time);
-        ConfigureApp(app, service, options, releases, isLocal, allowedHosts, restart);
+        ConfigureApp(app, service, options, releases, isLocal, allowedHosts, restart, shutdown);
         try
         {
             await app.StartAsync(cancellationToken);
@@ -112,7 +112,7 @@ internal sealed class TacitHost : IAsyncDisposable
 
     internal static void ConfigureApp(
         WebApplication app, TacitService service, TacitOptions options, ReleaseCheck releases,
-        Func<IPAddress?, bool> isLocal, IReadOnlyList<string> allowedHosts, Action? restart)
+        Func<IPAddress?, bool> isLocal, IReadOnlyList<string> allowedHosts, Action? restart, Action? shutdown = null)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TacitContext.Api");
         var names = new HostNames(options.HostName, allowedHosts);
@@ -126,7 +126,7 @@ internal sealed class TacitHost : IAsyncDisposable
             await next(context);
         });
         WebInterface.Map(app, options.WebRoot, isLocal, names);
-        TacitApi.Map(app, service, options, releases, isLocal, names, restart, logger);
+        TacitApi.Map(app, service, options, releases, isLocal, names, restart, logger, shutdown);
     }
 
     /// <summary>

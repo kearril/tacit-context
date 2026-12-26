@@ -110,8 +110,12 @@ retrieval:
 - **冲突恢复**：服务写入冲突会自动按 `WriteJournal` 重放（旧提交留存于 `refs/tacit/replayed`）。仅当手改冲突或存在 `.git/index.lock` / 未完成 rebase 时生成 `state/sync-<repo>-paused.txt` 并暂停该仓同步；进入对应仓库用原生 `git` 解完冲突或清锁后，运行 `tacit sync` 即可恢复。
 
 ### 后台常驻与环境变量
-- `tacit serve` 默认前台运行，交由系统服务管理器长期托管：macOS 用 `~/Library/LaunchAgents/*.plist`（`KeepAlive: true`），Linux 用 `systemd --user`（`Restart=on-failure`），Windows 用计划任务或轻量托盘启动器。
-- 系统服务管理器通常不加载交互式 shell profile，若通过环境变量传入 `TACIT_HOME` 或模型密钥，须在服务单元中显式声明，并确保 `PATH` 包含 `git`。
+- `tacit serve` 默认前台运行；推荐直接用 `tacit service install` 一键注册当前用户级后台常驻服务（均免管理员提权，并自动将 Homebrew / Scoop 路径归一为稳定软链/当前目录）：
+  - **macOS**：`~/Library/LaunchAgents/io.tacitcontext.service.plist`（`KeepAlive: { SuccessfulExit: false }`，早期错误日志写至 `logs/service-stderr.log`）；
+  - **Linux**：`~/.config/systemd/user/tacit.service`（`Restart=on-failure`；无头服务器长期常驻需执行 `loginctl enable-linger $USER`）；
+  - **Windows**：当前用户登录触发的计划任务 `\TacitContext\Service`（无运行时间与电池限制，自动隐藏独立控制台窗口）。
+- 常用控制命令：`tacit service status`、`tacit service start`、`tacit service stop`、`tacit service restart`（进程级重启，改 `server.port` 或升级二进制后使用）、`tacit service uninstall`；全部支持 `--json`，`install --no-start` 仅写配置不立即启动。
+- `install` 会将当前 `PATH` 与非默认 `TACIT_HOME` 写入服务环境，但绝不将 `TACIT_EMBEDDING_API_KEY` / `TACIT_DECISION_API_KEY` 写入明文服务文件；若用环境变量提供模型密钥，请按系统方式单独注入或写入 `config.yaml`。
 
 ## 4. 采集、日志与索引维护
 
@@ -145,7 +149,7 @@ CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法
 ## 6. 升级与发布打包
 
 ### 升级与校验
-升级不触碰 `~/.tacit`。升级前先停 `tacit serve`，替换完成后重启并跑 `tacit status` 核对版本：
+升级不触碰 `~/.tacit`。升级前先停服（`tacit service stop` 或停止前台 `tacit serve`），替换完成后启动（`tacit service start`）并跑 `tacit status` 核对版本：
 - **Homebrew（macOS / Linux）**：`brew upgrade kearril/tap/tacit`
 - **Scoop（Windows）**：`scoop update tacit`
 - **手动发行包**：校验 `.sha256`（`sha256sum -c` / `shasum -a 256 -c`）或来源证明（`gh attestation verify <包> --repo kearril/tacit-context`），**清空安装目录**后解压新版。

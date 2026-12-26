@@ -33,7 +33,7 @@ internal sealed class TestHostApp : IAsyncDisposable
     public TestServer Server { get; }
 
     public static async Task<TestHostApp> StartAsync(
-        TacitService service, TacitOptions options, IReadOnlyList<string>? allowedHosts = null, Action? restart = null)
+        TacitService service, TacitOptions options, IReadOnlyList<string>? allowedHosts = null, Action? restart = null, Action? shutdown = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -53,7 +53,7 @@ internal sealed class TestHostApp : IAsyncDisposable
             await next(context);
         });
         var releases = new ReleaseCheck(options.LatestReleaseAddress, options.Time);
-        TacitHost.ConfigureApp(app, service, options, releases, TacitHost.IsLoopback, allowedHosts ?? [], restart);
+        TacitHost.ConfigureApp(app, service, options, releases, TacitHost.IsLoopback, allowedHosts ?? [], restart, shutdown);
         try
         {
             await app.StartAsync();

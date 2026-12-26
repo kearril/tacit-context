@@ -6,6 +6,8 @@ function baseStatus(overrides: Partial<TacitStatus> = {}): TacitStatus {
   return {
     version: "2.4.0",
     generation: 1,
+    pid: 1234,
+    managed: false,
     machine: "workstation",
     description: null,
     listener: null,

@@ -96,6 +96,8 @@ internal sealed record SettingsBody(string Hash, SettingsChanges Changes);
 
 internal sealed record RestartReply(string Message);
 
+internal sealed record ShutdownReply(string Message);
+
 internal sealed record PagesReply(IReadOnlyList<PageItem> Pages);
 
 internal sealed record WorkstreamsReply(IReadOnlyList<WorkstreamItem> Workstreams);
@@ -170,7 +172,7 @@ internal static class TacitApi
 
     public static void Map(
         WebApplication app, TacitService service, TacitOptions options, ReleaseCheck releases, Func<IPAddress?, bool> isLocal, HostNames names,
-        Action? restart, ILogger logger)
+        Action? restart, ILogger logger, Action? shutdown = null)
     {
         app.Use(async (context, next) =>
         {
@@ -280,6 +282,21 @@ internal static class TacitApi
             });
             return Reply(new RestartReply("Restarting with the saved settings."), StatusCodes.Status202Accepted);
         }).Produces<RestartReply>(StatusCodes.Status202Accepted).Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
+
+        api.MapPost("/shutdown", (HttpContext context) =>
+        {
+            if (!isLocal(context.Connection.RemoteIpAddress))
+                return Reply(new ApiFailure(TacitError.ApiSourceRefused, "Shutdown is only accepted from loopback on this machine."), StatusCodes.Status403Forbidden);
+            if (shutdown is null)
+                throw new TacitException(TacitError.RequestInvalid, "This service cannot shut itself down.");
+            context.Response.Headers.Connection = "close";
+            context.Response.OnCompleted(() =>
+            {
+                shutdown();
+                return Task.CompletedTask;
+            });
+            return Reply(new ShutdownReply("Shutting down."), StatusCodes.Status202Accepted);
+        }).Produces<ShutdownReply>(StatusCodes.Status202Accepted).Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
 
         api.MapGet("/persona", () => Reply(new PersonaReply(reads.Persona() ?? throw NotFound("persona.md is missing or not valid UTF-8."))))
             .Produces<PersonaReply>().Errors(StatusCodes.Status404NotFound);

@@ -772,6 +772,65 @@
         }
       }
     },
+    "/api/shutdown": {
+      "post": {
+        "tags": [
+          "tacit"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShutdownReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/persona": {
       "get": {
         "tags": [
@@ -3832,6 +3891,17 @@
           }
         }
       },
+      "ShutdownReply": {
+        "required": [
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "SyncBody": {
         "type": "object",
         "properties": {
@@ -3924,7 +3994,9 @@
           "listener",
           "restartNeeded",
           "restartProblem",
-          "generation"
+          "generation",
+          "pid",
+          "managed"
         ],
         "type": "object",
         "properties": {
@@ -4004,6 +4076,13 @@
           "generation": {
             "type": "integer",
             "format": "int32"
+          },
+          "pid": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "managed": {
+            "type": "boolean"
           }
         }
       },

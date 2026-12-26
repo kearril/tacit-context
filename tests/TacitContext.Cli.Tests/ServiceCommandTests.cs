@@ -1,0 +1,471 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using TacitContext.Cli.Service;
+using TacitContext.Core;
+using TacitContext.Core.Service;
+using TacitContext.Core.Settings;
+using TacitContext.Core.Sync;
+using TacitContext.Core.Tests;
+
+namespace TacitContext.Cli.Tests;
+
+[Collection(CliCollection.Name)]
+public sealed class ServiceCommandTests : IDisposable
+{
+    private readonly TestHome _home = new();
+
+    public void Dispose() => _home.Dispose();
+
+    [Fact]
+    public void NormalizeExecutablePath_resolves_homebrew_and_scoop_to_stable_paths()
+    {
+        var macSys = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/Cellar/tacit/2.5.0/bin/tacit",
+        };
+        macSys.ExistingFiles.Add("/opt/homebrew/bin/tacit");
+        macSys.Symlinks["/opt/homebrew/bin/tacit"] = "/opt/homebrew/Cellar/tacit/2.5.0/bin/tacit";
+
+        Assert.Equal(
+            "/opt/homebrew/bin/tacit",
+            ServiceTemplates.NormalizeExecutablePath(macSys.ExecutablePath, ServicePlatform.MacOS, macSys));
+
+        var linuxBrew = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/home/linuxbrew/.linuxbrew/Cellar/tacit/2.5.0/bin/tacit",
+        };
+        linuxBrew.ExistingFiles.Add("/home/linuxbrew/.linuxbrew/bin/tacit");
+        linuxBrew.Symlinks["/home/linuxbrew/.linuxbrew/bin/tacit"] = "/home/linuxbrew/.linuxbrew/Cellar/tacit/2.5.0/bin/tacit";
+
+        Assert.Equal(
+            "/home/linuxbrew/.linuxbrew/bin/tacit",
+            ServiceTemplates.NormalizeExecutablePath(linuxBrew.ExecutablePath, ServicePlatform.Linux, linuxBrew));
+
+        var winSys = new FakeServiceSystem(ServicePlatform.Windows)
+        {
+            ExecutablePath = @"C:\Users\dev\scoop\apps\tacit\2.5.0\tacit.exe",
+        };
+        winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\current\tacit.exe");
+
+        Assert.Equal(
+            @"C:\Users\dev\scoop\apps\tacit\current\tacit.exe",
+            ServiceTemplates.NormalizeExecutablePath(winSys.ExecutablePath, ServicePlatform.Windows, winSys));
+    }
+
+    [Fact]
+    public void Templates_render_mac_linux_and_windows_configs_with_security_and_escaping_guarantees()
+    {
+        var plist = ServiceTemplates.RenderLaunchdPlist(
+            "io.tacitcontext.service",
+            "/opt/homebrew/bin/tacit",
+            "/tmp/custom & home",
+            isCustomTacitHome: true,
+            pathEnv: "/opt/homebrew/bin:/usr/bin:/bin");
+
+        Assert.Contains("<key>SuccessfulExit</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("<false/>", plist, StringComparison.Ordinal);
+        Assert.Contains("<key>RunAtLoad</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("<string>/dev/null</string>", plist, StringComparison.Ordinal);
+        Assert.Contains("service-stderr.log", plist, StringComparison.Ordinal);
+        Assert.Contains("<key>TACIT_SERVICE_MANAGED</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("<key>PATH</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("/tmp/custom &amp; home", plist, StringComparison.Ordinal);
+        Assert.DoesNotContain("TACIT_EMBEDDING_API_KEY", plist, StringComparison.Ordinal);
+        Assert.DoesNotContain("TACIT_DECISION_API_KEY", plist, StringComparison.Ordinal);
+
+        var unit = ServiceTemplates.RenderSystemdUnit(
+            "/opt/my%app/bin/tacit",
+            "/home/dev/100%tacit",
+            isCustomTacitHome: true,
+            pathEnv: "/usr/local/bin:/usr/bin");
+
+        Assert.Contains("Restart=on-failure", unit, StringComparison.Ordinal);
+        Assert.Contains("ExecStart=\"/opt/my%%app/bin/tacit\" serve --managed", unit, StringComparison.Ordinal);
+        Assert.Contains("Environment=\"TACIT_SERVICE_MANAGED=1\"", unit, StringComparison.Ordinal);
+        Assert.Contains("Environment=\"TACIT_HOME=/home/dev/100%%tacit\"", unit, StringComparison.Ordinal);
+        Assert.DoesNotContain("TACIT_EMBEDDING_API_KEY", unit, StringComparison.Ordinal);
+
+        var xml = ServiceTemplates.RenderWindowsTaskXml(
+            "S-1-5-21-1000-2000-3000-1001",
+            @"C:\Users\dev\scoop\apps\tacit\current\tacit.exe",
+            @"C:\Users\dev\my tacit home",
+            isCustomTacitHome: true);
+
+        Assert.Contains("encoding=\"UTF-16\"", xml, StringComparison.Ordinal);
+        Assert.Contains("<UserId>S-1-5-21-1000-2000-3000-1001</UserId>", xml, StringComparison.Ordinal);
+        Assert.Contains("<LogonType>InteractiveToken</LogonType>", xml, StringComparison.Ordinal);
+        Assert.Contains("<RunLevel>LeastPrivilege</RunLevel>", xml, StringComparison.Ordinal);
+        Assert.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", xml, StringComparison.Ordinal);
+        Assert.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", xml, StringComparison.Ordinal);
+        Assert.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", xml, StringComparison.Ordinal);
+        Assert.Contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Interval>PT1M</Interval>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Command>C:\\Users\\dev\\scoop\\apps\\tacit\\current\\tacit.exe</Command>", xml, StringComparison.Ordinal);
+        Assert.Contains("serve --managed --home &quot;C:\\Users\\dev\\my tacit home&quot;", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain("conhost", xml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wscript", xml, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task MacOS_install_no_start_start_bootout_and_uninstall_follow_launchctl_state_machine()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/bin/tacit",
+            PathEnv = "/opt/homebrew/bin:/usr/bin:/bin",
+        };
+        var opts = OptionsFor(_home);
+
+        // install --no-start writes plist without calling launchctl bootstrap.
+        var installNoStart = await RunServiceAsync(opts, sys, "service", "install", "--no-start", "--json");
+        Assert.Equal(0, installNoStart.ExitCode);
+        var installJson = JsonNode.Parse(installNoStart.Stdout)!;
+        Assert.False(installJson["started"]!.GetValue<bool>());
+        Assert.DoesNotContain(sys.Commands, cmd => cmd.StartsWith("launchctl bootstrap", StringComparison.Ordinal));
+        var plistPath = Path.Combine(_home.UserHome, "Library", "LaunchAgents", "io.tacitcontext.service.plist");
+        Assert.True(sys.WrittenFiles.ContainsKey(plistPath));
+
+        // start when unloaded calls bootstrap.
+        sys.Commands.Clear();
+        var startUnloaded = await RunServiceAsync(opts, sys, "service", "start");
+        Assert.Equal(0, startUnloaded.ExitCode);
+        Assert.Contains(sys.Commands, cmd => cmd.StartsWith("launchctl bootstrap gui/501 ", StringComparison.Ordinal));
+
+        // start when already loaded (stopped on port) calls kickstart -k.
+        sys.Commands.Clear();
+        sys.LaunchdLoaded = true;
+        var startLoaded = await RunServiceAsync(opts, sys, "service", "start");
+        Assert.Equal(0, startLoaded.ExitCode);
+        Assert.Contains("launchctl kickstart -k gui/501/io.tacitcontext.service", sys.Commands);
+
+        // Re-running install when loaded performs bootout -> wait -> write -> bootstrap.
+        sys.Commands.Clear();
+        sys.LaunchdLoaded = true;
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 4242, managed: true), false, null);
+        var reinstall = await RunServiceAsync(opts, sys, "service", "install");
+        Assert.Equal(0, reinstall.ExitCode);
+        var bootoutIdx = sys.Commands.IndexOf("launchctl bootout gui/501/io.tacitcontext.service");
+        var bootstrapIdx = sys.Commands.FindIndex(c => c.StartsWith("launchctl bootstrap gui/501 ", StringComparison.Ordinal));
+        Assert.True(bootoutIdx >= 0 && bootstrapIdx > bootoutIdx);
+
+        // uninstall removes plist and is idempotent when called a second time.
+        var uninstall1 = await RunServiceAsync(opts, sys, "service", "uninstall");
+        Assert.Equal(0, uninstall1.ExitCode);
+        Assert.False(sys.FileExists(plistPath));
+        var uninstall2 = await RunServiceAsync(opts, sys, "service", "uninstall");
+        Assert.Equal(0, uninstall2.ExitCode);
+    }
+
+    [Fact]
+    public async Task Linux_install_refreshes_active_unit_and_degrades_cleanly_without_systemd()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+            SystemdAvailable = true,
+            SystemdActive = true,
+        };
+        var opts = OptionsFor(_home);
+
+        // Active unit re-install runs daemon-reload + enable + restart.
+        var activeReinstall = await RunServiceAsync(opts, sys, "service", "install");
+        Assert.Equal(0, activeReinstall.ExitCode);
+        Assert.Contains("systemctl --user daemon-reload", sys.Commands);
+        Assert.Contains("systemctl --user enable tacit.service", sys.Commands);
+        Assert.Contains("systemctl --user restart tacit.service", sys.Commands);
+
+        // Inactive unit install runs enable --now.
+        sys.Commands.Clear();
+        sys.SystemdActive = false;
+        var freshInstall = await RunServiceAsync(opts, sys, "service", "install");
+        Assert.Equal(0, freshInstall.ExitCode);
+        Assert.Contains("systemctl --user enable --now tacit.service", sys.Commands);
+
+        // Without systemd user session, change commands fail with exit 1 while status succeeds with serviceManagerAvailable=false.
+        sys.SystemdAvailable = false;
+        var failInstall = await RunServiceAsync(opts, sys, "service", "install");
+        Assert.Equal(1, failInstall.ExitCode);
+        Assert.Contains("tacit serve", failInstall.Stderr, StringComparison.Ordinal);
+
+        var statusWithoutSystemd = await RunServiceAsync(opts, sys, "service", "status", "--json");
+        Assert.Equal(0, statusWithoutSystemd.ExitCode);
+        var statusJson = JsonNode.Parse(statusWithoutSystemd.Stdout)!;
+        Assert.False(statusJson["serviceManagerAvailable"]!.GetValue<bool>());
+        Assert.Equal("stopped", statusJson["ownership"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Windows_stop_checks_ownership_uses_graceful_shutdown_and_falls_back_on_timeout()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.Windows)
+        {
+            ExecutablePath = @"C:\Users\dev\scoop\apps\tacit\current\tacit.exe",
+            WindowsTaskExists = true,
+        };
+        var opts = OptionsFor(_home);
+
+        // External process on the port: stop refuses without calling shutdown.
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 5001, managed: false), false, null);
+        var stopExternal = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(1, stopExternal.ExitCode);
+        Assert.Equal(0, sys.ShutdownCalls);
+
+        // Conflict (different TACIT_HOME): stop refuses without calling shutdown.
+        sys.Probe = new PortProbeResult(true, FakeStatus(Path.Combine(_home.UserHome, "other-home"), pid: 5002, managed: true), false, null);
+        var stopOtherHome = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(1, stopOtherHome.ExitCode);
+        Assert.Equal(0, sys.ShutdownCalls);
+
+        // Managed process on same TACIT_HOME: graceful /api/shutdown succeeds without killing.
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 5003, managed: true), false, null);
+        sys.ShutdownStopsPort = true;
+        var stopGraceful = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(0, stopGraceful.ExitCode);
+        Assert.Equal(1, sys.ShutdownCalls);
+        Assert.Empty(sys.KilledPids);
+
+        // Managed process that ignores shutdown: falls back to schtasks /End + KillProcessTree(pid).
+        sys.Commands.Clear();
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 5004, managed: true), false, null);
+        sys.ShutdownStopsPort = false;
+        var stopFallback = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(0, stopFallback.ExitCode);
+        Assert.Contains(@"schtasks /End /TN \TacitContext\Service", sys.Commands);
+        Assert.Contains(5004, sys.KilledPids);
+    }
+
+    [Fact]
+    public async Task Status_reports_all_four_ownership_states_and_uninstalled_start_fails_cleanly()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS);
+        var opts = OptionsFor(_home);
+
+        // Uninstalled start / restart fail with exit 1.
+        var startMissing = await RunServiceAsync(opts, sys, "service", "start");
+        Assert.Equal(1, startMissing.ExitCode);
+        Assert.Contains("tacit service install", startMissing.Stderr, StringComparison.Ordinal);
+
+        // 1. stopped
+        Assert.Equal("stopped", await ReadOwnershipAsync(opts, sys));
+
+        // 2. managed
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 101, managed: true), false, null);
+        Assert.Equal("managed", await ReadOwnershipAsync(opts, sys));
+
+        // 3. external
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 102, managed: false), false, null);
+        Assert.Equal("external", await ReadOwnershipAsync(opts, sys));
+
+        // 4a. conflict (different TACIT_HOME)
+        sys.Probe = new PortProbeResult(true, FakeStatus(Path.Combine(_home.UserHome, "other"), pid: 103, managed: true), false, null);
+        Assert.Equal("conflict", await ReadOwnershipAsync(opts, sys));
+
+        // 4b. conflict (non-tacit process)
+        sys.Probe = new PortProbeResult(true, null, true, "Port 18888 answered with HTTP 404, not as tacit serve.");
+        Assert.Equal("conflict", await ReadOwnershipAsync(opts, sys));
+    }
+
+    [Fact]
+    public async Task Serve_managed_exits_cleanly_with_code_0_on_loopback_shutdown()
+    {
+        var port = CliHarness.FreePort();
+        var contextDir = Path.Combine(_home.TacitHome, "context");
+        var rawDir = Path.Combine(_home.TacitHome, "raw");
+        Directory.CreateDirectory(contextDir);
+        Directory.CreateDirectory(rawDir);
+        TestHome.Git(contextDir, "init", "-q", "-b", "main");
+        TestHome.Git(rawDir, "init", "-q", "-b", "main");
+        File.WriteAllText(Path.Combine(_home.TacitHome, "config.yaml"), $"""
+            server:
+              port: {port}
+            machine:
+              name: workstation
+            """);
+
+        var opts = OptionsFor(_home);
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var serveTask = CommandLine.RunAsync(["serve", "--managed"], opts, new CliConsole(stdout, stderr), cts.Token);
+
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/api/") };
+        TacitStatus? status = null;
+        for (var i = 0; i < 60 && status is null; i++)
+        {
+            await Task.Delay(100, cts.Token);
+            try
+            {
+                var body = await http.GetStringAsync("status", cts.Token);
+                status = ServiceClient.Parse<TacitStatus>(body);
+            }
+            catch (HttpRequestException)
+            {
+            }
+        }
+
+        Assert.NotNull(status);
+        Assert.True(status!.Managed);
+        Assert.Equal(Environment.ProcessId, status.Pid);
+
+        using var shutdownContent = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var shutdownResponse = await http.PostAsync("shutdown", shutdownContent, cts.Token);
+        Assert.Equal(HttpStatusCode.Accepted, shutdownResponse.StatusCode);
+
+        var exitCode = await serveTask;
+        Assert.Equal(0, exitCode);
+    }
+
+    private static async Task<string> ReadOwnershipAsync(TacitOptions opts, IServiceSystem sys)
+    {
+        var result = await RunServiceAsync(opts, sys, "service", "status", "--json");
+        Assert.Equal(0, result.ExitCode);
+        return JsonNode.Parse(result.Stdout)!["ownership"]!.GetValue<string>();
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunServiceAsync(
+        TacitOptions options, IServiceSystem system, params string[] args)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await CommandLine.RunAsync(args, options, new CliConsole(stdout, stderr), system);
+        return (exit, stdout.ToString(), stderr.ToString());
+    }
+
+    private static TacitOptions OptionsFor(TestHome home) => new()
+    {
+        TacitHome = home.TacitHome,
+        UserHome = home.UserHome,
+        HostName = "workstation",
+        Time = home.Clock,
+    };
+
+    private static TacitStatus FakeStatus(string home, int pid, bool managed) => new(
+        "2.5.0",
+        new TacitFiles(home, Path.Combine(home, "config.yaml"), Path.Combine(home, "logs")),
+        "workstation",
+        null,
+        [new RepoStatus("context", Path.Combine(home, "context"), RepoState.Local, 0, null)],
+        null,
+        null,
+        0,
+        new ContextStatus(0, 0, 0, 0, 0, 0),
+        [],
+        15,
+        null,
+        false,
+        null,
+        0,
+        pid,
+        managed);
+
+    private sealed class FakeServiceSystem(ServicePlatform platform) : IServiceSystem
+    {
+        public ServicePlatform Platform { get; } = platform;
+        public string ExecutablePath { get; set; } = "/usr/local/bin/tacit";
+        public string? PathEnv { get; set; } = "/usr/local/bin:/usr/bin:/bin";
+        public bool LaunchdLoaded { get; set; }
+        public bool SystemdAvailable { get; set; } = true;
+        public bool SystemdActive { get; set; }
+        public bool WindowsTaskExists { get; set; }
+        public bool ShutdownStopsPort { get; set; } = true;
+        public int ShutdownCalls { get; private set; }
+        public List<int> KilledPids { get; } = [];
+        public List<string> Commands { get; } = [];
+        public HashSet<string> ExistingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> WrittenFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> Symlinks { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public PortProbeResult Probe { get; set; } = new(false, null, false, null);
+
+        public string GetUnixUid() => "501";
+        public string GetWindowsUserSid() => "S-1-5-21-1000-2000-3000-1001";
+        public bool FileExists(string path) => ExistingFiles.Contains(path) || WrittenFiles.ContainsKey(path);
+        public void EnsureDirectory(string path) { }
+
+        public void WriteAllText(string path, string content, Encoding encoding)
+        {
+            WrittenFiles[path] = content;
+            ExistingFiles.Add(path);
+        }
+
+        public void DeleteFileIfExists(string path)
+        {
+            WrittenFiles.Remove(path);
+            ExistingFiles.Remove(path);
+        }
+
+        public string? ResolveLinkTarget(string path) => Symlinks.TryGetValue(path, out var target) ? target : null;
+
+        public Task<ProcessOutcome> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        {
+            var full = $"{fileName} {string.Join(' ', arguments)}";
+            Commands.Add(full);
+
+            if (fileName == "launchctl")
+            {
+                if (arguments[0] == "print")
+                    return Task.FromResult(new ProcessOutcome(LaunchdLoaded ? 0 : 113, string.Empty, string.Empty));
+                if (arguments[0] == "bootout")
+                {
+                    LaunchdLoaded = false;
+                    Probe = new PortProbeResult(false, null, false, null);
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
+                if (arguments[0] == "bootstrap")
+                {
+                    LaunchdLoaded = true;
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            if (fileName == "systemctl")
+            {
+                if (arguments.Contains("show-environment"))
+                    return Task.FromResult(new ProcessOutcome(SystemdAvailable ? 0 : 1, string.Empty, SystemdAvailable ? string.Empty : "Failed to connect to bus"));
+                if (arguments.Contains("is-active"))
+                    return Task.FromResult(new ProcessOutcome(SystemdActive ? 0 : 3, string.Empty, string.Empty));
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            if (fileName == "schtasks")
+            {
+                if (arguments[0] == "/Query")
+                    return Task.FromResult(new ProcessOutcome(WindowsTaskExists ? 0 : 1, string.Empty, string.Empty));
+                if (arguments[0] == "/Create")
+                {
+                    WindowsTaskExists = true;
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
+                if (arguments[0] == "/Delete")
+                {
+                    WindowsTaskExists = false;
+                    return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+                }
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+        }
+
+        public bool TryKillProcessTree(int pid)
+        {
+            KilledPids.Add(pid);
+            Probe = new PortProbeResult(false, null, false, null);
+            return true;
+        }
+
+        public Task<PortProbeResult> ProbeStatusAsync(int port, CancellationToken cancellationToken) => Task.FromResult(Probe);
+
+        public Task<bool> RequestShutdownAsync(int port, CancellationToken cancellationToken)
+        {
+            ShutdownCalls++;
+            if (ShutdownStopsPort)
+                Probe = new PortProbeResult(false, null, false, null);
+            return Task.FromResult(true);
+        }
+
+        public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+}
