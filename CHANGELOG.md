@@ -24,6 +24,9 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 - **Derived index upgraded to Schema v2 (automatic lossless rebuild)**: chunks transcripts along logical turns with local question anchors, separates `pages_fts` and weighted three-column `raw_fts`, persists chunk-level timestamps, and raises per-chunk tool indexing to 1,500 characters; upgrades rebuild `cache/index.db` automatically without touching `state/capture.db` cursors.
 - **Controlled multi-chunk decision pooling and same-session probability merging for `raw search`**: applies per-session channel caps with steeper RRF fusion, feeds a 24-slot decision pool (16 distinct sessions reserved plus non-overlapping second chunks) enriched with chunk dates and compact tool digests, and sums same-session Softmax probabilities to improve long-session chunk accuracy and multi-session recall.
 
+### Removed
+- **Secret detection on the `context/` side**: removes the workstream write-time credential block and `tacit check` secret scan, and deletes `--confirm-no-secret` along with the `confirmNoSecret` request field (old calls are rejected as unknown options or fields).
+
 ### Fixed
 - **Shell commands dropped by reference capture plugins**: fixed `claude.py`, `omp.py`, and `antigravity.py` preferring generic descriptions over actual shell command strings when summarizing command tool calls.
 - **Cross-day sessions missed by `--until` filters**: aligned `--since`/`--until` filtering across `tacit raw list`, `raw search`, and `raw find` to test session-interval intersection so multi-day transcripts are not excluded by end-date bounds.

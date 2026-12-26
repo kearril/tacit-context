@@ -42,7 +42,6 @@ internal static class CliHelp
 {
     private static readonly HelpOption JsonOption = new("--json", null, "Print raw JSON from the service");
     private static readonly HelpOption OfflineJsonOption = new("--json", null, "Print machine-readable JSON");
-    private static readonly HelpOption ConfirmNoSecretOption = new("--confirm-no-secret", null, "Confirm the text only looks like a secret");
     private static readonly string[] RawSharedFilterNames = ["--machine", "--client", "--cwd", "--since", "--until"];
 
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Signature, string Summary)> Entries)> RootSections { get; } =
@@ -202,7 +201,6 @@ internal static class CliHelp
                 new("--background", "<text>", "Initial text for the Background section"),
                 new("--conventions", "<text>", "Initial text for the Conventions section"),
                 new("--state", "<text>", "Initial text for the State section"),
-                ConfirmNoSecretOption,
                 JsonOption,
             ],
             [
@@ -223,7 +221,6 @@ internal static class CliHelp
                 new("--conventions", "<text>", "Replace the Conventions section"),
                 new("--state", "<text>", "Replace the State section"),
                 new("--log", "<text>", "Append a dated line to the Log section (latest 4 kept)"),
-                ConfirmNoSecretOption,
                 JsonOption,
             ],
             [

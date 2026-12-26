@@ -307,9 +307,10 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--status", "invalid")).ExitCode);
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--summary", "line1\nline2")).ExitCode);
 
-        const string secret = "ghp_123456789012345678901234567890123456";
-        Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret)).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
+        const string secret = "sk-" + "abcdefghijklmnop1234";
+        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret)).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "x", "--confirm-no-secret")).ExitCode);
 
         // Help flag text inside an option value is written, not intercepted.
         var flagValue = await _cli.RunAsync("ws", "new", "dash-h", "--summary", "Flag test", "--state", "Run tacit -h or --help.");

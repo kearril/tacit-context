@@ -45,19 +45,15 @@ public sealed class ContextWritesTests : IClassFixture<ContextWritesFixture>, ID
     private int Commits() => Exists(".git/HEAD") && TestHome.Git(Context, "rev-list", "--all", "--count").Trim() is var count && int.TryParse(count, out var n) ? n : 0;
 
     [Fact]
-    public async Task Secrets_are_refused_and_pass_with_confirm_no_secret()
+    public async Task Secrets_are_written_without_checks()
     {
-        var commits = Commits();
+        var created = await Writes.NewWorkstreamAsync(new WorkstreamInput("my-app", Summary: "token " + Secret), CancellationToken.None);
 
-        var wsNew = await Writes.NewWorkstreamAsync(new WorkstreamInput("my-app", Summary: "token " + Secret), CancellationToken.None);
+        Assert.Equal(WriteStatus.Written, created.Status);
+        Assert.Contains(Secret, File("workstreams/my-app.md"), StringComparison.Ordinal);
 
-        Assert.Equal(WriteStatus.Refused, wsNew.Status);
-        Assert.Contains("--confirm-no-secret", wsNew.Message, StringComparison.Ordinal);
-        Assert.False(Exists("workstreams/my-app.md"));
-        Assert.Equal(commits, Commits());
-
-        var confirmed = await Writes.NewWorkstreamAsync(new WorkstreamInput("my-app", Summary: "example " + Secret, ConfirmNoSecret: true), CancellationToken.None);
-        Assert.Equal(WriteStatus.Written, confirmed.Status);
+        var updated = await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", State: "token " + Secret), CancellationToken.None);
+        Assert.Equal(WriteStatus.Written, updated.Status);
         Assert.Contains(Secret, File("workstreams/my-app.md"), StringComparison.Ordinal);
     }
 
@@ -127,11 +123,6 @@ public sealed class ContextWritesTests : IClassFixture<ContextWritesFixture>, ID
         Assert.Equal(WriteStatus.Refused, (await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", Summary: "a\nb"), CancellationToken.None)).Status);
         Assert.Equal(WriteStatus.Refused, (await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", Summary: "   "), CancellationToken.None)).Status);
         Assert.Equal(WriteStatus.Refused, (await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", Log: "   "), CancellationToken.None)).Status);
-
-        var secret = await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", State: "token " + Secret), CancellationToken.None);
-        Assert.Equal(WriteStatus.Refused, secret.Status);
-        var confirmed = await Writes.UpdateWorkstreamAsync(new WorkstreamInput("my-app", State: "token " + Secret, ConfirmNoSecret: true), CancellationToken.None);
-        Assert.Equal(WriteStatus.Written, confirmed.Status);
     }
 
     [Fact]

@@ -1,61 +1,9 @@
 using System.Text.RegularExpressions;
-using TacitContext.Core.Decisions;
 using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Tests;
 
 // Token-shaped literals are split so repository secret scanners do not flag the fixtures themselves.
-public sealed class CredentialCheckTests
-{
-    [Theory]
-    [InlineData("key sk-" + "proj-abcdefghijklmnopqrstuv", "API key")]
-    [InlineData("token ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789", "GitHub token")]
-    [InlineData("id AKIA" + "IOSFODNN7EXAMPLE here", "AWS access key")]
-    [InlineData("slack xoxb-" + "1234567890-abcdefghij", "service token")]
-    [InlineData("jwt eyJ" + "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk123", "JWT")]
-    [InlineData("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "private key")]
-    [InlineData("dsn postgres://admin:" + "hunter2pass@db.example.com/app", "credentials in a URL")]
-    [InlineData("Authorization: Bearer " + "abc123def456", "bearer token")]
-    [InlineData("password=" + "hunter2", "password")]
-    [InlineData("DB_TOKEN: " + "abc123xyz", "assigned secret")]
-    [InlineData("blob QWxhZGRpbjpvcGVuIHNlc2FtZQ0123ABCdefGHIjklMNO", "long base64 value")]
-    public void Each_credential_format_is_reported_once_with_its_kind(string text, string kind)
-    {
-        var found = CredentialCheck.Find([new WrittenText("persona.md", text)]);
-
-        var finding = Assert.Single(found);
-        Assert.StartsWith($"Possible {kind} in persona.md: ", finding, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("password=<your-password>")]
-    [InlineData("api_key: ${API_KEY}")]
-    [InlineData("token: xxxx1234")]
-    [InlineData("max_tokens=4096000")]
-    [InlineData("commit e3b0c44298fc1c149afbf4c8996fb92427ae41e4")]
-    [InlineData("Use Bearer authentication for the API.")]
-    [InlineData("clone https://user@example.com/repo.git")]
-    public void Placeholders_and_ordinary_technical_text_pass(string text)
-    {
-        Assert.Empty(CredentialCheck.Find([new WrittenText("persona.md", text)]));
-    }
-
-    [Fact]
-    public void Regex_timeout_reports_a_timeout_finding_for_that_kind()
-    {
-        var slow = new Regex(@"(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(10));
-        var input = new string('a', 40) + "!";
-
-        var found = CredentialCheck.Scan(
-            input,
-            [("slow rule", slow)],
-            (kind, value) => $"{kind}:{value}",
-            kind => $"timeout:{kind}");
-
-        Assert.Equal(["timeout:slow rule"], found);
-    }
-}
-
 public sealed class RedactionTests
 {
     [Theory]

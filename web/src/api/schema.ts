@@ -2597,8 +2597,6 @@ export interface components {
             conventions?: null | string;
             state?: null | string;
             log?: null | string;
-            /** @default false */
-            confirmNoSecret?: boolean;
         };
         WorkstreamDocument: {
             name: string;

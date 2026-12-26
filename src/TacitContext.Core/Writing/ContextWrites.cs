@@ -1,4 +1,3 @@
-using TacitContext.Core.Decisions;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Git;
 using TacitContext.Core.Injection;
@@ -9,7 +8,7 @@ internal enum WriteStatus
 {
     Written,
 
-    /// <summary>The request cannot be done as asked: bad input, a missing or existing target, a secret, a broken file.</summary>
+    /// <summary>The request cannot be done as asked: bad input, a missing or existing target, a broken file.</summary>
     Refused,
 }
 
@@ -27,8 +26,7 @@ internal sealed record WorkstreamInput(
     string? Background = null,
     string? Conventions = null,
     string? State = null,
-    string? Log = null,
-    bool ConfirmNoSecret = false);
+    string? Log = null);
 
 /// <summary>
 /// One write as the main session asked it. Writes are recorded so that, when a pull conflicts with commits not yet
@@ -55,7 +53,7 @@ internal sealed record WriteOp(
 internal sealed record WriteHooks(Func<Func<Task<WriteResult>>, CancellationToken, Task<WriteResult>> AroundAsync, Action<WriteOp> Committed);
 
 /// <summary>
-/// Service writes to context/: workstreams. Each write is checked for secrets and lands as one commit.
+/// Service writes to context/: workstreams. Each write lands as one commit.
 /// Nothing here deletes a file or rewrites what the user did not ask for; a file the parser reports problems in is
 /// refused rather than re-rendered.
 /// </summary>
@@ -76,7 +74,7 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
         RunAsync(new WriteOp(WriteOp.WorkstreamUpdate, Workstream: input), cancellationToken);
 
     /// <summary>
-    /// Does a recorded write again after its commit was dropped, with the secret check, and dated as first written.
+    /// Does a recorded write again after its commit was dropped, and dated as first written.
     /// Returns the new commit, or null when the write no longer applies or changed nothing. Only for the context sync,
     /// which holds the lock every write runs under.
     /// </summary>
@@ -150,8 +148,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
             return WriteResult.Refuse("A new workstream needs a summary.");
         if (IsMultiline(input.Summary))
             return WriteResult.Refuse("A summary is one line.");
-        if (Secrets(input) is { } secret)
-            return secret;
 
         var body = MarkdownEdit.Body(WorkstreamEdit.Skeleton());
         if (input.Background is not null)
@@ -187,8 +183,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
         var path = WorkstreamPath(input.Name);
         if (!File.Exists(path))
             return WriteResult.Refuse($"Workstream {input.Name} does not exist. Use ws new to create it.");
-        if (Secrets(input) is { } secret)
-            return secret;
         if (Read(path) is not { } text)
             return Unreadable($"workstreams/{input.Name}.md");
         var workstream = WorkstreamText.Parse(text);
@@ -213,23 +207,6 @@ internal sealed class ContextWrites(string contextPath, string machine, TimeProv
     }
 
     private static bool IsMultiline(string value) => value.Contains('\n') || value.Contains('\r');
-
-    private static WriteResult? Secrets(WorkstreamInput input) =>
-        input.ConfirmNoSecret
-            ? null
-            : Secrets([
-                new WrittenText("summary", input.Summary ?? ""),
-                new WrittenText("background", input.Background ?? ""),
-                new WrittenText("conventions", input.Conventions ?? ""),
-                new WrittenText("state", input.State ?? ""),
-                new WrittenText("log", input.Log ?? ""),
-            ]);
-
-    private static WriteResult? Secrets(IReadOnlyList<WrittenText> texts) =>
-        CredentialCheck.Find(texts) is { Count: > 0 } found
-            ? WriteResult.Refuse(string.Join('\n', found)
-                + "\nRemove the secret and write again. If it is not a real secret (an example, a hash), add --confirm-no-secret.")
-            : null;
 
     private static WriteResult? Broken(IReadOnlyList<Formats.FormatIssue> problems, string file) =>
         problems.Count == 0

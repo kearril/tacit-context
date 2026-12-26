@@ -69,7 +69,7 @@ tacit serve
 
 ```bash
 tacit status   # 查看服务状态、双仓同步、客户端注入与向量覆盖率
-tacit check    # 离线校验配置、Markdown 结构、[[slug]] 死链与凭据泄露
+tacit check    # 离线校验配置、Markdown 结构与 [[slug]] 死链
 tacit probe    # 实测已配置的嵌入与决策模型端点
 ```
 
@@ -95,7 +95,7 @@ tacit probe    # 实测已配置的嵌入与决策模型端点
 - **Pages（知识沉淀）** — 存放在 `context/pages/<slug>.md`。个人常青知识库（技术决策、排错经验、调研笔记等），支持 `[[slug]]` 互链。默认不注入对话，按需经独立 Pages 管道检索与精读。
 - **Transcripts（原始对话）** — 存放在独立私有仓 `raw/`（脱敏 JSONL）。外部采集插件在后台自动归档各端原始对话，落盘前由宿主强制脱敏凭据；**永不自动注入对话**，仅作兜底回查。
 
-> **延伸用法（网页对话 / 云端只读共享）**：由于 `context/` 是独立于 `raw/`、体积精炼且经 `tacit check` 凭据校验的纯 Markdown 私有 Git 仓库，除了本地 CLI 客户端外，你也可以直接将其远端私有仓连接到支持读取 GitHub 私有仓库的网页对话或移动端 AI 客户端（如 Claude、ChatGPT、Gemini、Grok Bot、Muse 等），作为只读高层背景跨生态共享（仅接入 `context/`、勿接入 `raw/`；日常修改与写回仍保留在本地客户端与 Git 工作流中）。
+> **延伸用法（网页对话 / 云端只读共享）**：由于 `context/` 是独立于 `raw/`、体积精炼的纯 Markdown 私有 Git 仓库，除了本地 CLI 客户端外，你也可以直接将其远端私有仓连接到支持读取 GitHub 私有仓库的网页对话或移动端 AI 客户端（如 Claude、ChatGPT、Gemini、Grok Bot、Muse 等），作为只读高层背景跨生态共享（仅接入 `context/`、勿接入 `raw/`；日常修改与写回仍保留在本地客户端与 Git 工作流中）。
 
 ### 实际效果一览
 

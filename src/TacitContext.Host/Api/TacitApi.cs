@@ -82,9 +82,10 @@ internal sealed record RawSearchHit(
 
 internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record WorkstreamBody(
     string? Name = null, string? Status = null, string? Summary = null, string? Background = null, string? Conventions = null,
-    string? State = null, string? Log = null, bool ConfirmNoSecret = false);
+    string? State = null, string? Log = null);
 
 internal sealed record SyncBody(SyncTarget Repo = SyncTarget.All);
 
@@ -310,7 +311,7 @@ internal static class TacitApi
         {
             var body = await Body<WorkstreamBody>(context);
             return Written(await writes.NewWorkstreamAsync(
-                new WorkstreamInput(body.Name ?? "", Summary: body.Summary, Background: body.Background, Conventions: body.Conventions, State: body.State, ConfirmNoSecret: body.ConfirmNoSecret),
+                new WorkstreamInput(body.Name ?? "", Summary: body.Summary, Background: body.Background, Conventions: body.Conventions, State: body.State),
                 context.RequestAborted));
         }).Accepts<WorkstreamBody>("application/json").Writes();
         api.MapGet("/workstreams/{name}", (string name) => Reply(reads.Workstream(name) ?? throw NotFound($"There is no workstream {name}.")))
@@ -319,7 +320,7 @@ internal static class TacitApi
         {
             var body = await Body<WorkstreamBody>(context);
             return Written(await writes.UpdateWorkstreamAsync(
-                new WorkstreamInput(name, body.Status, body.Summary, body.Background, body.Conventions, body.State, body.Log, body.ConfirmNoSecret),
+                new WorkstreamInput(name, body.Status, body.Summary, body.Background, body.Conventions, body.State, body.Log),
                 context.RequestAborted));
         }).Accepts<WorkstreamBody>("application/json").Writes();
 

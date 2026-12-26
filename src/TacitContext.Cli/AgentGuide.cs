@@ -172,7 +172,7 @@ internal static class AgentGuide
 
         ## Workstreams (`workstreams/<name>.md`)
 
-        - `tacit ws` commits atomically; `--background`, `--conventions`, and `--state` REPLACE their entire section, while `--log` appends a dated line (latest 4 kept). Pass `--confirm-no-secret` only on a verified false positive.
+        - `tacit ws` commits atomically; `--background`, `--conventions`, and `--state` REPLACE their entire section, while `--log` appends a dated line (latest 4 kept).
         - For small in-place edits, adding `[[slug]]` links, or custom sections, edit the file directly (or read via `tacit ws show <name>` first).
           tacit ws new <name> --summary "<one line>" [--background ...] [--conventions ...] [--state ...]
           tacit ws update <name> [--status active|paused|done] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log "<what happened>"]
