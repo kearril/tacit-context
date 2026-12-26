@@ -83,7 +83,6 @@ internal static class TranscriptScanner
                 continue;
 
             var parsed = ParseOutlineFields(line, needHeaderTitle: metaTitle is null, needHeaderCwd: cwd is null);
-            var normalizedTs = TranscriptCollector.NormalizeTimestamp(parsed.Ts);
             if (parsed.Role == LineRole.Meta)
             {
                 if (metaTitle is null && !string.IsNullOrWhiteSpace(parsed.Title))
@@ -101,7 +100,7 @@ internal static class TranscriptScanner
                 hasOpenTurn = true;
                 turnFrom = lineNumber;
                 turnTo = lineNumber;
-                turnTs = normalizedTs;
+                turnTs = TranscriptCollector.NormalizeTimestamp(parsed.Ts);
                 turnUserPreview = PreviewFirstLine(parsed.Text, OutlinePreviewLength);
                 turnAssistantPreview = null;
                 turnAssistantChars = 0;
@@ -117,7 +116,7 @@ internal static class TranscriptScanner
                 hasOpenTurn = true;
                 turnFrom = lineNumber;
                 turnTo = lineNumber;
-                turnTs = normalizedTs;
+                turnTs = TranscriptCollector.NormalizeTimestamp(parsed.Ts);
                 turnUserPreview = null;
                 turnAssistantPreview = null;
                 turnAssistantChars = 0;
@@ -126,7 +125,7 @@ internal static class TranscriptScanner
             else
             {
                 turnTo = lineNumber;
-                turnTs ??= normalizedTs;
+                turnTs ??= TranscriptCollector.NormalizeTimestamp(parsed.Ts);
             }
 
             if (parsed.Role == LineRole.Tool)
@@ -135,8 +134,8 @@ internal static class TranscriptScanner
             }
             else if (parsed.Role == LineRole.Assistant && parsed.Text is { } rawText)
             {
-                var trimmed = rawText.Trim();
-                if (trimmed.Length > 0)
+                var trimmed = rawText.AsSpan().Trim();
+                if (!trimmed.IsEmpty)
                 {
                     turnAssistantChars += trimmed.Length;
                     if (PreviewFirstLine(trimmed, OutlinePreviewLength) is { } preview)
@@ -209,29 +208,66 @@ internal static class TranscriptScanner
     /// Returns the first non-blank line of <paramref name="text"/> with whitespace collapsed, safely truncated to
     /// <paramref name="maxLength"/> UTF-16 code units without splitting surrogate pairs.
     /// </summary>
-    internal static string? PreviewFirstLine(string? text, int maxLength)
+    internal static string? PreviewFirstLine(string? text, int maxLength) =>
+        string.IsNullOrWhiteSpace(text) ? null : PreviewFirstLine(text.AsSpan(), maxLength);
+
+    internal static string? PreviewFirstLine(ReadOnlySpan<char> text, int maxLength)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (text.IsWhiteSpace())
             return null;
 
-        var start = 0;
-        while (start < text.Length)
+        while (!text.IsEmpty)
         {
-            var end = text.IndexOfAny(['\r', '\n'], start);
-            var slice = end < 0 ? text.AsSpan(start) : text.AsSpan(start, end - start);
+            var end = text.IndexOfAny('\r', '\n');
+            var slice = end < 0 ? text : text[..end];
             if (!slice.IsWhiteSpace())
-            {
-                var collapsed = IndexText.CollapseWhitespace(slice.ToString());
-                if (collapsed.Length == 0)
-                    return null;
-                return SafeTruncate(collapsed, maxLength);
-            }
+                return CollapseAndTruncate(slice, maxLength);
             if (end < 0)
                 break;
-            start = end + 1;
+            text = text[(end + 1)..];
         }
 
         return null;
+    }
+
+    private static string? CollapseAndTruncate(ReadOnlySpan<char> slice, int maxLength)
+    {
+        Span<char> buffer = maxLength <= 256 ? stackalloc char[maxLength + 1] : new char[maxLength + 1];
+        var len = 0;
+        var pendingSpace = false;
+
+        foreach (var c in slice)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (len > 0)
+                    pendingSpace = true;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                if (len == maxLength)
+                    return TruncateBuffer(buffer, maxLength);
+                buffer[len++] = ' ';
+                pendingSpace = false;
+            }
+
+            if (len == maxLength)
+                return TruncateBuffer(buffer, maxLength);
+            buffer[len++] = c;
+        }
+
+        return len == 0 ? null : new string(buffer[..len]);
+    }
+
+    private static string TruncateBuffer(Span<char> buffer, int maxLength)
+    {
+        var cut = Math.Max(1, maxLength - 1);
+        if (cut > 0 && char.IsHighSurrogate(buffer[cut - 1]))
+            cut--;
+        buffer[cut] = '…';
+        return new string(buffer[..(cut + 1)]);
     }
 
     /// <summary>Splits transcript text into 1-based physical lines, stripping only a single trailing line-break slot.</summary>
