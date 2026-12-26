@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using TacitContext.Cli.Service;
 using TacitContext.Core;
@@ -234,6 +233,70 @@ public sealed class ServiceCommandTests : IDisposable
         Assert.Equal(0, stopFallback.ExitCode);
         Assert.Contains(@"schtasks /End /TN \TacitContext\Service", sys.Commands);
         Assert.Contains(5004, sys.KilledPids);
+
+        // If the port still stays reachable after fallback termination, stop fails with exit 1 instead of silently succeeding.
+        sys.Commands.Clear();
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 5005, managed: true), false, null);
+        sys.KillStopsPort = false;
+        var stopStuck = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(1, stopStuck.ExitCode);
+        Assert.Contains("Failed to stop service", stopStuck.Stderr, StringComparison.Ordinal);
+        sys.KillStopsPort = true;
+    }
+
+    [Fact]
+    public async Task Windows_install_cleans_temp_xml_and_restart_ends_old_task_after_port_change()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.Windows)
+        {
+            ExecutablePath = @"C:\Users\dev\scoop\apps\tacit\current\tacit.exe",
+        };
+        var opts = OptionsFor(_home);
+
+        var install = await RunServiceAsync(opts, sys, "service", "install", "--json");
+        Assert.Equal(0, install.ExitCode);
+        Assert.Contains(sys.Commands, c => c.StartsWith("schtasks /Create /XML ", StringComparison.Ordinal) && c.Contains(@"/TN \TacitContext\Service /F", StringComparison.Ordinal));
+        Assert.Contains(@"schtasks /Run /TN \TacitContext\Service", sys.Commands);
+        Assert.Empty(sys.WrittenFiles); // Temp XML removed in finally.
+
+        // Port changed so new port probes as stopped: restart still calls schtasks /End before /Run so IgnoreNew does not skip it.
+        sys.Commands.Clear();
+        sys.Probe = new PortProbeResult(false, null, false, null);
+        var restart = await RunServiceAsync(opts, sys, "service", "restart", "--json");
+        Assert.Equal(0, restart.ExitCode);
+        var endIdx = sys.Commands.IndexOf(@"schtasks /End /TN \TacitContext\Service");
+        var runIdx = sys.Commands.IndexOf(@"schtasks /Run /TN \TacitContext\Service");
+        Assert.True(endIdx >= 0 && runIdx > endIdx);
+    }
+
+    [Fact]
+    public async Task Restart_and_idempotent_start_stop_enforce_preconditions()
+    {
+        var sys = new FakeServiceSystem(ServicePlatform.MacOS);
+        var opts = OptionsFor(_home);
+
+        // Uninstalled restart fails with exit 1.
+        var restartMissing = await RunServiceAsync(opts, sys, "service", "restart");
+        Assert.Equal(1, restartMissing.ExitCode);
+        Assert.Contains("tacit service install", restartMissing.Stderr, StringComparison.Ordinal);
+
+        // Stopped stop is idempotent (exit 0).
+        var stopIdle = await RunServiceAsync(opts, sys, "service", "stop");
+        Assert.Equal(0, stopIdle.ExitCode);
+
+        // Installed + already running managed start is idempotent (exit 0 without calling launchctl kickstart/bootstrap).
+        var install = await RunServiceAsync(opts, sys, "service", "install", "--no-start");
+        Assert.Equal(0, install.ExitCode);
+        sys.Commands.Clear();
+        sys.Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 777, managed: true), false, null);
+        var startIdempotent = await RunServiceAsync(opts, sys, "service", "start");
+        Assert.Equal(0, startIdempotent.ExitCode);
+        Assert.DoesNotContain(sys.Commands, c => c.Contains("bootstrap", StringComparison.Ordinal) || c.Contains("kickstart", StringComparison.Ordinal));
+
+        // Conflict blocks restart with exit 1.
+        sys.Probe = new PortProbeResult(true, null, true, "Port 18888 occupied");
+        var restartConflict = await RunServiceAsync(opts, sys, "service", "restart");
+        Assert.Equal(1, restartConflict.ExitCode);
     }
 
     [Fact]
@@ -288,7 +351,9 @@ public sealed class ServiceCommandTests : IDisposable
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var serveTask = CommandLine.RunAsync(["serve", "--managed"], opts, new CliConsole(stdout, stderr), cts.Token);
+        // Exercise --home override and ServiceManaged from options (TACIT_SERVICE_MANAGED=1 path).
+        var customHomeOpts = opts with { TacitHome = Path.Combine(_home.UserHome, "unused-default"), ServiceManaged = true };
+        var serveTask = CommandLine.RunAsync(["serve", "--home", _home.TacitHome], customHomeOpts, new CliConsole(stdout, stderr), cts.Token);
 
         using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/api/") };
         TacitStatus? status = null;
@@ -370,6 +435,7 @@ public sealed class ServiceCommandTests : IDisposable
         public bool SystemdActive { get; set; }
         public bool WindowsTaskExists { get; set; }
         public bool ShutdownStopsPort { get; set; } = true;
+        public bool KillStopsPort { get; set; } = true;
         public int ShutdownCalls { get; private set; }
         public List<int> KilledPids { get; } = [];
         public List<string> Commands { get; } = [];
@@ -452,7 +518,8 @@ public sealed class ServiceCommandTests : IDisposable
         public bool TryKillProcessTree(int pid)
         {
             KilledPids.Add(pid);
-            Probe = new PortProbeResult(false, null, false, null);
+            if (KillStopsPort)
+                Probe = new PortProbeResult(false, null, false, null);
             return true;
         }
 

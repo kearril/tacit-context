@@ -1,11 +1,10 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using TacitContext.Core.Service;
-using TacitContext.Host.Api;
 
 namespace TacitContext.Cli.Service;
 
@@ -158,14 +157,28 @@ internal sealed class RealServiceSystem : IServiceSystem
                 return new PortProbeResult(true, status, false, null);
             return new PortProbeResult(true, null, true, $"Port {port} answered with HTTP {(int)response.StatusCode}, not as tacit serve.");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException e) when (IsConnectionRefused(e))
         {
             return new PortProbeResult(false, null, false, null);
+        }
+        catch (HttpRequestException e)
+        {
+            return new PortProbeResult(true, null, true, $"Port {port} is in use by another program ({e.GetBaseException().Message}).");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return new PortProbeResult(true, null, true, $"Port {port} accepted a connection but did not answer within {ProbeTimeout.TotalSeconds:0}s.");
         }
+    }
+
+    private static bool IsConnectionRefused(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+                return true;
+        }
+        return false;
     }
 
     public async Task<bool> RequestShutdownAsync(int port, CancellationToken cancellationToken)

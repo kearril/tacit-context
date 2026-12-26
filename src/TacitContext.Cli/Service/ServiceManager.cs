@@ -251,7 +251,15 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
                 break;
             case ServicePlatform.Windows:
                 if (ownership == ServiceOwnership.Managed)
+                {
                     await StopManagedWindowsAsync(port, probe.Status!.Pid, installed: true, cancellationToken);
+                }
+                else
+                {
+                    // When server.port changed in config.yaml, the new port reports stopped while the old task instance may still run.
+                    await system.RunAsync("schtasks", ["/End", "/TN", ServiceName], cancellationToken);
+                    await system.DelayAsync(PollInterval, cancellationToken);
+                }
                 await RequireSuccessAsync("schtasks", ["/Run", "/TN", ServiceName], "Failed to start scheduled task", cancellationToken);
                 break;
         }
@@ -425,6 +433,8 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
                 return;
             await system.DelayAsync(PollInterval, cancellationToken);
         }
+
+        throw new ServiceException($"Failed to stop service '{ServiceName}' (PID {verifiedPid}) on port {port}.");
     }
 
     private async Task<(bool ManagerAvailable, bool Installed)> QueryServiceRegistrationAsync(CancellationToken cancellationToken)
