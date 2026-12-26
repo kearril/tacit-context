@@ -12,6 +12,14 @@ pub enum UiMessage {
     Quit,
 }
 
+pub fn attach_parent_console() {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 pub fn configure_no_window(cmd: &mut Command) {
     #[cfg(target_os = "windows")]
     {
@@ -64,6 +72,9 @@ fn apply_snapshot(
         widgets.apply(&model);
         let _ = tray.set_tooltip(Some(&model.tooltip));
         *last_model = model;
+    } else {
+        // Native CheckMenuItem flips visually on click; always resync so failed toggles revert immediately.
+        widgets.sync_start_at_login(model.start_at_login_checked);
     }
 
     let badge = snapshot.icon_badge();
@@ -106,37 +117,43 @@ pub fn run_event_loop(
     let menu_rx = MenuEvent::receiver();
 
     loop {
-        while let Ok(msg) = ui_rx.try_recv() {
-            match msg {
-                UiMessage::Update(snapshot) => {
-                    apply_snapshot(
-                        &tray,
-                        &mut widgets,
-                        &mut last_model,
-                        &mut last_badge,
-                        &snapshot,
-                    );
+        let should_quit = objc2::rc::autoreleasepool(|_| {
+            while let Ok(msg) = ui_rx.try_recv() {
+                match msg {
+                    UiMessage::Update(snapshot) => {
+                        apply_snapshot(
+                            &tray,
+                            &mut widgets,
+                            &mut last_model,
+                            &mut last_badge,
+                            &snapshot,
+                        );
+                    }
+                    UiMessage::Quit => return true,
                 }
-                UiMessage::Quit => return Ok(()),
             }
-        }
 
-        while let Ok(event) = menu_rx.try_recv() {
-            on_menu_event(event.id.0);
-        }
+            while let Ok(event) = menu_rx.try_recv() {
+                on_menu_event(event.id.0);
+            }
 
-        let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
-        // Drain one AppKit event slice so NSMenu stays responsive while polling channels.
-        let event = unsafe {
-            app.nextEventMatchingMask_untilDate_inMode_dequeue(
-                NSEventMask::Any,
-                Some(&until),
-                NSDefaultRunLoopMode,
-                true,
-            )
-        };
-        if let Some(ev) = event {
-            app.sendEvent(&ev);
+            let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
+            // Drain one AppKit event slice so NSMenu stays responsive while polling channels.
+            let event = unsafe {
+                app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                    NSEventMask::Any,
+                    Some(&until),
+                    NSDefaultRunLoopMode,
+                    true,
+                )
+            };
+            if let Some(ev) = event {
+                app.sendEvent(&ev);
+            }
+            false
+        });
+        if should_quit {
+            return Ok(());
         }
     }
 }

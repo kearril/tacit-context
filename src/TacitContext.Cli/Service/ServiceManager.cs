@@ -546,11 +546,11 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
         if (await IsLaunchdLoadedAsync(domainTarget, cancellationToken))
             await system.RunAsync("launchctl", ["bootout", domainTarget], cancellationToken);
 
-        system.EnsureDirectory(Path.GetDirectoryName(TrayConfigPath)!);
-        var plist = ServiceTemplates.RenderMacTrayLaunchdPlist(TrayServiceName, trayExecutablePath, options.TacitHome, IsCustomTacitHome, system.PathEnv);
-        system.WriteAllText(TrayConfigPath, plist, Utf8NoBom);
-
         WriteMacAppBundle(trayExecutablePath);
+
+        system.EnsureDirectory(Path.GetDirectoryName(TrayConfigPath)!);
+        var plist = ServiceTemplates.RenderMacTrayLaunchdPlist(TrayServiceName, MacAppPath, options.TacitHome, IsCustomTacitHome, system.PathEnv);
+        system.WriteAllText(TrayConfigPath, plist, Utf8NoBom);
 
         if (!noStart)
         {
@@ -584,11 +584,12 @@ internal sealed class ServiceManager(TacitOptions options, IServiceSystem system
         switch (system.Platform)
         {
             case ServicePlatform.MacOS:
+                // Remove files before bootout so cleanup still completes even if bootout signals an agent process.
+                system.DeleteFileIfExists(TrayConfigPath);
+                system.DeleteDirectoryIfExists(MacAppPath);
                 var domainTarget = $"gui/{system.GetUnixUid()}/{TrayServiceName}";
                 if (await IsLaunchdLoadedAsync(domainTarget, cancellationToken))
                     await system.RunAsync("launchctl", ["bootout", domainTarget], cancellationToken);
-                system.DeleteFileIfExists(TrayConfigPath);
-                system.DeleteDirectoryIfExists(MacAppPath);
                 break;
             case ServicePlatform.Linux:
                 system.DeleteFileIfExists(TrayConfigPath);

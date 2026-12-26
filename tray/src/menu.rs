@@ -73,7 +73,13 @@ impl MenuModel {
             "Quit Tray".to_string()
         };
 
-        let tooltip = format!("TacitContext — {status_line}");
+        let tooltip = if s.ownership == Ownership::Conflict
+            && let Some(detail) = s.detail.as_deref()
+        {
+            format!("TacitContext — {detail}")
+        } else {
+            format!("TacitContext — {status_line}")
+        };
 
         Self {
             status_line,
@@ -210,6 +216,10 @@ impl TrayMenuWidgets {
         self.check_updates_item
             .set_enabled(model.check_updates_enabled);
         self.quit_item.set_text(&model.quit_label);
+    }
+
+    pub fn sync_start_at_login(&self, checked: bool) {
+        self.start_at_login_item.set_checked(checked);
     }
 }
 

@@ -41,6 +41,16 @@ struct Controller {
     ui_tx: Sender<UiMessage>,
 }
 
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            stop_serve_child(&mut child, self.snapshot.port);
+        }
+    }
+}
+
 impl Controller {
     fn new(config: LaunchConfig, ui_tx: Sender<UiMessage>) -> Self {
         let tacit_home = resolve_tacit_home(config.home_override.as_deref());
@@ -148,11 +158,15 @@ impl Controller {
         }
         for _ in 0..25 {
             std::thread::sleep(Duration::from_millis(150));
-            self.refresh(false, true);
-            if matches!(
-                self.snapshot.ownership,
-                Ownership::Service | Ownership::Tray
-            ) {
+            let probe = probe_status(self.snapshot.port);
+            let child_pid = self.live_child_pid();
+            let (ownership, version, detail) =
+                classify_ownership(&probe, &self.tacit_home, child_pid);
+            self.snapshot.ownership = ownership;
+            self.snapshot.version = version;
+            self.snapshot.detail = detail;
+            self.push_ui();
+            if matches!(ownership, Ownership::Service | Ownership::Tray) {
                 break;
             }
         }
@@ -246,14 +260,14 @@ impl Controller {
         let current = self.snapshot.version.clone().unwrap_or_default();
         match check_update(self.snapshot.port, manual) {
             Ok(release) => {
-                if is_newer_version(&release.version, &current) {
+                if is_newer_version(&release.latest_version, &current) {
                     self.snapshot.update = UpdateState::Available {
-                        version: release.version,
-                        url: release.url,
+                        version: release.latest_version,
+                        url: release.release_url,
                     };
                 } else if manual {
                     let display = if current.is_empty() {
-                        release.version
+                        release.latest_version
                     } else {
                         current
                     };
@@ -296,8 +310,8 @@ impl Controller {
             }
             ID_CHECK_UPDATES => self.run_update_check(true),
             ID_QUIT => {
-                if self.snapshot.ownership == Ownership::Tray
-                    && let Some(mut child) = self.child.take()
+                if let Some(mut child) = self.child.take()
+                    && matches!(child.try_wait(), Ok(None))
                 {
                     stop_serve_child(&mut child, self.snapshot.port);
                 }
@@ -345,15 +359,18 @@ impl Controller {
 fn main() -> ExitCode {
     let config = match parse_args(std::env::args().skip(1)) {
         Ok(CliAction::ShowVersion) => {
+            platform::attach_parent_console();
             println!("{}", version_line());
             return ExitCode::SUCCESS;
         }
         Ok(CliAction::ShowHelp) => {
+            platform::attach_parent_console();
             print!("{}", help_text());
             return ExitCode::SUCCESS;
         }
         Ok(CliAction::Run(cfg)) => cfg,
         Err(msg) => {
+            platform::attach_parent_console();
             eprintln!("{msg}");
             return ExitCode::from(2);
         }

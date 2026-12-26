@@ -32,9 +32,10 @@ struct ServiceStatusDto {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct LatestReleaseDto {
-    pub version: String,
-    pub url: String,
+    pub latest_version: String,
+    pub release_url: String,
 }
 
 pub fn resolve_tacit_home(home_override: Option<&Path>) -> PathBuf {
@@ -302,5 +303,29 @@ server:
         assert!(!is_newer_version("2.5.0", "2.5.0"));
         assert!(!is_newer_version("2.4.9", "2.5.0"));
         assert!(is_newer_version("2.5.0", "2.4.1-alpha.0.3"));
+    }
+
+    #[test]
+    fn deserializes_real_backend_json_payloads() {
+        let status_json = r#"{"version":"2.5.0","files":{"home":"/home/dev/.tacit","config":"/home/dev/.tacit/config.yaml","logs":"/home/dev/.tacit/logs"},"pid":4242,"managed":true}"#;
+        let status: ApiStatusDto = serde_json::from_str(status_json).unwrap();
+        assert_eq!(status.version, "2.5.0");
+        assert_eq!(status.files.home, "/home/dev/.tacit");
+        assert_eq!(status.pid, 4242);
+        assert!(status.managed);
+
+        let service_json = r#"{"platform":"macos","serviceName":"io.tacitcontext.service","configPath":"/tmp/a.plist","serviceManagerAvailable":true,"installed":true,"ownership":"managed","port":18888,"pid":4242,"managed":true,"version":"2.5.0","detail":null,"trayInstalled":true,"trayConfigPath":"/tmp/t.plist"}"#;
+        let svc: ServiceStatusDto = serde_json::from_str(service_json).unwrap();
+        assert!(svc.installed);
+        assert!(svc.tray_installed);
+        assert_eq!(svc.port, 18888);
+
+        let release_json = r#"{"latestVersion":"2.6.0","releaseUrl":"https://github.com/kearril/tacit-context/releases/tag/v2.6.0","checkedAt":"2026-12-26T00:00:00Z"}"#;
+        let rel: LatestReleaseDto = serde_json::from_str(release_json).unwrap();
+        assert_eq!(rel.latest_version, "2.6.0");
+        assert_eq!(
+            rel.release_url,
+            "https://github.com/kearril/tacit-context/releases/tag/v2.6.0"
+        );
     }
 }

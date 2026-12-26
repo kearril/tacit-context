@@ -460,14 +460,15 @@ public sealed class ServiceCommandTests : IDisposable
         Assert.True(installJson["trayInstalled"]!.GetValue<bool>());
 
         var trayPlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.tray.plist");
+        var appDir = Path.Combine(opts.UserHome, "Applications", "io.tacitcontext.test.app");
         Assert.True(sys.WrittenFiles.TryGetValue(trayPlistPath, out var trayPlist));
         Assert.Contains("<key>KeepAlive</key>", trayPlist, StringComparison.Ordinal);
         Assert.Contains("<false/>", trayPlist, StringComparison.Ordinal);
         Assert.Contains("<key>LimitLoadToSessionType</key>", trayPlist, StringComparison.Ordinal);
         Assert.Contains("<string>Aqua</string>", trayPlist, StringComparison.Ordinal);
-        Assert.Contains("/opt/homebrew/bin/tacit-tray", trayPlist, StringComparison.Ordinal);
+        Assert.Contains("<string>/usr/bin/open</string>", trayPlist, StringComparison.Ordinal);
+        Assert.Contains(appDir, trayPlist, StringComparison.Ordinal);
 
-        var appDir = Path.Combine(opts.UserHome, "Applications", "io.tacitcontext.test.app");
         var infoPlistPath = Path.Combine(appDir, "Contents", "Info.plist");
         var launcherPath = Path.Combine(appDir, "Contents", "MacOS", "io.tacitcontext.test");
         var iconPath = Path.Combine(appDir, "Contents", "Resources", "AppIcon.icns");
@@ -481,6 +482,7 @@ public sealed class ServiceCommandTests : IDisposable
 
         Assert.True(sys.WrittenFiles.TryGetValue(launcherPath, out var launcher));
         Assert.Contains("exec '/opt/homebrew/bin/tacit-tray'", launcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"$@\"", launcher, StringComparison.Ordinal);
         Assert.Contains(launcherPath, sys.ExecutableFiles);
         Assert.True(sys.WrittenBytes.TryGetValue(iconPath, out var iconBytes) && iconBytes.Length > 100);
 

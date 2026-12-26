@@ -75,8 +75,9 @@ internal static class ServiceTemplates
             var lastSep = filePath.LastIndexOfAny(['\\', '/']);
             return lastSep >= 0 ? $"{filePath[..(lastSep + 1)]}{siblingName}" : null;
         }
-        var dir = Path.GetDirectoryName(filePath);
-        return string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, siblingName);
+        var unixPath = filePath.Replace('\\', '/');
+        var lastSlash = unixPath.LastIndexOf('/');
+        return lastSlash >= 0 ? $"{unixPath[..(lastSlash + 1)]}{siblingName}" : null;
     }
 
     /// <summary>
@@ -108,7 +109,7 @@ internal static class ServiceTemplates
 
         // Match <prefix>/Cellar/<formula>/<version>/bin/<exe> -> <prefix>/bin/<exe>
         // and <prefix>/Cellar/<formula>/<version>/libexec/<exe> -> <prefix>/opt/<formula>/libexec/<exe>
-        var fullPath = Path.GetFullPath(processPath);
+        var fullPath = OperatingSystem.IsWindows() ? processPath.Replace('\\', '/') : Path.GetFullPath(processPath);
         var unixPath = fullPath.Replace('\\', '/');
         const string cellarMarker = "/Cellar/";
         var cellarIdx = unixPath.IndexOf(cellarMarker, StringComparison.Ordinal);
@@ -282,19 +283,11 @@ internal static class ServiceTemplates
 
     public static string RenderMacTrayLaunchdPlist(
         string label,
-        string trayExecutablePath,
+        string macAppPath,
         string tacitHome,
         bool isCustomTacitHome,
         string? pathEnv)
     {
-        var args = new StringBuilder();
-        args.Append("    <string>").Append(XmlEscape(trayExecutablePath)).AppendLine("</string>");
-        if (isCustomTacitHome)
-        {
-            args.AppendLine("    <string>--home</string>");
-            args.Append("    <string>").Append(XmlEscape(tacitHome)).AppendLine("</string>");
-        }
-
         var env = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(pathEnv))
             AppendPlistStringEntry(env, "PATH", pathEnv);
@@ -305,6 +298,9 @@ internal static class ServiceTemplates
             ? string.Empty
             : $"  <key>EnvironmentVariables</key>\n  <dict>\n{env.ToString().TrimEnd()}\n  </dict>\n";
 
+        // Launch the local .app bundle via `open -g -a` so the LaunchAgent exits immediately and `tacit-tray` runs
+        // under LaunchServices rather than the agent's process group (preventing `launchctl bootout` from killing
+        // the tray when unchecking Start at Login).
         return $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -314,7 +310,10 @@ internal static class ServiceTemplates
               <string>{XmlEscape(label)}</string>
               <key>ProgramArguments</key>
               <array>
-            {args.ToString().TrimEnd()}
+                <string>/usr/bin/open</string>
+                <string>-g</string>
+                <string>-a</string>
+                <string>{XmlEscape(macAppPath)}</string>
               </array>
             {envBlock}  <key>RunAtLoad</key>
               <true/>
@@ -368,9 +367,10 @@ internal static class ServiceTemplates
 
     public static string RenderMacAppLauncherScript(string trayExecutablePath, string tacitHome, bool isCustomTacitHome)
     {
+        // Do not forward "$@" because LaunchServices can pass system flags such as -psn_0_xxxxx.
         var command = isCustomTacitHome
-            ? $"exec {QuotePosixSingle(trayExecutablePath)} --home {QuotePosixSingle(tacitHome)} \"$@\""
-            : $"exec {QuotePosixSingle(trayExecutablePath)} \"$@\"";
+            ? $"exec {QuotePosixSingle(trayExecutablePath)} --home {QuotePosixSingle(tacitHome)}"
+            : $"exec {QuotePosixSingle(trayExecutablePath)}";
         return $"#!/bin/sh\n{command}\n";
     }
 

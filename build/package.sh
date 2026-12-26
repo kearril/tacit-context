@@ -73,8 +73,10 @@ jq -e '
     or . == "Unlicense" or . == "Apache-2.0 WITH LLVM-exception";
   def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
   def expr_ok:
-    (. // "") | gsub("[()]"; "") | split(" AND ")
-    | all(split(" OR ") | map(split("/")) | flatten | map(trim) | any(allowed_token));
+    ((. // "") | trim) as $s
+    | ($s | length > 0)
+      and ($s | gsub("[()]"; "") | split(" AND ")
+           | all(split(" OR ") | map(split("/")) | flatten | map(trim) | any(allowed_token)));
   [.packages[] | select(.source != null) | select((.license | expr_ok) | not) | "\(.name) \(.version): \(.license // "NONE")"] as $bad
   | if ($bad | length) > 0 then error("Disallowed Rust crate license(s): " + ($bad | join(", "))) else true end
 ' "$cargo_meta" > /dev/null
@@ -170,7 +172,7 @@ trim_end() { sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$1"; }
                     ;;
             esac
         fi
-    done < <(jq_text -r '[.packages[] | select(.source != null)] | sort_by([(.name | ascii_downcase), .version])[] | "\(.name)\t\(.version)\t\(.license // "")\t\(.manifest_path)"' "$cargo_meta")
+    done < <(jq_text -r '[.packages[] | select(.source != null)] | sort_by([(.name | ascii_downcase), .version])[] | "\(.name)\t\(.version)\t\(.license // "NONE")\t\(.manifest_path)"' "$cargo_meta")
 
     heading 'MIT License'
     printf 'Applies to the packages above listed under MIT, with the copyright statement given beside each.\n\n'
