@@ -37,6 +37,12 @@ flowchart LR
 - **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react` + `motion` / `sonner` / `@number-flow/react` / `3d-force-graph` / `three` / `@paper-design/shaders-react`（客户端图标静态收纳于 `src/assets/clients/`，并在 `web/vite.config.ts` 中保留其第三方 MIT 声明），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，使用系统字体栈（不引入本地字体包），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
 - **本地开发隔离**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文；日常使用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 重置，额外主机名配置在根目录 `.env` 的 `TACIT_DEV_HOSTS`）。
 
+### 托盘伴生外壳（`tray/`）
+- 独立 Rust crate（包名与二进制名 `tacit-tray`，MSRV >= 1.90），`Cargo.toml` / `Cargo.lock` 收纳在 `tray/` 目录内，不建根目录 workspace。
+- 严格面向公开回环 HTTP 契约（`/api/status`、`/api/shutdown`、`/api/update-check`）与 `tacit` CLI 通信，不直接读写 `cache/index.db` 或 `state/capture.db`。
+- 依赖与特性收口：`tray-icon` 关闭默认特性并在 Linux 仅启用纯 Rust `ksni`（复用其 `tray_icon::menu` re-export，避免拉入 GTK/AppIndicator）；`ureq` 关闭默认 TLS 特性仅做回环 HTTP；所有传递依赖须通过 `build/package.sh` 的宽松许可白名单并附带许可全文。
+- 常用开发命令：`just tray-check`（`cargo fmt --check` + `cargo clippy --all-targets -- -D warnings` + `cargo test`）、`just tray-dev`（连接 `.dev/home` 18990 调试，不触碰真实 `~/.tacit`）。
+
 ## 3. 测试接缝与内置措辞
 
 所有自动化测试使用进程内替身（`ReleaseDouble`、`ModelDouble`、本地临时裸仓）与 `FixedTime`，不访问公网或真实模型：

@@ -34,10 +34,15 @@ internal interface IServiceSystem
     string GetUnixUid();
     string GetWindowsUserSid();
     bool FileExists(string path);
+    bool DirectoryExists(string path);
     void EnsureDirectory(string path);
     void WriteAllText(string path, string content, Encoding encoding);
+    void WriteAllBytes(string path, byte[] content);
+    void SetExecutableBit(string path);
     void DeleteFileIfExists(string path);
+    void DeleteDirectoryIfExists(string path);
     string? ResolveLinkTarget(string path);
+    bool StartDetached(string fileName, IReadOnlyList<string> arguments);
     Task<ProcessOutcome> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken);
     bool TryKillProcessTree(int pid);
     Task<PortProbeResult> ProbeStatusAsync(int port, CancellationToken cancellationToken);
@@ -76,14 +81,35 @@ internal sealed class RealServiceSystem : IServiceSystem
 
     public bool FileExists(string path) => File.Exists(path);
 
+    public bool DirectoryExists(string path) => Directory.Exists(path);
+
     public void EnsureDirectory(string path) => Directory.CreateDirectory(path);
 
     public void WriteAllText(string path, string content, Encoding encoding) => File.WriteAllText(path, content, encoding);
+
+    public void WriteAllBytes(string path, byte[] content) => File.WriteAllBytes(path, content);
+
+    public void SetExecutableBit(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        File.SetUnixFileMode(
+            path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+    }
 
     public void DeleteFileIfExists(string path)
     {
         if (File.Exists(path))
             File.Delete(path);
+    }
+
+    public void DeleteDirectoryIfExists(string path)
+    {
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
     }
 
     public string? ResolveLinkTarget(string path)
@@ -95,6 +121,28 @@ internal sealed class RealServiceSystem : IServiceSystem
         catch
         {
             return null;
+        }
+    }
+
+    public bool StartDetached(string fileName, IReadOnlyList<string> arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in arguments)
+            startInfo.ArgumentList.Add(arg);
+
+        try
+        {
+            using var process = Process.Start(startInfo);
+            return process is not null;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            return false;
         }
     }
 

@@ -27,7 +27,11 @@ if command -v cygpath > /dev/null; then windows=true; fi
 native() { if $windows; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
 
 tacit=$publish/tacit
-if $windows; then tacit=$publish/tacit.exe; fi
+tray=$publish/tacit-tray
+if $windows; then
+    tacit=$publish/tacit.exe
+    tray=$publish/tacit-tray.exe
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/tacit-smoke.XXXXXX")
 tacit_home=$work/home
 TACIT_HOME=$(native "$tacit_home")
@@ -73,6 +77,15 @@ if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
     fail "tacit --version printed '$version', expected '$expected'"
 fi
 echo "version: $version"
+
+[ -x "$tray" ] || [ -f "$tray" ] || fail "missing tray companion executable at $tray"
+tray_version=$("$tray" --version | tr -d '\r') || fail "tacit-tray --version exited with $?"
+[ "$tray_version" = "tacit-tray $version" ] || fail "tacit-tray --version printed '$tray_version', expected 'tacit-tray $version'"
+"$tray" --help > /dev/null || fail "tacit-tray --help exited with $?"
+if [ "$(uname -s)" = "Darwin" ]; then
+    codesign -v "$tray" || fail "codesign verification failed for $tray"
+fi
+echo "tray: $tray_version"
 
 "$tacit" docs how-to-use | grep -q "How to Use" || fail "tacit docs how-to-use did not print the usage guide"
 "$tacit" docs how-to-search | grep -q "tacit page search" || fail "tacit docs how-to-search did not print the search reference"
@@ -335,7 +348,7 @@ cli sync > /dev/null
 cli sync --json | jq -e '.repos | length == 2' > /dev/null || fail "tacit sync --json did not return repo results"
 cli status > /dev/null
 cli status --json | jq -e '.version != "" and (.pid | type == "number") and (.pid > 0) and .managed == false' > /dev/null || fail "tacit status --json did not return version, pid and managed"
-cli service status --json | jq -e '.ownership == "external" and .managed == false and (.pid | type == "number") and (.pid > 0)' > /dev/null || fail "tacit service status --json did not report external ownership"
+cli service status --json | jq -e '.ownership == "external" and .managed == false and (.pid | type == "number") and (.pid > 0) and (.trayInstalled | type == "boolean")' > /dev/null || fail "tacit service status --json did not report external ownership"
 cli restart > /dev/null
 cli restart --json | jq -e '.restarted == true' > /dev/null || fail "tacit restart --json did not report restarted"
 echo "CLI: ok"

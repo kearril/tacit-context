@@ -32,3 +32,6 @@ benchmarks/results/
 # Python bytecode from reference capture plugin tests
 __pycache__/
 *.pyc
+
+# Rust tray companion build output
+tray/target/

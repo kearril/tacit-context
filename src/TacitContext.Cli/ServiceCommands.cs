@@ -10,10 +10,18 @@ internal sealed class ServiceCommands(CommandRunner run, IServiceSystem system)
     private ServiceManager Manager => new(run.Options, system);
 
     [Command("service install")]
-    public Task<int> Install(bool noStart = false, bool json = false, CancellationToken cancellationToken = default) => run.Execute(async () =>
+    public Task<int> Install(bool noStart = false, bool tray = false, bool json = false, CancellationToken cancellationToken = default) => run.Execute(async () =>
     {
-        var reply = await Manager.InstallAsync(noStart, cancellationToken);
+        var reply = await Manager.InstallAsync(noStart, tray, cancellationToken);
         return WriteAction(reply, json);
+    });
+
+    [Command("tray")]
+    public Task<int> Tray(bool noAutostart = false) => run.Execute(() =>
+    {
+        var reply = Manager.LaunchTray(noAutostart);
+        run.Console.Out.WriteLine(run.Console.OutStyle.Ok(reply.Message));
+        return Task.FromResult(0);
     });
 
     [Command("service uninstall")]
@@ -67,6 +75,7 @@ internal sealed class ServiceCommands(CommandRunner run, IServiceSystem system)
         run.Console.Out.WriteLine($"  {style.Dim("Platform:")}   {status.Platform}");
         run.Console.Out.WriteLine($"  {style.Dim("Name:")}       {status.ServiceName}");
         run.Console.Out.WriteLine($"  {style.Dim("Installed:")}  {(status.Installed ? "yes" : "no")} ({status.ConfigPath})");
+        run.Console.Out.WriteLine($"  {style.Dim("Tray:")}       {(status.TrayInstalled ? "yes" : "no")} ({status.TrayConfigPath})");
         run.Console.Out.WriteLine($"  {style.Dim("Port:")}       {status.Port}");
         if (status.Pid is { } pid)
             run.Console.Out.WriteLine($"  {style.Dim("PID:")}        {pid}{(status.Version is not null ? $" (v{status.Version})" : string.Empty)}");

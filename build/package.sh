@@ -21,8 +21,26 @@ if [ $# -ne 2 ]; then
 fi
 runtime=$1
 case $runtime in
-    win-x64) executable=tacit.exe ;;
-    osx-arm64 | linux-x64 | linux-arm64) executable=tacit ;;
+    win-x64)
+        executable=tacit.exe
+        tray_executable=tacit-tray.exe
+        rust_target=x86_64-pc-windows-msvc
+        ;;
+    osx-arm64)
+        executable=tacit
+        tray_executable=tacit-tray
+        rust_target=aarch64-apple-darwin
+        ;;
+    linux-x64)
+        executable=tacit
+        tray_executable=tacit-tray
+        rust_target=x86_64-unknown-linux-gnu
+        ;;
+    linux-arm64)
+        executable=tacit
+        tray_executable=tacit-tray
+        rust_target=aarch64-unknown-linux-gnu
+        ;;
     *) echo "unknown runtime '$runtime': win-x64, osx-arm64, linux-x64 or linux-arm64" >&2; exit 2 ;;
 esac
 
@@ -39,6 +57,29 @@ publish=$output/tacit
 mkdir -p "$publish"
 
 dotnet publish "$root/src/TacitContext.Cli" -c Release -r "$runtime" --self-contained true -o "$publish" -nologo >&2
+version=$("$publish/$executable" --version | tr -d '\r')
+
+TACIT_VERSION="$version" cargo build --release --locked --manifest-path "$root/tray/Cargo.toml" >&2
+cp "$root/tray/target/release/$tray_executable" "$publish/$tray_executable"
+
+cargo_meta=$output/cargo-metadata.json
+cargo metadata --format-version 1 --locked --filter-platform "$rust_target" --manifest-path "$root/tray/Cargo.toml" > "$cargo_meta"
+
+# Validate every external Rust crate's SPDX license expression against the permissive allowlist.
+jq -e '
+  def allowed_token:
+    . == "MIT" or . == "Apache-2.0" or . == "ISC" or . == "BSD-2-Clause" or . == "BSD-3-Clause"
+    or . == "Unicode-3.0" or . == "Zlib" or . == "BSL-1.0" or . == "CC0-1.0" or . == "0BSD"
+    or . == "Unlicense" or . == "Apache-2.0 WITH LLVM-exception";
+  def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+  def expr_ok:
+    ((. // "") | trim) as $s
+    | ($s | length > 0)
+      and ($s | gsub("[()]"; "") | split(" AND ")
+           | all(split(" OR ") | map(split("/")) | flatten | map(trim) | any(allowed_token)));
+  [.packages[] | select(.source != null) | select((.license | expr_ok) | not) | "\(.name) \(.version): \(.license // "NONE")"] as $bad
+  | if ($bad | length) > 0 then error("Disallowed Rust crate license(s): " + ($bad | join(", "))) else true end
+' "$cargo_meta" > /dev/null
 
 # The notices list what the package carries: the NuGet packages of the CLI project with their whole dependency graph,
 # the web packages the frontend build recorded, and the parts that come from neither. Only licenses whose full text the
@@ -98,6 +139,41 @@ trim_end() { sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$1"; }
           (if (.noticeText // "") != "" then "", (.noticeText | trim_end) else empty end),
           ""' "$root/web/licenses/third-party.json"
 
+    heading 'Tray companion packages (Rust)'
+    jq_text -r '[.packages[] | select(.source != null)] | sort_by([(.name | ascii_downcase), .version])[]
+        | "\(.name) \(.version)",
+          "  License: \(.license // "NONE")",
+          ((.repository // .homepage // "") | select(. != "") | "  \(.)")' "$cargo_meta"
+
+    heading 'License texts of the tray companion packages'
+    while IFS=$'\t' read -r pkg_name pkg_ver pkg_lic pkg_manifest; do
+        printf '%s\n\n' "---- $pkg_name $pkg_ver ----"
+        pkg_dir=$(dirname "$pkg_manifest")
+        if $windows; then pkg_dir=$(cygpath -u "$pkg_dir"); fi
+        found_license=false
+        for lf in "$pkg_dir"/LICENSE* "$pkg_dir"/LICENCE* "$pkg_dir"/COPYING* "$pkg_dir"/NOTICE*; do
+            if [ -f "$lf" ]; then
+                found_license=true
+                tr -d '\r' < "$lf" | trim_end /dev/stdin
+                printf '\n'
+            fi
+        done
+        if ! $found_license; then
+            case "$pkg_lic" in
+                *MIT*|*Apache-2.0*)
+                    printf '%s\n\n' "$pkg_lic; the package ships no license file, so the MIT or Apache-2.0 text at the end applies."
+                    ;;
+                *Unlicense*)
+                    printf '%s\n\n' "$pkg_lic; public-domain dedication with no separate license text required."
+                    ;;
+                *)
+                    echo "Rust crate $pkg_name $pkg_ver ($pkg_lic) ships no license file to include." >&2
+                    exit 1
+                    ;;
+            esac
+        fi
+    done < <(jq_text -r '[.packages[] | select(.source != null)] | sort_by([(.name | ascii_downcase), .version])[] | "\(.name)\t\(.version)\t\(.license // "NONE")\t\(.manifest_path)"' "$cargo_meta")
+
     heading 'MIT License'
     printf 'Applies to the packages above listed under MIT, with the copyright statement given beside each.\n\n'
     # The MIT text without its title and copyright line, for the packages whose metadata carries only a copyright statement.
@@ -128,9 +204,8 @@ EOF
 } > "$publish/THIRD-PARTY-NOTICES.txt"
 
 cp "$root/LICENSE" "$root/NOTICE" "$publish/"
-rm "$nuget_json"
+rm "$nuget_json" "$cargo_meta"
 
-version=$("$publish/$executable" --version | tr -d '\r')
 name=tacit-$version-$runtime
 if $windows; then
     # Windows' own bsdtar writes zip; the tar that comes with Git Bash cannot.

@@ -60,3 +60,28 @@ api-sync:
     cd web
     bun run generate
     bun run typecheck
+
+# Run Rust format, clippy, and unit tests for the tray companion.
+tray-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}/tray"
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+
+# Run the tray companion against the throwaway .dev/home instance (never touches ~/.tacit).
+tray-dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    dotnet build src/TacitContext.Cli -nologo -v q
+    cargo build --manifest-path tray/Cargo.toml
+    export TACIT_HOME="{{dev_home}}"
+    if [ ! -f "$TACIT_HOME/config.yaml" ]; then
+        mkdir -p "$TACIT_HOME"
+        src/TacitContext.Cli/bin/Debug/net11.0/tacit init > /dev/null
+        printf '%s\n' 'server:' '  port: {{dev_port}}' 'machine:' '  name: dev' > "$TACIT_HOME/config.yaml"
+    fi
+    cp -f tray/target/debug/tacit-tray src/TacitContext.Cli/bin/Debug/net11.0/tacit-tray
+    exec src/TacitContext.Cli/bin/Debug/net11.0/tacit-tray --home "$TACIT_HOME"

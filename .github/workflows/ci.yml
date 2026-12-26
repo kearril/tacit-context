@@ -54,11 +54,21 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+
       - name: Build
         run: dotnet build TacitContext.slnx -c Release -nologo
 
       - name: Tests
         run: dotnet test TacitContext.slnx -c Release --no-build -nologo
+
+      - name: Tray checks
+        working-directory: tray
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
 
   # The format and web checks give the same answer on every platform, so they run once, on Linux.
   check:
@@ -77,8 +87,16 @@ jobs:
         with:
           bun-version: 1.5.0
 
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt
+
       - name: C# format
         run: dotnet format --verify-no-changes TacitContext.slnx
+
+      - name: Rust format
+        working-directory: tray
+        run: cargo fmt --check
 
       - name: Capture plugin tests
         run: python3 -m unittest discover -s plugins/capture -v
