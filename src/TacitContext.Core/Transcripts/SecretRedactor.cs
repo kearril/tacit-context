@@ -12,8 +12,9 @@ internal sealed record RedactionResult(IReadOnlyList<string> Texts, IReadOnlyLis
 
 /// <summary>
 /// Masks credentials before a transcript reaches the raw repository, using the embedded Gitleaks rules loaded through
-/// Picket plus the local supplements in secret-rules.toml. A batch is joined into one scan; findings map back by line,
-/// and any finding whose secret cannot be located verbatim (for example a decoded match) masks its whole source line.
+/// Picket plus the local supplements in secret-rules.toml. A batch is joined into one scan with a blank line between
+/// fields; each finding maps back to the field and exact match span in its source, and any finding without a literal
+/// source match (for example a decoded match) masks the source lines it covers within the first field it starts in.
 /// </summary>
 internal sealed class SecretRedactor
 {
@@ -40,28 +41,52 @@ internal sealed class SecretRedactor
             return new RedactionResult([], []);
 
         var compiled = _rules.Value;
-        var fieldStartLine = new int[texts.Count];
-        var fieldLineCount = new int[texts.Count];
-        var lineFields = new List<int>();
+        var fieldStarts = new int[texts.Count];
+        var fieldEnds = new int[texts.Count];
         var joined = new StringBuilder();
         for (var i = 0; i < texts.Count; i++)
         {
-            var text = texts[i];
-            fieldStartLine[i] = lineFields.Count;
-            fieldLineCount[i] = CountLineBreaks(text) + 1;
-            for (var line = 0; line < fieldLineCount[i]; line++)
-                lineFields.Add(i);
-            joined.Append(text);
-            if (i < texts.Count - 1)
-                joined.Append('\n');
+            // A blank line owns the boundary so a rule matching a leading newline cannot attribute the next field's
+            // secret to the previous field.
+            if (i > 0)
+                joined.Append("\n\n");
+            fieldStarts[i] = joined.Length;
+            joined.Append(texts[i]);
+            fieldEnds[i] = joined.Length;
+        }
+
+        var joinedText = joined.ToString();
+        var lineStarts = new List<int> { 0 };
+        for (var i = 0; i < joinedText.Length; i++)
+        {
+            if (joinedText[i] == '\n' && i + 1 < joinedText.Length)
+                lineStarts.Add(i + 1);
+        }
+
+        var lineFields = new int[lineStarts.Count];
+        var fieldFirstLine = new int[texts.Count];
+        Array.Fill(fieldFirstLine, -1);
+        var nextField = 0;
+        for (var line = 0; line < lineStarts.Count; line++)
+        {
+            var offset = lineStarts[line];
+            while (nextField < texts.Count && offset >= fieldEnds[nextField])
+                nextField++;
+            var field = nextField < texts.Count && offset >= fieldStarts[nextField] ? nextField : -1;
+            lineFields[line] = field;
+            if (field >= 0 && fieldFirstLine[field] < 0)
+                fieldFirstLine[field] = line;
         }
 
         var findings = SecretScanner.Scan(new ScanRequest(
-            Encoding.UTF8.GetBytes(joined.ToString()),
+            Encoding.UTF8.GetBytes(joinedText),
             "capture.jsonl",
             compiled,
             ignoreGitleaksAllow: true,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)
+        {
+            PositionKind = FindingPositionKind.UnicodeCodePointsExclusive,
+        });
         if (findings.Count == 0)
             return new RedactionResult([.. texts], new int[texts.Count]);
 
@@ -69,42 +94,46 @@ internal sealed class SecretRedactor
         var linesByField = new FieldLines?[texts.Count];
         foreach (var finding in findings)
         {
-            if (lineFields.Count == 0)
+            if (lineStarts.Count == 0)
                 continue;
-            var startLine = Math.Clamp(finding.StartLine - 1, 0, lineFields.Count - 1);
-            // Picket reports EndLine/EndColumn as the match start when a multi-line match reaches EOF, so derive the
-            // extra lines from the matched text as well.
-            var matchedLines = Math.Max(CountLineBreaks(finding.Match), CountLineBreaks(finding.Secret));
-            var endLine = Math.Clamp(Math.Max(finding.EndLine - 1, startLine + matchedLines), startLine, lineFields.Count - 1);
-            for (var field = lineFields[startLine]; field <= lineFields[endLine]; field++)
+
+            var decoded = finding.Tags.Any(tag => tag.StartsWith("decoded:", StringComparison.Ordinal));
+            if (!decoded
+                && finding.StartLine >= 1 && finding.StartLine <= lineStarts.Count
+                && finding.Match.Length > 0
+                && TryLocateMatch(joinedText, lineStarts[finding.StartLine - 1], finding, out var matchStart))
             {
-                var globalStart = fieldStartLine[field];
-                var globalEnd = globalStart + fieldLineCount[field] - 1;
-                var fieldLines = linesByField[field] ??= FieldLines.Parse(texts[field]);
-                var localStart = Math.Clamp(Math.Max(startLine, globalStart) - globalStart, 0, fieldLines.Starts.Length - 1);
-                var localEnd = Math.Clamp(Math.Min(endLine, globalEnd) - globalStart, localStart, fieldLines.Starts.Length - 1);
-                var rangeStart = fieldLines.Starts[localStart];
-                var rangeLength = fieldLines.Starts[localEnd] + fieldLines.Lengths[localEnd] - rangeStart;
-                var secret = finding.Secret;
-                var found = false;
-                var decoded = finding.Tags.Any(tag => tag.StartsWith("decoded:", StringComparison.Ordinal));
-                if (!decoded && secret.Length > 0 && rangeLength >= secret.Length)
+                var secretIndex = finding.Secret.Length > 0
+                    ? finding.Match.LastIndexOf(finding.Secret, StringComparison.Ordinal)
+                    : -1;
+                if (secretIndex >= 0)
                 {
-                    var range = texts[field].Substring(rangeStart, rangeLength);
-                    var index = 0;
-                    while (index <= range.Length - secret.Length
-                        && (index = range.IndexOf(secret, index, StringComparison.Ordinal)) >= 0)
+                    var sourceStart = matchStart + secretIndex;
+                    var sourceEnd = sourceStart + finding.Secret.Length;
+                    var field = FindField(fieldStarts, fieldEnds, sourceStart);
+                    if (field < 0)
                     {
-                        AddEdit(edits, field, rangeStart + index, secret.Length);
-                        found = true;
-                        index += secret.Length;
+                        // The match started on a separator newline; assign the secret to the first field it overlaps.
+                        for (var candidate = 0; candidate < texts.Count; candidate++)
+                        {
+                            if (fieldStarts[candidate] < sourceEnd && fieldEnds[candidate] > sourceStart)
+                            {
+                                field = candidate;
+                                break;
+                            }
+                        }
+                    }
+                    if (field >= 0)
+                    {
+                        var start = Math.Max(sourceStart, fieldStarts[field]);
+                        var end = Math.Min(sourceEnd, fieldEnds[field]);
+                        AddEdit(edits, field, start - fieldStarts[field], end - start);
+                        continue;
                     }
                 }
-                if (!found)
-                    for (var line = localStart; line <= localEnd; line++)
-                        if (fieldLines.Lengths[line] > 0)
-                            AddEdit(edits, field, fieldLines.Starts[line], fieldLines.Lengths[line]);
             }
+
+            MaskSourceLines(finding, decoded, texts, lineStarts.Count, lineFields, fieldFirstLine, edits, linesByField);
         }
 
         var result = new string[texts.Count];
@@ -128,6 +157,83 @@ internal sealed class SecretRedactor
             counts[field] = spans.Count;
         }
         return new RedactionResult(result, counts);
+    }
+
+    private static bool TryLocateMatch(string joined, int lineStart, Finding finding, out int matchStart)
+    {
+        var column = Math.Max(0, finding.StartColumn - 1);
+        var index = lineStart;
+        while (column > 0 && index < joined.Length && joined[index] != '\n')
+        {
+            index += char.IsHighSurrogate(joined[index]) && index + 1 < joined.Length && char.IsLowSurrogate(joined[index + 1]) ? 2 : 1;
+            column--;
+        }
+        if (Matches(joined, index, finding.Match))
+        {
+            matchStart = index;
+            return true;
+        }
+        // Picket can report the start of a match at the leading separator newline while Match begins after it.
+        while (index < joined.Length && char.IsWhiteSpace(joined[index]))
+        {
+            index++;
+            if (Matches(joined, index, finding.Match))
+            {
+                matchStart = index;
+                return true;
+            }
+        }
+        matchStart = index;
+        return false;
+    }
+
+    private static bool Matches(string joined, int index, string match) =>
+        index + match.Length <= joined.Length && string.CompareOrdinal(joined, index, match, 0, match.Length) == 0;
+
+    private static int FindField(int[] fieldStarts, int[] fieldEnds, int offset)
+    {
+        for (var field = 0; field < fieldStarts.Length; field++)
+            if (offset >= fieldStarts[field] && offset < fieldEnds[field])
+                return field;
+        return -1;
+    }
+
+    private static void MaskSourceLines(
+        Finding finding,
+        bool decoded,
+        IReadOnlyList<string> texts,
+        int lineCount,
+        int[] lineFields,
+        int[] fieldFirstLine,
+        List<Edit>?[] edits,
+        FieldLines?[] linesByField)
+    {
+        var startLine = Math.Clamp(finding.StartLine - 1, 0, lineCount - 1);
+        var endLine = Math.Clamp(finding.EndLine - 1, startLine, lineCount - 1);
+        if (!decoded)
+        {
+            // Picket reports EndLine/EndColumn as the match start when a multi-line match reaches EOF, so derive the
+            // extra lines from the matched text as well.
+            var matchedLines = CountLineBreaks(finding.Match);
+            endLine = Math.Clamp(Math.Max(endLine, startLine + matchedLines), startLine, lineCount - 1);
+        }
+
+        var firstOwned = startLine;
+        while (firstOwned <= endLine && lineFields[firstOwned] < 0)
+            firstOwned++;
+        if (firstOwned > endLine)
+            return;
+
+        var field = lineFields[firstOwned];
+        var fieldLines = linesByField[field] ??= FieldLines.Parse(texts[field]);
+        for (var line = firstOwned; line <= endLine; line++)
+        {
+            if (lineFields[line] != field)
+                continue;
+            var local = line - fieldFirstLine[field];
+            if (local >= 0 && local < fieldLines.Starts.Length && fieldLines.Lengths[local] > 0)
+                AddEdit(edits, field, fieldLines.Starts[local], fieldLines.Lengths[local]);
+        }
     }
 
     private static CompiledRuleSet LoadEmbeddedRules()

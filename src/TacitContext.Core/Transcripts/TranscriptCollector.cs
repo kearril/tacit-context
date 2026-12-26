@@ -180,7 +180,7 @@ internal sealed partial class TranscriptCollector(
                 CompletedAt = completedAt,
                 ExistingMarks = existingMarks,
                 Failure = failure,
-                Fields = [run.RawStderr, failure.RawDetail],
+                Fields = failure.RawDetail == run.RawStderr ? [run.RawStderr] : [run.RawStderr, failure.RawDetail],
             };
         }
 
@@ -282,7 +282,7 @@ internal sealed partial class TranscriptCollector(
         if (plan.Failure is { } failure)
         {
             var stderr = clientTexts.Length > 0 ? clientTexts[0].Trim() : "";
-            var detail = clientTexts.Length > 1 ? clientTexts[1] : "";
+            var detail = clientTexts.Length > 1 ? clientTexts[1] : stderr;
             if (stderr.Length > 0)
                 logger.LogWarning("Capture plugin for {Client} wrote stderr: {Stderr}", plan.Source.Client, stderr);
             var error = FormatRunErrorCore(failure.EmptyMessage, failure.Prefix, CollapseWhitespace().Replace(detail, " ").Trim());
@@ -566,19 +566,7 @@ internal sealed partial class TranscriptCollector(
         return new PluginRun(result.Stdout, rawStderr, null);
     }
 
-    internal static string FormatRunError(string emptyMessage, string prefix, string? rawDetail)
-    {
-        var detail = "";
-        if (!string.IsNullOrWhiteSpace(rawDetail))
-        {
-            var redacted = SecretRedactor.Default.Redact([rawDetail]);
-            detail = CollapseWhitespace().Replace(redacted.Texts[0], " ").Trim();
-        }
-
-        return FormatRunErrorCore(emptyMessage, prefix, detail);
-    }
-
-    private static string FormatRunErrorCore(string emptyMessage, string prefix, string detail)
+    internal static string FormatRunErrorCore(string emptyMessage, string prefix, string detail)
     {
         if (detail.Length == 0)
             return TruncateHead(emptyMessage, MaxStatusErrorChars);

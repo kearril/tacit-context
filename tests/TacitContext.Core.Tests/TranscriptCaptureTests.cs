@@ -231,7 +231,7 @@ public sealed class TranscriptCaptureTests : IDisposable
                 "type": "session", "key": "partial", "id": "partial", "cursor": "c1",
                 "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "Must be discarded"}]
             }), flush=True)
-            sys.stderr.write("database corrupted\n")
+            sys.stderr.write("database corrupted: Authorization: Bearer abc123def456ghi\n")
             sys.exit(7)
             """);
         var slowScript = WriteScript("slow.py", """
@@ -257,7 +257,9 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(1, scan.Added);
         Assert.Equal(3, scan.Clients.Count);
         Assert.Contains("code 7", scan.Clients[0].Error, StringComparison.Ordinal);
-        Assert.Contains("database corrupted", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.Contains("database corrupted: Authorization: Bearer [REDACTED]", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123def456ghi", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.Equal(1, scan.Clients[0].Redactions);
         Assert.Contains("timed out", scan.Clients[1].Error, StringComparison.Ordinal);
         Assert.Null(scan.Clients[2].Error);
         Assert.Equal(1, scan.Clients[2].Added);
@@ -361,6 +363,7 @@ public sealed class TranscriptCaptureTests : IDisposable
         var failed = await collector.ScanAsync([PluginSource("claude", claudeScript), PluginSource("omp", otherScript)], dryRun: false, CancellationToken.None);
         Assert.NotNull(failed.Clients[0].Error);
         Assert.Null(failed.Clients[1].Error);
+        Assert.Equal(1, failed.Clients[0].Redactions);
         var afterFail = collector.Marks.ReadRuns();
         var claudeFail = afterFail["claude"];
         Assert.Equal(t2, claudeFail.LastRunAt);
@@ -376,21 +379,12 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(t2, afterFail["omp"].LastOkAt);
         Assert.Null(afterFail["omp"].LastError);
 
-        // Also check short stderr secret is explicitly redacted to [REDACTED], and logged stderr is redacted too.
-        var shortRedacted = TranscriptCollector.FormatRunError(
-            "Plugin exited with code 2.",
-            "Plugin exited with code 2: ",
-            "fail\nAuthorization: Bearer sk-short-1234567890abcdefghij");
-        Assert.StartsWith("Plugin exited with code 2: ", shortRedacted, StringComparison.Ordinal);
-        Assert.Contains("[REDACTED]", shortRedacted, StringComparison.Ordinal);
-        Assert.DoesNotContain("sk-short-", shortRedacted, StringComparison.Ordinal);
-        Assert.DoesNotContain('\n', shortRedacted);
         Assert.Contains(_logs.Entries, entry => entry.Message.Contains("[REDACTED]", StringComparison.Ordinal));
         Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains("sk-secret-", StringComparison.Ordinal));
 
         // Surrogate-pair boundary safety: emoji spanning the truncation cut must never yield an unpaired surrogate.
         var emojiDetail = new string('a', 50) + string.Concat(Enumerable.Repeat("🔥", 140));
-        var emojiTruncated = TranscriptCollector.FormatRunError("Plugin exited with code 1.", "Plugin exited with code 1: ", emojiDetail);
+        var emojiTruncated = TranscriptCollector.FormatRunErrorCore("Plugin exited with code 1.", "Plugin exited with code 1: ", emojiDetail);
         Assert.True(emojiTruncated.Length <= 240);
         for (var i = 0; i < emojiTruncated.Length; i++)
         {

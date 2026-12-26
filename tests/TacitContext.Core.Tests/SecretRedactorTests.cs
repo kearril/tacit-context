@@ -23,6 +23,7 @@ public sealed class SecretRedactorTests
     [InlineData("id AKIA" + "IOSFODNN7EXAMPLE end", "id [REDACTED] end")]
     [InlineData("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----", "[REDACTED]")]
     [InlineData("DB_PASSWORD=" + "hunter22", "DB_PASSWORD=[REDACTED]")]
+    [InlineData("test DB_PASSWORD=test", "test DB_PASSWORD=[REDACTED]")]
     [InlineData("aws_secret_access_key = " + "wJalrXUtnFEMI", "aws_secret_access_key = [REDACTED]")]
     [InlineData("x-api-key: " + "abcd1234", "x-api-key: [REDACTED]")]
     [InlineData("f(token=" + "abc1)", "f(token=[REDACTED])")]
@@ -48,6 +49,33 @@ public sealed class SecretRedactorTests
 
         Assert.Equal("[REDACTED]", masked);
         Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void Multi_line_pem_preserves_surrounding_text()
+    {
+        var text = "before line\n-----BEGIN RSA " + "PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nafter line";
+
+        var (masked, count) = Redact(text);
+
+        Assert.Equal("before line\n[REDACTED]\nafter line", masked);
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void Unclosed_pem_does_not_mask_later_fields()
+    {
+        var result = SecretRedactor.Default.Redact(
+        [
+            "before\n-----BEGIN RSA " + "PRIVATE KEY-----\nMIIE",
+            "later field line",
+            "DB_PASSWORD=" + "hunter22",
+        ]);
+
+        Assert.Equal("before\n[REDACTED]", result.Texts[0]);
+        Assert.Equal("later field line", result.Texts[1]);
+        Assert.Equal("DB_PASSWORD=[REDACTED]", result.Texts[2]);
+        Assert.Equal([1, 0, 1], result.Counts);
     }
 
     [Theory]

@@ -101,7 +101,7 @@ internal static class AgentGuide
 
         ## Safety and permission boundaries
 
-        - Secret scanning and redaction guard both `context/` writes and `raw/` captures; private Git history lets you review or revert any change.
+        - Host-side redaction guards `raw/` captures; `context/` files are under your control, and private Git history lets you review or revert any change.
         - Agents can proactively update existing workstreams as work progresses, save or update `pages/` after checking for duplicates, and run read-only diagnostics (`tacit status`, `tacit check`, `tacit probe`).
         - Agents should ask first before editing `persona.md`, creating a new workstream, editing `config.yaml`, or running state-changing admin commands (`init`, `serve`, `restart`, `sync`, `raw scan`, `raw clear`, `reindex`).
 
