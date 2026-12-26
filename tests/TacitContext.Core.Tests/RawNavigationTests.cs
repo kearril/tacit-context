@@ -377,4 +377,64 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "")));
         Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "   ")));
     }
+
+    [Fact]
+    public void Raw_outline_returns_null_for_invalid_utf8_and_preserves_physical_line_numbers_across_blank_lines()
+    {
+        var contextDir = Path.Combine(_home.TacitHome, "context");
+        var rawDir = Path.Combine(_home.TacitHome, "raw");
+        Directory.CreateDirectory(contextDir);
+        Directory.CreateDirectory(rawDir);
+
+        // Invalid UTF-8 bytes in JSON string must not throw InvalidOperationException / HTTP 500.
+        const string badId = "workstation/claude/2026-12/bad-utf8";
+        var badPath = Path.Combine(rawDir, badId + ".jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(badPath)!);
+        var badBytes = new List<byte>();
+        badBytes.AddRange(System.Text.Encoding.UTF8.GetBytes("{\"ts\":\"2026-12-10T09:00:00Z\",\"role\":\"user\",\"text\":\"bad "));
+        badBytes.Add(0xFF);
+        badBytes.AddRange(System.Text.Encoding.UTF8.GetBytes(" byte\"}\n"));
+        File.WriteAllBytes(badPath, badBytes.ToArray());
+
+        // Blank line in the middle (physical line 2) must keep #L line numbers aligned across raw show, outline, and find.
+        const string blankId = "workstation/claude/2026-12/blank-line";
+        var blankPath = Path.Combine(rawDir, blankId + ".jsonl");
+        File.WriteAllText(
+            blankPath,
+            string.Join('\n',
+                "{\"ts\":\"2026-12-10T09:00:00Z\",\"role\":\"meta\",\"title\":\"Blank test\",\"cwd\":\"/work/my-app\"}",
+                "",
+                "{\"ts\":\"2026-12-10T09:00:01Z\",\"role\":\"user\",\"text\":\"Needle line 3\"}",
+                "{\"ts\":\"2026-12-10T09:00:02Z\",\"role\":\"assistant\",\"text\":\"Reply line 4\"}") + "\n");
+
+        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
+        index.SyncAll();
+        var reads = new ContextReads(contextDir, rawDir, "workstation", ["claude"], index, _home.Clock);
+
+        Assert.Null(reads.RawOutline(badId));
+        var directBadOutline = TranscriptScanner.ScanOutline(badId, badBytes.ToArray());
+        Assert.Equal(0, directBadOutline.TotalTurns);
+        // ReadRoleOnly skips message bodies, so it sees "role":"user" without throwing on the invalid UTF-8 text byte.
+        var (badTurns, badTotalLines) = TranscriptScanner.ScanTurnBounds(badBytes.ToArray());
+        Assert.Equal(1, badTotalLines);
+        Assert.Equal(new TurnSpan(1, 1), Assert.Single(badTurns));
+
+        var rawLine3 = reads.Raw(blankId + "#L3");
+        Assert.NotNull(rawLine3);
+        Assert.Equal(4, rawLine3!.Total);
+        Assert.Equal(3, rawLine3.From);
+        Assert.Equal(3, rawLine3.To);
+        Assert.Contains("Needle line 3", Assert.Single(rawLine3.Lines), StringComparison.Ordinal);
+
+        var outline = reads.RawOutline(blankId);
+        Assert.NotNull(outline);
+        Assert.Equal(4, outline!.TotalLines);
+        Assert.Equal(3, outline.Turns[0].LineFrom);
+        Assert.Equal(4, outline.Turns[0].LineTo);
+
+        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var hit = Assert.Single(search.FindRaw("Needle", options: new RawFindOptions(Session: blankId)).Items);
+        Assert.Equal(3, hit.LineFrom);
+        Assert.Equal(4, hit.LineTo);
+    }
 }

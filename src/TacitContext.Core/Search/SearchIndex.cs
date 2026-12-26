@@ -216,7 +216,7 @@ internal sealed class SearchIndex : IDisposable
         var parts = id.Split('/');
         return Sync(id, Layers.Raw, text =>
         {
-            var lines = text.Split('\n');
+            var lines = TranscriptScanner.SplitPhysicalLines(text);
             var row = ParseRawSession(id, parts[0], parts[1], lines);
             var project = TranscriptFiles.ProjectName(row.Cwd.Length > 0 ? row.Cwd : null);
             var firstChunkHeader = RawEmbedPrefix(row.Title, project);
@@ -240,9 +240,9 @@ internal sealed class SearchIndex : IDisposable
 
         foreach (var rawLine in lines)
         {
-            if (rawLine.Length == 0)
-                continue;
             entries++;
+            if (rawLine.Trim().Length == 0)
+                continue;
             try
             {
                 using var document = JsonDocument.Parse(rawLine);
@@ -826,6 +826,12 @@ internal sealed class SearchIndex : IDisposable
     }
 
     /// <summary>Whether any indexed raw transcript matches <paramref name="filter"/>; used to short-circuit before embedding.</summary>
+    public bool RawSessionExists(string canonicalId)
+    {
+        lock (_gate)
+            return _connection.ExecuteScalar<int?>("SELECT 1 FROM raw_sessions WHERE id = @id LIMIT 1", new { id = canonicalId }) is 1;
+    }
+
     public bool HasRawSessions(RawFilter filter)
     {
         lock (_gate)

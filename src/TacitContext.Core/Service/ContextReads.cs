@@ -388,6 +388,8 @@ internal sealed partial class ContextReads(
             return null;
         if (ReadRawBytes(canonical) is not { } bytes)
             return null;
+        if (TextFile.Decode(bytes) is null)
+            return null;
         if (index.TryGetRawOutline(canonical, ContentHash.Of(bytes)) is { } cached)
             return cached;
         return TranscriptScanner.ScanOutline(canonical, bytes) with { ShortId = index.ShortIdOf(canonical) };
@@ -458,7 +460,7 @@ internal sealed partial class ContextReads(
             return null;
         if (TextFile.Decode(bytes) is not { } decoded)
             return null;
-        var lines = decoded.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var lines = TranscriptScanner.SplitPhysicalLines(decoded.Text);
 
         var (title, cwd) = ReadHeader(lines);
 

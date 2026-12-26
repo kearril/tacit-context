@@ -200,6 +200,7 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
             ["raw", "show", "raw:" + id + "#L1-5", "--outline"],
             ["raw", "show", "raw:" + id, "--outline", "--from", "1"],
             ["raw", "show", "raw:" + id, "--outline", "--to", "10"],
+            ["raw", "show", "raw:" + id, "--outline", "--limit", "5"],
             ["raw", "show", "raw:" + id, "--outline", "--around", "1"],
             ["raw", "show", "raw:" + id, "--outline", "--tools"],
         ];

@@ -297,13 +297,12 @@ internal static class Chunker
             hasOpenTurn = false;
         }
 
-        var lineNumber = 0;
         for (var i = 0; i < jsonl.Count; i++)
         {
             var rawLine = jsonl[i];
-            if (rawLine.Length == 0)
+            var lineNumber = i + 1;
+            if (rawLine.Trim().Length == 0)
                 continue;
-            lineNumber++;
 
             if (ParseLine(rawLine) is not { } parsed)
                 continue;

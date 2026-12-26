@@ -355,7 +355,9 @@ internal sealed partial class ContextSearch(
             var resolution = index.ResolveRawId(normalized!, _time.LocalTimeZone);
             resolvedSession = resolution.Kind switch
             {
-                RawIdResolutionKind.Found => resolution.CanonicalId!,
+                RawIdResolutionKind.Found => index.RawSessionExists(resolution.CanonicalId!)
+                    ? resolution.CanonicalId!
+                    : throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {options.Session}."),
                 RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {options.Session}."),
                 RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(options.Session, resolution.Candidates!)),
                 _ => throw new TacitException(TacitError.RequestInvalid, $"\"{options.Session}\" is not a valid transcript id."),
@@ -706,7 +708,9 @@ internal sealed partial class ContextSearch(
                 ?? (row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone));
             var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
             var title = row is { Title.Length: > 0 } ? row.Title : null;
-            var matchedTool = findClauses is { Count: > 0 } ? FindMatchedToolLine(hit.ToolText, findClauses) : null;
+            var matchedTool = findClauses is { Count: > 0 }
+                ? FindMatchedToolLine(hit.ToolText, title, project, hit.Text, findClauses)
+                : null;
             return new RawSearchItem(
                 hit.Source,
                 hit.LineFrom,
@@ -727,12 +731,31 @@ internal sealed partial class ContextSearch(
         }).ToList();
     }
 
-    private static string? FindMatchedToolLine(string? toolText, IReadOnlyList<FindClause> clauses)
+    private static string? FindMatchedToolLine(
+        string? toolText, string? title, string? project, string dialogueText, IReadOnlyList<FindClause> clauses)
     {
         if (string.IsNullOrWhiteSpace(toolText) || clauses.Count == 0)
             return null;
 
+        var nonToolParts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(title))
+            nonToolParts.Add(title);
+        if (!string.IsNullOrWhiteSpace(project))
+            nonToolParts.Add(project);
+        if (!string.IsNullOrWhiteSpace(dialogueText))
+            nonToolParts.Add(dialogueText);
+        var nonToolText = string.Join('\n', nonToolParts);
+        var nonToolTokens = IndexText.ExtractUnicode61Tokens(nonToolText);
+
+        var missingFromBody = new List<int>();
+        for (var i = 0; i < clauses.Count; i++)
+        {
+            if (!ClauseMatchesText(clauses[i], nonToolText, nonToolTokens))
+                missingFromBody.Add(i);
+        }
+
         string? bestLine = null;
+        var bestMissing = 0;
         var bestClauses = 0;
         var bestExact = 0;
 
@@ -742,19 +765,30 @@ internal sealed partial class ContextSearch(
             if (line.Length == 0)
                 continue;
             var lineTokens = IndexText.ExtractUnicode61Tokens(line);
+            var matchedMissing = 0;
             var matchedClauses = 0;
             var exactMatches = 0;
-            foreach (var clause in clauses)
+            for (var i = 0; i < clauses.Count; i++)
             {
-                if (!ClauseMatchesToolLine(clause, line, lineTokens))
+                var clause = clauses[i];
+                if (!ClauseMatchesText(clause, line, lineTokens))
                     continue;
                 matchedClauses++;
+                if (missingFromBody.Contains(i))
+                    matchedMissing++;
                 if (clause.ExcerptTerms.Count > 0 && line.Contains(clause.ExcerptTerms[0], StringComparison.OrdinalIgnoreCase))
                     exactMatches++;
             }
 
-            if (matchedClauses > bestClauses || (matchedClauses == bestClauses && matchedClauses > 0 && exactMatches > bestExact))
+            // Only surface a tool line when it satisfies all clauses or supplies a clause absent from header/dialogue.
+            if (matchedClauses < clauses.Count && matchedMissing == 0)
+                continue;
+
+            if (matchedMissing > bestMissing
+                || (matchedMissing == bestMissing && matchedClauses > bestClauses)
+                || (matchedMissing == bestMissing && matchedClauses == bestClauses && exactMatches > bestExact))
             {
+                bestMissing = matchedMissing;
                 bestClauses = matchedClauses;
                 bestExact = exactMatches;
                 bestLine = line;
@@ -764,7 +798,7 @@ internal sealed partial class ContextSearch(
         return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
     }
 
-    private static bool ClauseMatchesToolLine(FindClause clause, string line, IReadOnlyList<string> lineTokens)
+    private static bool ClauseMatchesText(FindClause clause, string line, IReadOnlyList<string> lineTokens)
     {
         if (clause.BodyTerms.Count == 0)
             return false;

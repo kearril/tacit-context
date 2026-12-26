@@ -527,4 +527,46 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.Equal(targetHash[..9], bulkMap[ids[0]]);
         Assert.Equal(8, bulkMap[ids[1]].Length);
     }
+
+    [Fact]
+    public void Outline_cached_and_fallback_paths_match_field_for_field_and_find_enforces_session_404_and_tool_clauses()
+    {
+        const string id = "workstation/claude/2026-12/parity";
+        var path = Path.Combine(RawDir, id + ".jsonl");
+        WriteTranscript(id, [
+            """{"ts":"2026-12-10T17:00:00+08:00","role":"meta","title":"Parity","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-10T17:00:01+08:00","role":"user","text":"Explain alpha and beta together"}""",
+            """{"ts":"2026-12-10T17:00:02+08:00","role":"tool","summary":"Bash: alpha only command"}""",
+            """{"ts":"2026-12-10T17:00:03+08:00","role":"tool","summary":"Bash: gamma unique helper"}""",
+            """{"ts":"2026-12-10T17:00:04+08:00","role":"assistant","text":"  alpha beta explained  "}""",
+        ]);
+
+        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        index.SyncAll();
+        var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, _home.Clock);
+
+        // Compare indexed raw_exchanges path with direct TranscriptScanner fallback on identical bytes.
+        var cached = reads.RawOutline(id)!;
+        var bytes = File.ReadAllBytes(path);
+        var fallback = TranscriptScanner.ScanOutline(id, bytes) with { ShortId = cached.ShortId };
+        Assert.Equal(cached.TotalLines, fallback.TotalLines);
+        Assert.Equal(cached.TotalTurns, fallback.TotalTurns);
+        Assert.Equal(cached.Turns, fallback.Turns);
+        Assert.Equal("2026-12-10T09:00:01.000Z", cached.Turns[0].Timestamp);
+        Assert.Equal("alpha beta explained".Length, cached.Turns[0].AssistantChars);
+
+        // Nonexistent canonical --session must throw ContextNotFound (matching short-id 404).
+        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var missingEx = Assert.Throws<TacitException>(() =>
+            search.FindRaw("alpha", options: new RawFindOptions(Session: "raw:workstation/claude/2026-12/nope")));
+        Assert.Equal(TacitError.ContextNotFound, missingEx.Error);
+
+        // When body already satisfies both "alpha" and "beta", a tool line matching only "alpha" must NOT be shown.
+        var bothInBody = Assert.Single(search.FindRaw("alpha beta").Items);
+        Assert.Null(bothInBody.MatchedTool);
+
+        // Cross-field AND hit: "alpha" is in dialogue and "gamma" is only in the tool line -> surface that tool line.
+        var crossField = Assert.Single(search.FindRaw("alpha gamma").Items);
+        Assert.Equal("Bash: gamma unique helper", crossField.MatchedTool);
+    }
 }

@@ -78,11 +78,12 @@ internal static class TranscriptScanner
         while (offset < data.Length)
         {
             var line = NextLine(data, ref offset);
+            lineNumber++;
             if (line.IsEmpty)
                 continue;
-            lineNumber++;
 
             var parsed = ParseOutlineFields(line, needHeaderTitle: metaTitle is null, needHeaderCwd: cwd is null);
+            var normalizedTs = TranscriptCollector.NormalizeTimestamp(parsed.Ts);
             if (parsed.Role == LineRole.Meta)
             {
                 if (metaTitle is null && !string.IsNullOrWhiteSpace(parsed.Title))
@@ -100,7 +101,7 @@ internal static class TranscriptScanner
                 hasOpenTurn = true;
                 turnFrom = lineNumber;
                 turnTo = lineNumber;
-                turnTs = parsed.Ts;
+                turnTs = normalizedTs;
                 turnUserPreview = PreviewFirstLine(parsed.Text, OutlinePreviewLength);
                 turnAssistantPreview = null;
                 turnAssistantChars = 0;
@@ -116,7 +117,7 @@ internal static class TranscriptScanner
                 hasOpenTurn = true;
                 turnFrom = lineNumber;
                 turnTo = lineNumber;
-                turnTs = parsed.Ts;
+                turnTs = normalizedTs;
                 turnUserPreview = null;
                 turnAssistantPreview = null;
                 turnAssistantChars = 0;
@@ -125,18 +126,22 @@ internal static class TranscriptScanner
             else
             {
                 turnTo = lineNumber;
-                turnTs ??= parsed.Ts;
+                turnTs ??= normalizedTs;
             }
 
             if (parsed.Role == LineRole.Tool)
             {
                 turnToolCount++;
             }
-            else if (parsed.Role == LineRole.Assistant && parsed.Text is { Length: > 0 } text)
+            else if (parsed.Role == LineRole.Assistant && parsed.Text is { } rawText)
             {
-                turnAssistantChars += text.Length;
-                if (PreviewFirstLine(text, OutlinePreviewLength) is { } preview)
-                    turnAssistantPreview = preview;
+                var trimmed = rawText.Trim();
+                if (trimmed.Length > 0)
+                {
+                    turnAssistantChars += trimmed.Length;
+                    if (PreviewFirstLine(trimmed, OutlinePreviewLength) is { } preview)
+                        turnAssistantPreview = preview;
+                }
             }
         }
 
@@ -160,9 +165,9 @@ internal static class TranscriptScanner
         while (offset < data.Length)
         {
             var line = NextLine(data, ref offset);
+            lineNumber++;
             if (line.IsEmpty)
                 continue;
-            lineNumber++;
 
             var role = ReadRoleOnly(line);
             if (role is LineRole.Meta or LineRole.Other)
@@ -227,6 +232,15 @@ internal static class TranscriptScanner
         }
 
         return null;
+    }
+
+    /// <summary>Splits transcript text into 1-based physical lines, stripping only a single trailing line-break slot.</summary>
+    public static string[] SplitPhysicalLines(string text)
+    {
+        if (text.Length == 0)
+            return [];
+        var lines = text.Split('\n');
+        return lines[^1].Length == 0 ? lines[..^1] : lines;
     }
 
     internal static string SafeTruncate(string text, int maxLength)
@@ -340,7 +354,7 @@ internal static class TranscriptScanner
 
             return new OutlineLineFields(role, ts, text, title, cwd);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return default;
         }
@@ -375,7 +389,7 @@ internal static class TranscriptScanner
 
             return LineRole.Other;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return LineRole.Other;
         }
