@@ -432,6 +432,16 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(3, outline.Turns[0].LineFrom);
         Assert.Equal(4, outline.Turns[0].LineTo);
 
+        // Exercise TranscriptScanner live fallback directly (bypassing raw_exchanges cache) on the blank-line file.
+        var blankBytes = File.ReadAllBytes(blankPath);
+        var liveOutline = TranscriptScanner.ScanOutline(blankId, blankBytes);
+        Assert.Equal(4, liveOutline.TotalLines);
+        Assert.Equal(3, liveOutline.Turns[0].LineFrom);
+        Assert.Equal(4, liveOutline.Turns[0].LineTo);
+        var (liveTurns, liveTotalLines) = TranscriptScanner.ScanTurnBounds(blankBytes);
+        Assert.Equal(4, liveTotalLines);
+        Assert.Equal(new TurnSpan(3, 4), Assert.Single(liveTurns));
+
         var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var hit = Assert.Single(search.FindRaw("Needle", options: new RawFindOptions(Session: blankId)).Items);
         Assert.Equal(3, hit.LineFrom);

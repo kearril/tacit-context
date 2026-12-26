@@ -294,7 +294,7 @@ internal sealed class SearchIndex : IDisposable
         }
     }
 
-    private static string? RawEmbedPrefix(string title, string? project)
+    internal static string? RawEmbedPrefix(string title, string? project)
     {
         if (title.Length > 0 && project is { Length: > 0 } && !title.Contains(project, StringComparison.OrdinalIgnoreCase))
             return $"{title} ({project})";
@@ -825,13 +825,13 @@ internal sealed class SearchIndex : IDisposable
         }
     }
 
-    /// <summary>Whether any indexed raw transcript matches <paramref name="filter"/>; used to short-circuit before embedding.</summary>
     public bool RawSessionExists(string canonicalId)
     {
         lock (_gate)
             return _connection.ExecuteScalar<int?>("SELECT 1 FROM raw_sessions WHERE id = @id LIMIT 1", new { id = canonicalId }) is 1;
     }
 
+    /// <summary>Whether any indexed raw transcript matches <paramref name="filter"/>; used to short-circuit before embedding.</summary>
     public bool HasRawSessions(RawFilter filter)
     {
         lock (_gate)

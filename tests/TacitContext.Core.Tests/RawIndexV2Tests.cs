@@ -568,5 +568,22 @@ public sealed class RawIndexV2Tests : IDisposable
         // Cross-field AND hit: "alpha" is in dialogue and "gamma" is only in the tool line -> surface that tool line.
         var crossField = Assert.Single(search.FindRaw("alpha gamma").Items);
         Assert.Equal("Bash: gamma unique helper", crossField.MatchedTool);
+
+        // Multi-chunk session: ordinal > 0 header excludes title, so a query combining a title word ("redis") with a
+        // later-chunk dialogue word ("firewall") must surface the tool line that supplied "redis".
+        const string multiId = "workstation/claude/2026-12/multi-header";
+        var filler = new string('x', 1300);
+        WriteTranscript(multiId, [
+            """{"ts":"2026-12-10T10:00:00Z","role":"meta","title":"Redis cluster migration","cwd":"/work/my-app"}""",
+            """{"ts":"2026-12-10T10:00:01Z","role":"user","text":"Initial migration setup."}""",
+            $$"""{"ts":"2026-12-10T10:00:02Z","role":"assistant","text":"{{filler}}"}""",
+            """{"ts":"2026-12-10T10:01:00Z","role":"user","text":"Check the firewall rules now."}""",
+            """{"ts":"2026-12-10T10:01:01Z","role":"tool","summary":"Bash: redis-cli -p 6379 ping"}""",
+            """{"ts":"2026-12-10T10:01:02Z","role":"assistant","text":"Firewall allows the port."}""",
+        ]);
+        index.SyncAll();
+        var laterChunkHit = Assert.Single(search.FindRaw("redis firewall").Items);
+        Assert.Equal(multiId, laterChunkHit.Source);
+        Assert.Equal("Bash: redis-cli -p 6379 ping", laterChunkHit.MatchedTool);
     }
 }

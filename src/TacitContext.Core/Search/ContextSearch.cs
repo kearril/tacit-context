@@ -708,8 +708,11 @@ internal sealed partial class ContextSearch(
                 ?? (row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone));
             var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
             var title = row is { Title.Length: > 0 } ? row.Title : null;
+            var headerText = hit.Ordinal == 0
+                ? SearchIndex.RawEmbedPrefix(title ?? "", project)
+                : project;
             var matchedTool = findClauses is { Count: > 0 }
-                ? FindMatchedToolLine(hit.ToolText, title, project, hit.Text, findClauses)
+                ? FindMatchedToolLine(hit.ToolText, headerText, hit.Text, findClauses)
                 : null;
             return new RawSearchItem(
                 hit.Source,
@@ -732,25 +735,22 @@ internal sealed partial class ContextSearch(
     }
 
     private static string? FindMatchedToolLine(
-        string? toolText, string? title, string? project, string dialogueText, IReadOnlyList<FindClause> clauses)
+        string? toolText, string? headerText, string dialogueText, IReadOnlyList<FindClause> clauses)
     {
         if (string.IsNullOrWhiteSpace(toolText) || clauses.Count == 0)
             return null;
 
-        var nonToolParts = new List<string>(3);
-        if (!string.IsNullOrWhiteSpace(title))
-            nonToolParts.Add(title);
-        if (!string.IsNullOrWhiteSpace(project))
-            nonToolParts.Add(project);
-        if (!string.IsNullOrWhiteSpace(dialogueText))
-            nonToolParts.Add(dialogueText);
-        var nonToolText = string.Join('\n', nonToolParts);
-        var nonToolTokens = IndexText.ExtractUnicode61Tokens(nonToolText);
+        var hasHeader = !string.IsNullOrWhiteSpace(headerText);
+        var hasDialogue = !string.IsNullOrWhiteSpace(dialogueText);
+        var headerTokens = hasHeader ? IndexText.ExtractUnicode61Tokens(headerText!) : [];
+        var dialogueTokens = hasDialogue ? IndexText.ExtractUnicode61Tokens(dialogueText) : [];
 
         var missingFromBody = new List<int>();
         for (var i = 0; i < clauses.Count; i++)
         {
-            if (!ClauseMatchesText(clauses[i], nonToolText, nonToolTokens))
+            var inHeader = hasHeader && ClauseMatchesText(clauses[i], headerText!, headerTokens);
+            var inDialogue = hasDialogue && ClauseMatchesText(clauses[i], dialogueText, dialogueTokens);
+            if (!inHeader && !inDialogue)
                 missingFromBody.Add(i);
         }
 
