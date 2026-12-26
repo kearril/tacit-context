@@ -43,8 +43,8 @@ internal static class AgentGuide
         ## First-time readiness check
 
         - Run `tacit status` to check whether the service, clients, and models are ready.
-        - If not set up yet: run `tacit init`, start `tacit serve`, then configure clients and models either in the Web console (default `http://127.0.0.1:18888/ui/settings`, or the port shown by `tacit status` / `config.yaml`) or by asking an agent to edit `config.yaml` directly (reload with `tacit restart` — changing `server.port` requires restarting `tacit serve` — and verify with `tacit probe`).
-        - The Web console is for settings, logs, capture status, and read-only browsing; edit note text in your editor or through an agent.
+        - If not set up yet: run `tacit init`, start `tacit serve`, then configure clients (including built-in or custom capture plugins) and models either in the Web console (default `http://127.0.0.1:18888/ui/settings`, or the port shown by `tacit status` / `config.yaml`) or by asking an agent to edit `config.yaml` directly (reload with `tacit restart` — changing `server.port` requires restarting `tacit serve` — and verify with `tacit probe`).
+        - The Web console (accessible on localhost or trusted private networks such as LAN/Tailscale) provides read-only browsing, a `[[slug]]` link graph, one-click workstream status toggles, settings and model probing, logs, and common admin actions (sync, capture scan, reindex); edit note text in your editor or through an agent.
         - Even without embedding/decision models configured, managed-block projection, workstreams, pages, and lexical transcript tools (`raw find`, `raw locate`, `raw outline`, `raw show`) work immediately.
 
         ## Source of truth vs. managed blocks
@@ -72,6 +72,7 @@ internal static class AgentGuide
         - "Wrap up `my-app` for now and update the workstream." -> agent updates `State` and `Log` (or sets `paused`/`done`) for your next session or another client.
         - "Save these findings / notes as a page." -> agent checks for duplicates, writes or updates `pages/<slug>.md`, links related pages, and runs `tacit check`.
         - "Check what we decided or discussed earlier about ..." -> agent searches `pages/`, non-active workstreams, or `raw/` transcripts across clients and machines and reads only the relevant part.
+        - "Review my `pages/` for outdated or overlapping notes and clean them up." -> agent lists pages, proposes merges or deletions, removes stale `[[slug]]` links, and runs `tacit check`.
 
         Switching between clients or machines works seamlessly: the managed block projects your persona and active workstreams into every configured client, and attaching private Git remotes keeps `context/` and `raw/` synced across devices. Use your text editor directly whenever you want to reorganize `persona.md` or refine long notes, then run `tacit check` (the running service commits and syncs automatically after a short quiet period).
 
@@ -83,6 +84,13 @@ internal static class AgentGuide
         - Avoid vague platitudes: `- Write clean, high-quality code.`
         - Move niche instructions out of `Must`/`Defaults` into a `Domain` block (for example, release-note formatting or slide layout) so they do not crowd unrelated chats.
         - Keep effort-specific temporary constraints inside that effort's workstream, not in `persona.md`.
+
+        ## Keeping context lean (maintenance)
+
+        - Prune and merge `pages/`: delete outdated pages (removing any `[[slug]]` links pointing to them) and merge overlapping notes, then run `tacit check` to verify links and format.
+        - Archive finished workstreams: switch inactive efforts to `paused` or `done` (via an agent or the Web console) so only active summaries stay in the managed block.
+        - Trim `persona.md` periodically: drop rules you no longer need and demote situational rules into `Domain` blocks.
+        - Health and cleanup: use `tacit status`, `tacit check`, or the Web console to inspect sync, capture, and logs; use `tacit raw clear` to remove local transcript archives or `tacit reindex` to rebuild the derived search index when needed.
 
         ## Safety and permission boundaries
 
@@ -106,17 +114,21 @@ internal static class AgentGuide
 
         ## Pages
 
+        Curated evergreen notes on any topic worth keeping across sessions (decisions, research, reference facts, lessons learned).
+
         - `tacit page search "<query>" [--limit <n>]` — semantic recall + decision gating for natural-language questions and body details (write a specific question or phrase; single broad words tend to abstain; no `AND`/`OR`/`NOT` or quoted phrases).
         - `tacit page list [--limit <n>] [--verbose]` — ordered by `updated` desc; `--verbose` adds line counts and one-line summaries for browsing all pages or fallback.
         - `tacit page show <slug>` — print full page (`<slug>` or `pages/<slug>.md`).
 
         ## Workstreams
 
-        - `tacit ws list` / `tacit ws show <name>` — the managed block only lists `active` workstreams; use `ws list` to find `paused`/`done` ones and `ws show` to read handoffs plus referenced page summaries.
+        Multi-session project and effort handoffs (background, conventions, state, recent log, and linked pages). The managed block only lists `active` workstreams; use `ws list` to find `paused`/`done` ones.
+
+        - `tacit ws list` / `tacit ws show <name>` — list all workstreams by status and read handoffs plus referenced page summaries.
 
         ## Transcripts (`raw/`)
 
-        Queries span all machines and clients by default. Both `raw:<hash8>` short handles and full canonical ids work everywhere.
+        Captured past dialogue (user, assistant, and action tool calls) for details, errors, or discussions not saved as notes. Queries span all machines and clients by default; both `raw:<hash8>` short handles and full canonical ids work everywhere.
         Shared filters (`search`, `find`, `list`): `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>`, `--machine <name>`, `--client <name>`, `--limit <n>`.
 
         - `tacit raw search "<query>" [filters]` — semantic recall + decision gating for natural-language recall (cards show confidence %, chunk-level local date, and optional `Also: #L...` for a second hit in the same session; write a specific question; no `AND`/`OR`/`NOT` or quoted phrases).
