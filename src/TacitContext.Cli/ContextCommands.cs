@@ -338,12 +338,9 @@ internal sealed partial class ContextCommands(CommandRunner run)
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
-            if (string.IsNullOrWhiteSpace(id))
-                throw new UsageException("The transcript id is empty.");
             if (sort is not null && !ContextSearch.TryParseLocateSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: lines, relevance.");
-            ContextSearch.NormalizeSessionId(id, out var idError);
-            if (idError is not null)
+            if (!ContextSearch.TryNormalizeSessionId(id, out _, out var idError))
                 throw new UsageException(idError);
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/locate", new RawLocateBody(id, query, limit, any, sort), cancellationToken),

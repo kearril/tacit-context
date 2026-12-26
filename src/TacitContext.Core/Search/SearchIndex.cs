@@ -911,8 +911,8 @@ internal sealed class SearchIndex : IDisposable
 
     /// <summary>
     /// Pure-lexical FTS5 lookup over raw transcripts using column-weighted BM25 on raw_fts(header, dialogue, tools).
-    /// Without <paramref name="session"/>, results are grouped per session in SQL via window functions (best weighted
-    /// BM25 first, then newer ordinal) and carry per-session hit counts.
+    /// Results are grouped per session in SQL via window functions (best weighted BM25 first, then newer ordinal) and
+    /// carry per-session hit counts.
     /// </summary>
     public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRaw(
         FindQuery parsed, RawFilter filter, int limit, RawFindSort sort)

@@ -136,7 +136,7 @@ internal static class CommandLine
         {
             if (args.Length >= 2 && !args[1].StartsWith('-'))
             {
-                WriteGroupError(console.Error, errStyle, $"Unknown subcommand '{args[1]}' for 'tacit {matchedGroup.Name}'.", matchedGroup);
+                WriteUnknownSubcommandError(console.Error, errStyle, matchedGroup, args[1]);
                 exitCode = 2;
                 return true;
             }
@@ -173,15 +173,7 @@ internal static class CommandLine
             }
             if (!group.Subcommands.Contains(args[1], StringComparer.OrdinalIgnoreCase))
             {
-                if (string.Equals(group.Name, "docs", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(args[1], "search", StringComparison.OrdinalIgnoreCase))
-                {
-                    WriteDocsSearchError(console.Error, errStyle, group);
-                }
-                else
-                {
-                    WriteGroupError(console.Error, errStyle, $"Unknown subcommand '{args[1]}' for 'tacit {group.Name}'.", group);
-                }
+                WriteUnknownSubcommandError(console.Error, errStyle, group, args[1]);
                 exitCode = 2;
                 return true;
             }
@@ -211,6 +203,17 @@ internal static class CommandLine
         }
 
         return false;
+    }
+
+    private static void WriteUnknownSubcommandError(TextWriter error, TerminalStyle style, HelpGroup group, string subcommand)
+    {
+        if (string.Equals(group.Name, "docs", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(subcommand, "search", StringComparison.OrdinalIgnoreCase))
+        {
+            WriteDocsSearchError(error, style, group);
+            return;
+        }
+        WriteGroupError(error, style, $"Unknown subcommand '{subcommand}' for 'tacit {group.Name}'.", group);
     }
 
     private static void WriteDocsSearchError(TextWriter error, TerminalStyle style, HelpGroup group)

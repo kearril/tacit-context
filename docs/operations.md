@@ -124,7 +124,7 @@ retrieval:
 
 ## 5. 排障速查
 
-CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`guide`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
+CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`docs`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
 
 - `tacit status`：查看版本、数据目录、双仓（`context` / `raw`）各自同步状态（`Synced` / `Local` / `Offline` / `Paused`）与待推送提交数 `Ahead`、模型配置来源、各客户端托管区块注入与采集运行状态（含最近成功时间、最近新会话时间与末次报错摘要），以及上下文计数与向量覆盖率（`EmbeddedChunks / TotalChunks`）。
 - `tacit check`：离线只读校验 `config.yaml` 与 `context/` 的页头/结构格式、双目录 `[[slug]]` 死链、无效 `{expr}` 适用标签与高置信度秘钥。

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -344,25 +345,31 @@ internal sealed partial class ContextSearch(
             ? string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}")
             : string.Create(CultureInfo.InvariantCulture, $"#L{range.LineFrom}-{range.LineTo}");
 
-    public static string? NormalizeSessionId(string? session, out string? error)
+    public static bool TryNormalizeSessionId(
+        string id,
+        [NotNullWhen(true)] out string? normalized,
+        [NotNullWhen(false)] out string? error)
     {
-        if (session is null)
+        if (string.IsNullOrWhiteSpace(id))
         {
-            error = null;
-            return null;
+            normalized = null;
+            error = "The transcript id is empty.";
+            return false;
         }
 
-        var bare = session.Trim();
+        var bare = id.Trim();
         if (bare.StartsWith("raw:", StringComparison.Ordinal))
             bare = bare[4..];
         if (bare.Length == 0 || (!Service.ContextReads.IsSafeRawId(bare) && !SearchIndex.IsShortHexPrefix(bare)))
         {
-            error = $"\"{session}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
-            return null;
+            normalized = null;
+            error = $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
+            return false;
         }
 
+        normalized = bare;
         error = null;
-        return bare;
+        return true;
     }
 
     /// <summary>Zero-model cross-session lexical lookup over raw transcripts with SQL pre-filtering, AND/OR matching and sort control.</summary>
@@ -389,18 +396,14 @@ internal sealed partial class ContextSearch(
     /// <summary>Zero-model lexical chunk lookup inside a single transcript, sorted by line order or BM25 relevance.</summary>
     public RawSearchAnswer LocateRaw(string id, string query, int limit = DefaultFindLimit, bool any = false, string? sort = null)
     {
-        if (string.IsNullOrWhiteSpace(id))
-            throw new TacitException(TacitError.RequestInvalid, "The transcript id is empty.");
         if (ValidateQuery(query, limit) is { } problem)
             throw new ArgumentException(problem, nameof(query));
         if (!TryParseLocateSort(sort, out var parsedSort, out var sortError))
             throw new TacitException(TacitError.RequestInvalid, sortError!);
-
-        var normalized = NormalizeSessionId(id, out var sessionError);
-        if (sessionError is not null)
+        if (!TryNormalizeSessionId(id, out var normalized, out var sessionError))
             throw new TacitException(TacitError.RequestInvalid, sessionError);
 
-        var resolution = index.ResolveRawId(normalized!, _time.LocalTimeZone);
+        var resolution = index.ResolveRawId(normalized, _time.LocalTimeZone);
         var resolvedSession = resolution.Kind switch
         {
             RawIdResolutionKind.Found => index.RawSessionExists(resolution.CanonicalId!)

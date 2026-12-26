@@ -163,6 +163,12 @@ public sealed class HelpAndFormattingTests : IDisposable
         Assert.Contains("tacit docs how-to-search", docsSearch.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("# TacitContext — How to Search", docsSearch.Stderr, StringComparison.Ordinal);
 
+        var docsSearchHelp = await _cli.RunAsync("docs", "search", "--help");
+        Assert.Equal(2, docsSearchHelp.ExitCode);
+        Assert.Empty(docsSearchHelp.Stdout);
+        Assert.Contains("tacit page search", docsSearchHelp.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit docs how-to-search", docsSearchHelp.Stderr, StringComparison.Ordinal);
+
         var oldGuide = await _cli.RunAsync("guide", "search");
         Assert.Equal(2, oldGuide.ExitCode);
         Assert.Empty(oldGuide.Stdout);
@@ -415,6 +421,11 @@ public sealed class HelpAndFormattingTests : IDisposable
             CliHelp.Commands.Keys.OrderBy(k => k, StringComparer.Ordinal),
             rootNames.OrderBy(k => k, StringComparer.Ordinal));
         Assert.Equal(["<id>", "<query>"], CliHelp.Commands["raw locate"].Arguments.Select(a => a.Name));
+        Assert.Equal(
+            ["id", "query"],
+            registered["raw locate"].GetParameters()
+                .Where(p => p.GetCustomAttribute<ArgumentAttribute>() is not null)
+                .Select(p => p.Name));
         Assert.DoesNotContain("--outline", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
         Assert.DoesNotContain("--session", CliHelp.Commands["raw find"].Options.Select(o => o.Name));
         Assert.Contains(CliHelp.Commands["raw find"].Notes!, n => n.Contains("tacit raw locate", StringComparison.Ordinal));
