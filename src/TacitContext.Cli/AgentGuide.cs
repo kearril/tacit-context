@@ -43,7 +43,7 @@ internal static class AgentGuide
         ## First-time readiness check
 
         - Run `tacit status` to check whether the service, clients, and models are ready.
-        - If not set up yet: run `tacit init`, start `tacit serve`, then configure clients (including built-in or custom capture plugins) and models either in the Web console (default `http://127.0.0.1:18888/ui/settings`, or the port shown by `tacit status` / `config.yaml`) or by asking an agent to edit `config.yaml` directly (reload with `tacit restart` — changing `server.port` requires restarting `tacit serve` — and verify with `tacit probe`).
+        - If not set up yet: run `tacit init`, start `tacit serve`, then configure clients (including capture plugins) and models either in the Web console (default `http://127.0.0.1:18888/ui/settings`, or the port shown by `tacit status` / `config.yaml`) or by asking an agent to edit `config.yaml` directly (reload with `tacit restart` — changing `server.port` requires restarting `tacit serve` — and verify with `tacit probe`).
         - The Web console (accessible on localhost or trusted private networks such as LAN/Tailscale) provides read-only browsing, a `[[slug]]` link graph, one-click workstream status toggles, settings and model probing, logs, and common admin actions (sync, capture scan, reindex); edit note text in your editor or through an agent.
         - Even without embedding/decision models configured, managed-block projection, workstreams, pages, and lexical transcript tools (`raw find`, `raw locate`, `raw outline`, `raw show`) work immediately.
 
@@ -91,6 +91,13 @@ internal static class AgentGuide
         - Archive finished workstreams: switch inactive efforts to `paused` or `done` (via an agent or the Web console) so only active summaries stay in the managed block.
         - Trim `persona.md` periodically: drop rules you no longer need and demote situational rules into `Domain` blocks.
         - Health and cleanup: use `tacit status`, `tacit check`, or the Web console to inspect sync, capture, and logs; use `tacit raw clear` to remove local transcript archives or `tacit reindex` to rebuild the derived search index when needed.
+
+        ## Transcript capture plugins (recommended)
+
+        - Recommended: enable a capture plugin for each client so past chats are automatically archived into `raw/` (with host-side credential redaction) and searchable across clients and machines.
+        - Reference plugins for common clients are available in the repository (zero third-party dependencies, not bundled with the binary); by default they capture session metadata (`title`, `cwd`), `user`/`assistant` dialogue, and action tool calls while skipping subagents, thinking blocks, read-only probes, and bulky tool output.
+        - Customizable by design: edit a plugin script — or ask an agent to write or tailor one — to change capture granularity, adjust filtering rules, or support a new client. The host still enforces validation and secret redaction on every captured session.
+        - Configure plugins in the Web console or `config.yaml`, and test changes safely with `tacit raw scan --client <name> --dry-run`.
 
         ## Safety and permission boundaries
 
