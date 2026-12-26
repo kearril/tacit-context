@@ -3,7 +3,12 @@
   <ItemGroup>
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Picket.Compat" Version="0.3.0" />
+    <PackageReference Include="Picket.Engine" Version="0.3.0" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Transcripts/secret-rules.toml" LogicalName="TacitContext.Core.Transcripts.secret-rules.toml" />
   </ItemGroup>
 
   <ItemGroup>

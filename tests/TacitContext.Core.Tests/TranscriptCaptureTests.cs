@@ -473,6 +473,82 @@ public sealed class TranscriptCaptureTests : IDisposable
     }
 
     [Fact]
+    public async Task Capture_masks_context7_tokens_across_all_fields()
+    {
+        const string key = "ctx7sk-9fK2mZ7pQ4vR8sT1wX3yA6bC0dE5gH2jK8lM";
+        var script = WriteScript("ctx7.py", $$"""
+            import json, sys
+            sys.stdin.read()
+            sys.stderr.write("setup stderr Authorization: Bearer {{key}}\n")
+            print(json.dumps({
+                "type": "session", "key": "ctx", "id": "ctx7", "cursor": "c1",
+                "meta": {"title": "Setup {{key}}", "cwd": "/work/{{key}}"},
+                "entries": [
+                    {"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "export CONTEXT7_API_KEY={{key}}\nAuthorization: Bearer {{key}}"},
+                    {"ts": "2026-11-01T10:00:01Z", "role": "tool", "summary": "curl -H 'CONTEXT7_API_KEY: {{key}}'"},
+                    {"ts": "2026-11-01T10:00:02Z", "role": "assistant", "text": "CONTEXT7_API_KEY: {{key}}"},
+                ],
+            }))
+            """);
+
+        var scan = await Collector().ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Null(scan.Clients[0].Error);
+        Assert.Equal(1, scan.Added);
+        Assert.Equal(7, scan.Redactions);
+        var text = RawText("dev-box/claude/2026-11/ctx7.jsonl");
+        Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains(key, StringComparison.Ordinal));
+
+        var rows = Records(text);
+        Assert.Equal("meta", rows[0].GetProperty("role").GetString());
+        Assert.Contains("[REDACTED]", rows[0].GetProperty("title").GetString()!, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, rows[0].GetProperty("title").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", rows[0].GetProperty("cwd").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("export CONTEXT7_API_KEY=[REDACTED]", rows[1].GetProperty("text").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("Authorization: Bearer [REDACTED]", rows[1].GetProperty("text").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", rows[2].GetProperty("summary").GetString()!, StringComparison.Ordinal);
+        Assert.Equal("CONTEXT7_API_KEY: [REDACTED]", rows[3].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Redaction_failure_skips_writes_and_marks_then_retries()
+    {
+        const string key = "ctx7sk-9fK2mZ7pQ4vR8sT1wX3yA6bC0dE5gH2jK8lM";
+        var script = WriteScript("redact-fail.py", $$"""
+            import json, sys
+            sys.stdin.read()
+            sys.stderr.write("Authorization: Bearer {{key}}\n")
+            print(json.dumps({
+                "type": "session", "key": "k1", "id": "s1", "cursor": "c1",
+                "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "token {{key}}"}]
+            }))
+            """);
+        var broken = new TranscriptCollector(
+            Raw, State, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"),
+            redactor: new SecretRedactor("[[rules]\nid = "));
+
+        var failed = await broken.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Equal(0, failed.Added);
+        Assert.Contains("redaction failed", failed.Clients[0].Error, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Path.Combine(Raw, "dev-box/claude/2026-11/s1.jsonl")));
+        Assert.Empty(broken.Marks.ReadClient("claude"));
+        Assert.Contains("redaction failed", broken.Marks.ReadRuns()["claude"].LastError, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains(key, StringComparison.Ordinal));
+
+        var good = Collector();
+        var recovered = await good.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Equal(1, recovered.Added);
+        Assert.Null(recovered.Clients[0].Error);
+        var text = RawText("dev-box/claude/2026-11/s1.jsonl");
+        Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", text, StringComparison.Ordinal);
+        Assert.Equal("c1", good.Marks.ReadClient("claude")["k1"].Cursor);
+    }
+
+    [Fact]
     public void Read_runs_handles_missing_db_and_legacy_db_without_side_effects()
     {
         var marks = new CaptureMarks(State);

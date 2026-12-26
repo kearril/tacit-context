@@ -99,7 +99,7 @@ clients:
 ## 4. 宿主安全底线与原子提交
 
 - **单端原子容错**：仅当插件以退出码 `0` 结束时才提交该客户端的归档与水位线；启动失败、超时或非零退出时丢弃该客户端本次全部部分输出，并在 `raw scan` 结果的 `clients[].error` 记录退出码与 `stderr` 尾部摘要，不影响其他客户端。
-- **强制脱敏与规整**：所有 `meta.title`、`meta.cwd`、`entry.text` 与 `entry.summary` 在落盘前均强制经宿主 `Redaction.Apply` 脱敏；`cwd` 自动将家目录缩为 `~`；`title` 与 `tool.summary` 规整为单行并在脱敏后截断至 `160` 字符；所有时间戳归一化为定宽 UTC ISO-8601（`yyyy-MM-dd'T'HH:mm:ss.fff'Z'`）。
+- **强制脱敏与规整**：宿主将 `meta.title`、`meta.cwd`、`entry.text`、`entry.summary`、插件 `stderr` 与本轮错误详情中的凭据统一经内置 Gitleaks 规则与本地补充规则（`secret-rules.toml`）检测，命中值替换为 `[REDACTED]`；本轮采集的全部待落盘字段合并为单次批量扫描，无法按字面量定位的解码命中整行替换；脱敏引擎失败时该客户端本轮不落盘、不推进水位线并记录错误。`cwd` 自动将家目录缩为 `~`；`title` 与 `tool.summary` 规整为单行并在脱敏后截断至 `160` 字符；所有时间戳归一化为定宽 UTC ISO-8601（`yyyy-MM-dd'T'HH:mm:ss.fff'Z'`）。
 - **幂等与碰撞检测**：首次按首条 `entry.ts` 前 7 位定月写入 `raw/<machine>/<client>/<YYYY-MM>/<id>.jsonl`，已有非空 `output` 时原位更新；重名碰撞仅按 `state/capture.db` 中同 `client` 其他 `key` 是否占用同一 `output` 判定，确有碰撞时追加 `-<8位hash>`；落盘前做 SHA-256 比对，未变化则不写盘；先提交本机 Git 再批量提交 `state/capture.db`。
 
 ## 5. 官方参考插件默认粒度与调试方法

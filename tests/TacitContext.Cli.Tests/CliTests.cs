@@ -297,7 +297,7 @@ public sealed class CliTests : IAsyncLifetime
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
-        // Duplicate new, missing update, invalid status, and secrets are refused (exit 1).
+        // Duplicate new, missing update, and invalid status are refused (exit 1); secrets are written once the flag is removed.
         var duplicate = await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Dup");
         Assert.Equal(1, duplicate.ExitCode);
         Assert.Empty(duplicate.Stdout);
@@ -606,8 +606,8 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, reindexNode["pages"]!.GetValue<int>());
         Assert.Equal(0, reindexNode["transcripts"]!.GetValue<int>());
 
-        // Refused write (secret) emits Error: on stderr without --help hint.
-        var refused = await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        // Refused write (duplicate workstream) emits Error: on stderr without --help hint.
+        var refused = await _cli.RunAsync("ws", "new", "my-app", "--summary", "Duplicate");
         Assert.Equal(1, refused.ExitCode);
         Assert.Empty(refused.Stdout);
         Assert.StartsWith("Error:", refused.Stderr, StringComparison.Ordinal);
