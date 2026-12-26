@@ -381,13 +381,25 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s2");
         Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s1");
 
-        // Clear rejects other machine, invalid client, and conflicting id+client.
+        // Clear rejects other machine, invalid client, blank id/client, and conflicting id+client.
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
             service.ClearRawAsync("other-box/claude/2026-10/foreign", null, CancellationToken.None))).Error);
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
             service.ClearRawAsync(null, "../other-box", CancellationToken.None))).Error);
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("", null, CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync("   ", null, CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync(null, "", CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ClearRawAsync(null, "   ", CancellationToken.None))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
+            service.ScanAsync(dryRun: true, CancellationToken.None, client: "   "))).Error);
+        Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
             service.ClearRawAsync("box-a/claude/2026-10/s2", "claude", CancellationToken.None))).Error);
+        // Rejected blank clear calls must leave existing transcripts intact.
+        Assert.Equal(2, service.Reads.RawSessions("box-a", "claude", null).Sessions.Count);
 
         // Clear single session s2 keeps cursor in capture.db so normal scan does NOT resurrect it.
         var clearedOne = await service.ClearRawAsync("raw:box-a/claude/2026-10/s2", null, CancellationToken.None);

@@ -648,6 +648,8 @@ internal sealed class Commands(CommandRunner run)
     [Command("raw scan")]
     public Task<int> Scan(string? client = null, bool force = false, bool rescan = false, bool dryRun = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
     {
+        if (client is not null && string.IsNullOrWhiteSpace(client))
+            throw new UsageException("--client must not be blank.");
         var verb = dryRun ? "Checking" : "Scanning";
         var label = string.IsNullOrWhiteSpace(client) ? $"{verb} transcripts..." : $"{verb} {client} transcripts...";
         var reply = await run.SpinAsync(label, json, () => api.SendAsync(HttpMethod.Post, "raw/scan", new ScanBody(dryRun, force, rescan, client), cancellationToken));
@@ -754,6 +756,10 @@ internal sealed class Commands(CommandRunner run)
     [Command("raw clear")]
     public Task<int> RawClear([Argument] string? id = null, string? client = null, bool yes = false, bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
     {
+        if (id is not null && string.IsNullOrWhiteSpace(id))
+            throw new UsageException("id must not be blank.");
+        if (client is not null && string.IsNullOrWhiteSpace(client))
+            throw new UsageException("--client must not be blank.");
         if (id is not null && client is not null)
             throw new UsageException("Specify either an id or --client, not both.");
         if (!yes)

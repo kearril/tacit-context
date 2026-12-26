@@ -283,8 +283,10 @@ internal sealed class TacitService : IAsyncDisposable
         bool dryRun, CancellationToken cancellationToken, bool force = false, bool rescan = false, string? client = null)
     {
         List<TranscriptSource> sources;
-        if (!string.IsNullOrWhiteSpace(client))
+        if (client is not null)
         {
+            if (string.IsNullOrWhiteSpace(client))
+                throw new TacitException(TacitError.RequestInvalid, "client must not be blank.");
             var trimmed = client.Trim();
             var match = _settings.Clients.FirstOrDefault(item => string.Equals(item.Name, trimmed, StringComparison.Ordinal));
             if (match is not { Capture.Count: > 0 })
@@ -317,8 +319,12 @@ internal sealed class TacitService : IAsyncDisposable
     /// </summary>
     public async Task<RawClearResult> ClearRawAsync(string? id, string? client, CancellationToken cancellationToken)
     {
-        var hasId = !string.IsNullOrWhiteSpace(id);
-        var hasClient = !string.IsNullOrWhiteSpace(client);
+        if (id is not null && string.IsNullOrWhiteSpace(id))
+            throw new TacitException(TacitError.RequestInvalid, "id must not be blank.");
+        if (client is not null && string.IsNullOrWhiteSpace(client))
+            throw new TacitException(TacitError.RequestInvalid, "client must not be blank.");
+        var hasId = id is not null;
+        var hasClient = client is not null;
         if (hasId && hasClient)
             throw new TacitException(TacitError.RequestInvalid, "Specify either id or client, not both.");
 
