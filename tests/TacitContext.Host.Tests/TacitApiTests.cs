@@ -229,6 +229,9 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/missing", new { log = "Hi" })).Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { })).Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { status = "bogus" })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "legacy-ws", summary = "x", confirmNoSecret = true })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { log = "x", confirmNoSecret = true })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { log = "DB_PASSWORD=hunter22" })).Status);
 
         Assert.Contains("(workstation): Finished.", (await GetAsync("/api/workstreams/done-ws"))["text"]!.GetValue<string>(), StringComparison.Ordinal);
         var active = await GetAsync("/api/workstreams/active-ws");

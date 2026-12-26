@@ -297,7 +297,7 @@ public sealed class CliTests : IAsyncLifetime
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
-        // Duplicate new, missing update, invalid status, and secrets are refused (exit 1).
+        // Duplicate new, missing update, and invalid status are refused (exit 1); secrets are written once the flag is removed.
         var duplicate = await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Dup");
         Assert.Equal(1, duplicate.ExitCode);
         Assert.Empty(duplicate.Stdout);
@@ -307,9 +307,14 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--status", "invalid")).ExitCode);
         Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--summary", "line1\nline2")).ExitCode);
 
-        const string secret = "ghp_123456789012345678901234567890123456";
-        Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret)).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "alpha-active", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
+        const string secret = "sk-" + "abcdefghijklmnop1234";
+        var summaryPath = Path.Combine(_cli.Context, "workstreams", "secret-summary.md");
+        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "secret-summary", "--summary", "DB_PASSWORD=" + "hunter22")).ExitCode);
+        Assert.Contains("DB_PASSWORD=hunter22", File.ReadAllText(summaryPath), StringComparison.Ordinal);
+        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret)).ExitCode);
+        Assert.Contains(secret, File.ReadAllText(summaryPath), StringComparison.Ordinal);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "x", "--confirm-no-secret")).ExitCode);
 
         // Help flag text inside an option value is written, not intercepted.
         var flagValue = await _cli.RunAsync("ws", "new", "dash-h", "--summary", "Flag test", "--state", "Run tacit -h or --help.");
@@ -605,8 +610,8 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, reindexNode["pages"]!.GetValue<int>());
         Assert.Equal(0, reindexNode["transcripts"]!.GetValue<int>());
 
-        // Refused write (secret) emits Error: on stderr without --help hint.
-        var refused = await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        // Refused write (duplicate workstream) emits Error: on stderr without --help hint.
+        var refused = await _cli.RunAsync("ws", "new", "my-app", "--summary", "Duplicate");
         Assert.Equal(1, refused.ExitCode);
         Assert.Empty(refused.Stdout);
         Assert.StartsWith("Error:", refused.Stderr, StringComparison.Ordinal);

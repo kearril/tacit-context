@@ -69,7 +69,7 @@ tacit serve
 
 ```bash
 tacit status   # Service health, dual-repo sync, client injection, and vector coverage
-tacit check    # Offline check for config, Markdown format, [[slug]] links, and leaked secrets
+tacit check    # Offline check for config, Markdown format, and [[slug]] links
 tacit probe    # Probe configured embedding and decision model endpoints
 ```
 
@@ -95,7 +95,7 @@ Capture, indexing, managed-block projection, and dual-repo Git sync run automati
 - **Pages** (`context/pages/<slug>.md`) — Your evergreen personal knowledge base (decisions, troubleshooting notes, research takeaways) with `[[slug]]` links. Never auto-injected; searched and read on demand through the dedicated Pages pipeline.
 - **Transcripts** (`raw/`, redacted JSONL) — Automatically archived by capture plugins across clients and machines, with mandatory host-side secret redaction before writing. **Never auto-injected**; serves strictly as a fallback safety net.
 
-> **Bonus usage (read-only sharing with web & mobile AI clients)**: Because `context/` is a lean, secret-checked, plain Markdown private Git repository separate from `raw/`, you can also connect its remote directly to web chat or mobile AI clients that support reading private GitHub repositories (such as Claude, ChatGPT, Gemini, Grok Bot, or Muse) as read-only high-level background. Connect only `context/`—never `raw/`—and keep edits and write-backs in your local clients and Git workflow.
+> **Bonus usage (read-only sharing with web & mobile AI clients)**: Because `context/` is a lean, plain Markdown private Git repository separate from `raw/`, you can also connect its remote directly to web chat or mobile AI clients that support reading private GitHub repositories (such as Claude, ChatGPT, Gemini, Grok Bot, or Muse) as read-only high-level background. Connect only `context/`—never `raw/`—and keep edits and write-backs in your local clients and Git workflow.
 
 ### What It Looks Like in Practice
 

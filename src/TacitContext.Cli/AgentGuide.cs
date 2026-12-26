@@ -101,7 +101,7 @@ internal static class AgentGuide
 
         ## Safety and permission boundaries
 
-        - Secret scanning and redaction guard both `context/` writes and `raw/` captures; private Git history lets you review or revert any change.
+        - Host-side redaction guards `raw/` captures; `context/` files are under your control, and private Git history lets you review or revert any change.
         - Agents can proactively update existing workstreams as work progresses, save or update `pages/` after checking for duplicates, and run read-only diagnostics (`tacit status`, `tacit check`, `tacit probe`).
         - Agents should ask first before editing `persona.md`, creating a new workstream, editing `config.yaml`, or running state-changing admin commands (`init`, `serve`, `restart`, `sync`, `raw scan`, `raw clear`, `reindex`).
 
@@ -172,7 +172,7 @@ internal static class AgentGuide
 
         ## Workstreams (`workstreams/<name>.md`)
 
-        - `tacit ws` commits atomically; `--background`, `--conventions`, and `--state` REPLACE their entire section, while `--log` appends a dated line (latest 4 kept). Pass `--confirm-no-secret` only on a verified false positive.
+        - `tacit ws` commits atomically; `--background`, `--conventions`, and `--state` REPLACE their entire section, while `--log` appends a dated line (latest 4 kept).
         - For small in-place edits, adding `[[slug]]` links, or custom sections, edit the file directly (or read via `tacit ws show <name>` first).
           tacit ws new <name> --summary "<one line>" [--background ...] [--conventions ...] [--state ...]
           tacit ws update <name> [--status active|paused|done] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log "<what happened>"]

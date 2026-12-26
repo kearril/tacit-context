@@ -105,7 +105,7 @@ internal sealed class Commands(CommandRunner run)
 
     /// <summary>
     /// Check a context repository (and config.yaml when --context is omitted) without the service: format problems,
-    /// links to missing pages, invalid apply-tag prefixes and secrets. Exits 0 when there are none, 1 otherwise. Only reads.
+    /// links to missing pages, and invalid apply-tag prefixes. Exits 0 when there are none, 1 otherwise. Only reads.
     /// </summary>
     /// <param name="context">Context repository folder (default: context.path in config.yaml).</param>
     /// <param name="json">Print machine-readable JSON.</param>

@@ -4169,12 +4169,9 @@
               "null",
               "string"
             ]
-          },
-          "confirmNoSecret": {
-            "type": "boolean",
-            "default": false
           }
-        }
+        },
+        "additionalProperties": false
       },
       "WorkstreamDocument": {
         "required": [

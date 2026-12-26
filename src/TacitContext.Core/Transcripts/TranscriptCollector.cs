@@ -37,17 +37,20 @@ internal sealed partial class TranscriptCollector(
     TimeSpan idle,
     TimeProvider time,
     ILogger logger,
-    TimeSpan? pluginTimeout = null)
+    TimeSpan? pluginTimeout = null,
+    SecretRedactor? redactor = null)
 {
     public const string ProtocolVersion = "1.1";
     public static readonly TimeSpan DefaultPluginTimeout = TimeSpan.FromSeconds(60);
 
     private const int MaxStatusErrorChars = 240;
+    private const string RedactionFailureMessage = "Capture redaction failed; this client will retry on the next scan.";
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly CaptureMarks _marks = new(stateDirectory);
     private readonly TimeSpan _pluginTimeout = pluginTimeout ?? DefaultPluginTimeout;
+    private readonly SecretRedactor _redactor = redactor ?? SecretRedactor.Default;
 
     public CaptureMarks Marks => _marks;
 
@@ -60,16 +63,45 @@ internal sealed partial class TranscriptCollector(
         var immediateRuns = new List<CaptureRunUpdate>();
         var committedRuns = new List<CaptureRunUpdate>();
 
+        var plans = new List<ClientPlan>(sources.Count);
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = await ScanClientAsync(source, force, rescan, stagedWrites, cancellationToken);
+            plans.Add(await CaptureClientAsync(source, force, rescan, cancellationToken));
+        }
+
+        var allFields = new List<string>();
+        foreach (var plan in plans)
+        {
+            plan.FieldBase = allFields.Count;
+            allFields.AddRange(plan.Fields);
+        }
+
+        RedactionResult? redacted = null;
+        string? redactionError = null;
+        try
+        {
+            redacted = _redactor.Redact(allFields, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Capture redaction failed ({ErrorType}).", exception.GetType().Name);
+            redactionError = RedactionFailureMessage;
+        }
+
+        foreach (var plan in plans)
+        {
+            var outcome = CompleteClient(plan, redacted, redactionError, stagedWrites);
             results.Add(outcome.Result);
             if (outcome.Marks is { Count: > 0 } updates)
-                pendingMarks.Add((source.Client, updates));
+                pendingMarks.Add((plan.Source.Client, updates));
 
             var runUpdate = new CaptureRunUpdate(
-                source.Client,
+                plan.Source.Client,
                 outcome.CompletedAt,
                 Succeeded: outcome.Result.Error is null,
                 Captured: outcome.HasFileWrites,
@@ -126,11 +158,10 @@ internal sealed partial class TranscriptCollector(
             results);
     }
 
-    private async Task<(ClientScanResult Result, List<CaptureMarkUpdate>? Marks, bool HasFileWrites, string CompletedAt)> ScanClientAsync(
+    private async Task<ClientPlan> CaptureClientAsync(
         TranscriptSource source,
         bool force,
         bool rescan,
-        Dictionary<string, string> stagedWrites,
         CancellationToken cancellationToken)
     {
         var existingMarks = _marks.ReadClient(source.Client);
@@ -141,24 +172,25 @@ internal sealed partial class TranscriptCollector(
 
         var run = await RunPluginAsync(source, payload, cancellationToken);
         var completedAt = Iso(time.GetUtcNow());
-        if (run.Stderr.Length > 0)
+        if (run.Failure is { } failure)
         {
-            if (run.Error is not null)
-                logger.LogWarning("Capture plugin for {Client} wrote stderr: {Stderr}", source.Client, run.Stderr);
-            else
-                logger.LogInformation("Capture plugin for {Client} stderr: {Stderr}", source.Client, run.Stderr);
+            return new ClientPlan
+            {
+                Source = source,
+                CompletedAt = completedAt,
+                ExistingMarks = existingMarks,
+                Failure = failure,
+                Fields = failure.RawDetail == run.RawStderr ? [run.RawStderr] : [run.RawStderr, failure.RawDetail],
+            };
         }
 
-        if (run.Error is not null)
-        {
-            logger.LogWarning("Capture plugin for {Client} failed: {Error}", source.Client, run.Error);
-            return (new ClientScanResult(source.Client, 0, 0, 0, 0, 0, run.Error), null, false, completedAt);
-        }
-
-        // Only reached on exit code 0: parse NDJSON events and stage writes atomically for this client.
-        var clientWrites = new Dictionary<string, string>(StringComparer.Ordinal);
-        var markUpdates = new List<CaptureMarkUpdate>();
-        int added = 0, updated = 0, waiting = 0, skipped = 0, redactions = 0;
+        // Only reached on exit code 0: parse NDJSON events into raw text fields for the run-wide redaction batch.
+        var fields = new List<string>();
+        var pending = new List<PendingEvent>();
+        var waiting = 0;
+        var hasStderr = run.RawStderr.Length > 0;
+        if (hasStderr)
+            fields.Add(run.RawStderr);
         var fallbackTs = completedAt;
 
         var lineNumber = 0;
@@ -199,15 +231,11 @@ internal sealed partial class TranscriptCollector(
                             break;
                         }
 
-                        skipped++;
-                        markUpdates.Add(new CaptureMarkUpdate(skipKey, skipCursor, Output: null, PreserveExistingOutput: true));
-                        existingMarks[skipKey] = (skipCursor, existingMarks.TryGetValue(skipKey, out var priorSkip) ? priorSkip.Output : "");
+                        pending.Add(new PendingSkipEvent(skipKey, skipCursor));
                         break;
 
                     case "session":
-                        ProcessSessionEvent(
-                            source, root, lineNumber, fallbackTs, existingMarks, clientWrites, markUpdates,
-                            ref added, ref updated, ref skipped, ref redactions);
+                        ParseSessionEvent(source, root, lineNumber, fallbackTs, fields, pending);
                         break;
 
                     default:
@@ -221,24 +249,84 @@ internal sealed partial class TranscriptCollector(
             }
         }
 
+        return new ClientPlan
+        {
+            Source = source,
+            CompletedAt = completedAt,
+            ExistingMarks = existingMarks,
+            Fields = fields,
+            Pending = pending,
+            Waiting = waiting,
+            HasStderr = hasStderr,
+        };
+    }
+
+    private (ClientScanResult Result, List<CaptureMarkUpdate>? Marks, bool HasFileWrites, string CompletedAt) CompleteClient(
+        ClientPlan plan,
+        RedactionResult? redacted,
+        string? redactionError,
+        Dictionary<string, string> stagedWrites)
+    {
+        if (redactionError is not null || redacted is null)
+            return (new ClientScanResult(plan.Source.Client, 0, 0, 0, 0, 0, redactionError ?? RedactionFailureMessage), null, false, plan.CompletedAt);
+
+        var clientTexts = new string[plan.Fields.Count];
+        var clientCounts = new int[plan.Fields.Count];
+        for (var i = 0; i < plan.Fields.Count; i++)
+        {
+            clientTexts[i] = redacted.Texts[plan.FieldBase + i];
+            clientCounts[i] = redacted.Counts[plan.FieldBase + i];
+        }
+        var clientRedacted = new RedactionResult(clientTexts, clientCounts);
+
+        if (plan.Failure is { } failure)
+        {
+            var stderr = clientTexts.Length > 0 ? clientTexts[0].Trim() : "";
+            var detail = clientTexts.Length > 1 ? clientTexts[1] : stderr;
+            if (stderr.Length > 0)
+                logger.LogWarning("Capture plugin for {Client} wrote stderr: {Stderr}", plan.Source.Client, stderr);
+            var error = FormatRunErrorCore(failure.EmptyMessage, failure.Prefix, CollapseWhitespace().Replace(detail, " ").Trim());
+            logger.LogWarning("Capture plugin for {Client} failed: {Error}", plan.Source.Client, error);
+            return (new ClientScanResult(plan.Source.Client, 0, 0, 0, 0, clientRedacted.Total, error), null, false, plan.CompletedAt);
+        }
+
+        if (plan.HasStderr && clientRedacted.Texts[0].Trim() is { Length: > 0 } redactedStderr)
+            logger.LogInformation("Capture plugin for {Client} stderr: {Stderr}", plan.Source.Client, redactedStderr);
+
+        var clientWrites = new Dictionary<string, string>(StringComparer.Ordinal);
+        var markUpdates = new List<CaptureMarkUpdate>();
+        int added = 0, updated = 0, skipped = 0;
+        foreach (var pendingEvent in plan.Pending)
+        {
+            switch (pendingEvent)
+            {
+                case PendingSkipEvent skip:
+                    skipped++;
+                    markUpdates.Add(new CaptureMarkUpdate(skip.Key, skip.Cursor, Output: null, PreserveExistingOutput: true));
+                    plan.ExistingMarks[skip.Key] = (skip.Cursor, plan.ExistingMarks.TryGetValue(skip.Key, out var prior) ? prior.Output : "");
+                    break;
+
+                case PendingSessionEvent session:
+                    ProcessRedactedSession(
+                        session.Session, plan.Source, clientRedacted, plan.ExistingMarks, clientWrites, markUpdates,
+                        ref added, ref updated);
+                    break;
+            }
+        }
+
         foreach (var (path, content) in clientWrites)
             stagedWrites[path] = content;
 
-        return (new ClientScanResult(source.Client, added, updated, waiting, skipped, redactions), markUpdates, clientWrites.Count > 0, completedAt);
+        return (new ClientScanResult(plan.Source.Client, added, updated, plan.Waiting, skipped, clientRedacted.Total), markUpdates, clientWrites.Count > 0, plan.CompletedAt);
     }
 
-    private void ProcessSessionEvent(
+    private void ParseSessionEvent(
         TranscriptSource source,
         JsonElement root,
         int lineNumber,
         string fallbackTs,
-        Dictionary<string, (string Cursor, string Output)> existingMarks,
-        Dictionary<string, string> clientWrites,
-        List<CaptureMarkUpdate> markUpdates,
-        ref int added,
-        ref int updated,
-        ref int skipped,
-        ref int redactions)
+        List<string> fields,
+        List<PendingEvent> pending)
     {
         var key = NonBlank(StringOf(root, "key"));
         var id = StringOf(root, "id");
@@ -255,11 +343,9 @@ internal sealed partial class TranscriptCollector(
             return;
         }
 
-        var entries = new List<TranscriptEntry>();
+        var rawEntries = new List<(string Ts, string Role, string Text)>();
         var lastTs = fallbackTs;
-        var hits = 0;
         var hasDialogue = false;
-
         foreach (var item in entriesProp.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object)
@@ -273,8 +359,7 @@ internal sealed partial class TranscriptCollector(
                 var rawText = NonBlank(StringOf(item, "text"));
                 if (rawText is null)
                     continue;
-                var masked = Redaction.Apply(rawText.Trim(), ref hits);
-                entries.Add(new TranscriptEntry(ts, role, masked));
+                rawEntries.Add((ts, role, rawText));
                 hasDialogue = true;
             }
             else if (role == "tool")
@@ -282,40 +367,82 @@ internal sealed partial class TranscriptCollector(
                 var rawSummary = NonBlank(StringOf(item, "summary"));
                 if (rawSummary is null)
                     continue;
-                var masked = Redaction.Apply(rawSummary, ref hits);
-                var cut = TranscriptFiles.Cut(masked);
-                if (cut.Length > 0)
-                    entries.Add(new TranscriptEntry(ts, "tool", cut));
+                rawEntries.Add((ts, "tool", rawSummary));
             }
         }
 
         if (!hasDialogue)
         {
-            skipped++;
-            markUpdates.Add(new CaptureMarkUpdate(key, cursor, Output: null, PreserveExistingOutput: true));
-            existingMarks[key] = (cursor, existingMarks.TryGetValue(key, out var prior) ? prior.Output : "");
+            pending.Add(new PendingSkipEvent(key, cursor));
             return;
+        }
+
+        var entries = new List<RawEntry>(rawEntries.Count);
+        foreach (var (ts, role, text) in rawEntries)
+        {
+            fields.Add(text);
+            entries.Add(new RawEntry(ts, role, fields.Count - 1));
+        }
+
+        var titleField = -1;
+        var cwdField = -1;
+        if (root.TryGetProperty("meta", out var metaProp) && metaProp.ValueKind == JsonValueKind.Object)
+        {
+            if (NonBlank(StringOf(metaProp, "title")) is { } rawTitle)
+            {
+                titleField = fields.Count;
+                fields.Add(rawTitle);
+            }
+            if (NonBlank(StringOf(metaProp, "cwd")) is { } rawCwd)
+            {
+                cwdField = fields.Count;
+                fields.Add(TranscriptFiles.ShortenHome(rawCwd));
+            }
+        }
+
+        pending.Add(new PendingSessionEvent(new RawSession(key, id, cursor, entries, titleField, cwdField)));
+    }
+
+    private void ProcessRedactedSession(
+        RawSession session,
+        TranscriptSource source,
+        RedactionResult redacted,
+        Dictionary<string, (string Cursor, string Output)> existingMarks,
+        Dictionary<string, string> clientWrites,
+        List<CaptureMarkUpdate> markUpdates,
+        ref int added,
+        ref int updated)
+    {
+        var entries = new List<TranscriptEntry>();
+        foreach (var entry in session.Entries)
+        {
+            var masked = redacted.Texts[entry.Field];
+            if (entry.Role == "tool")
+            {
+                var cut = TranscriptFiles.Cut(masked);
+                if (cut.Length > 0)
+                    entries.Add(new TranscriptEntry(entry.Ts, "tool", cut));
+            }
+            else
+            {
+                entries.Add(new TranscriptEntry(entry.Ts, entry.Role, masked));
+            }
         }
 
         string? title = null;
         string? cwd = null;
-        if (root.TryGetProperty("meta", out var metaProp) && metaProp.ValueKind == JsonValueKind.Object)
+        if (session.TitleField >= 0)
+            title = TranscriptFiles.Cut(redacted.Texts[session.TitleField]);
+        if (session.CwdField >= 0)
         {
-            if (NonBlank(StringOf(metaProp, "title")) is { } rawTitle)
-                title = TranscriptFiles.Cut(Redaction.Apply(rawTitle, ref hits));
-            if (NonBlank(StringOf(metaProp, "cwd")) is { } rawCwd)
-            {
-                var shortened = TranscriptFiles.ShortenHome(rawCwd);
-                var maskedCwd = Redaction.Apply(shortened, ref hits);
-                var singleLine = maskedCwd.Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (singleLine.Length > 0)
-                    cwd = singleLine;
-            }
+            var singleLine = redacted.Texts[session.CwdField].Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (singleLine.Length > 0)
+                cwd = singleLine;
         }
 
-        var output = existingMarks.TryGetValue(key, out var existing) && existing.Output.Length > 0
+        var output = existingMarks.TryGetValue(session.Key, out var existing) && existing.Output.Length > 0
             ? existing.Output
-            : OutputFor(source.Client, id, key, entries[0].Ts, existingMarks);
+            : OutputFor(source.Client, session.Id, session.Key, entries[0].Ts, existingMarks);
         var content = Serialize(entries, title, cwd);
         var sha = ContentHash.Of(content);
         var fullPath = Path.Combine(rawPath, output);
@@ -325,10 +452,9 @@ internal sealed partial class TranscriptCollector(
         else if (File.Exists(fullPath))
             existingSha = ContentHash.Of(Encoding.UTF8.GetString(TextFile.ReadSharedBytes(fullPath)));
 
-        markUpdates.Add(new CaptureMarkUpdate(key, cursor, output, PreserveExistingOutput: false));
-        existingMarks[key] = (cursor, output);
+        markUpdates.Add(new CaptureMarkUpdate(session.Key, session.Cursor, output, PreserveExistingOutput: false));
+        existingMarks[session.Key] = (session.Cursor, output);
 
-        redactions += hits;
         if (existingSha == sha)
             return;
 
@@ -354,7 +480,40 @@ internal sealed partial class TranscriptCollector(
         return collided ? $"{folder}/{id}-{ContentHash.Of(key)[..8]}.jsonl" : candidate;
     }
 
-    private sealed record PluginRun(string Stdout, string Stderr, string? Error);
+    private sealed class ClientPlan
+    {
+        public required TranscriptSource Source { get; init; }
+
+        public required string CompletedAt { get; init; }
+
+        public required Dictionary<string, (string Cursor, string Output)> ExistingMarks { get; init; }
+
+        public PluginFailure? Failure { get; init; }
+
+        public List<string> Fields { get; init; } = [];
+
+        public List<PendingEvent> Pending { get; init; } = [];
+
+        public int Waiting { get; init; }
+
+        public bool HasStderr { get; init; }
+
+        public int FieldBase { get; set; }
+    }
+
+    private abstract record PendingEvent;
+
+    private sealed record PendingSkipEvent(string Key, string Cursor) : PendingEvent;
+
+    private sealed record PendingSessionEvent(RawSession Session) : PendingEvent;
+
+    private sealed record RawEntry(string Ts, string Role, int Field);
+
+    private sealed record RawSession(string Key, string Id, string Cursor, List<RawEntry> Entries, int TitleField, int CwdField);
+
+    private sealed record PluginRun(string Stdout, string RawStderr, PluginFailure? Failure);
+
+    private sealed record PluginFailure(string EmptyMessage, string Prefix, string RawDetail);
 
     private async Task<PluginRun> RunPluginAsync(TranscriptSource source, string stdinJson, CancellationToken cancellationToken)
     {
@@ -381,47 +540,34 @@ internal sealed partial class TranscriptCollector(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            var message = FormatRunError(
-                $"Failed to start plugin \"{source.Capture[0]}\".",
-                $"Failed to start plugin \"{source.Capture[0]}\": ",
-                exception.Message);
-            return new PluginRun("", "", message);
+            var empty = $"Failed to start plugin \"{source.Capture[0]}\".";
+            var prefix = $"Failed to start plugin \"{source.Capture[0]}\": ";
+            return new PluginRun("", "", new PluginFailure(empty, prefix, exception.Message));
         }
 
         var rawStderr = result.Stderr.Trim();
-        var stderrHits = 0;
-        var stderr = rawStderr.Length > 0 ? Redaction.Apply(rawStderr, ref stderrHits) : "";
         if (result.TimedOut)
         {
             var seconds = (int)Math.Ceiling(_pluginTimeout.TotalSeconds);
-            var message = FormatRunError(
+            return new PluginRun("", rawStderr, new PluginFailure(
                 $"Plugin timed out after {seconds}s.",
                 $"Plugin timed out after {seconds}s: ",
-                stderr);
-            return new PluginRun("", stderr, message);
+                rawStderr));
         }
 
         if (result.ExitCode != 0)
         {
-            var message = FormatRunError(
+            return new PluginRun("", rawStderr, new PluginFailure(
                 $"Plugin exited with code {result.ExitCode}.",
                 $"Plugin exited with code {result.ExitCode}: ",
-                stderr);
-            return new PluginRun("", stderr, message);
+                rawStderr));
         }
 
-        return new PluginRun(result.Stdout, stderr, null);
+        return new PluginRun(result.Stdout, rawStderr, null);
     }
 
-    internal static string FormatRunError(string emptyMessage, string prefix, string? rawDetail)
+    internal static string FormatRunErrorCore(string emptyMessage, string prefix, string detail)
     {
-        var detail = "";
-        if (!string.IsNullOrWhiteSpace(rawDetail))
-        {
-            var hits = 0;
-            detail = CollapseWhitespace().Replace(Redaction.Apply(rawDetail, ref hits), " ").Trim();
-        }
-
         if (detail.Length == 0)
             return TruncateHead(emptyMessage, MaxStatusErrorChars);
 

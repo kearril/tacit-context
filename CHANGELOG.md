@@ -20,9 +20,13 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 - **Per-client capture run observability (`tacit status` & Web UI)**: tracks each capture-enabled client's last run time, last successful scan time, last new/updated transcript time, and redacted last error across restarts and reindexing, surfacing failures in `tacit status`, the Web status pill, and Overview client badges with direct links to service logs.
 
 ### Changed
+- **Raw capture redaction now uses an embedded Gitleaks rule set**: the host loads the Gitleaks default rules plus local supplements through Picket before writing to `raw/`, covering Context7 `ctx7sk-`, authorization headers, URL credentials, and short assignments; decoded matches mask their whole line, and a redaction failure skips that client's run without advancing its cursors.
 - **Two-level `help` layout and `tacit docs how-to-*` command rename**: `tacit --help` now prints a flat overview of all commands and core signatures, group help (`tacit <group> --help`) displays subcommand options directly while group errors stay concise, and built-in offline docs move under `tacit docs how-to-use` / `how-to-search` / `how-to-write` (removing `tacit guide`).
 - **Derived index upgraded to Schema v2 (automatic lossless rebuild)**: chunks transcripts along logical turns with local question anchors, separates `pages_fts` and weighted three-column `raw_fts`, persists chunk-level timestamps, and raises per-chunk tool indexing to 1,500 characters; upgrades rebuild `cache/index.db` automatically without touching `state/capture.db` cursors.
 - **Controlled multi-chunk decision pooling and same-session probability merging for `raw search`**: applies per-session channel caps with steeper RRF fusion, feeds a 24-slot decision pool (16 distinct sessions reserved plus non-overlapping second chunks) enriched with chunk dates and compact tool digests, and sums same-session Softmax probabilities to improve long-session chunk accuracy and multi-session recall.
+
+### Removed
+- **Secret detection on the `context/` side**: removes the workstream write-time credential block and `tacit check` secret scan, and deletes `--confirm-no-secret` along with the `confirmNoSecret` request field (old calls are rejected as unknown options or fields).
 
 ### Fixed
 - **Shell commands dropped by reference capture plugins**: fixed `claude.py`, `omp.py`, and `antigravity.py` preferring generic descriptions over actual shell command strings when summarizing command tool calls.

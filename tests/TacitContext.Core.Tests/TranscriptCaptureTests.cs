@@ -231,7 +231,7 @@ public sealed class TranscriptCaptureTests : IDisposable
                 "type": "session", "key": "partial", "id": "partial", "cursor": "c1",
                 "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "Must be discarded"}]
             }), flush=True)
-            sys.stderr.write("database corrupted\n")
+            sys.stderr.write("database corrupted: Authorization: Bearer abc123def456ghi\n")
             sys.exit(7)
             """);
         var slowScript = WriteScript("slow.py", """
@@ -257,7 +257,9 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(1, scan.Added);
         Assert.Equal(3, scan.Clients.Count);
         Assert.Contains("code 7", scan.Clients[0].Error, StringComparison.Ordinal);
-        Assert.Contains("database corrupted", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.Contains("database corrupted: Authorization: Bearer [REDACTED]", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123def456ghi", scan.Clients[0].Error, StringComparison.Ordinal);
+        Assert.Equal(1, scan.Clients[0].Redactions);
         Assert.Contains("timed out", scan.Clients[1].Error, StringComparison.Ordinal);
         Assert.Null(scan.Clients[2].Error);
         Assert.Equal(1, scan.Clients[2].Added);
@@ -361,6 +363,7 @@ public sealed class TranscriptCaptureTests : IDisposable
         var failed = await collector.ScanAsync([PluginSource("claude", claudeScript), PluginSource("omp", otherScript)], dryRun: false, CancellationToken.None);
         Assert.NotNull(failed.Clients[0].Error);
         Assert.Null(failed.Clients[1].Error);
+        Assert.Equal(1, failed.Clients[0].Redactions);
         var afterFail = collector.Marks.ReadRuns();
         var claudeFail = afterFail["claude"];
         Assert.Equal(t2, claudeFail.LastRunAt);
@@ -376,21 +379,12 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Equal(t2, afterFail["omp"].LastOkAt);
         Assert.Null(afterFail["omp"].LastError);
 
-        // Also check short stderr secret is explicitly redacted to [REDACTED], and logged stderr is redacted too.
-        var shortRedacted = TranscriptCollector.FormatRunError(
-            "Plugin exited with code 2.",
-            "Plugin exited with code 2: ",
-            "fail\nAuthorization: Bearer sk-short-1234567890abcdefghij");
-        Assert.StartsWith("Plugin exited with code 2: ", shortRedacted, StringComparison.Ordinal);
-        Assert.Contains("[REDACTED]", shortRedacted, StringComparison.Ordinal);
-        Assert.DoesNotContain("sk-short-", shortRedacted, StringComparison.Ordinal);
-        Assert.DoesNotContain('\n', shortRedacted);
         Assert.Contains(_logs.Entries, entry => entry.Message.Contains("[REDACTED]", StringComparison.Ordinal));
         Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains("sk-secret-", StringComparison.Ordinal));
 
         // Surrogate-pair boundary safety: emoji spanning the truncation cut must never yield an unpaired surrogate.
         var emojiDetail = new string('a', 50) + string.Concat(Enumerable.Repeat("🔥", 140));
-        var emojiTruncated = TranscriptCollector.FormatRunError("Plugin exited with code 1.", "Plugin exited with code 1: ", emojiDetail);
+        var emojiTruncated = TranscriptCollector.FormatRunErrorCore("Plugin exited with code 1.", "Plugin exited with code 1: ", emojiDetail);
         Assert.True(emojiTruncated.Length <= 240);
         for (var i = 0; i < emojiTruncated.Length; i++)
         {
@@ -470,6 +464,82 @@ public sealed class TranscriptCaptureTests : IDisposable
         Assert.Null(after["noop"].LastError);
         Assert.Equal(t1, after["broken"].LastRunAt);
         Assert.Contains("code 4", after["broken"].LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Capture_masks_context7_tokens_across_all_fields()
+    {
+        const string key = "ctx7sk-9fK2mZ7pQ4vR8sT1wX3yA6bC0dE5gH2jK8lM";
+        var script = WriteScript("ctx7.py", $$"""
+            import json, sys
+            sys.stdin.read()
+            sys.stderr.write("setup stderr Authorization: Bearer {{key}}\n")
+            print(json.dumps({
+                "type": "session", "key": "ctx", "id": "ctx7", "cursor": "c1",
+                "meta": {"title": "Setup {{key}}", "cwd": "/work/{{key}}"},
+                "entries": [
+                    {"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "export CONTEXT7_API_KEY={{key}}\nAuthorization: Bearer {{key}}"},
+                    {"ts": "2026-11-01T10:00:01Z", "role": "tool", "summary": "curl -H 'CONTEXT7_API_KEY: {{key}}'"},
+                    {"ts": "2026-11-01T10:00:02Z", "role": "assistant", "text": "CONTEXT7_API_KEY: {{key}}"},
+                ],
+            }))
+            """);
+
+        var scan = await Collector().ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Null(scan.Clients[0].Error);
+        Assert.Equal(1, scan.Added);
+        Assert.Equal(7, scan.Redactions);
+        var text = RawText("dev-box/claude/2026-11/ctx7.jsonl");
+        Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains(key, StringComparison.Ordinal));
+
+        var rows = Records(text);
+        Assert.Equal("meta", rows[0].GetProperty("role").GetString());
+        Assert.Contains("[REDACTED]", rows[0].GetProperty("title").GetString()!, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, rows[0].GetProperty("title").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", rows[0].GetProperty("cwd").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("export CONTEXT7_API_KEY=[REDACTED]", rows[1].GetProperty("text").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("Authorization: Bearer [REDACTED]", rows[1].GetProperty("text").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", rows[2].GetProperty("summary").GetString()!, StringComparison.Ordinal);
+        Assert.Equal("CONTEXT7_API_KEY: [REDACTED]", rows[3].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Redaction_failure_skips_writes_and_marks_then_retries()
+    {
+        const string key = "ctx7sk-9fK2mZ7pQ4vR8sT1wX3yA6bC0dE5gH2jK8lM";
+        var script = WriteScript("redact-fail.py", $$"""
+            import json, sys
+            sys.stdin.read()
+            sys.stderr.write("Authorization: Bearer {{key}}\n")
+            print(json.dumps({
+                "type": "session", "key": "k1", "id": "s1", "cursor": "c1",
+                "entries": [{"ts": "2026-11-01T10:00:00Z", "role": "user", "text": "token {{key}}"}]
+            }))
+            """);
+        var broken = new TranscriptCollector(
+            Raw, State, "dev-box", TimeSpan.FromMinutes(5), _home.Clock, _logs.CreateLogger("capture"),
+            redactor: new SecretRedactor("[[rules]\nid = "));
+
+        var failed = await broken.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Equal(0, failed.Added);
+        Assert.Contains("redaction failed", failed.Clients[0].Error, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Path.Combine(Raw, "dev-box/claude/2026-11/s1.jsonl")));
+        Assert.Empty(broken.Marks.ReadClient("claude"));
+        Assert.Contains("redaction failed", broken.Marks.ReadRuns()["claude"].LastError, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains(key, StringComparison.Ordinal));
+
+        var good = Collector();
+        var recovered = await good.ScanAsync([PluginSource("claude", script)], dryRun: false, CancellationToken.None);
+
+        Assert.Equal(1, recovered.Added);
+        Assert.Null(recovered.Clients[0].Error);
+        var text = RawText("dev-box/claude/2026-11/s1.jsonl");
+        Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", text, StringComparison.Ordinal);
+        Assert.Equal("c1", good.Marks.ReadClient("claude")["k1"].Cursor);
     }
 
     [Fact]

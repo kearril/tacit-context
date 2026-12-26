@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using TacitContext.Core.Decisions;
 using TacitContext.Core.Formats;
 using TacitContext.Core.Injection;
 
@@ -7,7 +6,7 @@ namespace TacitContext.Core.Documents;
 
 /// <summary>
 /// Reads a context repository and lists format problems of persona.md, workstreams and pages, wikilinks to pages that
-/// do not exist, invalid apply-tag prefixes, misplaced files and high-confidence secrets. It only reads.
+/// do not exist, invalid apply-tag prefixes and misplaced files. It only reads.
 /// </summary>
 internal static partial class ContextCheck
 {
@@ -28,17 +27,13 @@ internal static partial class ContextCheck
 
         var problems = new List<string>();
         if (Read(contextPath, "persona.md", problems, PersonaText.Parse, persona => persona.Problems) is { } personaText)
-        {
             problems.AddRange(InvalidApplyTags(personaText.Text));
-            CheckSecrets("persona.md", personaText.Text, problems);
-        }
 
         var workstreams = new List<(string Relative, IReadOnlyList<string> Links)>();
         foreach (var relative in Documents(contextPath, "workstreams", "a workstream is workstreams/<name>.md", problems))
         {
             if (Read(contextPath, relative, problems, WorkstreamText.Parse, workstream => workstream.Problems) is not { } read)
                 continue;
-            CheckSecrets(relative, read.Text, problems);
             var lines = Markdown.Lines(read.Text);
             var lineCount = Markdown.LineCount(lines);
             var bodyStart = Markdown.ReadFrontMatter(lines).BodyStart;
@@ -56,7 +51,6 @@ internal static partial class ContextCheck
                 problems.Add($"{relative}: no updated date.");
             if (!page.HasBody)
                 problems.Add($"{relative}: the page has no body.");
-            CheckSecrets(relative, read.Text, problems);
         }
 
         foreach (var (slug, page) in pages)
@@ -68,12 +62,6 @@ internal static partial class ContextCheck
                 problems.Add($"{relative}: links to [[{link}]], which is not a page.");
 
         return problems.Order(StringComparer.Ordinal).ToList();
-    }
-
-    private static void CheckSecrets(string relative, string text, List<string> problems)
-    {
-        foreach (var finding in CredentialCheck.FindHighConfidence(text))
-            problems.Add($"{relative}: {finding}");
     }
 
     /// <summary>The .md files read in a folder, as relative paths; nested ones and names that are not slugs are reported instead.</summary>

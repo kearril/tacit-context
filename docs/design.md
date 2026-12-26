@@ -38,8 +38,8 @@ flowchart LR
 | **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经独立 Raw 语义检索（`tacit raw search`）、零模型词法查找（`tacit raw find`）与可读对话渲染（`tacit raw show`） |
 
 **两条写入路径的设计分工与权限边界**：
-- **文档型上下文（Persona / Pages）回归原生文件编辑**：现代 Agent 的文件读写比 CLI 参数拼接更可靠且无转义损耗。文件改完由 `tacit check` 做格式、双目录 `[[slug]]` 死链与高置信度秘钥校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交、刷新索引、补算向量、热更新托管区块并推送。
-- **结构化主线（Workstreams）走服务原子事务**：主线存在多端并发更新和滚动日志裁剪，由 `ContextWrites` 在仓级串行锁内完成预拉取、写前凭据硬拦截、原子落盘、单次 Git 提交（附带 `Tacit-Op` trailer 记入 `WriteJournal`），且完全不依赖辅助模型。
+- **文档型上下文（Persona / Pages）回归原生文件编辑**：现代 Agent 的文件读写比 CLI 参数拼接更可靠且无转义损耗。文件改完由 `tacit check` 做格式与双目录 `[[slug]]` 死链校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交、刷新索引、补算向量、热更新托管区块并推送。
+- **结构化主线（Workstreams）走服务原子事务**：主线存在多端并发更新和滚动日志裁剪，由 `ContextWrites` 在仓级串行锁内完成预拉取、原子落盘、单次 Git 提交（附带 `Tacit-Op` trailer 记入 `WriteJournal`），且完全不依赖辅助模型。
 - **Agent 写入权限与确认边界**（完整规范以 `tacit docs how-to-write` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线及执行状态变更型运维命令（`init`、`serve`、`restart`、`sync`、`raw scan`、`raw clear`、`reindex`）前须经用户要求或同意；`pages/` 允许 Agent 主动沉淀，但建页前须先检索查重、过时页就地更新或删除并运行 `tacit check`；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
 
 ## 3. 独立双管道检索与概率门控
@@ -89,7 +89,7 @@ flowchart LR
 
 - **衍生缓存与本机状态彻底隔离**：`cache/index.db` 属于纯派生缓存，随时可删库或通过 `tacit reindex` 重建；本机采集水位线独立存于 `state/capture.db`，重建索引绝不丢失采集进度。所有改写 `raw/` 的服务入口在返回前同步刷新 Raw 索引，保证扫描或清理后立即可见。
 - **双仓独立 Git 同步与服务写入重放**：`context/` 与 `raw/` 各自维护串行同步锁，直接调用原生 `git` CLI 并以各仓 `origin` 为唯一远端来源。离线时照常本地提交并将服务写入记入 `state/journal-context.json`；拉取遇 rebase 冲突时，若手改提交无冲突，服务以远端为新基线按 `WriteJournal` 顺序重放未推送的服务写入（旧提交保底留存于 `refs/tacit/replayed`）；手改本身冲突或存在未完成 Git 操作时安全暂停该仓同步，交由人工用原生 `git` 处理。
-- **全员插件化采集与宿主安全底线**：原始对话采集统一通过外部插件（`clients[].capture`）完成。每次采集按客户端启动单次外部子进程，经 `stdin`/`stdout` NDJSON 交换事件并实行**单端原子提交**——仅退出码为 `0` 时落盘，失败隔离不影响其他端。无论插件输出什么，宿主均强制校验合法 `id`、至少 1 条对话、全字段凭据脱敏、单行截断与 UTC 时间归一化；清理操作（`tacit raw clear`）严格限定本机目录，单删保留 `cursor` 防旧会话复活。
+- **全员插件化采集与宿主安全底线**：原始对话采集统一通过外部插件（`clients[].capture`）完成。每次采集按客户端启动单次外部子进程，经 `stdin`/`stdout` NDJSON 交换事件并实行**单端原子提交**——仅退出码为 `0` 时落盘，失败隔离不影响其他端。无论插件输出什么，宿主均强制校验合法 `id`、至少 1 条对话、全字段凭据脱敏（脱敏失败时该端本轮不落盘且不推进水位线）、单行截断与 UTC 时间归一化；清理操作（`tacit raw clear`）严格限定本机目录，单删保留 `cursor` 防旧会话复活。
 
 ## 6. 私网安全模型与 Web 界面边界
 
@@ -97,5 +97,5 @@ TacitContext 面向单用户本机或受信任私网（局域网 / Tailscale）�
 
 - **直连私网白名单**：服务监听 `0.0.0.0:<port>`，严格依据直连套接字对端 IP 仅放行回环与私网段（`127/8`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`、`fc00::/7`、`fe80::/10`），不信任 `X-Forwarded-For`，禁止置于反向代理或公网负载均衡之后。
 - **请求完整性校验**：全接口校验 `Origin` 同源与 `Host`（防 DNS 重绑定），写请求强制 `Content-Type: application/json`，所有 slug 与路径参数拒绝目录穿越。
-- **三道防泄露防线**：主线写入前硬拦截疑似凭据；`tacit check` 对 `persona.md`、`workstreams/`、`pages/` 执行高置信度秘钥校验；原始对话落盘前由宿主强制脱敏。设置接口永不回显明文 `apiKey`（附 `Cache-Control: no-store`），环境变量密钥不可经网页修改。
+- **原始对话脱敏与界面密钥保护**：原始对话落盘前由宿主强制脱敏凭据；设置接口永不回显明文 `apiKey`（附 `Cache-Control: no-store`），环境变量密钥不可经网页修改。
 - **配置重载与 Web 边界**：模型允许留空启动以便经 Web 设置页填写；保存后通过进程内整体重启应用磁盘配置（失败自动回退）。`/ui` 提供只读浏览（概览与四层上下文 + 列表本地过滤）、主线状态切换、配置编辑/探活、日志查看与常用运维动作（同步、重建索引、扫描/清理原始对话与重启），正文编辑不在 Web 端进行。
