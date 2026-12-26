@@ -48,9 +48,9 @@ internal static class CliHelp
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Signature, string Summary)> Entries)> RootSections { get; } =
     [
         ("Context", [
+            ("page search <query> [--limit]", "Search knowledge pages semantically"),
             ("page list [--limit] [--verbose]", "List knowledge pages"),
             ("page show <slug>", "Print a knowledge page"),
-            ("page search <query> [--limit]", "Search knowledge pages semantically"),
             ("ws list", "List workstreams by status"),
             ("ws show <name>", "Print a workstream handoff"),
             ("ws new <name> --summary <text> [...]", "Create a new workstream"),
@@ -89,8 +89,8 @@ internal static class CliHelp
     {
         new(
             "page",
-            "List, show and search knowledge pages in context/pages/.",
-            ["list", "show", "search"]),
+            "Search, list and show knowledge pages in context/pages/.",
+            ["search", "list", "show"]),
         new(
             "ws",
             "List, inspect, create and update workstream handoffs in context/workstreams/.",
@@ -156,6 +156,7 @@ internal static class CliHelp
             ],
             Notes:
             [
+                "Write a specific question or phrase with key identifiers; single broad words tend to abstain.",
                 "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; query terms are tokenized and matched automatically.",
             ],
             RequiresArguments: true),
@@ -256,14 +257,15 @@ internal static class CliHelp
             ],
             Notes:
             [
-                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; for zero-model lexical lookup, use `tacit raw find`.",
+                "Queries span all machines and clients by default; write a specific question or phrase (single broad words tend to abstain).",
+                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; for exact keyword or prefix lookup, use `tacit raw find`.",
             ],
             RequiresArguments: true),
 
         new(
             "raw find",
-            "Cross-session zero-model lexical lookup",
-            "Find captured transcripts across sessions in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default.",
+            "Cross-session FTS5 lookup",
+            "Find captured transcripts across sessions in raw/ using FTS5. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default.",
             "tacit raw find <query> [options]",
             [new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases")],
             [
@@ -334,8 +336,8 @@ internal static class CliHelp
 
         new(
             "raw locate",
-            "In-session zero-model chunk lookup",
-            "Find all matching chunks inside one captured transcript using pure FTS5 without deduplication or calling models. Sorted in line order by default, or by BM25 with --sort relevance.",
+            "In-session FTS5 chunk lookup",
+            "Find all matching chunks inside one captured transcript using FTS5 without deduplication. Sorted in line order by default, or by BM25 with --sort relevance.",
             "tacit raw locate <id> <query> [options]",
             [
                 new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (no #L range)"),
