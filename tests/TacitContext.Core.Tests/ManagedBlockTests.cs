@@ -81,6 +81,10 @@ public sealed class ManagedBlockTests : IDisposable
             Assert.Contains("- network: DNS or proxy work", text, StringComparison.Ordinal);
             Assert.Contains("- my-app: Migrating the cache to Valkey.", text, StringComparison.Ordinal);
             Assert.Contains("## Context\n", text, StringComparison.Ordinal);
+            Assert.Contains("tacit docs how-to-search", text, StringComparison.Ordinal);
+            Assert.Contains("tacit docs how-to-write", text, StringComparison.Ordinal);
+            Assert.Contains("tacit docs how-to-use", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("tacit guide", text, StringComparison.Ordinal);
 
             Assert.DoesNotContain("bash for scripts", text, StringComparison.Ordinal);
             Assert.DoesNotContain("linux-only", text, StringComparison.Ordinal);

@@ -743,20 +743,38 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         using var badOutline = await _local.GetAsync(Url($"/api/raw/outline?id={Uri.EscapeDataString(sessionId + "#L1-2")}"));
         Assert.Equal(HttpStatusCode.BadRequest, badOutline.StatusCode);
 
-        // POST /api/raw/find supports session (canonical and short id) and rejects session + cwd.
-        var (okStatus, sessionFind) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId });
+        // POST /api/raw/locate supports canonical and short id, sort=lines|relevance, and rejects sort=recent or #L.
+        var (okStatus, sessionLocate) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = sessionId, query = "busy_timeout" });
         Assert.Equal(HttpStatusCode.OK, okStatus);
-        var foundItems = sessionFind["items"]!.AsArray();
+        var foundItems = sessionLocate["items"]!.AsArray();
         Assert.True(foundItems.Count >= 1);
-        Assert.All(foundItems, item => Assert.Equal(sessionId, item!["source"]!.GetValue<string>()));
+        Assert.All(foundItems, item =>
+        {
+            Assert.Equal(sessionId, item!["source"]!.GetValue<string>());
+            Assert.Null(item["sessionHits"]);
+            Assert.Null(item["probability"]);
+        });
         var shortId = foundItems[0]!["shortId"]!.GetValue<string>();
         Assert.True(shortId.Length >= 8);
-        var (shortFindStatus, shortFind) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = shortId });
-        Assert.Equal(HttpStatusCode.OK, shortFindStatus);
-        Assert.Equal(foundItems.Count, shortFind["items"]!.AsArray().Count);
+        var (shortLocateStatus, shortLocate) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = shortId, query = "busy_timeout", sort = "RELEVANCE" });
+        Assert.Equal(HttpStatusCode.OK, shortLocateStatus);
+        Assert.Equal(foundItems.Count, shortLocate["items"]!.AsArray().Count);
 
-        var (badStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId, cwd = "my-app" });
-        Assert.Equal(HttpStatusCode.BadRequest, badStatus);
+        var (badLocateSort, _) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = sessionId, query = "busy_timeout", sort = "recent" });
+        Assert.Equal(HttpStatusCode.BadRequest, badLocateSort);
+
+        var (badLocateHash, _) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = sessionId + "#L1-2", query = "busy_timeout" });
+        Assert.Equal(HttpStatusCode.BadRequest, badLocateHash);
+
+        var (missingLocate, _) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = "workstation/claude/2026-12/nope", query = "busy_timeout" });
+        Assert.Equal(HttpStatusCode.NotFound, missingLocate);
+
+        // POST /api/raw/find rejects removed session field and sort=lines with 400 (not silently ignored).
+        var (badFindSession, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", session = sessionId });
+        Assert.Equal(HttpStatusCode.BadRequest, badFindSession);
+
+        var (badFindSort, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "busy_timeout", sort = "lines" });
+        Assert.Equal(HttpStatusCode.BadRequest, badFindSort);
     }
 
     [Fact]
@@ -805,9 +823,9 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         using var outlineRes = await _local.GetAsync(Url($"/api/raw/outline?id={prefix6}"));
         Assert.Equal(HttpStatusCode.Conflict, outlineRes.StatusCode);
 
-        var (findStatus, findBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "topic", session = prefix6 });
-        Assert.Equal(HttpStatusCode.Conflict, findStatus);
-        Assert.Equal("RawIdAmbiguous", findBody["error"]!.GetValue<string>());
+        var (locateStatus, locateBody) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = prefix6, query = "topic" });
+        Assert.Equal(HttpStatusCode.Conflict, locateStatus);
+        Assert.Equal("RawIdAmbiguous", locateBody["error"]!.GetValue<string>());
 
         var (clearStatus, clearBody) = await SendAsync(HttpMethod.Post, "/api/raw/clear", new { id = prefix6 });
         Assert.Equal(HttpStatusCode.Conflict, clearStatus);
@@ -846,6 +864,12 @@ public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : Tacit
         Assert.Empty(findBody["notes"]!.AsArray());
         Assert.Equal("workstation/claude/2026-10/s1", findBody["items"]![0]!["source"]!.GetValue<string>());
         Assert.Null(findBody["items"]![0]!["probability"]);
+
+        var (locateStatus, locateBody) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = "workstation/claude/2026-10/s1", query = "line 40" });
+        Assert.Equal(HttpStatusCode.OK, locateStatus);
+        Assert.Equal(1, locateBody["totalMatches"]!.GetValue<int>());
+        Assert.Empty(locateBody["notes"]!.AsArray());
+        Assert.Null(locateBody["items"]![0]!["probability"]);
 
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/app", new { log = "Done." })).Status);

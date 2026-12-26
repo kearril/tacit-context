@@ -66,10 +66,10 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
                     Assert.True(c > 0 && char.IsHighSurrogate(plain[c - 1]), "Orphaned low surrogate.");
             }
 
-            // Footer contains exact #L continuation, --outline, and --full.
+            // Footer contains exact #L continuation, 'tacit raw outline raw:<id>', and --full.
             Assert.Contains("12,000-char budget", plain, StringComparison.Ordinal);
             Assert.Contains("#L", plain, StringComparison.Ordinal);
-            Assert.Contains("--outline", plain, StringComparison.Ordinal);
+            Assert.Contains("tacit raw outline raw:", plain, StringComparison.Ordinal);
             Assert.Contains("--full", plain, StringComparison.Ordinal);
         }
 
@@ -172,8 +172,8 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
         CliHarness.Commit(_cli.Raw, id + ".jsonl", string.Join('\n', lines) + "\n");
         await _cli.StartServiceAsync();
 
-        // Default --outline folds >40 turns into first 10 + omitted count + last 20.
-        var folded = await _cli.RunAsync("raw", "show", "raw:" + id, "--outline");
+        // Default raw outline folds >40 turns into first 10 + omitted count + last 20.
+        var folded = await _cli.RunAsync("raw", "outline", "raw:" + id);
         Assert.Equal(0, folded.ExitCode);
         Assert.Contains("45 turns · 181 lines", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T1  L2-5", folded.Stdout, StringComparison.Ordinal);
@@ -181,35 +181,28 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
         Assert.Contains("3.8k · 2 tools", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T10  L38-41", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("15 turns omitted: T11-T25", folded.Stdout, StringComparison.Ordinal);
+        Assert.Contains("pass --full to show all 45 turns", folded.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pass --outline", folded.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("T11  ", folded.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("T25  ", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T26  L102-105", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T45  L178-181", folded.Stdout, StringComparison.Ordinal);
 
-        // --outline --full expands all 45 turns.
-        var expanded = await _cli.RunAsync("raw", "show", "raw:" + id, "--outline", "--full");
+        // raw outline --full expands all 45 turns.
+        var expanded = await _cli.RunAsync("raw", "outline", "raw:" + id, "--full");
         Assert.Equal(0, expanded.ExitCode);
         Assert.DoesNotContain("turns omitted", expanded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T11  L42-45", expanded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T25  L98-101", expanded.Stdout, StringComparison.Ordinal);
 
-        // Mutually exclusive flags exit 2.
-        string[][] conflicts =
-        [
-            ["raw", "show", "raw:" + id, "--outline", "--tail", "10"],
-            ["raw", "show", "raw:" + id + "#L1-5", "--outline"],
-            ["raw", "show", "raw:" + id, "--outline", "--from", "1"],
-            ["raw", "show", "raw:" + id, "--outline", "--to", "10"],
-            ["raw", "show", "raw:" + id, "--outline", "--limit", "5"],
-            ["raw", "show", "raw:" + id, "--outline", "--around", "1"],
-            ["raw", "show", "raw:" + id, "--outline", "--tools"],
-        ];
-        foreach (var args in conflicts)
-        {
-            var err = await _cli.RunAsync(args);
-            Assert.Equal(2, err.ExitCode);
-            Assert.Contains("Cannot combine --outline", err.Stderr, StringComparison.Ordinal);
-        }
+        // #L fragments on raw outline and removed --outline flag on raw show both exit 2.
+        var outlineHash = await _cli.RunAsync("raw", "outline", "raw:" + id + "#L1-5");
+        Assert.Equal(2, outlineHash.ExitCode);
+        Assert.Empty(outlineHash.Stdout);
+
+        var oldOutlineFlag = await _cli.RunAsync("raw", "show", "raw:" + id, "--outline");
+        Assert.Equal(2, oldOutlineFlag.ExitCode);
+        Assert.Empty(oldOutlineFlag.Stdout);
     }
 
     [Fact]
@@ -295,32 +288,53 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
         var s1Hit = items.Single(n => n!["source"]!.GetValue<string>() == s1)!;
         Assert.Equal(3, s1Hit["sessionHits"]!.GetValue<int>());
 
-        // --session returns all 3 chunks in line order; --sort relevance orders by BM25.
-        var inSession = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", "raw:" + s1, "--json");
+        // raw locate returns all 3 chunks in line order; --sort relevance orders by BM25.
+        var inSession = await _cli.RunAsync("raw", "locate", "raw:" + s1, "busy_timeout", "--json");
         Assert.Equal(0, inSession.ExitCode);
         var inItems = JsonNode.Parse(inSession.Stdout)!["items"]!.AsArray();
         Assert.Equal(3, inItems.Count);
         Assert.True(inItems[0]!["lineFrom"]!.GetValue<int>() < inItems[1]!["lineFrom"]!.GetValue<int>());
         Assert.True(inItems[1]!["lineFrom"]!.GetValue<int>() < inItems[2]!["lineFrom"]!.GetValue<int>());
 
-        var inSessionRel = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", s1, "--sort", "relevance", "--json");
+        var inSessionRel = await _cli.RunAsync("raw", "locate", s1, "busy_timeout", "--sort", "relevance", "--json");
         Assert.Equal(0, inSessionRel.ExitCode);
         var relItems = JsonNode.Parse(inSessionRel.Stdout)!["items"]!.AsArray();
         Assert.Equal(3, relItems.Count);
         Assert.Contains("dense hit", relItems[0]!["match"]!.GetValue<string>(), StringComparison.Ordinal);
 
-        // Combining --session with --cwd, passing empty --session "", or passing a #L fragment all exit 2.
-        var conflict = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", s1, "--cwd", "my-app");
-        Assert.Equal(2, conflict.ExitCode);
-        Assert.Contains("Cannot combine --session", conflict.Stderr, StringComparison.Ordinal);
+        // --limit and --any work on raw locate; invalid --sort recent, missing <query>, empty id and #L fragment exit 2.
+        var limited = await _cli.RunAsync("raw", "locate", s1, "busy_timeout", "--limit", "2", "--json");
+        Assert.Equal(0, limited.ExitCode);
+        Assert.Equal(2, JsonNode.Parse(limited.Stdout)!["items"]!.AsArray().Count);
+        Assert.Equal(3, JsonNode.Parse(limited.Stdout)!["totalMatches"]!.GetValue<int>());
 
-        var emptySession = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", "");
-        Assert.Equal(2, emptySession.ExitCode);
-        Assert.Contains("not a valid transcript id", emptySession.Stderr, StringComparison.Ordinal);
+        var anyLocate = await _cli.RunAsync("raw", "locate", s1, "busy_timeout padding", "--any", "--json");
+        Assert.Equal(0, anyLocate.ExitCode);
+        Assert.True(JsonNode.Parse(anyLocate.Stdout)!["totalMatches"]!.GetValue<int>() >= 3);
 
-        var fragmentSession = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", $"raw:{s1}#L1-5");
-        Assert.Equal(2, fragmentSession.ExitCode);
-        Assert.Contains("not a valid transcript id", fragmentSession.Stderr, StringComparison.Ordinal);
+        var badSort = await _cli.RunAsync("raw", "locate", s1, "busy_timeout", "--sort", "recent");
+        Assert.Equal(2, badSort.ExitCode);
+        Assert.Empty(badSort.Stdout);
+
+        var missingQuery = await _cli.RunAsync("raw", "locate", s1);
+        Assert.Equal(2, missingQuery.ExitCode);
+        Assert.Empty(missingQuery.Stdout);
+
+        var emptyId = await _cli.RunAsync("raw", "locate", "", "busy_timeout");
+        Assert.Equal(2, emptyId.ExitCode);
+        Assert.Empty(emptyId.Stdout);
+
+        var fragmentId = await _cli.RunAsync("raw", "locate", $"raw:{s1}#L1-5", "busy_timeout");
+        Assert.Equal(2, fragmentId.ExitCode);
+        Assert.Empty(fragmentId.Stdout);
+
+        var missingSession = await _cli.RunAsync("raw", "locate", "workstation/claude/2026-12/nope", "busy_timeout");
+        Assert.Equal(1, missingSession.ExitCode);
+
+        // Removed --session flag on raw find is rejected as an unknown option.
+        var oldSessionFlag = await _cli.RunAsync("raw", "find", "busy_timeout", "--session", s1);
+        Assert.Equal(2, oldSessionFlag.ExitCode);
+        Assert.Empty(oldSessionFlag.Stdout);
 
         // Prefix wildcard migrat* matches migration / migrator; bare "*" does not crash.
         var prefix = await _cli.RunAsync("raw", "find", "migrat*");

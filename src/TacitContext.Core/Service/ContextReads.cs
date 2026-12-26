@@ -382,7 +382,7 @@ internal sealed partial class ContextReads(
     {
         var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
         if (bare.Contains('#', StringComparison.Ordinal))
-            throw new TacitException(TacitError.RequestInvalid, "Cannot combine outline with a #L line range.");
+            throw new TacitException(TacitError.RequestInvalid, "Transcript outline does not accept a #L line range.");
         var canonical = ResolveForRead(bare, id);
         if (canonical is null)
             return null;

@@ -188,8 +188,8 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.Contains("+2 more in session", crossFind.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("%", crossFind.Render(), StringComparison.Ordinal);
 
-        // Single-session find returns all 3 chunks in ascending line order by default.
-        var inSession = search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "raw:" + sessionId));
+        // Single-session locate returns all 3 chunks in ascending line order by default.
+        var inSession = search.LocateRaw("raw:" + sessionId, "busy_timeout");
         Assert.Equal(3, inSession.Items.Count);
         Assert.Equal(3, inSession.TotalMatches);
         Assert.All(inSession.Items, item => Assert.Null(item.SessionHits));
@@ -197,15 +197,29 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.True(inSession.Items[1].LineFrom < inSession.Items[2].LineFrom);
         Assert.DoesNotContain("more in session", inSession.Render(), StringComparison.Ordinal);
 
-        // Single-session with --sort relevance ranks the highest-density chunk first.
-        var inSessionRel = search.FindRaw("busy_timeout", options: new RawFindOptions(Session: sessionId, Sort: "relevance"));
+        // Single-session locate with sort=relevance ranks the highest-density chunk first.
+        var inSessionRel = search.LocateRaw(sessionId, "busy_timeout", sort: "relevance");
         Assert.Equal(3, inSessionRel.Items.Count);
         Assert.Contains("repeated!", inSessionRel.Items[0].ChunkText, StringComparison.Ordinal);
 
-        // Conflicting filter with --session throws RequestInvalid.
-        var ex = Assert.Throws<TacitException>(() =>
-            search.FindRaw("busy_timeout", options: new RawFindOptions(Cwd: "my-app", Session: sessionId)));
-        Assert.Equal(TacitError.RequestInvalid, ex.Error);
+        // Zero-match locate returns single-session message and hint (not cross-session messaging).
+        var locateEmpty = search.LocateRaw(sessionId, "nonexistent_token_xyz");
+        Assert.Empty(locateEmpty.Items);
+        Assert.Equal(ContextSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
+        Assert.DoesNotContain(ContextSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.Contains(ContextSearch.LocateZeroMatchesAndHint, locateEmpty.Notes);
+
+        var locateEmptyAny = search.LocateRaw(sessionId, "nonexistent_token_xyz", any: true);
+        Assert.Contains(ContextSearch.LocateZeroMatchesAnyHint, locateEmptyAny.Notes);
+
+        var locateStar = search.LocateRaw(sessionId, "*");
+        Assert.Contains(ContextSearch.LocateNoIndexableTermsHint, locateStar.Notes);
+
+        // Invalid sort for LocateRaw ("recent") or FindRaw ("lines") throws RequestInvalid.
+        Assert.Equal(TacitError.RequestInvalid, Assert.Throws<TacitException>(() =>
+            search.LocateRaw(sessionId, "busy_timeout", sort: "recent")).Error);
+        Assert.Equal(TacitError.RequestInvalid, Assert.Throws<TacitException>(() =>
+            search.FindRaw("busy_timeout", options: new RawFindOptions(Sort: "lines"))).Error);
 
         // Prefix wildcard matches migration and migrator.
         var prefixHit = search.FindRaw("migrat*");
@@ -372,10 +386,10 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(99, pastEof.From);
         Assert.Empty(pastEof.Lines);
 
-        // Empty or whitespace Session option is rejected rather than silently falling back to cross-session search.
+        // Empty or whitespace id in LocateRaw is rejected.
         var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
-        Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "")));
-        Assert.Throws<TacitException>(() => search.FindRaw("busy_timeout", options: new RawFindOptions(Session: "   ")));
+        Assert.Throws<TacitException>(() => search.LocateRaw("", "busy_timeout"));
+        Assert.Throws<TacitException>(() => search.LocateRaw("   ", "busy_timeout"));
     }
 
     [Fact]
@@ -443,7 +457,7 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(new TurnSpan(3, 4), Assert.Single(liveTurns));
 
         var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
-        var hit = Assert.Single(search.FindRaw("Needle", options: new RawFindOptions(Session: blankId)).Items);
+        var hit = Assert.Single(search.LocateRaw(blankId, "Needle").Items);
         Assert.Equal(3, hit.LineFrom);
         Assert.Equal(4, hit.LineTo);
     }

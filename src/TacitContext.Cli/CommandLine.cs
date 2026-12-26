@@ -51,7 +51,7 @@ internal static class CommandLine
         args = WithCanonicalWords(args);
         if (TryHandleHelp(args, console, out var helpExit))
             return helpExit;
-        if (TryHandleUsageError(args, options, console, out var usageExit))
+        if (TryHandleUsageError(args, console, out var usageExit))
             return usageExit;
 
         // The framework reports through the exit code property; keep the caller's value and restore it afterwards.
@@ -151,7 +151,7 @@ internal static class CommandLine
         return false;
     }
 
-    private static bool TryHandleUsageError(string[] args, TacitOptions options, CliConsole console, out int exitCode)
+    private static bool TryHandleUsageError(string[] args, CliConsole console, out int exitCode)
     {
         exitCode = 0;
         var errStyle = console.ErrorStyle;
@@ -173,7 +173,15 @@ internal static class CommandLine
             }
             if (!group.Subcommands.Contains(args[1], StringComparer.OrdinalIgnoreCase))
             {
-                WriteGroupError(console.Error, errStyle, $"Unknown subcommand '{args[1]}' for 'tacit {group.Name}'.", group);
+                if (string.Equals(group.Name, "docs", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(args[1], "search", StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteDocsSearchError(console.Error, errStyle, group);
+                }
+                else
+                {
+                    WriteGroupError(console.Error, errStyle, $"Unknown subcommand '{args[1]}' for 'tacit {group.Name}'.", group);
+                }
                 exitCode = 2;
                 return true;
             }
@@ -186,10 +194,8 @@ internal static class CommandLine
             if (command.Arguments.Count == 0 && command.Options.Count == 0 && args.Length > wordCount)
             {
                 var message = $"'tacit {command.Name}' takes no arguments (unexpected '{args[wordCount]}').";
-                if (string.Equals(command.Name, "guide search", StringComparison.OrdinalIgnoreCase))
-                    WriteGuideError(console.Error, errStyle, message, AgentGuide.RenderSearch(AgentGuide.ResolveContextPath(options), errStyle));
-                else if (string.Equals(command.Name, "guide write", StringComparison.OrdinalIgnoreCase))
-                    WriteGuideError(console.Error, errStyle, message, AgentGuide.RenderWrite(AgentGuide.ResolveContextPath(options), errStyle));
+                if (string.Equals(command.Name, "docs how-to-search", StringComparison.OrdinalIgnoreCase))
+                    WriteError(console.Error, errStyle, message, "To search context, run 'tacit page search \"<query>\"' or 'tacit raw search \"<query>\"'.");
                 else
                     WriteUsageError(console.Error, errStyle, message, command.Name);
                 exitCode = 2;
@@ -205,6 +211,14 @@ internal static class CommandLine
         }
 
         return false;
+    }
+
+    private static void WriteDocsSearchError(TextWriter error, TerminalStyle style, HelpGroup group)
+    {
+        error.WriteLine($"{style.ErrorPrefix} Unknown subcommand 'search' for 'tacit docs'.");
+        error.WriteLine(style.Dim("To search context, run 'tacit page search \"<query>\"' or 'tacit raw search \"<query>\"'; run 'tacit docs how-to-search' for the search guide."));
+        error.WriteLine();
+        error.Write(CliHelp.RenderGroupSummary(group, style));
     }
 
     private static string UnknownTopLevel(string arg) =>
@@ -227,14 +241,7 @@ internal static class CommandLine
     {
         error.WriteLine($"{style.ErrorPrefix} {message}");
         error.WriteLine();
-        error.Write(CliHelp.RenderGroup(group, style));
-    }
-
-    private static void WriteGuideError(TextWriter error, TerminalStyle style, string message, string guide)
-    {
-        error.WriteLine($"{style.ErrorPrefix} {message}");
-        error.WriteLine();
-        error.Write(guide);
+        error.Write(CliHelp.RenderGroupSummary(group, style));
     }
 
     internal static void WriteUsageError(TextWriter error, TerminalStyle style, string message, string? commandName)

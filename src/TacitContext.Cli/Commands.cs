@@ -34,17 +34,25 @@ internal sealed class Commands(CommandRunner run)
             : "No command given.");
     });
 
-    /// <summary>Print the agent reference for searching and inspecting pages and transcripts. Needs no running service.</summary>
-    [Command("guide search")]
-    public Task<int> GuideSearch() => run.Execute(() =>
+    /// <summary>Print the offline guide for explaining TacitContext and daily usage to users. Needs no running service.</summary>
+    [Command("docs how-to-use")]
+    public Task<int> DocsHowToUse() => run.Execute(() =>
+    {
+        Console.Out.Write(AgentGuide.RenderHowToUse(AgentGuide.ResolveContextPath(run.Options), Console.OutStyle));
+        return Task.FromResult(0);
+    });
+
+    /// <summary>Print the offline agent reference for searching and inspecting pages and transcripts. Needs no running service.</summary>
+    [Command("docs how-to-search")]
+    public Task<int> DocsHowToSearch() => run.Execute(() =>
     {
         Console.Out.Write(AgentGuide.RenderSearch(AgentGuide.ResolveContextPath(run.Options), Console.OutStyle));
         return Task.FromResult(0);
     });
 
-    /// <summary>Print the agent reference for creating, updating and validating context. Needs no running service.</summary>
-    [Command("guide write")]
-    public Task<int> GuideWrite() => run.Execute(() =>
+    /// <summary>Print the offline agent reference for creating, updating and validating context. Needs no running service.</summary>
+    [Command("docs how-to-write")]
+    public Task<int> DocsHowToWrite() => run.Execute(() =>
     {
         Console.Out.Write(AgentGuide.RenderWrite(AgentGuide.ResolveContextPath(run.Options), Console.OutStyle));
         return Task.FromResult(0);

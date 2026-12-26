@@ -20,7 +20,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | `TacitContext.Core` | 承载全部业务规则；类型保持 `internal`，经 `InternalsVisibleTo` 仅对 `Host`、`Cli`（`tacit`）、`Benchmarks` 与测试开放 | 无 |
 | `TacitContext.Host` | 薄 HTTP 层（Kestrel、私网与同源护栏、JSON 源生成契约、OpenAPI、`/ui` 静态托管），不含业务规则，仅对 `Cli` 与测试开放 | `Core` |
-| `TacitContext.Cli` | CLI 命令解析、帮助文案、`AgentGuide`、日志初始化与 HTTP 客户端；除离线命令（`init`、`check`、`guide search`/`write`、`probe`、`help`）与 `serve` 外均经 HTTP 调用服务 | `Core`、`Host` |
+| `TacitContext.Cli` | CLI 命令解析、帮助文案、`AgentGuide`、日志初始化与 HTTP 客户端；除离线命令（`init`、`check`、`docs how-to-use`/`how-to-search`/`how-to-write`、`probe`、`help`）与 `serve` 外均经 HTTP 调用服务 | `Core`、`Host` |
 
 不为这三个内部程序集之间的调用另建公开门面；HTTP 契约改动后须同步刷新 `web/openapi.json` 快照。
 

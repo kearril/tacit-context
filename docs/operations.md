@@ -1,6 +1,6 @@
 # TacitContext 配置与运维指南
 
-涵盖数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机 Git 同步、后台常驻、采集与索引维护、排障速查及升级打包。系统设计原理见 [`design.md`](design.md)，采集插件协议见 [`capture-plugins.md`](capture-plugins.md)，CLI 参数以 `tacit --help` 为准，Agent 检索与写入指南以 `tacit guide search` / `tacit guide write` 为准。
+涵盖数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机 Git 同步、后台常驻、采集与索引维护、排障速查及升级打包。系统设计原理见 [`design.md`](design.md)，采集插件协议见 [`capture-plugins.md`](capture-plugins.md)，CLI 参数以 `tacit --help` 为准，内置离线文档以 `tacit docs how-to-use` / `tacit docs how-to-search` / `tacit docs how-to-write` 为准。
 
 ## 1. 数据布局与文件格式速查
 

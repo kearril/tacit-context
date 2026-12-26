@@ -912,18 +912,13 @@ internal sealed class SearchIndex : IDisposable
     /// <summary>
     /// Pure-lexical FTS5 lookup over raw transcripts using column-weighted BM25 on raw_fts(header, dialogue, tools).
     /// Without <paramref name="session"/>, results are grouped per session in SQL via window functions (best weighted
-    /// BM25 first, then newer ordinal) and carry per-session hit counts. With <paramref name="session"/>, all matching
-    /// chunks in that session are returned in ordinal order (or BM25 order when <paramref name="sort"/> is
-    /// <see cref="RawFindSort.Relevance"/>).
+    /// BM25 first, then newer ordinal) and carry per-session hit counts.
     /// </summary>
     public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRaw(
-        FindQuery parsed, RawFilter filter, int limit, RawFindSort sort, string? session = null)
+        FindQuery parsed, RawFilter filter, int limit, RawFindSort sort)
     {
         lock (_gate)
         {
-            if (!string.IsNullOrWhiteSpace(session))
-                return FindRawInSessionLocked(parsed, session, limit, sort);
-
             var (where, args) = BuildRawFilterSql(filter);
             args.Add("match", parsed.FtsMatch);
             args.Add("limit", limit);
@@ -1010,68 +1005,75 @@ internal sealed class SearchIndex : IDisposable
         }
     }
 
-    private (IReadOnlyList<ChunkHit> Hits, int TotalMatches) FindRawInSessionLocked(
-        FindQuery parsed, string session, int limit, RawFindSort sort)
+    /// <summary>
+    /// Zero-model lexical lookup inside one canonical transcript, returning un-deduped matching chunks in line order
+    /// (or BM25 order when <paramref name="sort"/> is <see cref="RawLocateSort.Relevance"/>).
+    /// </summary>
+    public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) LocateRaw(
+        FindQuery parsed, string session, int limit, RawLocateSort sort)
     {
-        var args = new DynamicParameters();
-        args.Add("match", parsed.FtsMatch);
-        args.Add("session", session);
-        args.Add("limit", limit);
-        var order = sort == RawFindSort.Relevance
-            ? "score ASC, ordinal ASC"
-            : "ordinal ASC";
-        var sql = $"""
-            WITH hits AS (
-                SELECT
-                    c.source,
-                    c.ordinal,
-                    c.text,
-                    c.line_from,
-                    c.line_to,
-                    c.tool_text,
-                    c.ts_from,
-                    c.ts_to,
-                    {RawBm25} AS score
-                FROM raw_fts f
-                JOIN chunks c ON c.id = f.rowid
-                JOIN raw_sessions r ON r.id = c.source
-                WHERE raw_fts MATCH @match AND r.id = @session
-            )
-            SELECT
-                source,
-                ordinal,
-                text,
-                line_from,
-                line_to,
-                tool_text,
-                ts_from,
-                ts_to,
-                score,
-                COUNT(*) OVER () AS total_matches
-            FROM hits
-            ORDER BY {order}
-            LIMIT @limit
-            """;
-        var rows = new List<ChunkHit>();
-        var total = 0;
-        using var reader = _connection.ExecuteReader(sql, args);
-        while (reader.Read())
+        lock (_gate)
         {
-            if (rows.Count == 0)
-                total = reader.GetInt32(9);
-            rows.Add(new ChunkHit(
-                reader.GetString(0),
-                reader.GetInt32(1),
-                reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                -reader.GetDouble(8),
-                SessionHits: null,
-                reader.IsDBNull(5) ? null : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7)));
+            var args = new DynamicParameters();
+            args.Add("match", parsed.FtsMatch);
+            args.Add("session", session);
+            args.Add("limit", limit);
+            var order = sort == RawLocateSort.Relevance
+                ? "score ASC, ordinal ASC"
+                : "ordinal ASC";
+            var sql = $"""
+                WITH hits AS (
+                    SELECT
+                        c.source,
+                        c.ordinal,
+                        c.text,
+                        c.line_from,
+                        c.line_to,
+                        c.tool_text,
+                        c.ts_from,
+                        c.ts_to,
+                        {RawBm25} AS score
+                    FROM raw_fts f
+                    JOIN chunks c ON c.id = f.rowid
+                    JOIN raw_sessions r ON r.id = c.source
+                    WHERE raw_fts MATCH @match AND r.id = @session
+                )
+                SELECT
+                    source,
+                    ordinal,
+                    text,
+                    line_from,
+                    line_to,
+                    tool_text,
+                    ts_from,
+                    ts_to,
+                    score,
+                    COUNT(*) OVER () AS total_matches
+                FROM hits
+                ORDER BY {order}
+                LIMIT @limit
+                """;
+            var rows = new List<ChunkHit>();
+            var total = 0;
+            using var reader = _connection.ExecuteReader(sql, args);
+            while (reader.Read())
+            {
+                if (rows.Count == 0)
+                    total = reader.GetInt32(9);
+                rows.Add(new ChunkHit(
+                    reader.GetString(0),
+                    reader.GetInt32(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    -reader.GetDouble(8),
+                    SessionHits: null,
+                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.IsDBNull(6) ? null : reader.GetString(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7)));
+            }
+            return (rows, total);
         }
-        return (rows, total);
     }
 
     /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month, along with the pre-limit total.</summary>

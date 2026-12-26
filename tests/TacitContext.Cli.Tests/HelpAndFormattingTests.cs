@@ -21,7 +21,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     [InlineData("-h")]
     [InlineData("--help")]
     [InlineData("help")]
-    public async Task Root_help_is_grouped_compact_and_free_of_framework_artifacts(params string[] args)
+    public async Task Root_help_lists_all_commands_with_signatures_and_no_framework_artifacts(params string[] args)
     {
         var result = await _cli.RunAsync(args);
 
@@ -31,20 +31,19 @@ public sealed class HelpAndFormattingTests : IDisposable
         AssertNoFrameworkArtifacts(result.Stdout);
         Assert.DoesNotContain("\x1b[", result.Stdout, StringComparison.Ordinal);
 
-        var lineCount = result.Stdout.TrimEnd().Split('\n').Length;
-        Assert.True(lineCount <= 30, $"Root help has {lineCount} lines, expected at most 30.");
-
-        var narrow = await _cli.RunAsync(args, width: 80);
-        var narrowLines = narrow.Stdout.TrimEnd().Split('\n').Length;
-        Assert.True(narrowLines <= 30, $"Root help at width 80 has {narrowLines} lines, expected at most 30.");
+        foreach (var command in CliHelp.Commands.Keys)
+            Assert.Contains(command, result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw outline <id>", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("raw locate <id> <query>", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("docs how-to-use", result.Stdout, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("page")]
     [InlineData("ws")]
     [InlineData("raw")]
-    [InlineData("guide")]
-    public async Task Group_help_lists_all_subcommands_via_flag_or_help_command(string groupName)
+    [InlineData("docs")]
+    public async Task Group_help_lists_subcommand_usage_and_options_via_flag_or_help_command(string groupName)
     {
         var viaFlag = await _cli.RunAsync(groupName, "--help");
         var viaHelp = await _cli.RunAsync("help", groupName);
@@ -56,7 +55,17 @@ public sealed class HelpAndFormattingTests : IDisposable
         Assert.Contains("Usage:", viaFlag.Stdout, StringComparison.Ordinal);
         Assert.Contains("Subcommands:", viaFlag.Stdout, StringComparison.Ordinal);
         foreach (var sub in group.Subcommands)
-            Assert.Contains(sub, viaFlag.Stdout, StringComparison.Ordinal);
+            Assert.Contains($"tacit {groupName} {sub}", viaFlag.Stdout, StringComparison.Ordinal);
+        if (groupName == "raw")
+        {
+            Assert.Contains("Shared filters", viaFlag.Stdout, StringComparison.Ordinal);
+            Assert.Contains("--around <n>", viaFlag.Stdout, StringComparison.Ordinal);
+            Assert.Contains("--sort <mode>", viaFlag.Stdout, StringComparison.Ordinal);
+            var scanBlock = viaFlag.Stdout.Split("tacit raw scan", 2)[1].Split("tacit raw clear", 2)[0];
+            var clearBlock = viaFlag.Stdout.Split("tacit raw clear", 2)[1];
+            Assert.Contains("--client <name>", scanBlock, StringComparison.Ordinal);
+            Assert.Contains("--client <name>", clearBlock, StringComparison.Ordinal);
+        }
         AssertNoFrameworkArtifacts(viaFlag.Stdout);
     }
 
@@ -95,8 +104,8 @@ public sealed class HelpAndFormattingTests : IDisposable
     [InlineData("page", "--", "-h")]
     [InlineData("ws")]
     [InlineData("raw")]
-    [InlineData("guide")]
-    public async Task Group_missing_subcommand_exits_2_and_prints_group_subcommands_to_stderr(params string[] args)
+    [InlineData("docs")]
+    public async Task Group_missing_subcommand_exits_2_and_prints_concise_group_summary_to_stderr(params string[] args)
     {
         var result = await _cli.RunAsync(args);
 
@@ -104,6 +113,8 @@ public sealed class HelpAndFormattingTests : IDisposable
         Assert.Empty(result.Stdout);
         Assert.Contains("requires a subcommand", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Subcommands:", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shared filters", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Usage:", result.Stderr, StringComparison.Ordinal);
         foreach (var sub in CliHelp.Groups[args[0]].Subcommands)
             Assert.Contains(sub, result.Stderr, StringComparison.Ordinal);
     }
@@ -128,7 +139,8 @@ public sealed class HelpAndFormattingTests : IDisposable
     [Theory]
     [InlineData("nonsense")]
     [InlineData("page", "nonsense")]
-    [InlineData("guide", "unknown")]
+    [InlineData("raw", "unknown")]
+    [InlineData("docs", "unknown")]
     public async Task Unknown_commands_and_topics_exit_2_with_guidance_on_stderr(params string[] args)
     {
         var result = await _cli.RunAsync(args);
@@ -136,6 +148,25 @@ public sealed class HelpAndFormattingTests : IDisposable
         Assert.Equal(2, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("Error:", result.Stderr, StringComparison.Ordinal);
+        if (args[0] == "raw")
+            Assert.DoesNotContain("Shared filters", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Docs_search_and_removed_guide_exit_2_with_concise_errors()
+    {
+        var docsSearch = await _cli.RunAsync("docs", "search");
+        Assert.Equal(2, docsSearch.ExitCode);
+        Assert.Empty(docsSearch.Stdout);
+        Assert.Contains("tacit page search", docsSearch.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search", docsSearch.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit docs how-to-search", docsSearch.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("# TacitContext — How to Search", docsSearch.Stderr, StringComparison.Ordinal);
+
+        var oldGuide = await _cli.RunAsync("guide", "search");
+        Assert.Equal(2, oldGuide.ExitCode);
+        Assert.Empty(oldGuide.Stdout);
+        Assert.Contains("Unknown command 'guide'.", oldGuide.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -175,8 +206,8 @@ public sealed class HelpAndFormattingTests : IDisposable
             Assert.Empty(unknownTop.Stdout);
             Assert.Contains("Error:", unknownTop.Stderr, StringComparison.Ordinal);
             Assert.Contains("Context:", unknownTop.Stderr, StringComparison.Ordinal);
-            Assert.Contains("Help:", unknownTop.Stderr, StringComparison.Ordinal);
-            Assert.Contains("guide", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Docs & Help:", unknownTop.Stderr, StringComparison.Ordinal);
+            Assert.Contains("docs how-to-use", unknownTop.Stderr, StringComparison.Ordinal);
             Assert.DoesNotContain("Run 'tacit --help' for details.", unknownTop.Stderr, StringComparison.Ordinal);
         }
 
@@ -216,29 +247,31 @@ public sealed class HelpAndFormattingTests : IDisposable
     [Fact]
     public async Task Parameterless_commands_reject_extra_arguments_and_unknown_options_with_exit_2()
     {
-        var guideSearchArg = await _cli.RunAsync("guide", "search", "query");
-        Assert.Equal(2, guideSearchArg.ExitCode);
-        Assert.Empty(guideSearchArg.Stdout);
-        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected 'query').", guideSearchArg.Stderr, StringComparison.Ordinal);
-        Assert.Contains("# TacitContext — Search Reference", guideSearchArg.Stderr, StringComparison.Ordinal);
+        var docsSearchArg = await _cli.RunAsync("docs", "how-to-search", "query");
+        Assert.Equal(2, docsSearchArg.ExitCode);
+        Assert.Empty(docsSearchArg.Stdout);
+        Assert.StartsWith("Error: 'tacit docs how-to-search' takes no arguments (unexpected 'query').", docsSearchArg.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit page search", docsSearchArg.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit raw search", docsSearchArg.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("# TacitContext — How to Search", docsSearchArg.Stderr, StringComparison.Ordinal);
 
-        var guideSearchFlag = await _cli.RunAsync("guide", "search", "--json");
-        Assert.Equal(2, guideSearchFlag.ExitCode);
-        Assert.Empty(guideSearchFlag.Stdout);
-        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected '--json').", guideSearchFlag.Stderr, StringComparison.Ordinal);
-        Assert.Contains("# TacitContext — Search Reference", guideSearchFlag.Stderr, StringComparison.Ordinal);
+        var docsUseFlag = await _cli.RunAsync("docs", "how-to-use", "--json");
+        Assert.Equal(2, docsUseFlag.ExitCode);
+        Assert.Empty(docsUseFlag.Stdout);
+        Assert.StartsWith("Error: 'tacit docs how-to-use' takes no arguments (unexpected '--json').", docsUseFlag.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("# TacitContext — How to Use", docsUseFlag.Stderr, StringComparison.Ordinal);
 
-        var guideSearchDoubleDash = await _cli.RunAsync("guide", "search", "--", "--help");
-        Assert.Equal(2, guideSearchDoubleDash.ExitCode);
-        Assert.Empty(guideSearchDoubleDash.Stdout);
-        Assert.StartsWith("Error: 'tacit guide search' takes no arguments (unexpected '--').", guideSearchDoubleDash.Stderr, StringComparison.Ordinal);
-        Assert.Contains("# TacitContext — Search Reference", guideSearchDoubleDash.Stderr, StringComparison.Ordinal);
+        var docsSearchDoubleDash = await _cli.RunAsync("docs", "how-to-search", "--", "--help");
+        Assert.Equal(2, docsSearchDoubleDash.ExitCode);
+        Assert.Empty(docsSearchDoubleDash.Stdout);
+        Assert.StartsWith("Error: 'tacit docs how-to-search' takes no arguments (unexpected '--').", docsSearchDoubleDash.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("# TacitContext — How to Search", docsSearchDoubleDash.Stderr, StringComparison.Ordinal);
 
-        var guideWriteArgs = await _cli.RunAsync("guide", "write", "extra1", "extra2");
-        Assert.Equal(2, guideWriteArgs.ExitCode);
-        Assert.Empty(guideWriteArgs.Stdout);
-        Assert.StartsWith("Error: 'tacit guide write' takes no arguments (unexpected 'extra1').", guideWriteArgs.Stderr, StringComparison.Ordinal);
-        Assert.Contains("# TacitContext — Write Reference", guideWriteArgs.Stderr, StringComparison.Ordinal);
+        var docsWriteArgs = await _cli.RunAsync("docs", "how-to-write", "extra1", "extra2");
+        Assert.Equal(2, docsWriteArgs.ExitCode);
+        Assert.Empty(docsWriteArgs.Stdout);
+        Assert.StartsWith("Error: 'tacit docs how-to-write' takes no arguments (unexpected 'extra1').", docsWriteArgs.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("# TacitContext — How to Write", docsWriteArgs.Stderr, StringComparison.Ordinal);
 
         foreach (var serveArgs in new string[][] { ["serve", "--port", "9999"], ["serve", "extra"] })
         {
@@ -253,10 +286,12 @@ public sealed class HelpAndFormattingTests : IDisposable
         // Normal help and zero-arg invocations keep exiting 0.
         foreach (var okArgs in new string[][]
         {
-            ["guide", "search"],
-            ["guide", "write"],
-            ["guide", "search", "--help"],
-            ["guide", "write", "-h"],
+            ["docs", "how-to-use"],
+            ["docs", "how-to-search"],
+            ["docs", "how-to-write"],
+            ["docs", "how-to-use", "--help"],
+            ["docs", "how-to-search", "--help"],
+            ["docs", "how-to-write", "-h"],
             ["serve", "--help"],
         })
         {
@@ -274,8 +309,9 @@ public sealed class HelpAndFormattingTests : IDisposable
         {
             ["--help"],
             ["page", "search", "--help"],
-            ["guide", "search"],
-            ["guide", "write"],
+            ["docs", "how-to-use"],
+            ["docs", "how-to-search"],
+            ["docs", "how-to-write"],
         };
 
         foreach (var args in commands)
@@ -364,12 +400,25 @@ public sealed class HelpAndFormattingTests : IDisposable
                 Assert.True(CliHelp.Commands.ContainsKey($"{group.Name} {sub}"), $"Group '{group.Name}' references missing command '{sub}'.");
         }
 
-        // Root sections list every top-level entry exactly once.
-        var rootNames = CliHelp.RootSections.SelectMany(section => section.Entries.Select(entry => entry.Name)).ToList();
+        // Root sections list every registered command (plus help) exactly once.
+        var rootNames = CliHelp.RootSections
+            .SelectMany(section => section.Entries.Select(entry =>
+            {
+                var tokens = entry.Signature.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return tokens.Length >= 2 && CliHelp.Groups.ContainsKey(tokens[0])
+                    ? $"{tokens[0]} {tokens[1]}"
+                    : tokens[0];
+            }))
+            .ToList();
         Assert.Equal(rootNames.Count, rootNames.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Equal(
-            CliHelp.Words.Keys.OrderBy(k => k, StringComparer.Ordinal),
+            CliHelp.Commands.Keys.OrderBy(k => k, StringComparer.Ordinal),
             rootNames.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(["<id>", "<query>"], CliHelp.Commands["raw locate"].Arguments.Select(a => a.Name));
+        Assert.DoesNotContain("--outline", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
+        Assert.DoesNotContain("--session", CliHelp.Commands["raw find"].Options.Select(o => o.Name));
+        Assert.Contains(CliHelp.Commands["raw find"].Notes!, n => n.Contains("tacit raw locate", StringComparison.Ordinal));
+        Assert.Contains(CliHelp.Commands["raw show"].Notes!, n => n.Contains("tacit raw outline", StringComparison.Ordinal));
     }
 
     private static void AssertNoFrameworkArtifacts(string output)
