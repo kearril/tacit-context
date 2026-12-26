@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TacitContext.Cli.Service;
 
 namespace TacitContext.Cli;
 
@@ -17,4 +18,6 @@ internal sealed record CliRestartReply(
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(CheckReply))]
 [JsonSerializable(typeof(CliRestartReply))]
+[JsonSerializable(typeof(ServiceStatusReply))]
+[JsonSerializable(typeof(ServiceActionReply))]
 internal sealed partial class CliJson : JsonSerializerContext;

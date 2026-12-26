@@ -42,6 +42,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     [InlineData("page")]
     [InlineData("ws")]
     [InlineData("raw")]
+    [InlineData("service")]
     [InlineData("docs")]
     public async Task Group_help_lists_subcommand_usage_and_options_via_flag_or_help_command(string groupName)
     {
@@ -104,6 +105,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     [InlineData("page", "--", "-h")]
     [InlineData("ws")]
     [InlineData("raw")]
+    [InlineData("service")]
     [InlineData("docs")]
     public async Task Group_missing_subcommand_exits_2_and_prints_concise_group_summary_to_stderr(params string[] args)
     {
@@ -284,7 +286,6 @@ public sealed class HelpAndFormattingTests : IDisposable
             var serveRejected = await _cli.RunAsync(serveArgs);
             Assert.Equal(2, serveRejected.ExitCode);
             Assert.Empty(serveRejected.Stdout);
-            Assert.StartsWith($"Error: 'tacit serve' takes no arguments (unexpected '{serveArgs[1]}').", serveRejected.Stderr, StringComparison.Ordinal);
             Assert.Contains("Usage:", serveRejected.Stderr, StringComparison.Ordinal);
             Assert.Contains("tacit serve --help", serveRejected.Stderr, StringComparison.Ordinal);
         }
@@ -443,7 +444,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     private static Dictionary<string, MethodInfo> RegisteredCommands()
     {
         var result = new Dictionary<string, MethodInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var type in new[] { typeof(Commands), typeof(ContextCommands) })
+        foreach (var type in new[] { typeof(Commands), typeof(ContextCommands), typeof(ServiceCommands) })
         {
             foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             {

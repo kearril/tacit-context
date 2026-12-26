@@ -68,7 +68,13 @@ internal static class CliHelp
             ("raw clear [<id>|--client] --yes", "Clear local transcripts"),
         ]),
         ("Service & Setup", [
-            ("serve", "Run HTTP API, watcher, sync and capture"),
+            ("serve [--managed] [--home <path>]", "Run HTTP API, watcher, sync and capture"),
+            ("service install [--no-start]", "Register user background service (offline)"),
+            ("service uninstall", "Remove user background service (offline)"),
+            ("service start", "Start installed background service (offline)"),
+            ("service stop", "Stop installed background service (offline)"),
+            ("service restart", "Restart background service process (offline)"),
+            ("service status", "Show OS service and port ownership (offline)"),
             ("status", "Show health, repos, models and clients"),
             ("restart", "Reload config.yaml in running service"),
             ("sync [--repo]", "Pull and push git repositories now"),
@@ -102,6 +108,10 @@ internal static class CliHelp
             SharedFilterNames: RawSharedFilterNames,
             SharedFilterSubcommands: ["search", "find", "list"],
             SharedFilterNote: "Shared filters (search, find, list): --machine <name>  --client <name>  --cwd <text>  --since <time>  --until <time>"),
+        new(
+            "service",
+            "Install, control and inspect the user-level OS background service for `tacit serve`.",
+            ["install", "uninstall", "start", "stop", "restart", "status"]),
         new(
             "docs",
             "Print built-in offline reference docs for TacitContext (no query arguments; use 'page search' or 'raw search' to search context).",
@@ -426,11 +436,93 @@ internal static class CliHelp
         new(
             "serve",
             "Run the background service",
-            "Run the HTTP API, web UI, file watcher, managed block injector, git sync and transcript capture until Ctrl+C.",
-            "tacit serve",
+            "Run the HTTP API, web UI, file watcher, managed block injector, git sync and transcript capture until Ctrl+C or a loopback shutdown request.",
+            "tacit serve [options]",
             [],
+            [
+                new("--managed", null, "Mark this process as managed by the OS service manager (also hides a standalone Windows console)"),
+                new("--home", "<path>", "Override TACIT_HOME for this process"),
+            ],
+            [
+                "tacit serve",
+                "tacit serve --managed",
+            ]),
+
+        new(
+            "service install",
+            "Register and start the user background service",
+            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Idempotent: re-running refreshes the executable path and config.",
+            "tacit service install [options]",
             [],
-            ["tacit serve"]),
+            [
+                new("--no-start", null, "Write and register the service configuration without starting it"),
+                OfflineJsonOption,
+            ],
+            [
+                "tacit service install",
+                "tacit service install --no-start",
+                "tacit service install --json",
+            ]),
+
+        new(
+            "service uninstall",
+            "Stop and remove the user background service",
+            "Stop the managed background service if running and remove its OS service registration. Idempotent when already uninstalled.",
+            "tacit service uninstall [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit service uninstall",
+                "tacit service uninstall --json",
+            ]),
+
+        new(
+            "service start",
+            "Start the installed background service",
+            "Start an already-installed user background service. Idempotent when the managed service is already running.",
+            "tacit service start [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit service start",
+                "tacit service start --json",
+            ]),
+
+        new(
+            "service stop",
+            "Stop the managed background service",
+            "Stop the managed background service. Refuses to stop an external foreground `tacit serve` process or another TACIT_HOME instance.",
+            "tacit service stop [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit service stop",
+                "tacit service stop --json",
+            ]),
+
+        new(
+            "service restart",
+            "Restart the background service process",
+            "Perform a full OS-level process restart of the installed background service (required after changing server.port or upgrading binaries).",
+            "tacit service restart [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit service restart",
+                "tacit service restart --json",
+            ]),
+
+        new(
+            "service status",
+            "Show OS service registration and port ownership",
+            "Report whether the OS background service is installed and whether the configured port is managed, external, in conflict or stopped.",
+            "tacit service status [options]",
+            [],
+            [OfflineJsonOption],
+            [
+                "tacit service status",
+                "tacit service status --json",
+            ]),
 
         new(
             "status",

@@ -334,10 +334,18 @@ esac
 cli sync > /dev/null
 cli sync --json | jq -e '.repos | length == 2' > /dev/null || fail "tacit sync --json did not return repo results"
 cli status > /dev/null
-cli status --json | jq -e '.version != ""' > /dev/null || fail "tacit status --json did not return version"
+cli status --json | jq -e '.version != "" and (.pid | type == "number") and (.pid > 0) and .managed == false' > /dev/null || fail "tacit status --json did not return version, pid and managed"
+cli service status --json | jq -e '.ownership == "external" and .managed == false and (.pid | type == "number") and (.pid > 0)' > /dev/null || fail "tacit service status --json did not report external ownership"
 cli restart > /dev/null
 cli restart --json | jq -e '.restarted == true' > /dev/null || fail "tacit restart --json did not report restarted"
 echo "CLI: ok"
+
+# Verify loopback POST /api/shutdown exits tacit serve cleanly with exit code 0.
+shutdown_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d '{}' "$base/api/shutdown")
+[ "$shutdown_code" = "202" ] || fail "POST /api/shutdown returned HTTP $shutdown_code (expected 202)"
+wait "$service" || fail "tacit serve did not exit cleanly after POST /api/shutdown"
+service=
+echo "Shutdown: ok"
 
 passed=true
 echo "Smoke checks passed."

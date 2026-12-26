@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using ConsoleAppFramework;
 using Microsoft.Extensions.Logging;
+using TacitContext.Cli.Service;
 using TacitContext.Core;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Models;
@@ -173,19 +174,27 @@ internal sealed class Commands(CommandRunner run)
     });
 
     /// <summary>
-    /// Run the service until Ctrl+C: the HTTP API, file watching, managed blocks, sync and transcript capture. A restart
-    /// asked for through the API starts it again in this process with the saved config.yaml, or keeps the running
-    /// settings when those do not start.
+    /// Run the service until Ctrl+C or a loopback shutdown request: the HTTP API, file watching, managed blocks, sync and
+    /// transcript capture. A restart asked for through the API starts it again in this process with the saved config.yaml,
+    /// or keeps the running settings when those do not start.
     /// </summary>
     [Command("serve")]
-    public Task<int> Serve(CancellationToken cancellationToken = default) => run.Execute(async () =>
+    public Task<int> Serve(bool managed = false, string? home = null, CancellationToken cancellationToken = default) => run.Execute(async () =>
     {
+        var effectiveOptions = run.Options with
+        {
+            TacitHome = string.IsNullOrWhiteSpace(home) ? run.Options.TacitHome : Path.GetFullPath(home),
+            ServiceManaged = run.Options.ServiceManaged || managed,
+        };
+        if (effectiveOptions.ServiceManaged && OperatingSystem.IsWindows())
+            WindowsConsole.HideIfStandalone();
+
         // What this command prints also goes to the day's log file.
-        using var log = new ServeLog(run.Options.TacitHome);
+        using var log = new ServeLog(effectiveOptions.TacitHome);
         TacitSettings settings;
         try
         {
-            settings = SettingsLoader.Load(run.Options);
+            settings = SettingsLoader.Load(effectiveOptions);
         }
         catch (TacitException e)
         {
@@ -195,11 +204,20 @@ internal sealed class Commands(CommandRunner run)
 
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         using var restarts = new SemaphoreSlim(0);
+        using var shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var serveToken = shutdownCts.Token;
         var logger = log.Factory.CreateLogger("TacitContext.Service");
         var generation = 0;
         var appliedGeneration = 0;
         Task<Running?> Start(TacitSettings from, int appliedGen, int gen, string? restartProblem = null) =>
-            StartAsync(from, appliedGen, gen, restartProblem, http, logger, log, () => restarts.Release(), cancellationToken);
+            StartAsync(effectiveOptions, from, appliedGen, gen, restartProblem, http, logger, log,
+                () => restarts.Release(),
+                () =>
+                {
+                    try { shutdownCts.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                },
+                serveToken);
         var running = await Start(settings, appliedGeneration, generation);
         if (running is null)
             return Busy(log, PortBusy(settings.Port));
@@ -209,7 +227,7 @@ internal sealed class Commands(CommandRunner run)
         {
             while (true)
             {
-                await restarts.WaitAsync(cancellationToken);
+                await restarts.WaitAsync(serveToken);
                 // Requests that came in meanwhile are served by this one restart.
                 while (restarts.Wait(0))
                 {
@@ -218,7 +236,7 @@ internal sealed class Commands(CommandRunner run)
                 TacitSettings next;
                 try
                 {
-                    next = SettingsLoader.Load(run.Options);
+                    next = SettingsLoader.Load(effectiveOptions);
                 }
                 catch (TacitException e)
                 {
@@ -291,17 +309,18 @@ internal sealed class Commands(CommandRunner run)
     // Null when the port is taken. The port is checked first: opening the service opens the index, and a second serve
     // must not touch the first one's.
     private async Task<Running?> StartAsync(
-        TacitSettings settings, int appliedGeneration, int generation, string? restartProblem, HttpClient http, ILogger logger, ServeLog log, Action restart, CancellationToken cancellationToken)
+        TacitOptions effectiveOptions, TacitSettings settings, int appliedGeneration, int generation, string? restartProblem,
+        HttpClient http, ILogger logger, ServeLog log, Action restart, Action shutdown, CancellationToken cancellationToken)
     {
         if (TacitHost.PortTaken(settings.Port))
             return null;
-        var (embed, decide) = TacitService.Models(settings, http, run.Options.Time, logger);
-        var service = new TacitService(settings, run.Options.Time, logger, embed, decide);
+        var (embed, decide) = TacitService.Models(settings, http, effectiveOptions.Time, logger);
+        var service = new TacitService(settings, effectiveOptions.Time, logger, embed, decide, effectiveOptions.ServiceManaged);
         service.SetRestartState(appliedGeneration, generation, restartProblem);
         try
         {
             service.Start();
-            var host = await TacitHost.TryStartAsync(service, run.Options, settings.Port, log.Provider, settings.AllowedHosts, restart, cancellationToken);
+            var host = await TacitHost.TryStartAsync(service, effectiveOptions, settings.Port, log.Provider, settings.AllowedHosts, restart, shutdown, cancellationToken);
             if (host is not null)
                 return new Running(service, host);
         }

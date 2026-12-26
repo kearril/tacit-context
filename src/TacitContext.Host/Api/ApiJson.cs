@@ -26,6 +26,7 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(SettingsBody))]
 [JsonSerializable(typeof(SettingsSaved))]
 [JsonSerializable(typeof(RestartReply))]
+[JsonSerializable(typeof(ShutdownReply))]
 [JsonSerializable(typeof(PageSearchBody))]
 [JsonSerializable(typeof(PageSearchReply))]
 [JsonSerializable(typeof(RawSearchBody))]

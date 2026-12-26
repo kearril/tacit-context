@@ -41,4 +41,6 @@ internal sealed record TacitStatus(
     string? Listener,
     bool RestartNeeded,
     string? RestartProblem,
-    int Generation);
+    int Generation,
+    int Pid,
+    bool Managed);

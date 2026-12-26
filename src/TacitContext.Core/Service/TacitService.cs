@@ -37,6 +37,7 @@ internal sealed class TacitService : IAsyncDisposable
 
     private readonly TacitSettings _settings;
     private readonly ILogger _logger;
+    private readonly bool _managed;
     private readonly WriteJournal _journal;
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<ITimer> _timers = [];
@@ -57,11 +58,12 @@ internal sealed class TacitService : IAsyncDisposable
 
     private sealed record RestartSnapshot(int Generation, string? Problem);
 
-    public TacitService(TacitSettings settings, TimeProvider time, ILogger logger, Embed embed, Decide decide)
+    public TacitService(TacitSettings settings, TimeProvider time, ILogger logger, Embed embed, Decide decide, bool managed = false)
     {
         _settings = settings;
         _time = time;
         _logger = logger;
+        _managed = managed;
         _injector = new ContextInjector(settings.ContextPath, settings.Machine.Name, settings.Machine.Description,
             settings.Clients.Select(client => new ContextClient(client.Name, client.ContextFile)).ToList());
         _collector = new TranscriptCollector(settings.RawPath, settings.StatePath, settings.Machine.Name,
@@ -193,7 +195,9 @@ internal sealed class TacitService : IAsyncDisposable
             ListenerProblem,
             RestartNeeded(),
             restart.Problem,
-            restart.Generation);
+            restart.Generation,
+            Environment.ProcessId,
+            _managed);
     }
 
     private static ModelStatus? ModelStatusOf(ModelConfig? model) =>

@@ -9,6 +9,7 @@
 ## 未发布
 
 ### 新增
+- **跨平台用户级后台常驻服务管理（`tacit service`）**：新增 `tacit service install [--no-start]`、`uninstall`、`start`、`stop`、`restart` 与 `status`，三端免提权管理 macOS `LaunchAgent`、Linux `systemd --user` 与 Windows 计划任务并自动归一 Homebrew/Scoop 稳定路径，同时补齐仅限本机回环的优雅停服接口（`POST /api/shutdown`）与 `GET /api/status` 进程归属字段（`pid`、`managed`）。
 - **渐进式长对话精读（`tacit raw outline` 与 `tacit raw show --around` / `--full`）**：新增独立 `tacit raw outline <id> [--full]` 生成按轮次折叠的零模型会话目录，`tacit raw show` 支持围绕命中行按逻辑轮次扩读、12,000 字总输出预算与超长单条头尾折叠，并默认折叠连续工具调用且内联前 3 条摘要预览（`GET /api/raw/lines` 仍保持原始 JSONL 无损）。
 - **单会话定位与增强词法检索（`tacit raw locate` 与 `tacit raw find`）**：新增独立 `tacit raw locate <id> <query>`（`POST /api/raw/locate`，`--sort lines|relevance`）在单会话内不按会话去重列出全部命中切块；`tacit raw find` 支持未加引号的 ASCII 词尾前缀通配（`prefix*`）、跨会话结果附注 `+N more in session`（`sessionHits`）以及命中工具摘要时内联显示 `Tool:` 行（`matchedTool`）。
 - **确定性 8 位十六进制短句柄（`raw:<hash8>`）**：原始会话检索、列表与交互默认展示 8 位短句柄（碰撞时自动延长），`raw outline`、`raw locate`、`raw show`、`raw clear` 与对应 HTTP API 同时兼容 6 位及以上短前缀与完整规范路径，歧义前缀返回 `409` 并列出候选会话。

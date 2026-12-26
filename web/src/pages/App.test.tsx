@@ -47,6 +47,8 @@ function createMockBackend(): MockBackend {
     status: {
       version: "2.1.0",
       generation: 1,
+      pid: 1234,
+      managed: false,
       machine: "workstation",
       description: "Primary dev box",
       listener: "0.0.0.0:18888",

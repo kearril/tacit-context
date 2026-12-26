@@ -1,5 +1,6 @@
 using ConsoleAppFramework;
 using Microsoft.Extensions.DependencyInjection;
+using TacitContext.Cli.Service;
 using TacitContext.Core;
 
 namespace TacitContext.Cli;
@@ -29,7 +30,11 @@ internal sealed record CliConsole(
 
 internal static class CommandLine
 {
-    public static async Task<int> RunAsync(string[] args, TacitOptions options, CliConsole console, CancellationToken cancellationToken = default)
+    public static Task<int> RunAsync(string[] args, TacitOptions options, CliConsole console, CancellationToken cancellationToken = default) =>
+        RunAsync(args, options, console, new RealServiceSystem(), cancellationToken);
+
+    internal static async Task<int> RunAsync(
+        string[] args, TacitOptions options, CliConsole console, IServiceSystem serviceSystem, CancellationToken cancellationToken = default)
     {
         if (args.Length == 0)
         {
@@ -66,10 +71,12 @@ internal static class CommandLine
                 .ConfigureServices(services =>
                 {
                     services.AddSingleton(new CommandRunner(options, console));
+                    services.AddSingleton(serviceSystem);
                 });
             app.UseFilter<UsageFilter>();
             app.Add<Commands>();
             app.Add<ContextCommands>();
+            app.Add<ServiceCommands>();
             await app.RunAsync(args, cancellationToken);
             return Environment.ExitCode;
         }

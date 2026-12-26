@@ -415,6 +415,72 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     }
 
     [Fact]
+    public async Task Shutdown_accepts_loopback_and_ipv4_mapped_loopback_but_refuses_non_loopback_and_wrong_content_type()
+    {
+        var shutdownCalls = 0;
+        var opts = new TacitOptions
+        {
+            TacitHome = _home.TacitHome,
+            UserHome = _home.UserHome,
+            HostName = "workstation",
+            Time = _home.Clock,
+            LatestReleaseAddress = _releases.Address,
+            WebRoot = WebRoot,
+            ServiceManaged = true,
+        };
+        var settings = SettingsLoader.Load(opts);
+        await using var managedService = new TacitService(
+            settings, _home.Clock, NullLogger.Instance,
+            (_, _) => Task.FromResult<float[][]?>(null),
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
+            managed: true);
+        managedService.Start(watch: false);
+        await managedService.IdleAsync();
+        await using var host = await TestHostApp.StartAsync(managedService, opts, restart: () => { }, shutdown: () => Interlocked.Increment(ref shutdownCalls));
+
+        using var localClient = host.CreateClient(TestHostApp.LocalIp);
+        var statusReply = JsonNode.Parse(await localClient.GetStringAsync("/api/status"))!;
+        Assert.Equal(Environment.ProcessId, statusReply["pid"]!.GetValue<int>());
+        Assert.True(statusReply["managed"]!.GetValue<bool>());
+
+        // Non-loopback private network peer is refused with 403.
+        using var remoteClient = host.CreateClient("192.168.1.50", host: "workstation");
+        var (remoteStatus, remoteBody) = await SendAsync(HttpMethod.Post, "/api/shutdown", new { }, remoteClient);
+        Assert.Equal(HttpStatusCode.Forbidden, remoteStatus);
+        Assert.Equal("ApiSourceRefused", remoteBody["error"]!.GetValue<string>());
+        Assert.Equal(0, Volatile.Read(ref shutdownCalls));
+
+        // Missing application/json is refused with 415.
+        using var plainRequest = new HttpRequestMessage(HttpMethod.Post, "/api/shutdown")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "text/plain"),
+        };
+        using var plainResponse = await localClient.SendAsync(plainRequest);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, plainResponse.StatusCode);
+        Assert.Equal(0, Volatile.Read(ref shutdownCalls));
+
+        // IPv4-mapped IPv6 loopback is accepted with 202.
+        using var mappedLoopback = host.CreateClient("::ffff:127.0.0.1");
+        var (mappedStatus, mappedBody) = await SendAsync(HttpMethod.Post, "/api/shutdown", new { }, mappedLoopback);
+        Assert.Equal(HttpStatusCode.Accepted, mappedStatus);
+        Assert.Contains("Shutting down", mappedBody["message"]!.GetValue<string>(), StringComparison.Ordinal);
+        for (var i = 0; i < 100 && Volatile.Read(ref shutdownCalls) < 1; i++)
+            await Task.Delay(20);
+        Assert.Equal(1, Volatile.Read(ref shutdownCalls));
+
+        // Standard IPv4 loopback is accepted with 202.
+        var (okStatus, _) = await SendAsync(HttpMethod.Post, "/api/shutdown", new { }, localClient);
+        Assert.Equal(HttpStatusCode.Accepted, okStatus);
+        for (var i = 0; i < 100 && Volatile.Read(ref shutdownCalls) < 2; i++)
+            await Task.Delay(20);
+        Assert.Equal(2, Volatile.Read(ref shutdownCalls));
+
+        // Host without shutdown callback returns 400.
+        var (noShutdownStatus, _) = await SendAsync(HttpMethod.Post, "/api/shutdown", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, noShutdownStatus);
+    }
+
+    [Fact]
     public async Task Settings_show_values_defaults_and_sources_without_any_key()
     {
         using var response = await _local.GetAsync(Url("/api/settings"));
