@@ -240,7 +240,7 @@ internal static class CliHelp
         new(
             "raw find",
             "Lexical zero-model lookup over captured transcripts",
-            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default. Pass --session <id> to list every matching chunk within one session in line order.",
+            "Find captured transcripts in raw/ using pure FTS5 without calling embedding or decision models. Space-separated terms must all appear in the same chunk (including session title, project and bounded tool summaries) unless --any is set; matching sessions are sorted newest first by default. Pass --session <id> to list matching chunks within one session in line order (up to --limit, default 10).",
             "tacit raw find <query> [options]",
             [new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases")],
             [
@@ -249,7 +249,7 @@ internal static class CliHelp
                 new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
-                new("--session", "<id>", "List all matching chunks in one transcript (mutually exclusive with cross-session filters)"),
+                new("--session", "<id>", "List matching chunks in one transcript (up to --limit; mutually exclusive with cross-session filters)"),
                 new("--limit", "<n>", "Maximum number of results to return", Default: "10"),
                 new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
                 new("--sort", "<mode>", "Sort results: recent (or line order with --session) or relevance", Default: "recent"),
