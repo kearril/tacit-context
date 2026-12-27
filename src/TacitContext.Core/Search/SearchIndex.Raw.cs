@@ -47,10 +47,10 @@ internal sealed partial class SearchIndex
         return Sync(id, Layers.Raw, text =>
         {
             var lines = TranscriptScanner.SplitPhysicalLines(text);
-            var row = ParseRawSession(id, parts[0], parts[1], lines);
+            var (row, parsedLines) = ParseRawSession(id, parts[0], parts[1], lines);
             var project = TranscriptFiles.ProjectName(row.Cwd.Length > 0 ? row.Cwd : null);
             var firstChunkHeader = RawEmbedPrefix(row.Title, project);
-            var chunked = Chunker.TranscriptWithExchanges(lines);
+            var chunked = Chunker.TranscriptWithExchanges(parsedLines);
             return (
                 new SourceFields(row.Title, "", null, firstChunkHeader, project, row),
                 chunked.Chunks,
@@ -59,7 +59,9 @@ internal sealed partial class SearchIndex
         });
     }
 
-    private static RawSessionRow ParseRawSession(string id, string machine, string client, string[] lines)
+    // Parses each transcript line once for both raw_sessions metadata and exchange chunking.
+    private static (RawSessionRow Row, List<Chunker.ParsedTranscriptLine> ParsedLines) ParseRawSession(
+        string id, string machine, string client, string[] lines)
     {
         string? started = null;
         string? ended = null;
@@ -67,6 +69,7 @@ internal sealed partial class SearchIndex
         string? firstUser = null;
         string? cwd = null;
         var entries = 0;
+        var parsedLines = new List<Chunker.ParsedTranscriptLine>();
 
         foreach (var rawLine in lines)
         {
@@ -96,6 +99,8 @@ internal sealed partial class SearchIndex
                     ended = normalizedTs;
                 if (metaTitle is null && firstUser is null && role == "user" && NonBlank(StringOf(root, "text")) is { } words)
                     firstUser = TranscriptFiles.Cut(words);
+                if (Chunker.ToParsedLine(root, entries, role, normalizedTs) is { } parsedLine)
+                    parsedLines.Add(parsedLine);
             }
             catch (Exception exception) when (exception is JsonException or InvalidOperationException)
             {
@@ -105,7 +110,8 @@ internal sealed partial class SearchIndex
 
         var finalStarted = started ?? "";
         var finalEnded = ended ?? finalStarted;
-        return new RawSessionRow(id, ContentHash.Of(id), machine, client, cwd ?? "", metaTitle ?? firstUser ?? "", finalStarted, finalEnded, entries);
+        var row = new RawSessionRow(id, ContentHash.Of(id), machine, client, cwd ?? "", metaTitle ?? firstUser ?? "", finalStarted, finalEnded, entries);
+        return (row, parsedLines);
     }
 
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

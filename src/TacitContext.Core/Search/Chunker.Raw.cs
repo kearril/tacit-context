@@ -21,6 +21,8 @@ internal static partial class Chunker
     private const int ShortFollowUpCarryLength = 160;
     internal const int MaxToolFtsLength = 1500;
 
+    internal sealed record ParsedTranscriptLine(int LineNumber, string Role, string? Ts, string Text);
+
     private sealed record ParsedEntry(string Role, int LineNumber, string? Ts, string Text);
 
     private sealed record ExchangeItem(
@@ -48,7 +50,19 @@ internal static partial class Chunker
 
     public static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<string> jsonl)
     {
-        var (rawGroups, exchanges) = ParseExchangeGroups(jsonl);
+        var parsedLines = new List<ParsedTranscriptLine>(jsonl.Count);
+        for (var i = 0; i < jsonl.Count; i++)
+        {
+            if (ParseLine(jsonl[i], i + 1) is { } parsed)
+                parsedLines.Add(parsed);
+        }
+
+        return TranscriptWithExchanges(parsedLines);
+    }
+
+    internal static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<ParsedTranscriptLine> parsedLines)
+    {
+        var (rawGroups, exchanges) = ParseExchangeGroups(parsedLines);
         var dialogueGroups = MergeToolOnlyGroups(rawGroups);
         if (dialogueGroups.Count == 0)
             return new TranscriptChunkResult([], exchanges);
@@ -119,7 +133,7 @@ internal static partial class Chunker
         prevTail is { Length: > 0 }
         && group.UserText is { Length: > 0 and <= ShortFollowUpMaxChars };
 
-    private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<string> jsonl)
+    private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<ParsedTranscriptLine> parsedLines)
     {
         var groups = new List<ExchangeGroup>();
         var exchanges = new List<RawExchange>();
@@ -150,15 +164,9 @@ internal static partial class Chunker
             hasOpenTurn = false;
         }
 
-        for (var i = 0; i < jsonl.Count; i++)
+        foreach (var parsed in parsedLines)
         {
-            var rawLine = jsonl[i];
-            var lineNumber = i + 1;
-            if (rawLine.Trim().Length == 0)
-                continue;
-
-            if (ParseLine(rawLine) is not { } parsed)
-                continue;
+            var lineNumber = parsed.LineNumber;
 
             if (parsed.Role == "user")
             {
@@ -705,40 +713,51 @@ internal static partial class Chunker
         return text[..cut].TrimEnd();
     }
 
-    private static (string Role, string? Ts, string Text)? ParseLine(string line)
+    internal static ParsedTranscriptLine? ToParsedLine(JsonElement record, int lineNumber)
+    {
+        if (record.ValueKind != JsonValueKind.Object)
+            return null;
+        var role = record.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+        if (role is null or "meta")
+            return null;
+        var ts = record.TryGetProperty("ts", out var t) && t.ValueKind == JsonValueKind.String
+            ? TranscriptCollector.NormalizeTimestamp(t.GetString())
+            : null;
+        return ToParsedLine(record, lineNumber, role, ts);
+    }
+
+    internal static ParsedTranscriptLine? ToParsedLine(JsonElement record, int lineNumber, string? role, string? normalizedTs)
+    {
+        if (role is null or "meta")
+            return null;
+        if (role == "tool")
+        {
+            var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
+            return new ParsedTranscriptLine(lineNumber, "tool", normalizedTs, summary);
+        }
+        if (role is "user" or "assistant")
+        {
+            var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
+                ? said.GetString()?.Trim() ?? ""
+                : "";
+            return new ParsedTranscriptLine(lineNumber, role, normalizedTs, words);
+        }
+        if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
+        {
+            var words = otherText.GetString()?.Trim() ?? "";
+            return new ParsedTranscriptLine(lineNumber, role, normalizedTs, words);
+        }
+        return null;
+    }
+
+    private static ParsedTranscriptLine? ParseLine(string line, int lineNumber)
     {
         if (line.Trim().Length == 0)
             return null;
         try
         {
             using var document = JsonDocument.Parse(line);
-            var record = document.RootElement;
-            if (record.ValueKind != JsonValueKind.Object)
-                return null;
-            var role = record.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
-            if (role is null or "meta")
-                return null;
-            var ts = record.TryGetProperty("ts", out var t) && t.ValueKind == JsonValueKind.String
-                ? TranscriptCollector.NormalizeTimestamp(t.GetString())
-                : null;
-            if (role == "tool")
-            {
-                var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
-                return ("tool", ts, summary);
-            }
-            if (role is "user" or "assistant")
-            {
-                var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
-                    ? said.GetString()?.Trim() ?? ""
-                    : "";
-                return (role, ts, words);
-            }
-            if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
-            {
-                var words = otherText.GetString()?.Trim() ?? "";
-                return (role, ts, words);
-            }
-            return null;
+            return ToParsedLine(document.RootElement, lineNumber);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {

@@ -1,9 +1,6 @@
 using Microsoft.Extensions.Logging;
-using TacitContext.Core.Configuration;
-using TacitContext.Core.Documents;
 using TacitContext.Core.Git;
 using TacitContext.Core.Injection;
-using TacitContext.Core.Logging;
 using TacitContext.Core.Models;
 using TacitContext.Core.Search;
 using TacitContext.Core.Settings;
@@ -30,7 +27,7 @@ internal enum SyncTarget
 /// pull) brings the index and the managed blocks up to date; writes and hand edits are pushed soon after; both
 /// repositories are pulled every pullMinutes and sessions are captured every scanMinutes.
 /// </summary>
-internal sealed class TacitService : IAsyncDisposable
+internal sealed partial class TacitService : IAsyncDisposable
 {
     /// <summary>How long context/ must stay quiet before hand edits are committed.</summary>
     public static readonly TimeSpan HandEditDelay = TimeSpan.FromSeconds(5);
@@ -134,79 +131,6 @@ internal sealed class TacitService : IAsyncDisposable
     /// <summary>How many results a search returns when it does not say.</summary>
     public int TopK => _settings.TopK;
 
-    public TacitStatus Status()
-    {
-        var restart = _restart;
-        var pagesDir = Path.Combine(_settings.ContextPath, "pages");
-        var pages = Directory.Exists(pagesDir)
-            ? Directory.EnumerateFiles(pagesDir, "*.md").Count(file => Markdown.IsSlug(Path.GetFileNameWithoutExtension(file)))
-            : 0;
-        var workstreams = Reads.Workstreams();
-        var localTranscripts = 0;
-        var totalTranscripts = 0;
-        if (Directory.Exists(_settings.RawPath))
-        {
-            var machinePrefix = Path.TrimEndingDirectorySeparator(Path.Combine(_settings.RawPath, _settings.Machine.Name)) + Path.DirectorySeparatorChar;
-            var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-            foreach (var file in Directory.EnumerateFiles(_settings.RawPath, "*.jsonl", SearchOption.AllDirectories))
-            {
-                totalTranscripts++;
-                if (file.StartsWith(machinePrefix, pathComparison))
-                    localTranscripts++;
-            }
-        }
-        var (embeddedChunks, totalChunks) = Index.ChunkStats();
-        var captureRuns = _collector.Marks.ReadRuns();
-        return new TacitStatus(
-            ProductVersion.Current,
-            new TacitFiles(
-                _settings.TacitHome, SettingsLoader.PathOf(_settings.TacitHome), ServiceLogFiles.DirectoryOf(_settings.TacitHome)),
-            _settings.Machine.Name,
-            _settings.Machine.Description,
-            [Context.Status, Raw.Status],
-            ModelStatusOf(_settings.Embedding),
-            ModelStatusOf(_settings.Decision),
-            localTranscripts,
-            new ContextStatus(
-                pages,
-                workstreams.Count(workstream => workstream.Status == "active"),
-                workstreams.Count,
-                totalTranscripts,
-                embeddedChunks,
-                totalChunks),
-            _settings.Clients.Select(client =>
-            {
-                var captured = client.Capture is { Count: > 0 };
-                var capture = captured
-                    ? (captureRuns.TryGetValue(client.Name, out var run) ? run : CaptureRunStatus.Empty)
-                    : null;
-                return new ClientStatus(client.Name, client.ContextFile, HasBlock(client.ContextFile), captured, capture);
-            }).ToList(),
-            _settings.ScanMinutes,
-            ListenerProblem,
-            RestartNeeded(),
-            restart.Problem,
-            restart.Generation,
-            Environment.ProcessId,
-            _managed);
-    }
-
-    private static ModelStatus? ModelStatusOf(ModelConfig? model) =>
-        model is null ? null : new ModelStatus(model.Url.ToString(), model.Model, model.ApiKey?.Source);
-
-    /// <summary>Whether saved settings wait for a restart: config.yaml differs from the text the service started from.</summary>
-    public bool RestartNeeded()
-    {
-        try
-        {
-            return ContentHash.Of(SettingsLoader.Text(SettingsLoader.PathOf(_settings.TacitHome))) != _settings.ConfigHash;
-        }
-        catch (Exception e) when (e is IOException or TacitException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Indexes everything again from the files, then fills missing vectors in the background.</summary>
     public (int Pages, int Transcripts) Reindex()
     {
@@ -214,9 +138,6 @@ internal sealed class TacitService : IAsyncDisposable
         _vectors.Request();
         return counts;
     }
-
-    private static bool HasBlock(string contextFile) =>
-        File.Exists(contextFile) && TextFile.Read(contextFile)?.Text.Contains(ResidentBlock.BeginMarker, StringComparison.Ordinal) == true;
 
     /// <summary>
     /// The models of the settings, called through the shared client with its short retries. Unconfigured models return
@@ -306,148 +227,6 @@ internal sealed class TacitService : IAsyncDisposable
             _pushRaw.Request();
         }
         return scan;
-    }
-
-    /// <summary>
-    /// Clears captured transcripts belonging strictly to this machine: one session by id, one client folder, or all of
-    /// this machine's raw archives. Commits deletions to git, updates state/capture.db and synchronously updates the index.
-    /// </summary>
-    public async Task<RawClearResult> ClearRawAsync(string? id, string? client, CancellationToken cancellationToken)
-    {
-        if (id is not null && string.IsNullOrWhiteSpace(id))
-            throw new TacitException(TacitError.RequestInvalid, "id must not be blank.");
-        if (client is not null && string.IsNullOrWhiteSpace(client))
-            throw new TacitException(TacitError.RequestInvalid, "client must not be blank.");
-        var hasId = id is not null;
-        var hasClient = client is not null;
-        if (hasId && hasClient)
-            throw new TacitException(TacitError.RequestInvalid, "Specify either id or client, not both.");
-
-        if (hasId)
-        {
-            var resolution = Index.ResolveRawId(id!, _time.LocalTimeZone);
-            var bare = resolution.Kind switch
-            {
-                RawIdResolutionKind.Found => resolution.CanonicalId!,
-                RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"No transcript {id}."),
-                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(id!, resolution.Candidates!)),
-                _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters)."),
-            };
-            var parts = bare.Split('/');
-            if (!string.Equals(parts[0], _settings.Machine.Name, StringComparison.Ordinal))
-                throw new TacitException(TacitError.RequestInvalid, $"Cannot clear transcripts from machine \"{parts[0]}\"; only \"{_settings.Machine.Name}\" can be cleared here.");
-
-            var relPath = bare + ".jsonl";
-            var fullPath = Path.Combine(_settings.RawPath, relPath);
-            await Raw.WriteAsync(async () =>
-            {
-                if (!File.Exists(fullPath))
-                    throw new TacitException(TacitError.ContextNotFound, $"No transcript raw:{bare}.");
-                File.Delete(fullPath);
-                PruneEmptyDirectories(Path.GetDirectoryName(fullPath), _settings.RawPath);
-                try
-                {
-                    await CommitRawDeletionAsync(relPath, $"raw: clear session {bare}");
-                }
-                finally
-                {
-                    _collector.Marks.ClearOutput(relPath);
-                    Index.SyncLayer(Layers.Raw);
-                }
-                return 0;
-            }, cancellationToken);
-            _pushRaw.Request();
-            return new RawClearResult(1, "session");
-        }
-
-        if (hasClient)
-        {
-            var trimmedClient = client!.Trim();
-            if (!TranscriptCollector.SafeId().IsMatch(trimmedClient))
-                throw new TacitException(TacitError.RequestInvalid, $"\"{client}\" is not a valid client name.");
-
-            var relTarget = $"{_settings.Machine.Name}/{trimmedClient}";
-            var removed = await Raw.WriteAsync(async () =>
-            {
-                var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name, trimmedClient));
-                try
-                {
-                    await CommitRawDeletionAsync(relTarget, $"raw: clear {trimmedClient} sessions on {_settings.Machine.Name}");
-                }
-                finally
-                {
-                    _collector.Marks.DeleteClient(trimmedClient);
-                    Index.SyncLayer(Layers.Raw);
-                }
-                return count;
-            }, cancellationToken);
-            if (removed > 0)
-                _pushRaw.Request();
-            return new RawClearResult(removed, "client");
-        }
-
-        var machineRemoved = await Raw.WriteAsync(async () =>
-        {
-            var count = DeleteTranscriptsUnder(Path.Combine(_settings.RawPath, _settings.Machine.Name));
-            try
-            {
-                await CommitRawDeletionAsync(_settings.Machine.Name, $"raw: clear all sessions on {_settings.Machine.Name}");
-            }
-            finally
-            {
-                _collector.Marks.ClearAll();
-                Index.SyncLayer(Layers.Raw);
-            }
-            return count;
-        }, cancellationToken);
-        if (machineRemoved > 0)
-            _pushRaw.Request();
-        return new RawClearResult(machineRemoved, "machine");
-    }
-
-    private int DeleteTranscriptsUnder(string folder)
-    {
-        if (!Directory.Exists(folder))
-            return 0;
-        var files = Directory.EnumerateFiles(folder, "*.jsonl", SearchOption.AllDirectories).ToList();
-        foreach (var file in files)
-        {
-            File.Delete(file);
-            PruneEmptyDirectories(Path.GetDirectoryName(file), _settings.RawPath);
-        }
-        PruneEmptyDirectories(folder, _settings.RawPath);
-        return files.Count;
-    }
-
-    private static void PruneEmptyDirectories(string? directory, string root)
-    {
-        var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        while (directory is not null)
-        {
-            var currentFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (string.Equals(currentFull, rootFull, comparison) || !currentFull.StartsWith(rootFull + Path.DirectorySeparatorChar, comparison))
-                break;
-            if (!Directory.Exists(currentFull) || Directory.EnumerateFileSystemEntries(currentFull).Any())
-                break;
-            Directory.Delete(currentFull);
-            directory = Path.GetDirectoryName(currentFull);
-        }
-    }
-
-    private async Task CommitRawDeletionAsync(string target, string message)
-    {
-        var git = new GitCli(_settings.RawPath);
-        if (!git.IsRepositoryRoot())
-            return;
-        var fullTarget = Path.Combine(_settings.RawPath, target);
-        var tracked = await git.TryRunAsync(CancellationToken.None, "ls-files", "--", target);
-        if (!File.Exists(fullTarget) && !Directory.Exists(fullTarget) && string.IsNullOrWhiteSpace(tracked.Output))
-            return;
-        await git.RunAsync(CancellationToken.None, "add", "-A", "--", target);
-        if ((await git.TryRunAsync(CancellationToken.None, "diff", "--cached", "--quiet", "--", target)).ExitCode == 0)
-            return;
-        await git.RunAsync(CancellationToken.None, "commit", "--quiet", "-m", message, "--", target);
     }
 
     public async ValueTask DisposeAsync()
