@@ -1,9 +1,11 @@
+import { useMutation } from "@tanstack/react-query";
 import { AnimatePresence, LazyMotion, MotionConfig, domMax, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { type ReactNode, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router";
-import { Toaster } from "sonner";
-import { useTodayWarnings } from "@/api/queries";
+import { Toaster, toast } from "sonner";
+import { api, call } from "@/api/client";
+import { useStatus, useTodayWarnings } from "@/api/queries";
 import {
   OverviewGraphIcon,
   PagesDocIcon,
@@ -13,8 +15,10 @@ import {
   WorkstreamsLayersIcon,
 } from "@/components/icons/AnimatedIcons";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
+import { isNewerVersion } from "@/lib/format";
 import { JELLY_SPRING, NAV_PILL_SPRING, VIEW_SWAP_ENTER, VIEW_SWAP_EXIT, VIEW_SWAP_FROM } from "@/lib/motion";
 import { PROJECT_URL, paths } from "@/lib/routes";
 import { useTheme } from "@/lib/theme";
@@ -53,12 +57,40 @@ function RouteSwapLayer({ children }: { readonly children: ReactNode }) {
 
 export function AppShell() {
   const location = useLocation();
+  const status = useStatus();
   const warnings = useTodayWarnings();
   const { resolved } = useTheme();
   const warningCount = warnings.data?.count ?? 0;
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const outlet = useOutlet();
   const topRouteKey = routeGroupKey(location.pathname);
+
+  const updateCheck = useMutation({
+    mutationFn: () => call(api.GET("/api/update-check", { params: { query: { refresh: true } } })),
+    onSuccess: (data) => {
+      const currentVersion = status.data?.version;
+      if (currentVersion && isNewerVersion(data.latestVersion, currentVersion)) {
+        const releaseUrl = data.releaseUrl;
+        const safeUrl = releaseUrl && /^https?:\/\//i.test(releaseUrl) ? releaseUrl : null;
+        toast.info(
+          copy.about.newer(data.latestVersion ?? ""),
+          safeUrl
+            ? {
+                action: {
+                  label: copy.about.viewRelease,
+                  onClick: () => window.open(safeUrl, "_blank", "noopener,noreferrer"),
+                },
+              }
+            : undefined,
+        );
+        return;
+      }
+      toast.success(copy.about.latest);
+    },
+    onError: (err) => {
+      toast.error(copy.about.checkFailed(err instanceof Error ? err.message : String(err)));
+    },
+  });
 
   return (
     <LazyMotion features={domMax}>
@@ -163,8 +195,25 @@ export function AppShell() {
                 })}
               </nav>
 
-              {/* Right: Independent GitHub + Theme Toggle */}
+              {/* Right: Independent Version Pill + GitHub + Theme Toggle */}
               <div className="pointer-events-auto flex items-center gap-2 justify-self-end">
+                {status.data?.version && (
+                  <TooltipHint
+                    content={updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}
+                    side="bottom"
+                  >
+                    <button
+                      type="button"
+                      disabled={updateCheck.isPending}
+                      aria-label={`v${status.data.version} · ${updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}`}
+                      onClick={() => updateCheck.mutate()}
+                      className="jade-glass pressable hidden h-9 max-w-[184px] shrink-0 items-center gap-1.5 rounded-full px-3 font-mono text-[12px] font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-80 xl:inline-flex"
+                    >
+                      {updateCheck.isPending && <Spinner className="size-3 shrink-0 text-primary" />}
+                      <span className="truncate">{`v${status.data.version}`}</span>
+                    </button>
+                  </TooltipHint>
+                )}
                 <TooltipHint content={copy.about.github} side="bottom">
                   <m.a
                     href={PROJECT_URL}

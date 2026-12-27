@@ -594,10 +594,12 @@ describe("TacitContext Web UI", () => {
 
     expect(await screen.findByText("workstation")).toBeTruthy();
 
-    // Device panel renders vector coverage ring, version, and today warning notice bar
+    // Device panel renders vector coverage ring and today warning notice bar; top bar hosts version pill
     const devicePanel = screen.getByLabelText("概览");
     expect(within(devicePanel).getByText("45 / 50 块")).toBeTruthy();
-    expect(within(devicePanel).getByText("v2.1.0")).toBeTruthy();
+    expect(await within(screen.getByRole("banner")).findByText("v2.1.0")).toBeTruthy();
+    await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "v2.1.0 · 点击检查更新" }));
+    expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
     expect(await within(devicePanel).findByText("今日有 2 条服务日志告警")).toBeTruthy();
 
     // Connected clients section renders standalone client grid card
@@ -967,9 +969,11 @@ describe("TacitContext Web UI", () => {
 
     renderAt("/settings");
 
-    expect(await screen.findByText("v2.1.0")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "检查更新" }));
-    expect(await screen.findByText("发现新版本 2.2.0")).toBeTruthy();
+    const aboutHeading = await screen.findByRole("heading", { name: "关于与数据" });
+    const aboutSection = aboutHeading.closest("section")!;
+    expect(await within(aboutSection).findByText("v2.1.0")).toBeTruthy();
+    await user.click(within(aboutSection).getByRole("button", { name: "检查更新" }));
+    expect(await within(aboutSection).findByText("发现新版本 2.2.0")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "复制 config.yaml 路径" }));
     expect(writeText).toHaveBeenCalledWith("/home/dev/.tacit/config.yaml");
