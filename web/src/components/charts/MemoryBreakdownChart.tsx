@@ -1,24 +1,14 @@
 import NumberFlow from "@number-flow/react";
+import { ChevronRight } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import type { components } from "@/api/schema";
 import { ClientIcon } from "@/components/ClientIcon";
+import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
-import { NAV_PILL_SPRING } from "@/lib/motion";
+import { NAV_PILL_SPRING, VIEW_SWAP_ENTER } from "@/lib/motion";
 import { paths } from "@/lib/routes";
 import { usePrefersReducedMotion } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -36,6 +26,10 @@ const CHART_COLORS = [
   "var(--chart-5)",
 ] as const;
 
+const MAX_VISIBLE_SLOTS = 5;
+const SEG_CLASS =
+  "min-w-[6px] flex-1 origin-left rounded-[5px] shadow-[inset_0_1px_0_oklch(1_0_0/0.22)] transition-transform duration-150 ease-[var(--ease-ui)] motion-reduce:transform-none";
+
 type BreakdownTab = "project" | "client" | "machine";
 
 interface BreakdownSubItem {
@@ -48,109 +42,119 @@ interface BreakdownItem {
   readonly key: string;
   readonly label: string;
   readonly sessions: number;
+  readonly entries: number;
   readonly share: number;
   readonly color: string;
   readonly children?: readonly BreakdownSubItem[];
 }
 
-interface BreakdownTooltipProps {
-  readonly active?: boolean;
-  readonly payload?: readonly { readonly payload?: BreakdownItem }[];
-  readonly tab: BreakdownTab;
-}
-
-function BreakdownTooltip({ active, payload, tab }: BreakdownTooltipProps) {
-  const item = payload?.[0]?.payload;
-  if (!active || !item) return null;
-  const isClient = tab === "client" && item.key !== "__other__";
-  const hiddenChildrenCount = item.children && item.children.length > 5 ? item.children.length - 5 : 0;
-
-  return (
-    <div className="jade-glass-strong min-w-[152px] rounded-xl px-3 py-2 text-xs">
-      <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-        {isClient ? (
-          <ClientIcon client={item.key} className="size-3.5 shrink-0" />
-        ) : (
-          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-        )}
-        <span className="truncate">{item.label}</span>
-      </div>
-      <div className="flex items-center justify-between gap-4 text-muted-foreground">
-        <span>{d.breakdownSessionsUnit(item.sessions)}</span>
-        <span className="font-mono font-medium text-foreground tabular-nums">{Math.round(item.share * 100)}%</span>
-      </div>
-      {item.children && item.children.length > 0 && (
-        <div className="mt-1.5 flex flex-col gap-1 border-t border-border/55 pt-1.5 text-[11px]">
-          {item.children.slice(0, 5).map((child) => (
-            <div key={child.key} className="flex items-center justify-between gap-3 text-muted-foreground">
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                {tab === "client" && <ClientIcon client={child.key} className="size-3 shrink-0" />}
-                <span className="truncate">{child.label}</span>
-              </span>
-              <span className="shrink-0 font-mono text-foreground/85 tabular-nums">
-                {d.breakdownSessionsUnit(child.sessions)}
-              </span>
-            </div>
-          ))}
-          {hiddenChildrenCount > 0 && (
-            <span className="text-[10.5px] text-muted-foreground/80">{d.breakdownMoreHidden(hiddenChildrenCount)}</span>
-          )}
-        </div>
-      )}
-    </div>
-  );
+interface BreakdownResult {
+  readonly items: readonly BreakdownItem[];
+  readonly totalSessions: number;
+  readonly totalEntries: number;
+  readonly untaggedSessions: number;
 }
 
 function buildBreakdown(
   sessions: readonly RawItem[],
   getKey: (s: RawItem) => string | null,
   getLabel: (key: string) => string,
-  maxItems: number,
-  groupRest: boolean,
-): BreakdownItem[] {
-  const buckets = new Map<string, number>();
-  let total = 0;
+): BreakdownResult {
+  const buckets = new Map<string, { sessions: number; entries: number }>();
+  let totalSessions = 0;
+  let totalEntries = 0;
+  let untaggedSessions = 0;
+
   for (const s of sessions) {
     const k = getKey(s);
-    if (!k) continue;
-    total += 1;
-    buckets.set(k, (buckets.get(k) ?? 0) + 1);
+    if (!k) {
+      untaggedSessions += 1;
+      continue;
+    }
+    totalSessions += 1;
+    totalEntries += s.entries;
+    const prev = buckets.get(k);
+    if (prev) {
+      prev.sessions += 1;
+      prev.entries += s.entries;
+    } else {
+      buckets.set(k, { sessions: 1, entries: s.entries });
+    }
   }
-  if (total === 0) return [];
 
-  const sorted = [...buckets.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (totalSessions === 0) {
+    return { items: [], totalSessions: 0, totalEntries: 0, untaggedSessions };
+  }
 
-  // Only fold tail into "Other" when there are strictly more than maxItems entries
-  const shouldFold = groupRest && sorted.length > maxItems;
-  const visibleCount = shouldFold ? Math.max(1, maxItems - 1) : maxItems;
+  const sorted = [...buckets.entries()].sort(
+    (a, b) => b[1].sessions - a[1].sessions || b[1].entries - a[1].entries || a[0].localeCompare(b[0]),
+  );
+
+  // Fold tail into "Other" when exceeding MAX_VISIBLE_SLOTS so each slot maps 1:1 to --chart-1..5
+  const shouldFold = sorted.length > MAX_VISIBLE_SLOTS;
+  const visibleCount = shouldFold ? MAX_VISIBLE_SLOTS - 1 : sorted.length;
   const top = sorted.slice(0, visibleCount);
   const rest = shouldFold ? sorted.slice(visibleCount) : [];
 
-  const items: BreakdownItem[] = top.map(([key, count], idx) => ({
+  const items: BreakdownItem[] = top.map(([key, bucket], idx) => ({
     key,
     label: getLabel(key),
-    sessions: count,
-    share: count / total,
+    sessions: bucket.sessions,
+    entries: bucket.entries,
+    share: bucket.sessions / totalSessions,
     color: CHART_COLORS[idx % CHART_COLORS.length],
   }));
 
   if (rest.length > 0) {
-    const restSessions = rest.reduce((acc, [, count]) => acc + count, 0);
+    const restSessions = rest.reduce((acc, [, bucket]) => acc + bucket.sessions, 0);
+    const restEntries = rest.reduce((acc, [, bucket]) => acc + bucket.entries, 0);
     items.push({
       key: "__other__",
       label: d.breakdownOther(rest.length),
       sessions: restSessions,
-      share: restSessions / total,
+      entries: restEntries,
+      share: restSessions / totalSessions,
       color: CHART_COLORS[4],
-      children: rest.map(([key, count]) => ({
+      children: rest.map(([key, bucket]) => ({
         key,
         label: getLabel(key),
-        sessions: count,
+        sessions: bucket.sessions,
       })),
     });
   }
 
-  return items;
+  return { items, totalSessions, totalEntries, untaggedSessions };
+}
+
+function OtherChildrenTooltip({ item, tab }: { readonly item: BreakdownItem; readonly tab: BreakdownTab }) {
+  const children = item.children ?? [];
+  const hiddenCount = children.length > 5 ? children.length - 5 : 0;
+  return (
+    <div className="flex w-[220px] max-w-full flex-col gap-1.5 text-xs">
+      <div className="flex items-center justify-between gap-3 font-medium text-foreground">
+        <span>{item.label}</span>
+        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+          {Math.round(item.share * 100)}%
+        </span>
+      </div>
+      <div className="flex flex-col gap-1 border-t border-border/55 pt-1.5 text-[11px]">
+        {children.slice(0, 5).map((child) => (
+          <div key={child.key} className="flex items-center justify-between gap-3 text-muted-foreground">
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {tab === "client" && <ClientIcon client={child.key} className="size-3 shrink-0" />}
+              <span className="truncate">{child.label}</span>
+            </span>
+            <span className="shrink-0 font-mono text-foreground/85 tabular-nums">
+              {d.breakdownSessionsUnit(child.sessions)}
+            </span>
+          </div>
+        ))}
+        {hiddenCount > 0 && (
+          <span className="text-[10.5px] text-muted-foreground/80">{d.breakdownMoreHidden(hiddenCount)}</span>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function MemoryBreakdownChart({
@@ -167,7 +171,17 @@ export function MemoryBreakdownChart({
   const [interacted, setInteracted] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
-  const chartAnimated = !prefersReducedMotion && (animateOnMount || interacted);
+  const shouldAnimate = !prefersReducedMotion && (animateOnMount || interacted);
+
+  const projectData = useMemo(
+    () =>
+      buildBreakdown(
+        sessions,
+        (s) => s.project?.trim() || null,
+        (k) => k,
+      ),
+    [sessions],
+  );
 
   const clientData = useMemo(
     () =>
@@ -175,8 +189,6 @@ export function MemoryBreakdownChart({
         sessions,
         (s) => s.client || null,
         (k) => clientDisplayName(k),
-        5,
-        true,
       ),
     [sessions],
   );
@@ -187,25 +199,11 @@ export function MemoryBreakdownChart({
         sessions,
         (s) => s.machine || null,
         (k) => k,
-        5,
-        true,
       ),
     [sessions],
   );
 
-  const projectData = useMemo(
-    () =>
-      buildBreakdown(
-        sessions,
-        (s) => s.project?.trim() || null,
-        (k) => k,
-        6,
-        false,
-      ),
-    [sessions],
-  );
-
-  const hasMultipleMachines = machineData.length > 1;
+  const hasMultipleMachines = machineData.items.length > 1;
   const effectiveTab: BreakdownTab = tab === "machine" && !hasMultipleMachines ? "project" : tab;
   const tabs = useMemo(
     () =>
@@ -222,8 +220,23 @@ export function MemoryBreakdownChart({
     [hasMultipleMachines],
   );
 
-  const donutItems = effectiveTab === "client" ? clientData : machineData;
-  const totalSessions = sessions.length;
+  const activeData = effectiveTab === "project" ? projectData : effectiveTab === "client" ? clientData : machineData;
+  const activeItem = hoveredKey ? (activeData.items.find((item) => item.key === hoveredKey) ?? null) : null;
+
+  const summaryLabel = activeItem
+    ? activeItem.label
+    : effectiveTab === "project" && activeData.untaggedSessions > 0
+      ? d.breakdownProjectTagged
+      : d.breakdownAllLabel;
+  const summarySessions = activeItem ? activeItem.sessions : activeData.totalSessions;
+  const summaryEntries = activeItem ? activeItem.entries : activeData.totalEntries;
+  const summaryPct = activeItem ? Math.round(activeItem.share * 100) : null;
+  const isSummaryClient = activeItem !== null && effectiveTab === "client" && activeItem.key !== "__other__";
+
+  function handlePointerHover(pointerType: string, key: string) {
+    if (pointerType === "touch") return;
+    setHoveredKey(key);
+  }
 
   return (
     <section
@@ -272,178 +285,243 @@ export function MemoryBreakdownChart({
       </div>
 
       {/* Body */}
-      {totalSessions === 0 ? (
+      {sessions.length === 0 ? (
         <div className="flex min-h-[220px] flex-1 items-center justify-center text-xs text-muted-foreground">
           {d.breakdownEmpty}
         </div>
-      ) : effectiveTab === "project" ? (
-        projectData.length === 0 ? (
-          <div className="flex min-h-[220px] flex-1 items-center justify-center text-xs text-muted-foreground">
-            {d.breakdownProjectEmpty}
-          </div>
-        ) : (
-          <div className="h-[238px] w-full min-w-0">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 420, height: 238 }}>
-              <BarChart data={projectData} layout="vertical" margin={{ top: 4, right: 38, left: 4, bottom: 4 }}>
-                <CartesianGrid horizontal={false} stroke="var(--border)" strokeDasharray="3 3" strokeOpacity={0.5} />
-                <XAxis type="number" hide />
-                <YAxis
-                  type="category"
-                  dataKey="label"
-                  width={106}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 11.5, fill: "var(--foreground)" }}
-                  tickFormatter={(v: string) => (v.length > 14 ? `${v.slice(0, 13)}…` : v)}
-                />
-                <Tooltip
-                  cursor={{ fill: "var(--muted)", opacity: 0.45 }}
-                  content={<BreakdownTooltip tab="project" />}
-                />
-                <Bar
-                  dataKey="sessions"
-                  barSize={16}
-                  radius={[0, 6, 6, 0]}
-                  isAnimationActive={chartAnimated}
-                  animationDuration={280}
-                >
-                  {projectData.map((entry, idx) => (
-                    <Cell key={entry.key} fill={idx === 0 ? "var(--chart-1)" : "var(--chart-2)"} fillOpacity={0.86} />
-                  ))}
-                  <LabelList
-                    dataKey="sessions"
-                    position="right"
-                    offset={8}
-                    style={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
-                  />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )
+      ) : activeData.items.length === 0 ? (
+        <div className="flex min-h-[220px] flex-1 items-center justify-center text-xs text-muted-foreground">
+          {d.breakdownProjectEmpty}
+        </div>
       ) : (
-        <div className="flex min-h-[238px] flex-1 flex-col items-center justify-center gap-4 sm:flex-row sm:justify-between">
-          {/* Fixed-proportion Donut Chart */}
-          <div className="relative flex size-[176px] shrink-0 items-center justify-center">
-            <PieChart width={176} height={176}>
-              <Pie
-                data={donutItems}
-                dataKey="sessions"
-                nameKey="label"
-                cx="50%"
-                cy="50%"
-                innerRadius={52}
-                outerRadius={76}
-                paddingAngle={donutItems.length > 1 ? 3 : 0}
-                cornerRadius={5}
-                stroke="none"
-                isAnimationActive={chartAnimated}
-                animationDuration={280}
-                onMouseEnter={(_, idx) => setHoveredKey(donutItems[idx]?.key ?? null)}
-                onMouseLeave={() => setHoveredKey(null)}
-              >
-                {donutItems.map((entry) => {
-                  const dimmed = hoveredKey !== null && hoveredKey !== entry.key;
-                  return (
-                    <Cell
-                      key={entry.key}
-                      fill={entry.color}
-                      fillOpacity={dimmed ? 0.35 : 0.92}
-                      className={cn(
-                        "transition-opacity duration-150",
-                        effectiveTab === "client" && entry.key !== "__other__" && "cursor-pointer",
-                      )}
-                      onClick={() => {
-                        if (effectiveTab === "client" && entry.key !== "__other__") {
-                          void navigate(`${paths.raw}?client=${encodeURIComponent(entry.key)}`);
-                        }
-                      }}
+        <AnimatePresence mode="wait" initial={false}>
+          <m.div
+            key={effectiveTab}
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, transition: { duration: 0.1, ease: VIEW_SWAP_ENTER.ease } }}
+            transition={{ duration: shouldAnimate ? 0.16 : 0, ease: VIEW_SWAP_ENTER.ease }}
+            onPointerLeave={() => setHoveredKey(null)}
+            className="flex min-h-[238px] flex-1 flex-col gap-3 border-t border-border/55 pt-3"
+          >
+            {/* Dynamic summary strip mirroring hovered segment/row */}
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {activeItem ? (
+                  isSummaryClient ? (
+                    <ClientIcon client={activeItem.key} className="size-3.5 shrink-0" />
+                  ) : (
+                    <span
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: activeItem.color }}
+                      aria-hidden="true"
                     />
-                  );
-                })}
-              </Pie>
-              <Tooltip content={<BreakdownTooltip tab={effectiveTab} />} />
-            </PieChart>
+                  )
+                ) : null}
+                <span
+                  className={cn(
+                    "truncate text-[12.5px] font-medium",
+                    activeItem ? "text-foreground" : "text-muted-foreground",
+                    activeItem && effectiveTab === "machine" && "font-mono text-[12px]",
+                  )}
+                >
+                  {summaryLabel}
+                </span>
+              </div>
 
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[22px] leading-none font-semibold tracking-[-0.03em] text-foreground tabular-nums">
-                <NumberFlow
-                  value={showValues ? totalSessions : 0}
-                  plugins={NUMBER_PLUGINS}
-                  spinTiming={NUMBER_SPIN_TIMING}
-                  transformTiming={NUMBER_TRANSFORM_TIMING}
-                />
-              </span>
-              <span className="mt-1 text-[10.5px] text-muted-foreground">{d.breakdownCenterSessions}</span>
+              <div className="flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums">
+                <span className="text-[19px] leading-none font-semibold tracking-[-0.025em] text-foreground">
+                  <NumberFlow
+                    value={showValues ? summarySessions : 0}
+                    plugins={NUMBER_PLUGINS}
+                    spinTiming={NUMBER_SPIN_TIMING}
+                    transformTiming={NUMBER_TRANSFORM_TIMING}
+                  />
+                </span>
+                <span className="text-[11.5px] text-muted-foreground">
+                  {summaryPct !== null ? `段 · ${summaryPct}%` : "段"}
+                </span>
+                <span className="hidden text-[11px] text-muted-foreground/80 sm:inline">
+                  {`· ${d.breakdownEntriesUnit(summaryEntries)}`}
+                </span>
+              </div>
             </div>
-          </div>
 
-          {/* Interactive Legend List */}
-          <ul className="flex w-full min-w-0 flex-1 flex-col gap-2">
-            {donutItems.map((item) => {
-              const isNamedClient = effectiveTab === "client" && item.key !== "__other__";
-              const pct = Math.round(item.share * 100);
-              const isHighlighted = hoveredKey === item.key;
+            {/* Segmented proportion bar */}
+            <div role="presentation" className="flex h-[18px] w-full items-stretch gap-[3px]">
+              {activeData.items.map((item, idx) => {
+                const isNamedClient = effectiveTab === "client" && item.key !== "__other__";
+                const isHovered = hoveredKey === item.key;
+                const dimmed = hoveredKey !== null && !isHovered;
+                const pct = Math.round(item.share * 100);
+                const segStyle = { backgroundColor: item.color };
+                const segOpacity = isHovered ? 1 : dimmed ? 0.26 : 0.92;
+                const trackStyle = { flexGrow: Math.max(item.share, 0.03), flexBasis: 0 };
+                const segTransition = shouldAnimate
+                  ? {
+                      scaleX: { duration: 0.24, delay: idx * 0.025, ease: VIEW_SWAP_ENTER.ease },
+                      opacity: { duration: 0.14, ease: VIEW_SWAP_ENTER.ease },
+                    }
+                  : { duration: 0.14, ease: VIEW_SWAP_ENTER.ease };
 
-              const inner = (
-                <div className="flex w-full min-w-0 flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex min-w-0 items-center gap-2">
+                const segNode = isNamedClient ? (
+                  <m.button
+                    type="button"
+                    aria-label={`${d.breakdownOpenClientAria(item.label)}（${d.breakdownSessionsUnit(item.sessions)}，${pct}%）`}
+                    initial={shouldAnimate ? { scaleX: 0.2, opacity: 0 } : false}
+                    animate={{ scaleX: 1, opacity: segOpacity }}
+                    transition={segTransition}
+                    style={segStyle}
+                    onPointerEnter={(e) => handlePointerHover(e.pointerType, item.key)}
+                    onFocus={() => setHoveredKey(item.key)}
+                    onBlur={() => setHoveredKey((cur) => (cur === item.key ? null : cur))}
+                    onClick={() => void navigate(`${paths.raw}?client=${encodeURIComponent(item.key)}`)}
+                    className={cn(
+                      SEG_CLASS,
+                      "cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                      isHovered && "[@media(hover:hover)_and_(pointer:fine)]:scale-y-[1.16]",
+                    )}
+                  />
+                ) : (
+                  <m.div
+                    aria-hidden="true"
+                    initial={shouldAnimate ? { scaleX: 0.2, opacity: 0 } : false}
+                    animate={{ scaleX: 1, opacity: segOpacity }}
+                    transition={segTransition}
+                    style={segStyle}
+                    onPointerEnter={(e) => handlePointerHover(e.pointerType, item.key)}
+                    className={cn(SEG_CLASS, isHovered && "[@media(hover:hover)_and_(pointer:fine)]:scale-y-[1.16]")}
+                  />
+                );
+
+                return item.key === "__other__" && item.children?.length ? (
+                  <TooltipHint
+                    key={item.key}
+                    variant="card"
+                    side="top"
+                    content={<OtherChildrenTooltip item={item} tab={effectiveTab} />}
+                  >
+                    <div className="flex min-w-[6px] items-stretch" style={trackStyle}>
+                      {segNode}
+                    </div>
+                  </TooltipHint>
+                ) : (
+                  <div key={item.key} className="flex min-w-[6px] items-stretch" style={trackStyle}>
+                    {segNode}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Clean interactive ranking list (no duplicate mini progress bars) */}
+            <ul className="flex flex-1 flex-col gap-0.5">
+              {activeData.items.map((item) => {
+                const isNamedClient = effectiveTab === "client" && item.key !== "__other__";
+                const isOther = item.key === "__other__" && Boolean(item.children?.length);
+                const pct = Math.round(item.share * 100);
+                const isHighlighted = hoveredKey === item.key;
+                const dimmed = hoveredKey !== null && !isHighlighted;
+
+                const rowContent = (
+                  <div className="flex w-full min-w-0 items-center justify-between gap-2.5">
+                    <span className="inline-flex min-w-0 flex-1 items-center gap-2">
                       {isNamedClient ? (
                         <ClientIcon client={item.key} className="size-3.5 shrink-0" />
                       ) : (
-                        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                        <span
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: item.color }}
+                          aria-hidden="true"
+                        />
                       )}
                       <span
                         className={cn(
-                          "truncate text-xs font-medium text-foreground",
-                          effectiveTab === "machine" && "font-mono text-[11.5px]",
+                          "truncate text-[12.5px] font-medium text-foreground",
+                          effectiveTab === "machine" && "font-mono text-[12px]",
                         )}
                       >
                         {item.label}
                       </span>
                     </span>
-                    <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular-nums">
-                      <strong className="font-semibold text-foreground">{item.sessions}</strong>
-                      <span className="ml-1 text-[10.5px]">{pct}%</span>
+
+                    <span className="flex shrink-0 items-baseline gap-2.5 font-mono tabular-nums">
+                      <span className="hidden text-[11px] text-muted-foreground/80 sm:inline">
+                        {d.breakdownEntriesUnit(item.entries)}
+                      </span>
+                      <span className="min-w-[2.25rem] text-right text-[12px] font-semibold text-foreground">
+                        {item.sessions}
+                      </span>
+                      <span className="min-w-[2.25rem] text-right text-[11.5px] text-muted-foreground">{pct}%</span>
+                      {effectiveTab === "client" ? (
+                        isNamedClient ? (
+                          <ChevronRight
+                            className="size-3 self-center text-muted-foreground/55 transition-transform duration-150 ease-[var(--ease-ui)] group-hover/row:translate-x-0.5 group-hover/row:text-foreground motion-reduce:transform-none"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <span className="inline-block w-3" aria-hidden="true" />
+                        )
+                      ) : null}
                     </span>
                   </div>
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-muted/80">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-400 ease-[var(--ease-ui)]"
-                      style={{ width: `${Math.max(4, pct)}%`, backgroundColor: item.color, opacity: 0.85 }}
-                    />
-                  </div>
-                </div>
-              );
+                );
 
-              return (
-                <li
-                  key={item.key}
-                  onMouseEnter={() => setHoveredKey(item.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                >
-                  {isNamedClient ? (
-                    <button
-                      type="button"
-                      onClick={() => void navigate(`${paths.raw}?client=${encodeURIComponent(item.key)}`)}
-                      className={cn(
-                        "w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/55",
-                        isHighlighted && "bg-muted/55",
-                      )}
-                    >
-                      {inner}
-                    </button>
-                  ) : (
-                    <div className={cn("rounded-lg px-2 py-1.5 transition-colors", isHighlighted && "bg-muted/45")}>
-                      {inner}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+                const rowNode = isNamedClient ? (
+                  <button
+                    type="button"
+                    aria-label={`${d.breakdownOpenClientAria(item.label)}（${d.breakdownSessionsUnit(item.sessions)}，${pct}%）`}
+                    onClick={() => void navigate(`${paths.raw}?client=${encodeURIComponent(item.key)}`)}
+                    onFocus={() => setHoveredKey(item.key)}
+                    onBlur={() => setHoveredKey((cur) => (cur === item.key ? null : cur))}
+                    className={cn(
+                      "group/row pressable w-full rounded-lg px-2 py-1.5 text-left transition-[background-color,opacity] duration-150 hover:bg-muted/65 focus-visible:outline-2 focus-visible:outline-ring",
+                      isHighlighted && "bg-muted/65",
+                      dimmed && "opacity-45",
+                    )}
+                  >
+                    {rowContent}
+                  </button>
+                ) : (
+                  <div
+                    tabIndex={isOther ? 0 : undefined}
+                    onFocus={isOther ? () => setHoveredKey(item.key) : undefined}
+                    onBlur={isOther ? () => setHoveredKey((cur) => (cur === item.key ? null : cur)) : undefined}
+                    className={cn(
+                      "w-full rounded-lg px-2 py-1.5 transition-[background-color,opacity] duration-150",
+                      isOther && "focus-visible:outline-2 focus-visible:outline-ring",
+                      isHighlighted && "bg-muted/55",
+                      dimmed && "opacity-45",
+                    )}
+                  >
+                    {rowContent}
+                  </div>
+                );
+
+                return (
+                  <li key={item.key} onPointerEnter={(e) => handlePointerHover(e.pointerType, item.key)}>
+                    {isOther ? (
+                      <TooltipHint
+                        variant="card"
+                        side="left"
+                        content={<OtherChildrenTooltip item={item} tab={effectiveTab} />}
+                      >
+                        {rowNode}
+                      </TooltipHint>
+                    ) : (
+                      rowNode
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+
+            {effectiveTab === "project" && activeData.untaggedSessions > 0 && (
+              <p className="text-right text-[11px] text-muted-foreground/80">
+                {d.breakdownUntagged(activeData.untaggedSessions)}
+              </p>
+            )}
+          </m.div>
+        </AnimatePresence>
       )}
     </section>
   );
