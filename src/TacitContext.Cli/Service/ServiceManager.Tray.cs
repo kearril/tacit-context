@@ -33,6 +33,11 @@ internal sealed partial class ServiceManager
             await system.RunAsync("launchctl", ["bootout", domainTarget], cancellationToken);
 
         WriteMacAppBundle(trayExecutablePath);
+        // Refresh LaunchServices metadata so updated Info.plist (e.g. LSEnvironment) takes effect immediately.
+        await system.RunAsync(
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+            ["-f", MacAppPath],
+            cancellationToken);
 
         system.EnsureDirectory(Path.GetDirectoryName(TrayConfigPath)!);
         var plist = ServiceTemplates.RenderMacTrayLaunchdPlist(TrayServiceName, MacAppPath, options.TacitHome, IsCustomTacitHome, system.PathEnv);
@@ -48,19 +53,22 @@ internal sealed partial class ServiceManager
 
     private void WriteMacAppBundle(string trayExecutablePath)
     {
+        // Recreate the bundle directory so upgraded/reconfigured bundles drop stale files and get a fresh inode.
+        system.DeleteDirectoryIfExists(MacAppPath);
         var contentsDir = Path.Combine(MacAppPath, "Contents");
         var macOsDir = Path.Combine(contentsDir, "MacOS");
         var resourcesDir = Path.Combine(contentsDir, "Resources");
         system.EnsureDirectory(macOsDir);
         system.EnsureDirectory(resourcesDir);
 
-        var infoPlist = ServiceTemplates.RenderMacAppInfoPlist(TrayServiceName, MacAppName, MacAppName);
+        var infoPlist = ServiceTemplates.RenderMacAppInfoPlist(TrayServiceName, MacAppName, MacAppName, options.TacitHome, IsCustomTacitHome);
         system.WriteAllText(Path.Combine(contentsDir, "Info.plist"), infoPlist, Utf8NoBom);
 
-        var launcherPath = Path.Combine(macOsDir, MacAppName);
-        var script = ServiceTemplates.RenderMacAppLauncherScript(trayExecutablePath, options.TacitHome, IsCustomTacitHome);
-        system.WriteAllText(launcherPath, script, Utf8NoBom);
-        system.SetExecutableBit(launcherPath);
+        // Symlink directly to the tray binary instead of wrapping it in a #!/bin/sh + exec launcher:
+        // execve() increments pidversion while keeping the PID, which causes macOS MenuBarAgent to reject
+        // the status item XPC connection with "process has mismatched pid version".
+        var executablePath = Path.Combine(macOsDir, MacAppName);
+        system.CreateSymbolicLink(executablePath, trayExecutablePath);
 
         system.WriteAllBytes(Path.Combine(resourcesDir, "AppIcon.icns"), ReadEmbeddedMacAppIcon());
     }

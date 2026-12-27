@@ -38,7 +38,7 @@ internal interface IServiceSystem
     void EnsureDirectory(string path);
     void WriteAllText(string path, string content, Encoding encoding);
     void WriteAllBytes(string path, byte[] content);
-    void SetExecutableBit(string path);
+    void CreateSymbolicLink(string path, string pathToTarget);
     void DeleteFileIfExists(string path);
     void DeleteDirectoryIfExists(string path);
     string? ResolveLinkTarget(string path);
@@ -52,7 +52,9 @@ internal interface IServiceSystem
 
 internal sealed class RealServiceSystem : IServiceSystem
 {
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
+    // Windows loopback connect() retries ~2s before returning WSAECONNREFUSED for an unbound port.
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan ProbeConnectTimeout = TimeSpan.FromSeconds(5);
 
     public ServicePlatform Platform =>
         OperatingSystem.IsMacOS() ? ServicePlatform.MacOS
@@ -89,20 +91,15 @@ internal sealed class RealServiceSystem : IServiceSystem
 
     public void WriteAllBytes(string path, byte[] content) => File.WriteAllBytes(path, content);
 
-    public void SetExecutableBit(string path)
+    public void CreateSymbolicLink(string path, string pathToTarget)
     {
-        if (OperatingSystem.IsWindows())
-            return;
-        File.SetUnixFileMode(
-            path,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        DeleteFileIfExists(path);
+        File.CreateSymbolicLink(path, pathToTarget);
     }
 
     public void DeleteFileIfExists(string path)
     {
-        if (File.Exists(path))
+        if (File.Exists(path) || new FileInfo(path).LinkTarget is not null)
             File.Delete(path);
     }
 
@@ -250,7 +247,7 @@ internal sealed class RealServiceSystem : IServiceSystem
 
     private static HttpClient CreateLoopbackClient(int port) => new(new SocketsHttpHandler
     {
-        ConnectTimeout = TimeSpan.FromSeconds(2),
+        ConnectTimeout = ProbeConnectTimeout,
         UseProxy = false,
     })
     {

@@ -8,6 +8,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
+// Windows loopback connect() retries ~2s before returning WSAECONNREFUSED for an unbound port.
+// Keep connect timeout well above that floor so a stopped server is not misclassified as a conflict.
+const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+const PROBE_GLOBAL_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub const DEFAULT_PORT: u16 = 18888;
 
@@ -126,8 +131,38 @@ fn loopback_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+fn probe_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(PROBE_CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(PROBE_RESPONSE_TIMEOUT))
+        .timeout_recv_body(Some(PROBE_RESPONSE_TIMEOUT))
+        .timeout_global(Some(PROBE_GLOBAL_TIMEOUT))
+        .proxy(None)
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+fn classify_probe_error(port: u16, err: &ureq::Error) -> ProbeOutcome {
+    match err {
+        ureq::Error::Io(io_err) if io_err.kind() == ErrorKind::ConnectionRefused => {
+            ProbeOutcome::Stopped
+        }
+        ureq::Error::ConnectionFailed => ProbeOutcome::Stopped,
+        ureq::Error::Timeout(ureq::Timeout::Connect) => {
+            ProbeOutcome::Conflict(format!("Port {port} connection timed out."))
+        }
+        ureq::Error::Timeout(ureq::Timeout::RecvResponse | ureq::Timeout::RecvBody) => {
+            ProbeOutcome::Conflict(format!(
+                "Port {port} accepted a connection but did not answer in time."
+            ))
+        }
+        other => ProbeOutcome::Conflict(format!("Port {port} probe error: {other}")),
+    }
+}
+
 pub fn probe_status(port: u16) -> ProbeOutcome {
-    let agent = loopback_agent(Duration::from_secs(2));
+    let agent = probe_agent();
     let url = format!("http://127.0.0.1:{port}/api/status");
     match agent.get(&url).call() {
         Ok(mut response) => {
@@ -149,14 +184,10 @@ pub fn probe_status(port: u16) -> ProbeOutcome {
                         "Port {port} returned an unrecognized status payload."
                     )),
                 },
-                Err(e) => ProbeOutcome::Conflict(format!("Port {port} read error: {e}")),
+                Err(e) => classify_probe_error(port, &e),
             }
         }
-        Err(ureq::Error::Io(io_err)) if io_err.kind() == ErrorKind::ConnectionRefused => {
-            ProbeOutcome::Stopped
-        }
-        Err(ureq::Error::ConnectionFailed) => ProbeOutcome::Stopped,
-        Err(other) => ProbeOutcome::Conflict(format!("Port {port} probe error: {other}")),
+        Err(other) => classify_probe_error(port, &other),
     }
 }
 
@@ -425,5 +456,31 @@ server:
 
         fs::write(dir.0.join("config.yaml"), "machine:\n  name: dev\n").unwrap();
         assert_eq!(ensure_initialized(&nonexistent_cli, &dir.0), Ok(()));
+    }
+
+    #[test]
+    fn classifies_probe_errors_without_treating_refused_as_conflict() {
+        let refused = ureq::Error::Io(std::io::Error::new(ErrorKind::ConnectionRefused, "refused"));
+        assert_eq!(classify_probe_error(18888, &refused), ProbeOutcome::Stopped);
+        assert_eq!(
+            classify_probe_error(18888, &ureq::Error::ConnectionFailed),
+            ProbeOutcome::Stopped
+        );
+        assert_eq!(
+            classify_probe_error(18888, &ureq::Error::Timeout(ureq::Timeout::Connect)),
+            ProbeOutcome::Conflict("Port 18888 connection timed out.".into())
+        );
+        assert_eq!(
+            classify_probe_error(18888, &ureq::Error::Timeout(ureq::Timeout::RecvResponse)),
+            ProbeOutcome::Conflict(
+                "Port 18888 accepted a connection but did not answer in time.".into()
+            )
+        );
+        assert_eq!(
+            classify_probe_error(18888, &ureq::Error::Timeout(ureq::Timeout::RecvBody)),
+            ProbeOutcome::Conflict(
+                "Port 18888 accepted a connection but did not answer in time.".into()
+            )
+        );
     }
 }

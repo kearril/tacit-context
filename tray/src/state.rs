@@ -158,8 +158,26 @@ pub fn homes_equal(a: &Path, b: &Path) -> bool {
 
 fn normalize_home_string(path: &Path) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let s = canonical.to_string_lossy().replace('\\', "/");
-    s.trim_end_matches('/').to_string()
+    normalize_home_str(&canonical.to_string_lossy())
+}
+
+fn normalize_home_str(raw: &str) -> String {
+    let slashed = raw.replace('\\', "/");
+    // Strip Windows verbatim prefixes produced by std::fs::canonicalize (e.g. \\?\C:\... or \\?\UNC\srv\share).
+    let stripped = if let Some(rest) = slashed.strip_prefix("//?/") {
+        if rest
+            .as_bytes()
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"UNC/"))
+        {
+            format!("//{}", &rest[4..])
+        } else {
+            rest.to_string()
+        }
+    } else {
+        slashed
+    };
+    stripped.trim_end_matches('/').to_string()
 }
 
 pub const TRANSIENT_UPDATE_DURATION: Duration = Duration::from_secs(15);
@@ -254,5 +272,22 @@ mod tests {
             select_next_port(18888, &ProbeOutcome::Stopped, false, Some(19999)),
             19999
         );
+    }
+
+    #[test]
+    fn normalizes_windows_verbatim_prefixes_for_home_comparison() {
+        assert_eq!(
+            normalize_home_str(r"\\?\C:\Users\dev\.tacit\"),
+            "C:/Users/dev/.tacit"
+        );
+        assert_eq!(
+            normalize_home_str(r"C:\Users\dev\.tacit"),
+            "C:/Users/dev/.tacit"
+        );
+        assert_eq!(
+            normalize_home_str(r"\\?\UNC\server\share\.tacit"),
+            "//server/share/.tacit"
+        );
+        assert_eq!(normalize_home_str(r"\\?\D:\记忆\.tacit"), "D:/记忆/.tacit");
     }
 }

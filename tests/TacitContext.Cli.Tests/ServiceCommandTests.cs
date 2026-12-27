@@ -542,7 +542,7 @@ public sealed class ServiceCommandTests : IDisposable
         Assert.Contains(appDir, trayPlist, StringComparison.Ordinal);
 
         var infoPlistPath = Path.Combine(appDir, "Contents", "Info.plist");
-        var launcherPath = Path.Combine(appDir, "Contents", "MacOS", "io.tacitcontext.test");
+        var executablePath = Path.Combine(appDir, "Contents", "MacOS", "io.tacitcontext.test");
         var iconPath = Path.Combine(appDir, "Contents", "Resources", "AppIcon.icns");
 
         Assert.True(sys.WrittenFiles.TryGetValue(infoPlistPath, out var infoPlist));
@@ -551,18 +551,28 @@ public sealed class ServiceCommandTests : IDisposable
         Assert.Contains("<key>LSUIElement</key>", infoPlist, StringComparison.Ordinal);
         Assert.Contains("<key>LSRequiresNativeExecution</key>", infoPlist, StringComparison.Ordinal);
         Assert.Contains("<key>LSArchitecturePriority</key>", infoPlist, StringComparison.Ordinal);
+        Assert.DoesNotContain("<key>LSEnvironment</key>", infoPlist, StringComparison.Ordinal);
 
-        Assert.True(sys.WrittenFiles.TryGetValue(launcherPath, out var launcher));
-        Assert.Contains("exec '/opt/homebrew/bin/tacit-tray'", launcher, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"$@\"", launcher, StringComparison.Ordinal);
-        Assert.Contains(launcherPath, sys.ExecutableFiles);
+        Assert.Equal("/opt/homebrew/bin/tacit-tray", sys.Symlinks[executablePath]);
+        Assert.False(sys.WrittenFiles.ContainsKey(executablePath));
         Assert.True(sys.WrittenBytes.TryGetValue(iconPath, out var iconBytes) && iconBytes.Length > 100);
+
+        var customInfoPlist = ServiceTemplates.RenderMacAppInfoPlist(
+            "io.tacitcontext.tray",
+            "TacitContext",
+            "TacitContext",
+            "/tmp/custom & home",
+            isCustomTacitHome: true);
+        Assert.Contains("<key>LSEnvironment</key>", customInfoPlist, StringComparison.Ordinal);
+        Assert.Contains("<key>TACIT_HOME</key>", customInfoPlist, StringComparison.Ordinal);
+        Assert.Contains("/tmp/custom &amp; home", customInfoPlist, StringComparison.Ordinal);
 
         var status = await RunServiceAsync(opts, sys, "service", "status", "--json");
         Assert.Equal(0, status.ExitCode);
         var statusJson = JsonNode.Parse(status.Stdout)!;
         Assert.True(statusJson["trayInstalled"]!.GetValue<bool>());
         Assert.Equal(trayPlistPath, statusJson["trayConfigPath"]!.GetValue<string>());
+        Assert.Contains(sys.Commands, c => c.Contains("lsregister -f ", StringComparison.Ordinal) && c.Contains(appDir, StringComparison.Ordinal));
 
         var uninstall = await RunServiceAsync(opts, sys, "service", "uninstall", "--json");
         Assert.Equal(0, uninstall.ExitCode);
@@ -682,7 +692,6 @@ public sealed class ServiceCommandTests : IDisposable
         public HashSet<string> ExistingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ExistingDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> DeletedDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public HashSet<string> ExecutableFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> WrittenFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, byte[]> WrittenBytes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Symlinks { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -707,12 +716,18 @@ public sealed class ServiceCommandTests : IDisposable
             ExistingFiles.Add(path);
         }
 
-        public void SetExecutableBit(string path) => ExecutableFiles.Add(path);
+        public void CreateSymbolicLink(string path, string pathToTarget)
+        {
+            DeleteFileIfExists(path);
+            Symlinks[path] = pathToTarget;
+            ExistingFiles.Add(path);
+        }
 
         public void DeleteFileIfExists(string path)
         {
             WrittenFiles.Remove(path);
             WrittenBytes.Remove(path);
+            Symlinks.Remove(path);
             ExistingFiles.Remove(path);
         }
 

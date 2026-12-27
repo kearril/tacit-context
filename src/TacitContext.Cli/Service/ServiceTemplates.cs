@@ -330,8 +330,24 @@ internal static class ServiceTemplates
             """.Replace("\r\n", "\n") + "\n";
     }
 
-    public static string RenderMacAppInfoPlist(string bundleId, string displayName, string executableName) =>
-        $"""
+    public static string RenderMacAppInfoPlist(
+        string bundleId,
+        string displayName,
+        string executableName,
+        string tacitHome,
+        bool isCustomTacitHome)
+    {
+        var envBlock = isCustomTacitHome
+            ? $"""
+                <key>LSEnvironment</key>
+                <dict>
+                  <key>TACIT_HOME</key>
+                  <string>{XmlEscape(tacitHome)}</string>
+                </dict>
+              """
+            : string.Empty;
+
+        return $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
             <plist version="1.0">
@@ -361,17 +377,9 @@ internal static class ServiceTemplates
                 <string>arm64</string>
                 <string>x86_64</string>
               </array>
-            </dict>
+            {(envBlock.Length == 0 ? string.Empty : envBlock + "\n")}</dict>
             </plist>
             """.Replace("\r\n", "\n") + "\n";
-
-    public static string RenderMacAppLauncherScript(string trayExecutablePath, string tacitHome, bool isCustomTacitHome)
-    {
-        // Do not forward "$@" because LaunchServices can pass system flags such as -psn_0_xxxxx.
-        var command = isCustomTacitHome
-            ? $"exec {QuotePosixSingle(trayExecutablePath)} --home {QuotePosixSingle(tacitHome)}"
-            : $"exec {QuotePosixSingle(trayExecutablePath)}";
-        return $"#!/bin/sh\n{command}\n";
     }
 
     public static string RenderLinuxTrayDesktop(string trayExecutablePath, string tacitHome, bool isCustomTacitHome)
@@ -394,9 +402,6 @@ internal static class ServiceTemplates
         isCustomTacitHome
             ? $"{QuoteWindowsArg(trayExecutablePath)} --home {QuoteWindowsArg(tacitHome)}"
             : QuoteWindowsArg(trayExecutablePath);
-
-    private static string QuotePosixSingle(string value) =>
-        $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 
     private static string EscapeDesktopExecArg(string value)
     {
