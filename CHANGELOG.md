@@ -6,11 +6,14 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
-## Unreleased
+## 2.5.0 - 2026-12-28
+
+Adds a cross-platform system tray, user-level background service management with automatic first-run initialization, progressive long-session reading with short handles, a redesigned Nord Web console, and upgraded raw retrieval and redaction.
 
 ### Added
 - **Cross-platform system tray (`tacit-tray`)**: ships a native tray companion across macOS, Windows, and Linux (zero GTK dependencies on Linux) with automatic service ownership detection, OS locale switching, quick links to the console, folders, and logs, native update alerts, `tacit tray`, and `tacit service install --tray` login autostart (including a `~/Applications/TacitContext.app` launcher on macOS).
 - **User-level background service management (`tacit service`)**: registers, starts, stops, restarts, and inspects background services without admin rights on macOS, Linux, and Windows, alongside loopback-only graceful shutdown via `POST /api/shutdown`.
+- **Automatic first-run initialization**: `tacit service install` and `tacit-tray` initialize the home directory and both private Git repositories when `config.yaml` is missing, logging initialization failures to `logs/tray-init.log` and surfacing them in the tray tooltip.
 - **Progressive long-session reading (`tacit raw outline` / `raw show --around`)**: adds a zero-model session map by logical turn, turn-based expansion around target lines, and folding for oversized entries and consecutive tool calls.
 - **In-session lookup and enhanced lexical search (`tacit raw locate` / `raw find`)**: lists all matching chunks within a single session, and adds ASCII trailing prefix wildcards, per-session hit counts, and inline `Tool:` lines to `raw find`.
 - **Deterministic 8-character short handles (`raw:<hash8>`)**: displays compact handles across raw listings and search results while still accepting full canonical paths, returning `409` with candidates on ambiguous prefixes.
@@ -36,6 +39,7 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 - **Cross-day sessions missed by `--until`**: aligned time filtering across `raw list`, `raw search`, and `raw find` to match session-interval intersection.
 - **Horizontal text overflow in Web detail readers**: fixed wide code blocks or tables expanding detail containers and preventing dialogue paragraphs from wrapping within the viewport.
 - **Capture plugin `stderr` redaction and Web scan feedback**: redacts plugin errors before writing to logs or status summaries, and reports both added and updated sessions or plugin failures in the Web scan toast.
+- **Tray restart leaving the service stopped**: fixed clicking Restart in tray-managed mode stopping the child process without starting it back up.
 
 ## 2.4.0 - 2026-12-24
 
