@@ -35,6 +35,7 @@ flowchart LR
 - **契约与请求**：`web/openapi.json` 是 `/api/openapi.json` 快照，`bun run generate` 生成 `src/api/schema.ts`（改动后端 HTTP 契约后用 `just api-sync` 一键刷新并校验前端类型）；所有接口调用统一经 `src/api/client.ts` 与 `src/api/queries.ts`。
 - **文案与结构词**：全部界面文案（含 `aria-label` / `placeholder` / `title`）集中在 `src/copy/`，组件不写硬编码中文；上下文结构词（`Persona`、`Workstreams`、`Pages`、`Raw`、`Must`、`Defaults`、`About me`、`Capabilities`、`Domain`、`Trigger`、`Background`、`Conventions`、`State`、`Log` 等）保持英文原文。
 - **组件、双主题与许可证**：基于 `shadcn/ui`（`@base-ui/react`）+ Tailwind CSS v4 + `lucide-react` + `motion` / `sonner` / `@number-flow/react` / `recharts` / `react-markdown` / `remark-gfm` / `remark-math` / `katex` / `highlight.js`（客户端图标静态收纳于 `src/assets/clients/`，并在 `web/vite.config.ts` 中保留其第三方 MIT 声明），面向现代桌面浏览器，打包依赖须通过 `web/vite.config.ts` 中 `rollup-plugin-license` 白名单校验。语义令牌集中在 `src/styles/index.css`，界面正文使用系统字体栈（数学公式按需加载 KaTeX `.woff2` 字体），`index.html` 同步初始化主题防闪白，所有动效遵循 `prefers-reduced-motion`。
+- **路由懒加载与分包约束**：页面路由统一在 `src/app/route-loaders.ts` 中声明并由 `router.tsx` 按需加载、由 `AppShell.tsx` 在悬停或空闲期预加载；`web/vite.config.ts` 的 `codeSplitting.groups` 须保持基础库（`vendor-react`、`vendor-ui`、`vendor-motion`）优先级高于 `vendor-charts` 与 `vendor-markdown`，避免 Rolldown 将共享运行时吸入按需包并重新锁死首屏 `modulepreload`。
 - **本地开发隔离**：`bun run dev` 强制要求 `TACIT_SERVICE_PORT` 防止误连真实上下文；日常使用 `just web-dev`（独立 `.dev/home`，服务 `18990` + Vite `5199`，`just dev-reset` 重置，额外主机名配置在根目录 `.env` 的 `TACIT_DEV_HOSTS`）。
 
 ### 托盘伴生外壳（`tray/`）
