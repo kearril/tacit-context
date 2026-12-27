@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/copy";
-import { extractMarkdownHeadings, stripFrontMatter } from "@/lib/format";
+import { extractMarkdownHeadings, stripFrontMatter } from "@/lib/markdown";
 import { NAV_PILL_SPRING } from "@/lib/motion";
 import { pagePath, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";

@@ -25,7 +25,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/copy";
 import { prefersReducedMotion } from "@/lib/theme";
 import { AboutSection } from "./AboutSection";
-import { BehaviorCard, ClientsCard, IdentityCard, ModelsCard } from "./ConfigCards";
+import { BehaviorCard } from "./BehaviorCard";
+import { ClientsCard } from "./ClientsCard";
+import { IdentityCard } from "./IdentityCard";
+import { ModelsCard } from "./ModelsCard";
 import {
   changeCount,
   changesOf,

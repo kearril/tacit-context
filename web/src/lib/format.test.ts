@@ -1,20 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import {
-  dateKey,
-  extractMarkdownHeadings,
-  filterPersonaSections,
-  isNewerVersion,
-  normalizeDayKey,
-  parseApplyTags,
-  rewriteWikilinks,
-  serializePersonaSections,
-  shiftDateKey,
-  splitPersona,
-  splitWorkstreamBody,
-  stripFrontMatter,
-} from "./format";
+import { dateKey, isNewerVersion, normalizeDayKey, shiftDateKey } from "./format";
 import { highlightCode } from "./highlight";
+import { extractMarkdownHeadings, rewriteWikilinks, stripFrontMatter } from "./markdown";
 import { isLikelyInlineMath } from "./math";
+import { filterPersonaSections, parseApplyTags, serializePersonaSections, splitPersona } from "./persona";
+import { splitWorkstreamBody } from "./workstream";
 
 describe("format utilities", () => {
   it("splits persona.md into global rules and domain entries with triggers", () => {

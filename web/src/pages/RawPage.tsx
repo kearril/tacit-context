@@ -1,21 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import {
-  AlertTriangle,
-  ArrowDown,
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  MessageSquareText,
-  Monitor,
-  RotateCcw,
-  Search,
-  Trash2,
-  Wrench,
-  X,
-} from "lucide-react";
-import * as m from "motion/react-m";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { AlertTriangle, ArrowDown, Folder, MessageSquareText, Trash2, Wrench } from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { api, ApiError, call } from "@/api/client";
 import { queryKeys, useClearRawMutation, useStatus } from "@/api/queries";
@@ -24,7 +10,6 @@ import { ClientIcon } from "@/components/ClientIcon";
 import { CopyButton } from "@/components/CopyButton";
 import { DetailSwap } from "@/components/DetailSwap";
 import { FloatingOutlineRail, type OutlineRailItem } from "@/components/FloatingOutlineRail";
-import { MarkdownView } from "@/components/MarkdownView";
 import { SplitPane } from "@/components/SplitPane";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import {
@@ -44,258 +29,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
-import { formatClock, formatDateTime, formatShortDate } from "@/lib/format";
-import { NAV_PILL_SPRING } from "@/lib/motion";
+import { formatClock, formatDateTime } from "@/lib/format";
 import { paths, rawSessionPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+
+import {
+  EMPTY_TURNS,
+  groupTranscriptTurns,
+  parsePageLines,
+  summarizePromptText,
+  toggleSetValue,
+  type ToolExpandState,
+} from "./raw/transcript";
+import { RawFilterHeader, RawSessionList } from "./raw/RawSidebar";
+import { ToolGroupRow, TranscriptTurnRow } from "./raw/TranscriptRows";
 
 const t = copy.raw;
 const PAGE_SIZE = 80;
 const LIST_INITIAL_COUNT = 40;
 const LIST_BATCH_STEP = 60;
-const EMPTY_TURNS: readonly ParsedTurn[] = [];
-const PARSED_PAGE_CACHE = new WeakMap<readonly string[], readonly ParsedTurn[]>();
-
-interface ParsedTurn {
-  readonly lineNumber: number;
-  readonly role: string;
-  readonly ts?: string;
-  readonly text?: string;
-  readonly summary?: string;
-  readonly title?: string;
-  readonly cwd?: string;
-  readonly rawLine: string;
-}
-
-type TranscriptEntry =
-  | { readonly kind: "turn"; readonly id: number; readonly turn: ParsedTurn }
-  | { readonly kind: "tools"; readonly id: number; readonly turns: readonly ParsedTurn[] };
-
-interface ToolExpandState {
-  readonly sessionId: string | null;
-  readonly expandAll: boolean;
-  readonly overrides: Readonly<Record<number, boolean>>;
-}
-
-function parseJsonlLine(line: string, lineNumber: number): ParsedTurn {
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { lineNumber, role: "raw", text: line, rawLine: line };
-    }
-    const obj = parsed as Record<string, unknown>;
-    return {
-      lineNumber,
-      role: typeof obj.role === "string" ? obj.role : "unknown",
-      ts: typeof obj.ts === "string" ? obj.ts : undefined,
-      text: typeof obj.text === "string" ? obj.text : undefined,
-      summary: typeof obj.summary === "string" ? obj.summary : undefined,
-      title: typeof obj.title === "string" ? obj.title : undefined,
-      cwd: typeof obj.cwd === "string" ? obj.cwd : undefined,
-      rawLine: line,
-    };
-  } catch {
-    return { lineNumber, role: "raw", text: line, rawLine: line };
-  }
-}
-
-function parsePageLines(lines: readonly string[], fromLine: number): readonly ParsedTurn[] {
-  const cached = PARSED_PAGE_CACHE.get(lines);
-  if (cached) return cached;
-  const parsed = lines.map((line, idx) => parseJsonlLine(line, fromLine + idx)).filter((turn) => turn.role !== "meta");
-  PARSED_PAGE_CACHE.set(lines, parsed);
-  return parsed;
-}
-
-function groupTranscriptTurns(turns: readonly ParsedTurn[]): readonly TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
-  let i = 0;
-  while (i < turns.length) {
-    const current = turns[i];
-    if (current.role === "tool") {
-      const start = i;
-      const group: ParsedTurn[] = [];
-      while (i < turns.length && turns[i].role === "tool") {
-        group.push(turns[i]);
-        i += 1;
-      }
-      entries.push({ kind: "tools", id: start, turns: group });
-    } else {
-      entries.push({ kind: "turn", id: i, turn: current });
-      i += 1;
-    }
-  }
-  return entries;
-}
-
-function toggleSetValue(prev: ReadonlySet<string>, value: string): ReadonlySet<string> {
-  const next = new Set(prev);
-  if (next.has(value)) {
-    next.delete(value);
-  } else {
-    next.add(value);
-  }
-  return next;
-}
-
-const ToolGroupRow = memo(function ToolGroupRow({
-  groupId,
-  turns,
-  open,
-  onToggle,
-}: {
-  readonly groupId: number;
-  readonly turns: readonly ParsedTurn[];
-  readonly open: boolean;
-  readonly onToggle: (groupId: number, nextOpen: boolean) => void;
-}) {
-  const first = turns[0];
-  const last = turns[turns.length - 1];
-  const preview = first?.summary ?? first?.text ?? first?.rawLine ?? "";
-  const firstTime = first?.ts ? formatClock(first.ts) : "";
-  const lastTime = last?.ts ? formatClock(last.ts) : "";
-  const timeLabel =
-    firstTime && lastTime && firstTime !== lastTime ? `${firstTime}–${lastTime}` : firstTime || lastTime || null;
-
-  return (
-    <li className="turn-row-virtual min-w-0">
-      <details
-        className="raw-tool-group group min-w-0 rounded-2xl bg-surface/65 text-xs text-muted-foreground transition-colors open:bg-surface/75 hover:bg-surface/85"
-        open={open}
-        onToggle={(event) => {
-          const nextOpen = event.currentTarget.open;
-          if (nextOpen !== open) {
-            onToggle(groupId, nextOpen);
-          }
-        }}
-      >
-        <summary className="flex cursor-pointer items-center gap-2 rounded-2xl px-3.5 py-2 select-none focus-visible:outline-2 focus-visible:outline-ring">
-          <ChevronRight
-            className="size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150 group-open:rotate-90"
-            aria-hidden="true"
-          />
-          <Wrench className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-          <span className="shrink-0 font-medium text-foreground/80">{t.toolGroupSummary(turns.length)}</span>
-          {preview && (
-            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground/80">{preview}</span>
-          )}
-          {timeLabel && <span className="shrink-0 font-mono text-[11px] tabular-nums">{timeLabel}</span>}
-        </summary>
-        <ul className="divide-y divide-border/40 border-t border-border/45 px-3.5 py-1 font-mono text-[11.5px]">
-          {turns.map((turn, idx) => (
-            <li key={idx} className="flex items-start gap-2.5 py-1.5">
-              <span className="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere] text-foreground/80">
-                {turn.summary ?? turn.text ?? turn.rawLine}
-              </span>
-              {turn.ts && (
-                <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
-                  {formatClock(turn.ts)}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </details>
-    </li>
-  );
-});
-
-const USER_COLLAPSE_CHARS = 520;
-const USER_COLLAPSE_LINES = 10;
-
-function isLongUserText(text: string): boolean {
-  if (text.length > USER_COLLAPSE_CHARS) {
-    return true;
-  }
-  let lines = 1;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) {
-      lines += 1;
-      if (lines > USER_COLLAPSE_LINES) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function summarizePromptText(text: string | undefined): string {
-  if (!text) {
-    return "";
-  }
-  const firstLine = text
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  return firstLine ?? text.trim();
-}
-
-const TranscriptTurnRow = memo(function TranscriptTurnRow({
-  entryId,
-  turn,
-  client,
-}: {
-  readonly entryId: number;
-  readonly turn: ParsedTurn;
-  readonly client: string | null;
-}) {
-  const isUser = turn.role === "user";
-  const isAssistant = turn.role === "assistant";
-  const roleLabel = isAssistant && client ? clientDisplayName(client) : (t.roles[turn.role] ?? turn.role);
-  const text = turn.text ?? "";
-  const collapsible = isUser && isLongUserText(text);
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <li
-      data-turn-id={entryId}
-      data-line={turn.lineNumber}
-      className={cn(
-        "turn-row-virtual flex min-w-0 scroll-mt-4 flex-col gap-2",
-        isUser ? "rounded-2xl bg-surface/85 px-4.5 py-3.5" : "px-1 py-0.5",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80">
-          {isAssistant && client && <ClientIcon client={client} className="size-3.5" />}
-          <span>{roleLabel}</span>
-        </span>
-        {turn.ts && <span className="font-mono text-[11px] tabular-nums">{formatClock(turn.ts)}</span>}
-      </div>
-      {isUser ? (
-        <div className="flex flex-col gap-2">
-          <div className={cn(collapsible && !expanded && "relative max-h-48 overflow-hidden")}>
-            <p className="text-[14.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
-              {text}
-            </p>
-            {collapsible && !expanded && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-surface to-transparent"
-              />
-            )}
-          </div>
-          {collapsible && (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => setExpanded((prev) => !prev)}
-              className="pressable inline-flex items-center gap-1 self-start rounded-full px-2 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground"
-            >
-              <ChevronDown
-                className={cn("size-3.5 transition-transform duration-150", expanded && "rotate-180")}
-                aria-hidden="true"
-              />
-              <span>{expanded ? t.collapseUserText : t.expandUserText}</span>
-            </button>
-          )}
-        </div>
-      ) : (
-        <MarkdownView markdown={text} compactHeadings className="text-[14.5px]" />
-      )}
-    </li>
-  );
-});
 
 export function RawPage() {
   const params = useParams();
@@ -673,204 +425,40 @@ export function RawPage() {
   }
 
   const header = (
-    <div className="flex flex-col gap-3">
-      <div className="relative">
-        <Search
-          className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <input
-          ref={searchInputRef}
-          type="text"
-          aria-label={t.filterPlaceholder}
-          placeholder={t.filterPlaceholder}
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && filterText) {
-              e.preventDefault();
-              setFilterText("");
-            }
-          }}
-          className="h-8.5 w-full rounded-full border border-border/60 bg-surface/65 pr-8 pl-8.5 text-[13px] text-foreground transition-colors outline-none placeholder:text-muted-foreground/75 focus:border-primary/45 focus:bg-card focus-visible:ring-2 focus-visible:ring-ring/35"
-        />
-        {filterText && (
-          <button
-            type="button"
-            aria-label={t.clearSearch}
-            onClick={clearSearch}
-            className="pressable absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-
-      {(clients.length > 0 || machines.length > 0) && (
-        <div className="flex flex-col gap-2.5">
-          {clients.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-medium tracking-wide text-muted-foreground">{t.filterClients}</span>
-                <div className="flex items-center gap-2">
-                  {hasAnyFilter && (
-                    <button
-                      type="button"
-                      onClick={clearAllFilters}
-                      className="pressable inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground"
-                    >
-                      <RotateCcw className="size-2.5" aria-hidden="true" />
-                      <span>{t.clearFilters}</span>
-                    </button>
-                  )}
-                  {sessionsQuery.data && (
-                    <span className="font-mono text-[11px] text-muted-foreground/75 tabular-nums">
-                      {hasAnyFilter ? `${filtered.length}/${allSessions.length}` : allSessions.length}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div role="group" aria-label={t.filterClients} className="flex flex-wrap gap-1.5">
-                {clients.map((client) => {
-                  const active = selectedClients.has(client);
-                  return (
-                    <button
-                      key={client}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleClientFilter(client)}
-                      className={cn(
-                        "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        active
-                          ? "jade-pill-active text-foreground ring-1 ring-primary/35"
-                          : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
-                      )}
-                    >
-                      <ClientIcon client={client} className="size-3.5" />
-                      <span>{clientDisplayName(client)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {machines.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-medium tracking-wide text-muted-foreground">{t.filterMachines}</span>
-              </div>
-              <div role="group" aria-label={t.filterMachines} className="flex flex-wrap gap-1.5">
-                {machines.map((machine) => {
-                  const active = effectiveMachines.has(machine);
-                  return (
-                    <button
-                      key={machine}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setSelectedMachines((prev) => toggleSetValue(prev, machine))}
-                      className={cn(
-                        "pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 font-mono text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        active
-                          ? "jade-pill-active text-foreground ring-1 ring-primary/35"
-                          : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
-                      )}
-                    >
-                      <Monitor className="size-3 shrink-0 opacity-75" aria-hidden="true" />
-                      <span className="truncate">{machine}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <RawFilterHeader
+      searchInputRef={searchInputRef}
+      filterText={filterText}
+      onFilterTextChange={setFilterText}
+      onClearSearch={clearSearch}
+      clients={clients}
+      machines={machines}
+      selectedClients={selectedClients}
+      effectiveMachines={effectiveMachines}
+      hasAnyFilter={hasAnyFilter}
+      onClearAllFilters={clearAllFilters}
+      onToggleClient={toggleClientFilter}
+      onToggleMachine={(machine) => setSelectedMachines((prev) => toggleSetValue(prev, machine))}
+      hasData={Boolean(sessionsQuery.data)}
+      filteredCount={filtered.length}
+      totalCount={allSessions.length}
+    />
   );
 
-  const list = sessionsQuery.isPending ? (
-    <div className="flex flex-col gap-2 p-3">
-      <Skeleton className="h-16 w-full rounded-2xl" />
-      <Skeleton className="h-16 w-full rounded-2xl" />
-      <Skeleton className="h-16 w-full rounded-2xl" />
-    </div>
-  ) : sessionsQuery.isError ? (
-    <div className="p-3">
-      <Alert variant="destructive">
-        <AlertTriangle />
-        <AlertTitle className="flex items-center justify-between gap-2">
-          <span>{copy.common.loadFailed(sessionsQuery.error.message)}</span>
-          <Button type="button" variant="outline" size="xs" onClick={() => void sessionsQuery.refetch()}>
-            {copy.common.retry}
-          </Button>
-        </AlertTitle>
-      </Alert>
-    </div>
-  ) : filtered.length === 0 ? (
-    <div className="flex flex-col items-center gap-2.5 px-4 py-8 text-center">
-      <p className="text-xs text-muted-foreground">{allSessions.length === 0 ? t.empty : t.emptyFiltered}</p>
-      {hasAnyFilter && (
-        <Button type="button" variant="outline" size="sm" onClick={clearAllFilters}>
-          <RotateCcw data-icon="inline-start" />
-          {t.clearFilters}
-        </Button>
-      )}
-    </div>
-  ) : (
-    <ul aria-label={t.listLabel} className="flex flex-col gap-1 p-2.5">
-      {visibleSessions.map((session) => {
-        const selected = session.id === activeId;
-        return (
-          <li key={session.id}>
-            <Link
-              to={{
-                pathname: rawSessionPath(session.id),
-                search: searchParams.size ? `?${searchParams.toString()}` : "",
-              }}
-              aria-current={selected ? "page" : undefined}
-              className={cn(
-                "pressable relative flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                selected ? "text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-              )}
-            >
-              {selected && (
-                <m.span
-                  layoutId="raw-nav-pill"
-                  transition={NAV_PILL_SPRING}
-                  className="jade-pill-active absolute inset-0 rounded-xl"
-                />
-              )}
-              <div className="relative z-10 flex items-start gap-2">
-                <ClientIcon client={session.client} className="mt-0.5" />
-                <span
-                  className={cn(
-                    "line-clamp-2 flex-1 text-[13px] leading-snug",
-                    selected ? "font-semibold text-foreground" : "font-medium text-foreground/90",
-                  )}
-                >
-                  {session.title || session.id}
-                </span>
-              </div>
-              <div className="relative z-10 flex items-center justify-between gap-2 pl-5.5 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
-                <span className="truncate">
-                  {session.machine}
-                  {session.project ? `/${session.project}` : ""}
-                </span>
-                <span className="shrink-0">
-                  {formatShortDate(session.ended ?? session.started)} · {t.entries(session.entries)}
-                </span>
-              </div>
-            </Link>
-          </li>
-        );
-      })}
-      {hasMoreSessions && (
-        <li aria-hidden="true">
-          <div ref={loadMoreListRef} className="h-4" />
-        </li>
-      )}
-    </ul>
+  const list = (
+    <RawSessionList
+      isPending={sessionsQuery.isPending}
+      error={sessionsQuery.isError ? sessionsQuery.error : null}
+      onRetry={() => void sessionsQuery.refetch()}
+      allSessionsCount={allSessions.length}
+      filteredCount={filtered.length}
+      visibleSessions={visibleSessions}
+      activeId={activeId}
+      searchParams={searchParams}
+      hasAnyFilter={hasAnyFilter}
+      onClearAllFilters={clearAllFilters}
+      hasMoreSessions={hasMoreSessions}
+      loadMoreListRef={loadMoreListRef}
+    />
   );
 
   const deleteControl = loadedId ? (

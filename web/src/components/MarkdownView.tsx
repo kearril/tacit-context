@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import { CopyButton } from "@/components/CopyButton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { copy } from "@/copy";
-import { extractMarkdownHeadings, rewriteWikilinks, WIKILINK_SCHEME } from "@/lib/format";
+import { extractMarkdownHeadings, rewriteWikilinks, WIKILINK_SCHEME } from "@/lib/markdown";
 import { getLoadedKatex, isLikelyInlineMath, loadKatex, renderMathHtml } from "@/lib/math";
 import { pagePath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
