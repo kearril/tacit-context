@@ -224,7 +224,7 @@ export function AppShell() {
                     whileHover={{ rotate: -8, scale: 1.08 }}
                     whileTap={{ scale: 0.92 }}
                     transition={JELLY_SPRING}
-                    className="size-8 shrink-0 drop-shadow-[0_6px_14px_oklch(0.18_0.06_255/0.28)]"
+                    className="size-8 shrink-0 drop-shadow-[0_6px_14px_oklch(0.28_0.03_264/0.3)]"
                   />
                   <span className="text-[15.5px] font-semibold tracking-[-0.025em]">{copy.brand}</span>
                 </NavLink>
