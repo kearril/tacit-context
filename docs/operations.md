@@ -119,7 +119,8 @@ retrieval:
   - **macOS**：图形会话 LaunchAgent（`~/Library/LaunchAgents/io.tacitcontext.tray.plist`，`KeepAlive: false`、`LimitLoadToSessionType: Aqua`）与本机免公证快捷壳 `~/Applications/TacitContext.app`（支持 Spotlight 搜索启动）；
   - **Linux**：XDG 桌面自启文件 `~/.config/autostart/tacit-tray.desktop`（采用纯 Rust `ksni` D-Bus StatusNotifierItem 后端，零 GTK 依赖）；
   - **Windows**：当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TacitContextTray`（Scoop 安装同步创建开始菜单快捷方式）。
-  - 托盘通过混合附着自动识别 `Service` / `Tray` / `External` / `Stopped` / `Conflict` 五态：启动时若未运行则默认自动拉起（已装服务走 `tacit service start`，未装则拉起无黑窗子进程）；退出时仅停止托盘自己拉起的子进程，不中断 OS 托管服务或外部手动启动的 `tacit serve`；每 6 小时低频调用 `GET /api/update-check` 检查更新并在菜单与状态点提示。
+  - 托盘通过混合附着自动识别 `Service` / `Tray` / `External` / `Stopped` / `Conflict` 五态：启动时若未运行则默认自动拉起（已装服务走 `tacit service start`，未装则拉起无黑窗子进程）；退出时仅停止托盘自己拉起的子进程，不中断 OS 托管服务或外部手动启动的 `tacit serve`。
+  - 托盘菜单随系统语言自动切换中/英（macOS 读 `NSLocale`、Windows 读 `GetUserDefaultUILanguage`、Linux 遵循 `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE` 优先级），状态区仅保留单行运行状态与版本号（端口、归属模式及冲突详情保留在图标 Hover Tooltip），启停操作合并为单个动态菜单项；每 6 小时低频调用 `GET /api/update-check` 更新菜单与角标，手动点击「检查更新」后通过原生弹窗或通知直接反馈结果（macOS `NSAlert`、Windows `MessageBoxW`、Linux `notify-send`）。
 - `install` 会将当前 `PATH` 与非默认 `TACIT_HOME` 写入服务环境，但绝不将 `TACIT_EMBEDDING_API_KEY` / `TACIT_DECISION_API_KEY` 写入明文服务文件；若用环境变量提供模型密钥，请按系统方式单独注入或写入 `config.yaml`。
 
 ## 4. 采集、日志与索引维护
