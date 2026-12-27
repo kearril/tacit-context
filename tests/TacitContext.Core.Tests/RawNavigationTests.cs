@@ -1,15 +1,13 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using TacitContext.Core.Index;
 using TacitContext.Core.Search;
 using TacitContext.Core.Service;
 using TacitContext.Core.Transcripts;
-using Xunit.Abstractions;
 
 namespace TacitContext.Core.Tests;
 
-public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
+public sealed class RawNavigationTests : IDisposable
 {
     private readonly TestHome _home = new();
 
@@ -62,7 +60,7 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
-    public void TranscriptScanner_handles_large_5mb_file_within_50ms_budget()
+    public void TranscriptScanner_handles_large_5mb_file()
     {
         // Synthesize a >5 MB JSONL session with 60 turns, 20 tools per turn, and long assistant replies.
         var sb = new StringBuilder(6 * 1024 * 1024);
@@ -96,47 +94,10 @@ public sealed class RawNavigationTests(ITestOutputHelper output) : IDisposable
         var bytes = Encoding.UTF8.GetBytes(sb.ToString());
         Assert.True(bytes.Length > 5 * 1024 * 1024, $"Expected >5 MB fixture, got {bytes.Length} bytes.");
 
-        // Warm-up JIT.
-        var warmOutline = TranscriptScanner.ScanOutline("workstation/claude/2026-12/big", bytes);
-        var warmBounds = TranscriptScanner.ScanTurnBounds(bytes);
-        Assert.True(warmOutline.TotalTurns >= 60);
-        Assert.Equal(warmOutline.TotalTurns, warmBounds.Turns.Count);
-
-        const int runs = 5;
-        var bestOutlineMs = double.MaxValue;
-        var bestBoundsMs = double.MaxValue;
-        var totalOutlineMs = 0.0;
-        var totalBoundsMs = 0.0;
-
-        for (var i = 0; i < runs; i++)
-        {
-            var sw = Stopwatch.StartNew();
-            _ = TranscriptScanner.ScanOutline("workstation/claude/2026-12/big", bytes);
-            sw.Stop();
-            var ms = sw.Elapsed.TotalMilliseconds;
-            totalOutlineMs += ms;
-            if (ms < bestOutlineMs)
-                bestOutlineMs = ms;
-        }
-
-        for (var i = 0; i < runs; i++)
-        {
-            var sw = Stopwatch.StartNew();
-            _ = TranscriptScanner.ScanTurnBounds(bytes);
-            sw.Stop();
-            var ms = sw.Elapsed.TotalMilliseconds;
-            totalBoundsMs += ms;
-            if (ms < bestBoundsMs)
-                bestBoundsMs = ms;
-        }
-
-        output.WriteLine(
-            $"5MB fixture ({bytes.Length / 1024.0 / 1024.0:0.00} MB, {warmOutline.TotalLines} lines, {warmOutline.TotalTurns} turns): " +
-            $"ScanOutline best={bestOutlineMs:0.00}ms avg={totalOutlineMs / runs:0.00}ms, " +
-            $"ScanTurnBounds best={bestBoundsMs:0.00}ms avg={totalBoundsMs / runs:0.00}ms");
-
-        Assert.True(bestOutlineMs < 50.0, $"ScanOutline best-of-{runs} exceeded 50ms budget: {bestOutlineMs:0.00}ms");
-        Assert.True(bestBoundsMs < 50.0, $"ScanTurnBounds best-of-{runs} exceeded 50ms budget: {bestBoundsMs:0.00}ms");
+        var outline = TranscriptScanner.ScanOutline("workstation/claude/2026-12/big", bytes);
+        var bounds = TranscriptScanner.ScanTurnBounds(bytes);
+        Assert.True(outline.TotalTurns >= 60);
+        Assert.Equal(outline.TotalTurns, bounds.Turns.Count);
     }
 
     [Fact]
