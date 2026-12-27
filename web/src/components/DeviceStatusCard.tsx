@@ -139,7 +139,7 @@ function QuickActionIconButton({
         disabled={disabled}
         onClick={onClick}
         className={cn(
-          "bg-surface/80 text-muted-foreground hover:bg-card hover:text-foreground",
+          "rounded-full bg-surface/80 text-muted-foreground hover:bg-card hover:text-foreground",
           highlighted &&
             "border-status-warn/40 bg-status-warn/12 text-status-warn hover:border-status-warn/55 hover:bg-status-warn/18 hover:text-status-warn",
         )}
