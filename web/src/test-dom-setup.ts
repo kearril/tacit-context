@@ -34,6 +34,17 @@ if (typeof Element !== "undefined" && typeof Element.prototype.getAnimations !==
   Element.prototype.getAnimations = () => [];
 }
 
+if (typeof globalThis.requestAnimationFrame === "function") {
+  const nativeRaf = globalThis.requestAnimationFrame.bind(globalThis);
+  globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
+    nativeRaf((time) => {
+      if (typeof document === "undefined") {
+        return;
+      }
+      cb(time);
+    });
+}
+
 afterEach(() => {
   cleanup();
 });

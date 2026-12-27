@@ -126,11 +126,14 @@ function PersonaSectionsView({
               item.kind === "markdown" ? (
                 <MarkdownView key={`md-${itemIdx}`} markdown={item.markdown} />
               ) : (
-                <ul key={`rules-${itemIdx}`} className="flex flex-col gap-2.5 pl-1">
+                <ul key={`rules-${itemIdx}`} className="flex flex-col gap-3 pl-1">
                   {item.rules.map((rule, ruleIdx) => {
                     const floatInline = rule.tags !== null && canFloatInlinePill(rule.text, rule.tags);
                     return (
-                      <li key={ruleIdx} className="flex items-start gap-2.5">
+                      <li
+                        key={ruleIdx}
+                        className="-mx-2 flex items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-muted/35"
+                      >
                         <span
                           aria-hidden="true"
                           className="mt-[10px] size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
@@ -277,7 +280,7 @@ export function PersonaPage() {
                       aria-pressed={active}
                       onClick={() => setSelectedClients((prev) => toggleSetValue(prev, client.key))}
                       className={cn(
-                        "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-all",
+                        "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors",
                         active
                           ? "jade-pill-active text-foreground ring-1 ring-primary/35"
                           : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
@@ -317,7 +320,7 @@ export function PersonaPage() {
                       aria-pressed={active}
                       onClick={() => setSelectedMachines((prev) => toggleSetValue(prev, machine.key))}
                       className={cn(
-                        "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[11.5px] font-medium transition-all",
+                        "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[11.5px] font-medium transition-colors",
                         active
                           ? "jade-pill-active text-foreground ring-1 ring-primary/35"
                           : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
@@ -341,7 +344,7 @@ export function PersonaPage() {
           aria-current={isGlobalActive ? "page" : undefined}
           onClick={() => setSelection({ kind: "global" })}
           className={cn(
-            "pressable relative flex w-full items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left text-[13.5px] transition-colors",
+            "pressable relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13.5px] transition-colors",
             isGlobalActive
               ? "font-medium text-foreground"
               : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
@@ -351,7 +354,7 @@ export function PersonaPage() {
             <m.span
               layoutId="persona-nav-pill"
               transition={NAV_PILL_SPRING}
-              className="jade-pill-active absolute inset-0 rounded-2xl"
+              className="jade-pill-active absolute inset-0 rounded-xl"
             />
           )}
           <Globe className="relative z-10 size-4 shrink-0 opacity-80" aria-hidden="true" />
@@ -376,7 +379,7 @@ export function PersonaPage() {
                     aria-current={active ? "page" : undefined}
                     onClick={() => setSelection({ kind: "domain", index })}
                     className={cn(
-                      "pressable relative flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left transition-colors",
+                      "pressable relative flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors",
                       active
                         ? "font-medium text-foreground"
                         : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
@@ -386,7 +389,7 @@ export function PersonaPage() {
                       <m.span
                         layoutId="persona-nav-pill"
                         transition={NAV_PILL_SPRING}
-                        className="jade-pill-active absolute inset-0 rounded-2xl"
+                        className="jade-pill-active absolute inset-0 rounded-xl"
                       />
                     )}
                     <Tag className="relative z-10 size-3.5 shrink-0 opacity-75" aria-hidden="true" />
@@ -413,7 +416,7 @@ export function PersonaPage() {
   );
 
   const detail = (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-8 py-7">
       {persona.isPending ? (
         <div className="flex flex-col gap-3">
           <Skeleton className="h-7 w-40" />
@@ -426,13 +429,7 @@ export function PersonaPage() {
           <AlertTriangle />
           <AlertTitle className="flex items-center justify-between gap-2">
             <span>{copy.common.loadFailed(persona.error.message)}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="rounded-full"
-              onClick={() => void persona.refetch()}
-            >
+            <Button type="button" variant="outline" size="xs" onClick={() => void persona.refetch()}>
               {copy.common.retry}
             </Button>
           </AlertTitle>
@@ -465,13 +462,7 @@ export function PersonaPage() {
               <EmptyHeader>
                 <EmptyTitle>{hasFilters ? t.emptyFiltered : t.emptyRules}</EmptyTitle>
                 {hasFilters ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={clearFilters}
-                    className="mt-2 rounded-full"
-                  >
+                  <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="mt-2">
                     <RotateCcw data-icon="inline-start" />
                     {t.clearFilters}
                   </Button>

@@ -117,7 +117,7 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
   }
 
   return (
-    <section id="logs" className="jade-glass flex flex-col gap-4 rounded-[26px] p-6">
+    <section id="logs" className="panel-surface flex flex-col gap-4 rounded-2xl p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
@@ -173,7 +173,6 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
             type="button"
             variant="outline"
             size="icon-sm"
-            className="pressable rounded-full"
             aria-label={copy.common.refresh}
             disabled={isFetching}
             onClick={() => {
@@ -189,11 +188,11 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
 
       {isPending ? (
         <div className="flex flex-col gap-2.5">
-          <Skeleton className="h-11 w-full rounded-2xl" />
-          <Skeleton className="h-11 w-full rounded-2xl" />
+          <Skeleton className="h-11 w-full rounded-lg" />
+          <Skeleton className="h-11 w-full rounded-lg" />
         </div>
       ) : fatalError ? (
-        <Alert variant="destructive" className="rounded-2xl">
+        <Alert variant="destructive">
           <AlertTriangle />
           <AlertTitle className="flex items-center justify-between gap-2">
             <span>{copy.common.loadFailed(fatalError.message)}</span>
@@ -201,7 +200,6 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
               type="button"
               variant="outline"
               size="xs"
-              className="rounded-full"
               onClick={() => {
                 void datesQuery.refetch();
                 void logsQuery.refetch();
@@ -265,7 +263,6 @@ export function LogsSection({ warningCount = 0 }: { readonly warningCount?: numb
             type="button"
             variant="outline"
             size="sm"
-            className="pressable rounded-full px-4"
             disabled={logsQuery.isFetchingNextPage}
             onClick={() => void logsQuery.fetchNextPage()}
           >

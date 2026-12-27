@@ -553,6 +553,56 @@ export function stripFrontMatter(markdown: string): {
 
 export const WIKILINK_SCHEME = "tacit-page://";
 
+export interface MarkdownHeading {
+  readonly index: number;
+  readonly line: number;
+  readonly level: 2 | 3;
+  readonly text: string;
+}
+
+function cleanHeadingDisplayText(raw: string): string {
+  return raw
+    .replace(/\s+#+\s*$/, "")
+    .replace(/\[\[([a-z0-9][a-z0-9-]*)(?:\|([^\]]+))?\]\]/g, (_m, slug: string, label?: string) =>
+      (label ?? slug).trim(),
+    )
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*_~]+/g, "")
+    .trim();
+}
+
+/** Extracts `##` and `###` headings outside fenced code blocks with 1-indexed line numbers matching remark AST positions. */
+export function extractMarkdownHeadings(markdown: string): readonly MarkdownHeading[] {
+  const lines = markdown
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
+  const inCode = computeCodeFlags(lines);
+  const headings: MarkdownHeading[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (inCode[i]) {
+      continue;
+    }
+    const line = lines[i] ?? "";
+    const match = /^(#{2,3})\s+(.+)$/.exec(line);
+    if (!match?.[1] || !match[2]) {
+      continue;
+    }
+    const text = cleanHeadingDisplayText(match[2]);
+    if (!text) {
+      continue;
+    }
+    headings.push({
+      index: headings.length,
+      line: i + 1,
+      level: match[1].length as 2 | 3,
+      text,
+    });
+  }
+  return headings;
+}
+
 export interface WorkstreamLogEntry {
   readonly date: string;
   readonly machine: string | null;

@@ -19,12 +19,12 @@ function DialogContent({
     <DialogPrimitive.Portal data-slot="dialog-portal">
       <DialogPrimitive.Backdrop
         data-slot="dialog-overlay"
-        className="fixed inset-0 isolate z-50 overflow-hidden overscroll-contain bg-black/15 supports-backdrop-filter:backdrop-blur-xs"
+        className="fixed inset-0 isolate z-50 overflow-hidden overscroll-contain bg-black/18 supports-backdrop-filter:backdrop-blur-[2px] dark:bg-black/45"
       />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "jade-glass-strong fixed top-1/2 left-1/2 z-50 grid max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-3xl p-6 text-popover-foreground outline-none",
+          "jade-glass-strong fixed top-1/2 left-1/2 z-50 grid max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-[var(--radius-dialog)] p-6 text-popover-foreground outline-none",
           className,
         )}
         {...props}
@@ -33,7 +33,7 @@ function DialogContent({
         {closeLabel && (
           <DialogPrimitive.Close
             aria-label={closeLabel}
-            className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="absolute top-4 right-4 inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X className="size-4" aria-hidden="true" />
           </DialogPrimitive.Close>
@@ -61,7 +61,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base font-semibold tracking-[-0.015em]", className)}
+      className={cn("text-base font-semibold tracking-[-0.015em] text-foreground", className)}
       {...props}
     />
   );

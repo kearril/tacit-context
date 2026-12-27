@@ -1,6 +1,7 @@
 import { createBrowserRouter, type RouteObject } from "react-router";
 import { paths, UI_BASE } from "@/lib/routes";
 import { NotFoundPage } from "@/pages/NotFoundPage";
+import { OverviewPage } from "@/pages/OverviewPage";
 import { PagesPage } from "@/pages/PagesPage";
 import { PersonaPage } from "@/pages/PersonaPage";
 import { RawPage } from "@/pages/RawPage";
@@ -12,8 +13,7 @@ export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
-      // OverviewPage is kept alive inside AppShell so switching routes never tears down its WebGL starfield.
-      { index: true, element: null },
+      { index: true, element: <OverviewPage /> },
       { path: paths.persona.slice(1), element: <PersonaPage /> },
       { path: `${paths.workstreams.slice(1)}/:name?`, element: <WorkstreamsPage /> },
       { path: `${paths.pages.slice(1)}/:slug?`, element: <PagesPage /> },

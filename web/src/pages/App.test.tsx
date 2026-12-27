@@ -405,6 +405,41 @@ function installFetchMock(backend: MockBackend) {
     if (method === "GET" && pathname === "/api/raw") {
       return jsonResponse({ sessions: backend.rawSessions, total: backend.rawSessions.length });
     }
+    if (method === "GET" && pathname === "/api/raw/outline") {
+      const id = url.searchParams.get("id") ?? "";
+      const all = backend.rawLines[id];
+      if (!all) {
+        return jsonResponse({ error: "not_found", message: `There is no transcript ${id}.` }, 404);
+      }
+      const turns: components["schemas"]["RawOutlineTurn"][] = [];
+      for (let i = 0; i < all.length; i++) {
+        try {
+          const obj = JSON.parse(all[i]) as { role?: string; text?: string; ts?: string };
+          if (obj && obj.role === "user") {
+            turns.push({
+              turn: turns.length + 1,
+              lineFrom: i + 1,
+              lineTo: i + 1,
+              timestamp: obj.ts ?? null,
+              userPreview: obj.text?.split("\n")[0] ?? null,
+              assistantPreview: null,
+              assistantChars: 0,
+              toolCount: 0,
+            });
+          }
+        } catch {
+          // ignore malformed lines
+        }
+      }
+      return jsonResponse({
+        id,
+        totalLines: all.length,
+        totalTurns: turns.length,
+        title: backend.rawSessions.find((s) => s.id === id)?.title ?? id,
+        cwd: backend.rawSessions.find((s) => s.id === id)?.cwd ?? null,
+        turns,
+      });
+    }
     if (method === "GET" && pathname === "/api/raw/lines") {
       const id = url.searchParams.get("id") ?? "";
       const from = Number.parseInt(url.searchParams.get("from") ?? "1", 10);
@@ -553,53 +588,45 @@ describe("TacitContext Web UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders overview graph, clients, metrics, node inspector, and quick sync", async () => {
+  it("renders overview dashboard, heatmap, charts, device status, and quick sync", async () => {
     const user = userEvent.setup();
     renderAt("/");
 
     expect(await screen.findByText("workstation")).toBeTruthy();
-    expect(screen.getByText("Claude Code")).toBeTruthy();
-    // Raw stars are hidden by default and can be revealed with the filter chip.
-    expect(screen.queryByRole("button", { name: "Raw 会话: Build new web interface" })).toBeNull();
-    const rawToggle = screen.getByRole("button", { name: "含 Raw 星尘" });
-    expect(rawToggle.getAttribute("aria-pressed")).toBe("false");
-    await user.click(rawToggle);
-    expect(rawToggle.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Raw 会话: Build new web interface" })).toBeTruthy();
 
-    const metrics = screen.getByLabelText("上下文统计");
-    expect(within(metrics).getByText("45/50")).toBeTruthy();
+    // Device panel renders vector coverage ring, version, and today warning notice bar
+    const devicePanel = screen.getByLabelText("概览");
+    expect(within(devicePanel).getByText("45 / 50 块")).toBeTruthy();
+    expect(within(devicePanel).getByText("v2.1.0")).toBeTruthy();
+    expect(await within(devicePanel).findByText("今日有 2 条服务日志告警")).toBeTruthy();
 
-    // Clicking an active workstream in the side panel switches right panel into node inspector
-    const sidePanel = screen.getByRole("complementary", { name: "概览" });
-    await user.click(within(sidePanel).getByRole("button", { name: /my-app/ }));
-    expect(await screen.findByRole("heading", { name: "my-app" })).toBeTruthy();
-    expect(screen.getByText("Ship clean web UI")).toBeTruthy();
+    // Connected clients section renders standalone client grid card
+    const clientsSection = screen.getByLabelText("已接入客户端");
+    expect(within(clientsSection).getByText("Claude Code")).toBeTruthy();
+    expect(within(clientsSection).getByText("已注入 · 采集中")).toBeTruthy();
 
-    // Navigating across linked neighbor pills in inspector (including Raw session preview)
-    await user.click(screen.getByRole("button", { name: "Build new web interface" }));
-    expect(await screen.findByRole("heading", { name: "Build new web interface" })).toBeTruthy();
-    expect(screen.getByText("~/projects/my-app")).toBeTruthy();
+    // Activity heatmap renders all-activity grid and opens a floating popover on day click
+    const heatmap = screen.getByLabelText("近半年记忆活跃热力图");
+    expect(within(heatmap).getByText("记忆活跃度")).toBeTruthy();
+    const today = dateKey(new Date());
+    await user.click(within(heatmap).getByRole("button", { name: new RegExp(`^${today}`) }));
+    const dayPopover = await screen.findByRole("dialog");
+    expect(within(dayPopover).getByText("Build new web interface")).toBeTruthy();
+    await user.click(within(dayPopover).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await user.click(screen.getByRole("button", { name: "my-app" }));
-    await user.click(await screen.findByRole("button", { name: "Cache Choice" }));
-    expect(await screen.findByRole("heading", { name: "Cache Choice" })).toBeTruthy();
+    // Growth & breakdown chart panels render and switch tabs
+    const trend = screen.getByLabelText("个人上下文累计增长曲线");
+    expect(within(trend).getByText("记忆积累")).toBeTruthy();
+    await user.click(within(trend).getByRole("tab", { name: "Pages" }));
+    const breakdown = screen.getByLabelText("Raw 会话项目与来源分布图");
+    expect(within(breakdown).getByText("会话分布")).toBeTruthy();
+    await user.click(within(breakdown).getByRole("tab", { name: "客户端" }));
+    await user.click(within(breakdown).getByRole("tab", { name: "设备" }));
 
-    // Closing inspector returns to overview summary
-    await user.click(screen.getByRole("button", { name: "返回总览" }));
-    expect(await screen.findByLabelText("上下文统计")).toBeTruthy();
-
-    // Keyboard activation on a graph node opens the inspector
-    const pageNode = screen.getByRole("button", { name: "Page: Deploy Notes" });
-    pageNode.focus();
-    await user.keyboard("{Enter}");
-    expect(await screen.findByRole("heading", { name: "Deploy Notes" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "返回总览" }));
-
-    // Opening status pill triggers quick sync and outside click dismisses it
-    const statusRegion = screen.getByRole("region", { name: "服务状态与快捷操作" });
-    await user.click(within(statusRegion).getByRole("button", { expanded: false }));
-    await user.click(await within(statusRegion).findByRole("button", { name: /立即同步/ }));
+    // Quick actions group inside DeviceStatusCard triggers immediate sync cleanly
+    const actionsGroup = within(devicePanel).getByRole("group", { name: "服务快捷操作" });
+    await user.click(within(actionsGroup).getByRole("button", { name: "立即同步" }));
     await waitFor(() =>
       expect(
         fetchSpy.mock.calls.some(([input, init]) => {
@@ -609,18 +636,15 @@ describe("TacitContext Web UI", () => {
         }),
       ).toBe(true),
     );
-    await user.click(document.body);
-    await waitFor(() => expect(within(statusRegion).queryByRole("button", { name: /立即同步/ })).toBeNull());
   });
 
-  it("restarts service cleanly from liquid status pill when restart is needed", async () => {
+  it("restarts service cleanly from Overview quick action toolbar when restart is needed", async () => {
     const user = userEvent.setup();
     backend.status = { ...backend.status, restartNeeded: true };
     renderAt("/");
 
-    const region = await screen.findByRole("region", { name: "服务状态与快捷操作" });
-    await user.click(within(region).getByRole("button", { expanded: false }));
-    await user.click(await within(region).findByRole("button", { name: /重启服务/ }));
+    const actionsGroup = await screen.findByRole("group", { name: "服务快捷操作" });
+    await user.click(within(actionsGroup).getByRole("button", { name: "重启服务" }));
     await waitFor(() => expect(backend.status.generation).toBe(2));
   });
 
@@ -777,6 +801,13 @@ describe("TacitContext Web UI", () => {
 
     expect(await screen.findByText("Turn number 1")).toBeTruthy();
     expect(screen.queryByText("Turn number 95")).toBeNull();
+
+    // Outline rail immediately surfaces all 50 turns across the full 100-line session even before loading the tail
+    const railTrigger = await screen.findByRole("button", { name: "提问 (50)" });
+    await user.click(railTrigger);
+    const outlineDialog = await screen.findByRole("dialog");
+    expect(within(outlineDialog).getByText("Turn number 99")).toBeTruthy();
+    await user.keyboard("{Escape}");
 
     // Load next chunk via bottom pill button (remaining count shown)
     await user.click(screen.getByRole("button", { name: "加载更多（剩余 20 条）" }));
@@ -1019,7 +1050,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByText("null")).toBeTruthy();
   });
 
-  it("surfaces capture plugin errors in StatusPill, scan toast, and Overview client capsule", async () => {
+  it("surfaces capture plugin errors in DeviceStatusCard, scan toast, and Overview notices popover", async () => {
     const user = userEvent.setup();
     backend.status = {
       ...backend.status,
@@ -1059,17 +1090,20 @@ describe("TacitContext Web UI", () => {
 
     renderAt("/");
 
-    // StatusPill surfaces capture error ahead of generic today warning count.
-    expect(await screen.findByText("采集异常")).toBeTruthy();
+    // Device status card surfaces capture error in the bottom notice bar and expands extra notices in a popover.
+    const devicePanel = screen.getByLabelText("概览");
+    expect(await within(devicePanel).findByText("Claude Code 采集异常")).toBeTruthy();
+    const moreNoticesBtn = await within(devicePanel).findByRole("button", { name: "查看其余 1 项运行提醒" });
+    await user.click(moreNoticesBtn);
+    const noticesDialog = await screen.findByRole("dialog");
+    expect(within(noticesDialog).getByText("今日有 2 条服务日志告警")).toBeTruthy();
+    await user.click(within(noticesDialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Overview client capsule shows error status dot and clicking it routes to Settings logs.
-    const claudeBtn = screen.getByRole("button", { name: "Claude Code" });
-    expect(claudeBtn.querySelector(".text-status-error")).not.toBeNull();
-
-    // Manual scan button in StatusPill surfaces plugin error toast and invalidates logs queries.
+    // Manual scan button in DeviceStatusCard quick actions surfaces plugin error toast and invalidates logs queries.
     const logsBeforeScan = backend.logsGetCount;
-    await user.click(screen.getByRole("button", { name: "采集异常" }));
-    await user.click(await screen.findByRole("button", { name: "扫描会话" }));
+    const actionsGroup = within(devicePanel).getByRole("group", { name: "服务快捷操作" });
+    await user.click(within(actionsGroup).getByRole("button", { name: "扫描会话" }));
     expect(await screen.findByText(/采集失败：Claude Code（Plugin exited with code 2/)).toBeTruthy();
     await waitFor(() => expect(backend.logsGetCount).toBeGreaterThan(logsBeforeScan));
 
@@ -1082,11 +1116,116 @@ describe("TacitContext Web UI", () => {
       redactions: 0,
       clients: [{ client: "claude", added: 0, updated: 2, waiting: 0, skipped: 0, redactions: 0, error: null }],
     };
-    await user.click(screen.getByRole("button", { name: "扫描会话" }));
+    await user.click(within(actionsGroup).getByRole("button", { name: "扫描会话" }));
     expect(await screen.findByText("更新采集 2 段会话")).toBeTruthy();
 
-    // Clicking the error client capsule navigates directly to Settings logs section.
-    await user.click(claudeBtn);
+    // Clicking the logs link in the notice bar navigates directly to Settings logs section.
+    await user.click(within(devicePanel).getByRole("link", { name: "查看日志" }));
     expect(await screen.findByRole("radiogroup", { name: "日志级别过滤" })).toBeTruthy();
+  });
+
+  it("collapses excess related links into a popover and renders a TOC popover on long Pages", async () => {
+    const user = userEvent.setup();
+    backend.pageDocs["cache-choice"] = {
+      slug: "cache-choice",
+      text: [
+        "---",
+        "title: Cache Choice",
+        "summary: Long reference page",
+        "updated: 2026-11-05",
+        "---",
+        "",
+        "## Architecture",
+        "Visit [Docs](https://example.com/docs) for details.",
+        "",
+        "### Storage Layout",
+        "Stored locally.",
+        "",
+        "## Trade-offs",
+        "Fast reads.",
+      ].join("\n"),
+    };
+    backend.graph = {
+      nodes: [
+        ...backend.graph.nodes,
+        { id: "page:p3", kind: "page", slug: "p3", title: "Page Three", summary: "", status: null, updated: null },
+        { id: "page:p4", kind: "page", slug: "p4", title: "Page Four", summary: "", status: null, updated: null },
+        { id: "page:p5", kind: "page", slug: "p5", title: "Page Five", summary: "", status: null, updated: null },
+      ],
+      edges: [
+        ...backend.graph.edges,
+        { source: "page:cache-choice", target: "page:p3" },
+        { source: "page:cache-choice", target: "page:p4" },
+        { source: "page:cache-choice", target: "page:p5" },
+      ],
+    };
+
+    renderAt("/pages/cache-choice");
+
+    // Excess related pills (> 4) collapse into a +N popover trigger showing the full list.
+    const moreRelatedBtn = await screen.findByRole("button", { name: "+2 个关联" });
+    await user.click(moreRelatedBtn);
+    const relatedDialog = await screen.findByRole("dialog");
+    expect(within(relatedDialog).getByText("全部关联（5）")).toBeTruthy();
+    expect(within(relatedDialog).getByRole("link", { name: "Page Five" })).toBeTruthy();
+
+    // Long page with >= 3 h2/h3 headings shows TOC popover with deterministic heading anchors.
+    const tocBtn = screen.getByRole("button", { name: "目录" });
+    await user.click(tocBtn);
+    const tocNav = await screen.findByRole("navigation", { name: "本页目录" });
+    expect(within(tocNav).getByRole("button", { name: "Architecture" })).toBeTruthy();
+    expect(within(tocNav).getByRole("button", { name: "Storage Layout" })).toBeTruthy();
+    expect(within(tocNav).getByRole("button", { name: "Trade-offs" })).toBeTruthy();
+  });
+
+  it("collapses long user turns and provides prompt navigation in Raw, and reverses Workstream logs on toggle", async () => {
+    const user = userEvent.setup();
+    const id = backend.rawSessions[0].id;
+    const longPrompt = Array.from({ length: 14 }, (_, i) => `Error trace line ${i + 1}`).join("\n");
+    backend.rawLines[id] = [
+      JSON.stringify({ ts: "2026-11-12T09:00:00Z", role: "user", text: longPrompt }),
+      JSON.stringify({
+        ts: "2026-11-12T09:01:00Z",
+        role: "assistant",
+        text: "Complexity is $O(n^2)$ and costs $10 to $20.",
+      }),
+      JSON.stringify({ ts: "2026-11-12T09:02:00Z", role: "user", text: "Follow-up question" }),
+    ];
+
+    renderAt(`/raw/${id}`);
+
+    // Long user prompt renders collapsed with an expand/collapse toggle
+    const expandBtn = await screen.findByRole("button", { name: "展开全文" });
+    expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+    await user.click(expandBtn);
+    expect(screen.getByRole("button", { name: "收起" }).getAttribute("aria-expanded")).toBe("true");
+
+    // Prompt navigation rail lists all loaded/outline turns and can jump straight to an unloaded turn
+    await user.click(screen.getByRole("button", { name: "提问 (2)" }));
+    const navDialog = await screen.findByRole("dialog");
+    expect(within(navDialog).getByText("Follow-up question")).toBeTruthy();
+
+    // Workstreams Log order toggle reverses entry sequence
+    backend.workstreamDocs["my-app"] = {
+      ...backend.workstreamDocs["my-app"],
+      text: [
+        "---",
+        "status: active",
+        "summary: Ship clean web UI",
+        "---",
+        "",
+        "## Log",
+        "- 2026-11-01: First milestone.",
+        "- 2026-11-05: Latest milestone.",
+      ].join("\n"),
+    };
+    await user.click(screen.getByRole("link", { name: "Workstreams" }));
+    const orderToggle = await screen.findByRole("button", { name: "切换为最新记录在前" });
+    const firstItems = screen.getAllByText(/milestone\./);
+    expect(firstItems[0]?.textContent).toContain("First milestone.");
+
+    await user.click(orderToggle);
+    const reversedItems = screen.getAllByText(/milestone\./);
+    expect(reversedItems[0]?.textContent).toContain("Latest milestone.");
   });
 });

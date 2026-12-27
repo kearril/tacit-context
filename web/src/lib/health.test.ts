@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { TacitStatus } from "./format";
-import { resolveHealth } from "./health";
+import { collectHealthNotices, resolveHealth } from "./health";
 
 function baseStatus(overrides: Partial<TacitStatus> = {}): TacitStatus {
   return {
@@ -82,7 +82,7 @@ describe("resolveHealth", () => {
     const summary = resolveHealth(status, 4);
     expect(summary.tone).toBe("warn");
     expect(summary.shortLabel).toBe("采集异常");
-    expect(summary.title).toBe("Claude Code / OMP 采集异常");
+    expect(summary.title).toBe("Claude Code / Oh My Pi 采集异常");
     expect(summary.action).toBe("logs");
   });
 
@@ -112,5 +112,14 @@ describe("resolveHealth", () => {
   it("falls through to warningCount and ok when no capture errors exist", () => {
     expect(resolveHealth(baseStatus(), 3).shortLabel).toBe("3 告警");
     expect(resolveHealth(baseStatus(), 0).tone).toBe("ok");
+  });
+
+  it("collects all active notices in priority order instead of short-circuiting", () => {
+    const status = baseStatus({
+      embedding: null,
+      repos: [{ repo: "raw", path: "/tmp/raw", state: "offline", ahead: 2, message: null }],
+    });
+    const notices = collectHealthNotices(status, 3);
+    expect(notices.map((n) => n.id)).toEqual(["missing-models", "repo-raw", "today-warnings"]);
   });
 });

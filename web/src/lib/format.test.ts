@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   dateKey,
+  extractMarkdownHeadings,
   filterPersonaSections,
   isNewerVersion,
   parseApplyTags,
@@ -11,6 +12,8 @@ import {
   splitWorkstreamBody,
   stripFrontMatter,
 } from "./format";
+import { highlightCode } from "./highlight";
+import { isLikelyInlineMath } from "./math";
 
 describe("format utilities", () => {
   it("splits persona.md into global rules and domain entries with triggers", () => {
@@ -212,5 +215,35 @@ describe("format utilities", () => {
 
     expect(dateKey(new Date(2026, 10, 5))).toBe("2026-11-05");
     expect(shiftDateKey("2026-11-01", -1)).toBe("2026-10-31");
+  });
+
+  it("extracts Markdown h2/h3 headings outside fenced code blocks and strips inline syntax", () => {
+    const md = [
+      "## Overview",
+      "Intro paragraph.",
+      "### `setup` & [[deploy-notes|Deploy Guide]]",
+      "```md",
+      "## Ignored Fenced Heading",
+      "```",
+      "## **Summary**",
+    ].join("\n");
+
+    expect(extractMarkdownHeadings(md)).toEqual([
+      { index: 0, line: 1, level: 2, text: "Overview" },
+      { index: 1, line: 3, level: 3, text: "setup & Deploy Guide" },
+      { index: 2, line: 7, level: 2, text: "Summary" },
+    ]);
+  });
+
+  it("guards inline math against currency false positives and highlights known code languages", () => {
+    expect(isLikelyInlineMath("O(n^2)")).toBe(true);
+    expect(isLikelyInlineMath("\\alpha + \\beta")).toBe(true);
+    expect(isLikelyInlineMath("10 to ")).toBe(false);
+    expect(isLikelyInlineMath(" 10")).toBe(false);
+    expect(isLikelyInlineMath("10-")).toBe(false);
+
+    expect(highlightCode("const x = 1;", "ts")).toContain("hljs-keyword");
+    expect(highlightCode("plain text", "txt")).toBeNull();
+    expect(highlightCode("unknown lang", "no-such-lang")).toBeNull();
   });
 });

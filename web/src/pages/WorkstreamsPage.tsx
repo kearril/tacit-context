@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, FileText, Layers, Monitor, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, FileText, Layers, Monitor, RotateCcw } from "lucide-react";
 import * as m from "motion/react-m";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -48,6 +48,8 @@ function WorkstreamBodyView({
   readonly sections: readonly WorkstreamSection[];
   readonly referencedSlugs: ReadonlySet<string>;
 }) {
+  const [logNewestFirst, setLogNewestFirst] = useState(false);
+
   const visible = sections.filter(
     (section) =>
       !(
@@ -79,22 +81,46 @@ function WorkstreamBodyView({
         }
 
         if (section.kind === "log") {
+          const totalLogEntries = (section.logBlocks ?? []).reduce(
+            (sum, block) => sum + (block.kind === "entries" ? block.entries.length : 0),
+            0,
+          );
           return (
             <section key={`${section.heading}-${idx}`} className="flex flex-col gap-3">
-              <h2 className="border-b border-border/55 pb-2 text-[17px] font-semibold tracking-[-0.018em] text-foreground">
-                {section.heading}
-              </h2>
-              {section.logBlocks?.map((block, blockIdx) =>
-                block.kind === "markdown" ? (
-                  <MarkdownView key={`md-${blockIdx}`} markdown={block.markdown} />
-                ) : (
+              <div className="flex items-center justify-between gap-3 border-b border-border/55 pb-2">
+                <h2 className="text-[17px] font-semibold tracking-[-0.018em] text-foreground">{section.heading}</h2>
+                {totalLogEntries >= 2 && (
+                  <button
+                    type="button"
+                    aria-pressed={logNewestFirst}
+                    aria-label={logNewestFirst ? t.logOrderSwitchToOldest : t.logOrderSwitchToNewest}
+                    onClick={() => setLogNewestFirst((prev) => !prev)}
+                    className="pressable inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground"
+                  >
+                    <ArrowUpDown className="size-3" aria-hidden="true" />
+                    <span>{logNewestFirst ? t.logOrderNewest : t.logOrderOldest}</span>
+                  </button>
+                )}
+              </div>
+              {section.logBlocks?.map((block, blockIdx) => {
+                if (block.kind === "markdown") {
+                  return <MarkdownView key={`md-${blockIdx}`} markdown={block.markdown} />;
+                }
+                const hasMachine = block.entries.some((entry) => Boolean(entry.machine));
+                const orderedEntries = logNewestFirst ? [...block.entries].reverse() : block.entries;
+                return (
                   <ol key={`log-${blockIdx}`} className="flex flex-col divide-y divide-border/40">
-                    {block.entries.map((entry, entryIdx) => (
+                    {orderedEntries.map((entry, entryIdx) => (
                       <li
                         key={`${entry.date}-${entryIdx}`}
-                        className="flex flex-col gap-1.5 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-baseline sm:gap-5"
+                        className="flex flex-col gap-1.5 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-baseline sm:gap-4"
                       >
-                        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 sm:w-44 sm:flex-col sm:items-start">
+                        <div
+                          className={cn(
+                            "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-col sm:items-start",
+                            hasMachine ? "sm:w-34" : "sm:w-24",
+                          )}
+                        >
                           <time className="font-mono text-xs font-medium text-foreground/80 tabular-nums">
                             {entry.date}
                           </time>
@@ -111,8 +137,8 @@ function WorkstreamBodyView({
                       </li>
                     ))}
                   </ol>
-                ),
-              )}
+                );
+              })}
             </section>
           );
         }
@@ -304,7 +330,7 @@ export function WorkstreamsPage() {
                 aria-pressed={active}
                 onClick={() => setSelectedStatuses((prev) => toggleStatus(prev, st))}
                 className={cn(
-                  "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-all",
+                  "pressable inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors",
                   active
                     ? "jade-pill-active text-foreground ring-1 ring-primary/35"
                     : "bg-muted/50 text-muted-foreground hover:bg-muted/85 hover:text-foreground",
@@ -332,13 +358,7 @@ export function WorkstreamsPage() {
           <AlertTriangle />
           <AlertTitle className="flex items-center justify-between gap-2">
             <span>{copy.common.loadFailed(listQuery.error.message)}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="rounded-full"
-              onClick={() => void listQuery.refetch()}
-            >
+            <Button type="button" variant="outline" size="xs" onClick={() => void listQuery.refetch()}>
               {copy.common.retry}
             </Button>
           </AlertTitle>
@@ -347,7 +367,7 @@ export function WorkstreamsPage() {
         <div className="flex flex-col items-center gap-2.5 px-3 py-8 text-center">
           <p className="text-xs text-muted-foreground">{allItems.length === 0 ? t.empty : t.emptyFiltered}</p>
           {hasFilters && (
-            <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="rounded-full">
+            <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
               <RotateCcw data-icon="inline-start" />
               {t.clearFilters}
             </Button>
@@ -363,7 +383,7 @@ export function WorkstreamsPage() {
                   to={workstreamPath(ws.name)}
                   aria-current={selected ? "page" : undefined}
                   className={cn(
-                    "pressable relative flex w-full flex-col gap-1 rounded-2xl px-3 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    "pressable relative flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     selected ? "text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                   )}
                 >
@@ -371,7 +391,7 @@ export function WorkstreamsPage() {
                     <m.span
                       layoutId="workstream-nav-pill"
                       transition={NAV_PILL_SPRING}
-                      className="jade-pill-active absolute inset-0 rounded-2xl"
+                      className="jade-pill-active absolute inset-0 rounded-xl"
                     />
                   )}
                   <div className="relative z-10 flex items-center gap-2">
@@ -412,31 +432,25 @@ export function WorkstreamsPage() {
       </Empty>
     </div>
   ) : detailQuery.isPending ? (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-8 py-7">
       <Skeleton className="h-8 w-56 rounded-xl" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />
     </div>
   ) : detailQuery.isError ? (
-    <div className="mx-auto w-full max-w-5xl px-8 py-7">
+    <div className="mx-auto w-full max-w-3xl px-8 py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle className="flex items-center justify-between gap-2">
           <span>{copy.common.loadFailed(detailQuery.error.message)}</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="rounded-full"
-            onClick={() => void detailQuery.refetch()}
-          >
+          <Button type="button" variant="outline" size="xs" onClick={() => void detailQuery.refetch()}>
             {copy.common.retry}
           </Button>
         </AlertTitle>
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex w-full max-w-5xl flex-col px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col px-8 py-7">
       <DetailSwap swapKey={detailQuery.data.name}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">

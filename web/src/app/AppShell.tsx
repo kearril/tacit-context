@@ -12,7 +12,6 @@ import {
   SettingsCogIcon,
   WorkstreamsLayersIcon,
 } from "@/components/icons/AnimatedIcons";
-import { StatusPill } from "@/components/StatusPill";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
@@ -20,7 +19,6 @@ import { JELLY_SPRING, NAV_PILL_SPRING, VIEW_SWAP_ENTER, VIEW_SWAP_EXIT, VIEW_SW
 import { PROJECT_URL, paths } from "@/lib/routes";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { OverviewPage } from "@/pages/OverviewPage";
 
 function routeGroupKey(pathname: string): string {
   const first = pathname.split("/").filter(Boolean)[0];
@@ -60,12 +58,6 @@ export function AppShell() {
   const warningCount = warnings.data?.count ?? 0;
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const outlet = useOutlet();
-  const isOverview = location.pathname === paths.overview;
-  const [enterOverviewOnMount] = useState(() => !isOverview);
-  const [overviewMounted, setOverviewMounted] = useState(isOverview);
-  if (isOverview && !overviewMounted) {
-    setOverviewMounted(true);
-  }
   const topRouteKey = routeGroupKey(location.pathname);
 
   return (
@@ -90,7 +82,7 @@ export function AppShell() {
               {copy.skipToContent}
             </a>
 
-            {/* Floating 3-section top bar: bare brand left, 6-route bouncy pill center, tools + liquid status right */}
+            {/* Floating 3-section top bar: bare brand left, 6-route pill center, tools right */}
             <header className="pointer-events-none fixed inset-x-5 top-3.5 z-40 grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-3">
               {/* Left: Bare brand mark & title (no capsule shell) */}
               <div className="pointer-events-auto justify-self-start">
@@ -171,7 +163,7 @@ export function AppShell() {
                 })}
               </nav>
 
-              {/* Right: Independent GitHub + Independent Theme Toggle + Liquid Status Pill */}
+              {/* Right: Independent GitHub + Theme Toggle */}
               <div className="pointer-events-auto flex items-center gap-2 justify-self-end">
                 <TooltipHint content={copy.about.github} side="bottom">
                   <m.a
@@ -188,7 +180,6 @@ export function AppShell() {
                   </m.a>
                 </TooltipHint>
                 <ThemeToggle />
-                <StatusPill />
               </div>
             </header>
 
@@ -196,30 +187,8 @@ export function AppShell() {
               id="content"
               className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden pt-16"
             >
-              {overviewMounted && (
-                <m.div
-                  aria-hidden={!isOverview}
-                  inert={!isOverview}
-                  initial={enterOverviewOnMount ? VIEW_SWAP_FROM : false}
-                  animate={
-                    isOverview
-                      ? {
-                          opacity: [VIEW_SWAP_FROM.opacity, 1],
-                          y: [VIEW_SWAP_FROM.y, 0],
-                          transition: VIEW_SWAP_ENTER,
-                        }
-                      : { opacity: 0, transition: VIEW_SWAP_EXIT }
-                  }
-                  className={cn(
-                    "col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden",
-                    !isOverview && "pointer-events-none",
-                  )}
-                >
-                  <OverviewPage active={isOverview} />
-                </m.div>
-              )}
               <AnimatePresence initial={false} mode="sync">
-                {!isOverview && <RouteSwapLayer key={topRouteKey}>{outlet}</RouteSwapLayer>}
+                <RouteSwapLayer key={topRouteKey}>{outlet}</RouteSwapLayer>
               </AnimatePresence>
             </main>
 
