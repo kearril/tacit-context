@@ -75,7 +75,8 @@ public sealed class ModelClientTests : IDisposable
 
         var answer = await client.SendAsync<string>(
             ModelRole.Embedding,
-            TimeSpan.FromMilliseconds(200),
+            // Generous enough for a cold loopback connection on busy CI runners while keeping the test fast.
+            TimeSpan.FromSeconds(1),
             () => new HttpRequestMessage(HttpMethod.Post, _models.EmbeddingUrl) { Content = new StringContent("{}") },
             (_, _) => Task.FromResult<string?>("answered"),
             CancellationToken.None);
