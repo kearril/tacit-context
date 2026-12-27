@@ -76,7 +76,7 @@ flowchart LR
 - **零模型词法查找、渐进式精读与正交降级**：
   - `tacit raw find`（`POST /api/raw/find`）跳过嵌入与决策模型，在 SQL 层按单切块默认 `AND`（支持成对双引号短语、未加引号的 ASCII 词尾前缀通配 `prefix*`、3 字以上中文相邻短语与 `--any` 切 `OR`）检索 `raw_fts`。工具行命中全部查询子句，或补足标题/对话未命中的子句时，卡片内联显示 `Tool: <命中工具行>`（JSON 同步返回 `matchedTool`）。跨会话检索按会话去重并附注同会话额外命中数（`+N more in session` / `sessionHits`），同会话选块取加权 BM25 最优块，会话间默认按最近活跃时间倒序（`--sort relevance` 切 BM25）。单会话内定位使用独立的 `tacit raw locate <id> <query>`（`POST /api/raw/locate`，支持短句柄或 canonical 路径），关闭去重并按行号升序（或 `--sort relevance` 按 BM25）列出该会话内命中切块（受 `--limit` 控制，默认 10 条）。
   - `tacit raw outline <id>`（`GET /api/raw/outline`）以零 LLM 确定性方式按逻辑回合输出会话目录（通常以 `user` 开头；无 `user` 的前导 `tool`/`assistant` 行也归为回合；超 40 轮默认展示首 10 轮与尾 20 轮，`--full` 展开全部）。`tacit raw show` 提供渐进式对话精读：`--around <n>` 围绕目标行区间按逻辑轮次前后扩读，自动跨越密集工具调用行；非 `--json` 渲染层默认折叠连续工具调用并内联前 3 条去重摘要预览（默认无界翻页时折叠工具行不消耗 50 行额度），同时启用总计 12,000 字输出预算与单条超 3,500 字头尾截断保护（`--full` 或显式单行 `#L<n>` 关闭单条截断），底层 `GET /api/raw/lines` 始终返回无损原始 JSONL 行。
-  - `tacit raw search` 与 `tacit page search` 在配置层要求配齐双模型（缺配返 `503`）；配齐后运行时若嵌入模型失败则自动退化为纯 FTS5，若决策模型失败则按 RRF 排序直接返回，并附明确降级提示。
+  - `tacit raw search` 与 `tacit page search` 支持 0 / 1 / 2 模型渐进运行：未配置嵌入模型或运行时嵌入失败时自动退化为纯 FTS5 召回，未配置决策模型或运行时决策失败时跳过概率门控与弃答、按融合/BM25 顺序返回并省略概率百分比；响应 `notes` 显式区分 `not configured` 与 `unavailable` 降级原因。
 
 ## 4. 托管区块多端投影与按需展开
 

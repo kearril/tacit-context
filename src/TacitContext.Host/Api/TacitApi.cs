@@ -336,11 +336,10 @@ internal static class TacitApi
             var limit = body.Limit ?? service.TopK;
             if (ContextSearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
-            service.RequireModels();
             var answer = await service.Search.SearchPagesAsync(body.Query, limit, context.RequestAborted);
             return Reply(new PageSearchReply(answer.Items.Select(PageHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
         }).Accepts<PageSearchBody>("application/json").Produces<PageSearchReply>()
-            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
 
@@ -357,12 +356,11 @@ internal static class TacitApi
             var limit = body.Limit ?? service.TopK;
             if (ContextSearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
-            service.RequireModels();
             var searchOptions = new RawSearchOptions(body.Machine, body.Client, body.Cwd, body.Since, body.Until);
             var answer = await service.Search.SearchRawAsync(body.Query, limit, searchOptions, context.RequestAborted);
             return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
         }).Accepts<RawSearchBody>("application/json").Produces<RawSearchReply>()
-            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status503ServiceUnavailable);
+            .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType);
         api.MapPost("/raw/find", async Task<IResult> (HttpContext context) =>
         {
             var body = await Body<RawFindBody>(context);
@@ -471,7 +469,6 @@ internal static class TacitApi
         TacitError.GitFailed or TacitError.FileSystemFailed or TacitError.InternalFailure => StatusCodes.Status500InternalServerError,
         TacitError.RequestInvalid or TacitError.ConfigInvalid => StatusCodes.Status400BadRequest,
         TacitError.ApiSourceRefused or TacitError.SettingNotEditable => StatusCodes.Status403Forbidden,
-        TacitError.ModelsNotConfigured => StatusCodes.Status503ServiceUnavailable,
         TacitError.LogDateNotFound or TacitError.ContextNotFound => StatusCodes.Status404NotFound,
         TacitError.UpdateCheckUnreachable or TacitError.UpdateCheckRefused or TacitError.UpdateCheckUnrecognized => StatusCodes.Status502BadGateway,
         _ => StatusCodes.Status409Conflict,

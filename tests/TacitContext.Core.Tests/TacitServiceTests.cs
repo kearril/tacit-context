@@ -318,9 +318,11 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
     }
 
     [Theory]
-    [InlineData(true, false, "decision model is")]
-    [InlineData(false, true, "embedding model is")]
-    public void RequireModels_refuses_when_only_one_model_is_configured(bool hasEmbedding, bool hasDecision, string expectedMessage)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, true, false)]
+    public async Task Search_falls_back_gracefully_according_to_configured_models(
+        bool hasEmbedding, bool hasDecision, bool expectEmbedNote, bool expectDecisionNote)
     {
         var baseSettings = Settings("box-a");
         var settings = baseSettings with
@@ -328,12 +330,52 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             Embedding = hasEmbedding ? baseSettings.Embedding : null,
             Decision = hasDecision ? baseSettings.Decision : null,
         };
-        var service = Create(settings);
+        var pagePath = Path.Combine(settings.ContextPath, "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for cache.\n");
+        var rawPath = Path.Combine(settings.RawPath, "box-a", "claude", "2026-11", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(rawPath)!);
+        File.WriteAllText(rawPath, """{"ts":"2026-11-01T09:00:00Z","role":"user","text":"Use Valkey for cache."}""" + "\n");
 
-        var error = Assert.Throws<TacitException>(() => service.RequireModels());
+        var embedCalls = 0;
+        var decideCalls = 0;
+        await using var service = new TacitService(
+            settings,
+            _home.Clock,
+            NullLogger.Instance,
+            (texts, _) =>
+            {
+                embedCalls++;
+                return Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray());
+            },
+            (_, _, options, _) =>
+            {
+                decideCalls++;
+                var probs = options.Keys.ToDictionary(k => k, _ => 0.0);
+                probs["none"] = 0.05;
+                probs["o1"] = 0.95;
+                return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
+            });
+        service.Index.SyncAll();
 
-        Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
-        Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+        var pageAnswer = await service.Search.SearchPagesAsync("Valkey", 5, CancellationToken.None);
+        var rawAnswer = await service.Search.SearchRawAsync("Valkey", 5, CancellationToken.None);
+
+        Assert.Single(pageAnswer.Items);
+        Assert.Single(rawAnswer.Items);
+        Assert.Equal(hasEmbedding ? 2 : 0, embedCalls);
+        Assert.Equal(hasDecision ? 2 : 0, decideCalls);
+
+        foreach (var notes in new[] { pageAnswer.Notes, rawAnswer.Notes })
+        {
+            Assert.Equal(expectEmbedNote, notes.Contains(ContextSearch.FullTextOnlyNotConfigured));
+            Assert.Equal(expectDecisionNote, notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, notes);
+            Assert.DoesNotContain(ContextSearch.Unranked, notes);
+        }
+
+        Assert.Equal(hasDecision, pageAnswer.Items[0].Probability.HasValue);
+        Assert.Equal(hasDecision, rawAnswer.Items[0].Probability.HasValue);
     }
 
     [Fact]

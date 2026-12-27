@@ -1433,15 +1433,6 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
-                /** @description Service Unavailable */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
             };
         };
         delete?: never;
@@ -1644,15 +1635,6 @@ export interface paths {
                 };
                 /** @description Internal Server Error */
                 500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Service Unavailable */
-                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2547,7 +2529,7 @@ export interface components {
          */
         SyncTarget: "all" | "context" | "raw";
         /** @enum {unknown} */
-        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "RawIdAmbiguous" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "ModelsNotConfigured" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
+        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "RawIdAmbiguous" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
         TacitFiles: {
             home: string;
             config: string;

@@ -40,8 +40,6 @@ internal enum TacitError
 
     SettingNotEditable,
 
-    ModelsNotConfigured,
-
     UpdateCheckUnreachable,
 
     UpdateCheckRefused,

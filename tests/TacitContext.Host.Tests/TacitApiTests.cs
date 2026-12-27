@@ -910,21 +910,27 @@ public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : Tacit
         """;
 
     [Fact]
-    public async Task Searches_are_refused_while_reads_and_workstream_writes_still_answer()
+    public async Task Searches_fall_back_to_full_text_while_reads_and_workstream_writes_still_answer()
     {
-        var refused = new[]
+        var pagePath = Path.Combine(_home.TacitHome, "context", "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Cache notes\nupdated: 2026-10-30\n---\n\nDetails on line 40.\n");
+        _service.Index.SyncPage("cache");
+
+        var fallbacks = new[]
         {
-            await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "anything" }),
-            await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "anything" }),
+            await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "line 40" }),
+            await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" }),
         };
 
-        foreach (var (status, body) in refused)
+        foreach (var (status, body) in fallbacks)
         {
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
-            Assert.Equal("ModelsNotConfigured", body["error"]!.GetValue<string>());
-            Assert.Contains("embedding and decision models are not configured", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
-            Assert.Contains("config.yaml", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
-            Assert.Contains("tacit restart", body["message"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.True(body["items"]!.AsArray().Count >= 1);
+            Assert.Null(body["items"]![0]!["probability"]);
+            var notes = body["notes"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            Assert.Contains("Note: full-text only (embedding model not configured).", notes);
+            Assert.Contains("Note: unranked (decision model not configured).", notes);
         }
 
         var (findStatus, findBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40" });

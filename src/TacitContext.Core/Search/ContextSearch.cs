@@ -166,7 +166,9 @@ internal sealed partial class ContextSearch(
     Decide decide,
     double abstainThreshold = ContextSearch.DefaultAbstain,
     TimeProvider? time = null,
-    string? queryPrefix = null)
+    string? queryPrefix = null,
+    bool hasEmbedding = true,
+    bool hasDecision = true)
 {
     public const double DefaultAbstain = 0.85;
     public const int DefaultFindLimit = 10;
@@ -188,7 +190,9 @@ internal sealed partial class ContextSearch(
     public const string LocateZeroMatchesAndHint = "Hint: raw locate matches exact terms in one chunk (AND). Try fewer keywords, --any, or 'tacit raw outline <id>'.";
     public const string LocateZeroMatchesAnyHint = "Hint: raw locate matches exact terms only. Try broader keywords or 'tacit raw outline <id>'.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
+    public const string UnrankedNotConfigured = "Note: unranked (decision model not configured).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
+    public const string FullTextOnlyNotConfigured = "Note: full-text only (embedding model not configured).";
 
     private const string PageInstructions =
         "The state is a question to a personal context. Each option is a stored excerpt. Choose the excerpt that best helps "
@@ -272,12 +276,21 @@ internal sealed partial class ContextSearch(
             return new PageSearchAnswer([], 0, notes);
 
         var items = DescribePages(pool, query);
-        var options = BuildOptions(items, PageOption);
-        if (await decide(query, PageInstructions, options, cancellationToken) is not { } probabilities)
+        IReadOnlyDictionary<string, double>? probabilities = null;
+        if (!hasDecision)
         {
-            notes.Add(Unranked);
-            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
+            notes.Add(UnrankedNotConfigured);
         }
+        else
+        {
+            var options = BuildOptions(items, PageOption);
+            probabilities = await decide(query, PageInstructions, options, cancellationToken);
+            if (probabilities is null)
+                notes.Add(Unranked);
+        }
+
+        if (probabilities is null)
+            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
             return new PageSearchAnswer([], 0, notes);
@@ -312,10 +325,21 @@ internal sealed partial class ContextSearch(
             return new RawSearchAnswer([], 0, notes);
 
         var items = DescribeRaw(pool, query, findClauses: null);
-        var choiceOptions = BuildOptions(items, RawOption);
-        if (await decide(query, RawInstructions, choiceOptions, cancellationToken) is not { } probabilities)
+        IReadOnlyDictionary<string, double>? probabilities = null;
+        if (!hasDecision)
         {
-            notes.Add(Unranked);
+            notes.Add(UnrankedNotConfigured);
+        }
+        else
+        {
+            var choiceOptions = BuildOptions(items, RawOption);
+            probabilities = await decide(query, RawInstructions, choiceOptions, cancellationToken);
+            if (probabilities is null)
+                notes.Add(Unranked);
+        }
+
+        if (probabilities is null)
+        {
             var deduped = BestItemPerSession(items);
             return new RawSearchAnswer(deduped.Take(limit).ToList(), deduped.Count, notes);
         }
@@ -422,6 +446,12 @@ internal sealed partial class ContextSearch(
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
     {
+        if (!hasEmbedding)
+        {
+            notes.Add(FullTextOnlyNotConfigured);
+            return null;
+        }
+
         var input = string.IsNullOrEmpty(queryPrefix) ? query : queryPrefix + query;
         // A vector of another length than the stored ones (the model changed, vectors not refilled yet) matches nothing.
         var vector = await embed([input], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
