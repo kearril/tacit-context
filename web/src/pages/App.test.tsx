@@ -970,7 +970,8 @@ describe("TacitContext Web UI", () => {
     renderAt("/settings");
 
     const aboutHeading = await screen.findByRole("heading", { name: "关于与数据" });
-    const aboutSection = aboutHeading.closest("section")!;
+    const aboutSection = aboutHeading.closest("section");
+    if (!aboutSection) throw new Error("Expected About section wrapper.");
     expect(await within(aboutSection).findByText("v2.1.0")).toBeTruthy();
     await user.click(within(aboutSection).getByRole("button", { name: "检查更新" }));
     expect(await within(aboutSection).findByText("发现新版本 2.2.0")).toBeTruthy();
