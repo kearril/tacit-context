@@ -3,7 +3,6 @@ using TacitContext.Core.Documents;
 using TacitContext.Core.Injection;
 using TacitContext.Core.Logging;
 using TacitContext.Core.Settings;
-using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Service;
 

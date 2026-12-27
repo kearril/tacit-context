@@ -10,13 +10,7 @@ import { NAV_PILL_SPRING } from "@/lib/motion";
 import { paths } from "@/lib/routes";
 import { usePrefersReducedMotion } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import {
-  formatAxisDate,
-  formatCompact,
-  NUMBER_PLUGINS,
-  NUMBER_SPIN_TIMING,
-  NUMBER_TRANSFORM_TIMING,
-} from "./chart-theme";
+import { NUMBER_PLUGINS, NUMBER_SPIN_TIMING, NUMBER_TRANSFORM_TIMING } from "./chart-theme";
 
 type RawItem = components["schemas"]["RawItem"];
 type PageItem = components["schemas"]["PageItem"];
@@ -24,6 +18,16 @@ type ContextStatus = components["schemas"]["ContextStatus"];
 
 const d = copy.overview.dashboard;
 const mCopy = copy.overview.metrics;
+
+function formatCompact(value: number): string {
+  if (value >= 10_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (value >= 1_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(value);
+}
+
+function formatAxisDate(key: string): string {
+  return `${key.slice(5, 7)}/${key.slice(8, 10)}`;
+}
 
 type TrendMetric = "sessions" | "pages";
 

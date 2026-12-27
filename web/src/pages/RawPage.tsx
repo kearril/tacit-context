@@ -1,46 +1,26 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, Folder, MessageSquareText, Trash2, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowDown, MessageSquareText } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { api, ApiError, call } from "@/api/client";
 import { queryKeys, useClearRawMutation, useStatus } from "@/api/queries";
 import { useDocumentTitle } from "@/app/use-document-title";
-import { ClientIcon } from "@/components/ClientIcon";
-import { CopyButton } from "@/components/CopyButton";
 import { DetailSwap } from "@/components/DetailSwap";
 import { FloatingOutlineRail, type OutlineRailItem } from "@/components/FloatingOutlineRail";
 import { SplitPane } from "@/components/SplitPane";
 import { Alert, AlertTitle } from "@/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { TooltipHint } from "@/components/ui/tooltip";
-import { clientDisplayName, copy } from "@/copy";
-import { formatClock, formatDateTime } from "@/lib/format";
+import { copy } from "@/copy";
+import { formatClock } from "@/lib/format";
 import { paths, rawSessionPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-import {
-  EMPTY_TURNS,
-  groupTranscriptTurns,
-  parsePageLines,
-  summarizePromptText,
-  toggleSetValue,
-  type ToolExpandState,
-} from "./raw/transcript";
+import { RawDetailHeader } from "./raw/RawDetailHeader";
+import { EMPTY_TURNS, groupTranscriptTurns, parsePageLines, summarizePromptText } from "./raw/transcript";
 import { RawFilterHeader, RawSessionList } from "./raw/RawSidebar";
 import { ToolGroupRow, TranscriptTurnRow } from "./raw/TranscriptRows";
 
@@ -48,6 +28,22 @@ const t = copy.raw;
 const PAGE_SIZE = 80;
 const LIST_INITIAL_COUNT = 40;
 const LIST_BATCH_STEP = 60;
+
+interface ToolExpandState {
+  readonly sessionId: string | null;
+  readonly expandAll: boolean;
+  readonly overrides: Readonly<Record<number, boolean>>;
+}
+
+function toggleSetValue(prev: ReadonlySet<string>, value: string): ReadonlySet<string> {
+  const next = new Set(prev);
+  if (next.has(value)) {
+    next.delete(value);
+  } else {
+    next.add(value);
+  }
+  return next;
+}
 
 export function RawPage() {
   const params = useParams();
@@ -461,59 +457,6 @@ export function RawPage() {
     />
   );
 
-  const deleteControl = loadedId ? (
-    canDeleteDetail ? (
-      <AlertDialog open={isDeleteDialogOpen} onOpenChange={handleDeleteDialogOpenChange}>
-        <AlertDialogTrigger
-          render={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="text-muted-foreground hover:border-destructive/45 hover:bg-destructive/10 hover:text-destructive"
-              disabled={clearRawMutation.isPending || isStaleSession}
-            >
-              {clearRawMutation.isPending ? <Spinner data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />}
-              {t.deleteSession}
-            </Button>
-          }
-        />
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t.deleteConfirmTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{t.deleteConfirmBody(detailTitle)}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={clearRawMutation.isPending}>
-              {copy.common.cancel}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              size="sm"
-              disabled={clearRawMutation.isPending}
-              onClick={handleDeleteSession}
-            >
-              {clearRawMutation.isPending && <Spinner data-icon="inline-start" />}
-              {t.deleteConfirmAction}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    ) : (
-      <TooltipHint content={localMachine ? t.deleteOnlyLocal(localMachine) : null} side="bottom">
-        <span
-          tabIndex={localMachine ? 0 : undefined}
-          className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Button type="button" variant="outline" size="sm" disabled>
-            <Trash2 data-icon="inline-start" />
-            {t.deleteSession}
-          </Button>
-        </span>
-      </TooltipHint>
-    )
-  ) : null;
-
   const activeOutline = outlineQuery.data && outlineQuery.data.id === loadedId ? outlineQuery.data : null;
 
   const promptRailItems = useMemo<readonly OutlineRailItem[]>(() => {
@@ -680,82 +623,24 @@ export function RawPage() {
   ) : (
     <div ref={detailRootRef} className="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-8 py-7">
       <DetailSwap swapKey={loadedId ?? activeId}>
-        <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{detailTitle}</h1>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {totalToolCalls > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-expanded={allToolGroupsOpen}
-                  onClick={handleToggleAllTools}
-                  className={cn("pressable rounded-full", allToolGroupsOpen && "jade-pill-active text-foreground")}
-                >
-                  <Wrench data-icon="inline-start" />
-                  {allToolGroupsOpen ? t.collapseTools(totalToolCalls) : t.expandTools(totalToolCalls)}
-                </Button>
-              )}
-              {loadedId && !isStaleSession && (
-                <CopyButton
-                  value={loadedId}
-                  label={t.copyId}
-                  variant="outline"
-                  size="sm"
-                  showText
-                  className="rounded-full"
-                />
-              )}
-              {deleteControl}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-            {detailSession && (
-              <span className="inline-flex items-center gap-1.5 text-foreground/85">
-                <ClientIcon client={detailSession.client} className="size-3.5" />
-                <span>{clientDisplayName(detailSession.client)}</span>
-                <span aria-hidden="true" className="text-muted-foreground/55">
-                  ·
-                </span>
-                <span className="font-mono text-muted-foreground">{detailSession.machine}</span>
-              </span>
-            )}
-            {detailCwd && (
-              <>
-                {detailSession && (
-                  <span aria-hidden="true" className="text-muted-foreground/55">
-                    ·
-                  </span>
-                )}
-                <span className="inline-flex min-w-0 items-center gap-1 font-mono">
-                  <Folder className="size-3 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{detailCwd}</span>
-                </span>
-              </>
-            )}
-            {detailSession?.started && (
-              <>
-                {(detailSession || detailCwd) && (
-                  <span aria-hidden="true" className="text-muted-foreground/55">
-                    ·
-                  </span>
-                )}
-                <span className="font-mono tabular-nums">
-                  {formatDateTime(detailSession.started)}
-                  {detailSession.ended ? ` — ${formatClock(detailSession.ended)}` : ""}
-                </span>
-              </>
-            )}
-            {(detailSession || detailCwd) && (
-              <span aria-hidden="true" className="text-muted-foreground/55">
-                ·
-              </span>
-            )}
-            <span className="font-mono tabular-nums">{t.showing(loadedLines, totalLines)}</span>
-          </div>
-        </header>
+        <RawDetailHeader
+          loadedId={loadedId}
+          detailTitle={detailTitle}
+          detailSession={detailSession}
+          detailCwd={detailCwd}
+          loadedLines={loadedLines}
+          totalLines={totalLines}
+          totalToolCalls={totalToolCalls}
+          allToolGroupsOpen={allToolGroupsOpen}
+          onToggleAllTools={handleToggleAllTools}
+          isStaleSession={isStaleSession}
+          localMachine={localMachine}
+          canDeleteDetail={canDeleteDetail}
+          isDeleteDialogOpen={isDeleteDialogOpen}
+          onDeleteDialogOpenChange={handleDeleteDialogOpenChange}
+          onDeleteSession={handleDeleteSession}
+          isDeleting={clearRawMutation.isPending}
+        />
 
         <ol className={cn("flex min-w-0 flex-col gap-4 transition-opacity duration-150", isTurnsStale && "opacity-55")}>
           {transcriptEntries.map((entry) =>

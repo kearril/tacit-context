@@ -22,11 +22,19 @@ import { NAV_PILL_SPRING } from "@/lib/motion";
 import { paths } from "@/lib/routes";
 import { usePrefersReducedMotion } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { CHART_COLORS, NUMBER_PLUGINS, NUMBER_SPIN_TIMING, NUMBER_TRANSFORM_TIMING } from "./chart-theme";
+import { NUMBER_PLUGINS, NUMBER_SPIN_TIMING, NUMBER_TRANSFORM_TIMING } from "./chart-theme";
 
 type RawItem = components["schemas"]["RawItem"];
 
 const d = copy.overview.dashboard;
+
+const CHART_COLORS = [
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+] as const;
 
 type BreakdownTab = "project" | "client" | "machine";
 

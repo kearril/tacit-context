@@ -5,9 +5,27 @@ import { MarkdownView } from "@/components/MarkdownView";
 import { clientDisplayName, copy } from "@/copy";
 import { formatClock } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { isLongUserText, type ParsedTurn } from "./transcript";
+import type { ParsedTurn } from "./transcript";
 
 const t = copy.raw;
+const USER_COLLAPSE_CHARS = 520;
+const USER_COLLAPSE_LINES = 10;
+
+function isLongUserText(text: string): boolean {
+  if (text.length > USER_COLLAPSE_CHARS) {
+    return true;
+  }
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      lines += 1;
+      if (lines > USER_COLLAPSE_LINES) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export const ToolGroupRow = memo(function ToolGroupRow({
   groupId,

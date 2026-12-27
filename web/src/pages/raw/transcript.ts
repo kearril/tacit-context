@@ -16,12 +16,6 @@ export type TranscriptEntry =
   | { readonly kind: "turn"; readonly id: number; readonly turn: ParsedTurn }
   | { readonly kind: "tools"; readonly id: number; readonly turns: readonly ParsedTurn[] };
 
-export interface ToolExpandState {
-  readonly sessionId: string | null;
-  readonly expandAll: boolean;
-  readonly overrides: Readonly<Record<number, boolean>>;
-}
-
 function parseJsonlLine(line: string, lineNumber: number): ParsedTurn {
   try {
     const parsed: unknown = JSON.parse(line);
@@ -71,35 +65,6 @@ export function groupTranscriptTurns(turns: readonly ParsedTurn[]): readonly Tra
     }
   }
   return entries;
-}
-
-export function toggleSetValue(prev: ReadonlySet<string>, value: string): ReadonlySet<string> {
-  const next = new Set(prev);
-  if (next.has(value)) {
-    next.delete(value);
-  } else {
-    next.add(value);
-  }
-  return next;
-}
-
-const USER_COLLAPSE_CHARS = 520;
-const USER_COLLAPSE_LINES = 10;
-
-export function isLongUserText(text: string): boolean {
-  if (text.length > USER_COLLAPSE_CHARS) {
-    return true;
-  }
-  let lines = 1;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) {
-      lines += 1;
-      if (lines > USER_COLLAPSE_LINES) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 export function summarizePromptText(text: string | undefined): string {

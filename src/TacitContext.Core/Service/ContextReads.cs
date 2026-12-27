@@ -1,4 +1,3 @@
-using TacitContext.Core.Configuration;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Injection;
 using TacitContext.Core.Search;

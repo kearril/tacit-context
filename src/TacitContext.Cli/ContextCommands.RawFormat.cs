@@ -8,6 +8,16 @@ namespace TacitContext.Cli;
 
 internal sealed partial class ContextCommands
 {
+    internal const int DefaultShowCharBudget = 12_000;
+    internal const int SingleMessageTruncateThreshold = 3_500;
+    internal const int SingleMessageHeadChars = 2_400;
+    internal const int SingleMessageTailChars = 800;
+    private const int MaxFoldedToolPreviews = 3;
+    private const int MaxToolPreviewLength = 56;
+    private const int OutlineMaxDefaultTurns = 40;
+    private const int OutlineHeadTurns = 10;
+    private const int OutlineTailTurns = 20;
+
     private readonly record struct ParsedShowLine(int LineNumber, string Raw, string? Role, DateTimeOffset? LocalTime, string? Content);
 
     private readonly record struct ShowBlock(string Rendered, int PlainLength, int EndLine);
