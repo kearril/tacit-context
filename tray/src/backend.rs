@@ -1,11 +1,13 @@
 use crate::platform::configure_no_window;
 use crate::state::{ApiStatusInfo, ProbeOutcome, ServiceRegistration};
 use serde::Deserialize;
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub const DEFAULT_PORT: u16 = 18888;
 
@@ -241,6 +243,81 @@ pub fn run_service_command(tacit_cli: &Path, tacit_home: &Path, args: &[&str]) -
     cmd.status().map(|s| s.success()).unwrap_or(false)
 }
 
+pub fn ensure_initialized(tacit_cli: &Path, tacit_home: &Path) -> Result<(), String> {
+    if tacit_home.join("config.yaml").is_file() {
+        return Ok(());
+    }
+    let result = run_init_command(tacit_cli, tacit_home);
+    if let Err(ref message) = result {
+        record_init_error(tacit_home, message);
+    }
+    result
+}
+
+fn run_init_command(tacit_cli: &Path, tacit_home: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(tacit_cli);
+    cmd.arg("init")
+        .env("TACIT_HOME", tacit_home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_no_window(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("Failed to run `tacit init`: {err}"))?;
+
+    let deadline = Instant::now() + INIT_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "`tacit init` timed out after {}s",
+                    INIT_TIMEOUT.as_secs()
+                ));
+            }
+            Err(err) => return Err(format!("Failed waiting for `tacit init`: {err}")),
+        }
+    };
+
+    if status.success() {
+        return Ok(());
+    }
+
+    // SIMPLIFIED: `tacit init` stderr is at most a few lines; drain after exit instead of a reader thread.
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        Err(format!("`tacit init` exited with {status}"))
+    } else {
+        Err(format!("`tacit init` failed: {detail}"))
+    }
+}
+
+fn record_init_error(tacit_home: &Path, message: &str) {
+    eprintln!("tacit-tray: {message}");
+    let logs_dir = tacit_home.join("logs");
+    if fs::create_dir_all(&logs_dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir.join("tray-init.log"))
+    {
+        let _ = writeln!(file, "{message}");
+    }
+}
+
 pub fn spawn_serve_child(tacit_cli: &Path, tacit_home: &Path) -> std::io::Result<Child> {
     let mut cmd = Command::new(tacit_cli);
     cmd.arg("serve")
@@ -327,5 +404,26 @@ server:
             rel.release_url,
             "https://github.com/kearril/tacit-context/releases/tag/v2.6.0"
         );
+    }
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn ensure_initialized_skips_cli_when_config_file_exists() {
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("tacit-tray-init-test-{}", std::process::id())),
+        );
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(&dir.0).unwrap();
+        let nonexistent_cli = dir.0.join("missing-tacit-cli");
+
+        fs::write(dir.0.join("config.yaml"), "machine:\n  name: dev\n").unwrap();
+        assert_eq!(ensure_initialized(&nonexistent_cli, &dir.0), Ok(()));
     }
 }

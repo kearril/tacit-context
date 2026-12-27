@@ -84,9 +84,6 @@ internal sealed partial class ServiceManager
 
     private async Task InstallLinuxAsync(string executablePath, bool noStart, CancellationToken cancellationToken)
     {
-        if (!await IsSystemdAvailableAsync(cancellationToken))
-            throw new ServiceException("systemd user session is not available in this environment; run `tacit serve` directly.");
-
         system.EnsureDirectory(Path.GetDirectoryName(ConfigPath)!);
         var unit = ServiceTemplates.RenderSystemdUnit(executablePath, options.TacitHome, IsCustomTacitHome, system.PathEnv);
         system.WriteAllText(ConfigPath, unit, Utf8NoBom);

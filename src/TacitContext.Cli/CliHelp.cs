@@ -463,7 +463,7 @@ internal static class CliHelp
         new(
             "service install",
             "Register and start the user background service",
-            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Pass --tray to also register tray autostart at login (and ~/Applications/TacitContext.app on macOS). Idempotent: re-running refreshes the executable path and config.",
+            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Automatically initializes TACIT_HOME when config.yaml is missing. Pass --tray to also register tray autostart at login (and ~/Applications/TacitContext.app on macOS). Idempotent: re-running refreshes the executable path and config.",
             "tacit service install [options]",
             [],
             [

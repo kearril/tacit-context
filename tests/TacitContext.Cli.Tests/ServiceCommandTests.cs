@@ -348,6 +348,78 @@ public sealed class ServiceCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Install_auto_initializes_missing_home_and_skips_on_precondition_failure()
+    {
+        var opts = OptionsFor(_home);
+        var configPath = Path.Combine(_home.TacitHome, "config.yaml");
+        var contextDir = Path.Combine(_home.TacitHome, "context");
+        var rawDir = Path.Combine(_home.TacitHome, "raw");
+
+        // Unavailable service manager must fail before creating config or repositories.
+        var unavailable = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+            SystemdAvailable = false,
+        };
+        var refused = await RunServiceAsync(opts, unavailable, "service", "install");
+        Assert.Equal(1, refused.ExitCode);
+        Assert.False(File.Exists(configPath));
+        Assert.False(Directory.Exists(contextDir));
+        Assert.False(Directory.Exists(rawDir));
+        Assert.Empty(unavailable.WrittenFiles);
+
+        // Occupied port must fail before creating config or repositories.
+        var occupied = new FakeServiceSystem(ServicePlatform.MacOS)
+        {
+            ExecutablePath = "/opt/homebrew/bin/tacit",
+            Probe = new PortProbeResult(true, FakeStatus(_home.TacitHome, pid: 7001, managed: false), false, null),
+        };
+        var portConflict = await RunServiceAsync(opts, occupied, "service", "install");
+        Assert.Equal(1, portConflict.ExitCode);
+        Assert.False(File.Exists(configPath));
+        Assert.False(Directory.Exists(contextDir));
+        Assert.False(Directory.Exists(rawDir));
+        Assert.Empty(occupied.WrittenFiles);
+
+        // Non-empty non-git context/ must abort before writing any OS service config.
+        Directory.CreateDirectory(contextDir);
+        File.WriteAllText(Path.Combine(contextDir, "stray.txt"), "keep");
+        var blockedSys = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+            SystemdAvailable = true,
+            SystemdActive = false,
+        };
+        var nonEmpty = await RunServiceAsync(opts, blockedSys, "service", "install", "--no-start");
+        Assert.Equal(1, nonEmpty.ExitCode);
+        Assert.False(File.Exists(configPath));
+        Assert.Empty(blockedSys.WrittenFiles);
+        Directory.Delete(contextDir, recursive: true);
+
+        // First install initializes config.yaml, context/, and raw/.
+        var sys = new FakeServiceSystem(ServicePlatform.Linux)
+        {
+            ExecutablePath = "/usr/local/bin/tacit",
+            SystemdAvailable = true,
+            SystemdActive = false,
+        };
+        var first = await RunServiceAsync(opts, sys, "service", "install", "--no-start");
+        Assert.Equal(0, first.ExitCode);
+        Assert.Contains("Initialized ", first.Stdout, StringComparison.Ordinal);
+        Assert.True(File.Exists(configPath));
+        Assert.True(Directory.Exists(Path.Combine(contextDir, ".git")));
+        Assert.True(Directory.Exists(Path.Combine(rawDir, ".git")));
+
+        // Re-running install preserves an existing config.yaml untouched.
+        var customConfig = "machine:\n  name: kept-machine\n";
+        File.WriteAllText(configPath, customConfig);
+        var second = await RunServiceAsync(opts, sys, "service", "install", "--no-start");
+        Assert.Equal(0, second.ExitCode);
+        Assert.DoesNotContain("Initialized ", second.Stdout, StringComparison.Ordinal);
+        Assert.Equal(customConfig, File.ReadAllText(configPath));
+    }
+
+    [Fact]
     public async Task Serve_managed_exits_cleanly_with_code_0_on_loopback_shutdown()
     {
         var port = CliHarness.FreePort();

@@ -8,7 +8,7 @@ mod platform;
 mod state;
 
 use backend::{
-    check_update, is_newer_version, open_folder_or_fallback, probe_status,
+    check_update, ensure_initialized, is_newer_version, open_folder_or_fallback, probe_status,
     query_service_registration, read_configured_port, resolve_tacit_cli, resolve_tacit_home,
     run_service_command, spawn_serve_child, stop_serve_child,
 };
@@ -152,6 +152,11 @@ impl Controller {
         if self.snapshot.ownership != Ownership::Stopped {
             return;
         }
+        if let Err(err) = ensure_initialized(&self.tacit_cli, &self.tacit_home) {
+            self.snapshot.detail = Some(err);
+            self.push_ui();
+            return;
+        }
         if self.snapshot.service_installed {
             run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "start"]);
         } else {
@@ -201,6 +206,7 @@ impl Controller {
                 if let Some(mut child) = self.child.take() {
                     stop_serve_child(&mut child, self.snapshot.port);
                 }
+                self.snapshot.ownership = Ownership::Stopped;
                 self.start_backend();
                 return;
             }

@@ -275,14 +275,18 @@ impl MenuModel {
         };
 
         let tooltip = match s.ownership {
-            Ownership::Conflict => {
+            Ownership::Conflict | Ownership::Stopped => {
                 if let Some(detail) = s.detail.as_deref() {
                     format!("TacitContext — {detail}")
                 } else {
-                    format!("TacitContext — {} · :{}", t.conflict, s.port)
+                    let label = if s.ownership == Ownership::Conflict {
+                        t.conflict
+                    } else {
+                        t.stopped
+                    };
+                    format!("TacitContext — {label} · :{}", s.port)
                 }
             }
-            Ownership::Stopped => format!("TacitContext — {} · :{}", t.stopped, s.port),
             Ownership::Service => {
                 format!(
                     "TacitContext — {} ({}) · :{ver_port}{ver}",
@@ -581,6 +585,17 @@ mod tests {
         assert_eq!(
             resolve_posix_locale(None, None, Some("en_US.UTF-8"), Some(":en_GB:zh_CN")),
             Locale::En
+        );
+    }
+
+    #[test]
+    fn stopped_tooltip_shows_detail_when_present() {
+        let mut s = sample(Ownership::Stopped);
+        s.detail = Some("`tacit init` failed: git not found".to_string());
+        let model = MenuModel::from_snapshot(&s, Locale::En);
+        assert_eq!(
+            model.tooltip,
+            "TacitContext — `tacit init` failed: git not found"
         );
     }
 }

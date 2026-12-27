@@ -138,7 +138,7 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
         }
 
         var port = ReadPort();
-        var (_, installed) = await QueryServiceRegistrationAsync(cancellationToken);
+        var (managerAvailable, installed) = await QueryServiceRegistrationAsync(cancellationToken);
         var trayAlreadyInstalled = await QueryTrayRegistrationAsync(cancellationToken);
         var probe = await system.ProbeStatusAsync(port, cancellationToken);
         var (ownership, detail) = ClassifyProbe(probe, port);
@@ -147,8 +147,18 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
         // `--tray`, register tray autostart without needlessly restarting the running service.
         var skipServiceReinstall = withTray && installed && !trayAlreadyInstalled && ownership == ServiceOwnership.Managed;
 
+        if (!skipServiceReinstall && !managerAvailable)
+            throw new ServiceException("User service manager is not available in this session; run `tacit serve` directly.");
+
         if (!skipServiceReinstall && !noStart && ownership is ServiceOwnership.External or ServiceOwnership.Conflict)
             throw new ServiceException(RefusalForOccupiedPort(port, ownership, probe.Status?.Pid, detail));
+
+        var initialized = false;
+        if (!skipServiceReinstall && !File.Exists(SettingsLoader.PathOf(options.TacitHome)))
+        {
+            await TacitInit.RunAsync(options, new InitTargets(), cancellationToken);
+            initialized = true;
+        }
 
         var executablePath = ServiceTemplates.NormalizeExecutablePath(system.ExecutablePath, system.Platform, system);
 
@@ -180,6 +190,8 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
                 : noStart
                     ? $"Installed service '{ServiceName}' ({ConfigPath}) without starting it."
                     : $"Installed and started service '{ServiceName}' ({ConfigPath}).";
+        if (initialized)
+            message = $"Initialized {options.TacitHome}. {message}";
         return new ServiceActionReply("install", true, message, ServiceName, ConfigPath, executablePath, !noStart, withTray ? true : trayAlreadyInstalled);
     }
 
