@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
 import { copyText } from "@/lib/format";
-import { JELLY_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+
+const ICON_SWAP_TRANSITION = { duration: 0.14, ease: [0.23, 1, 0.32, 1] } as const;
 
 export function CopyButton({
   value,
@@ -43,7 +44,7 @@ export function CopyButton({
       variant={variant}
       size={size}
       aria-label={text}
-      className={cn("pressable", className)}
+      className={className}
       onClick={() => {
         void copyText(value).then(
           () => setState("copied"),
@@ -55,10 +56,10 @@ export function CopyButton({
         <AnimatePresence mode="wait" initial={false}>
           <m.span
             key={state}
-            initial={{ opacity: 0, scale: 0.55, rotate: state === "copied" ? -24 : 18 }}
-            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-            exit={{ opacity: 0, scale: 0.55, rotate: state === "copied" ? 18 : -18 }}
-            transition={JELLY_SPRING}
+            initial={{ opacity: 0, scale: 0.85 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.85 }}
+            transition={ICON_SWAP_TRANSITION}
             className="inline-flex items-center justify-center"
           >
             {state === "copied" ? (

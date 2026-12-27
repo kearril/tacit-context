@@ -141,7 +141,6 @@ function ModelBlock({
           type="button"
           variant="outline"
           size="xs"
-          className="pressable rounded-full px-3"
           disabled={!canProbe || probe.isPending}
           onClick={() => probe.mutate(probeKey)}
         >
@@ -216,7 +215,6 @@ function ModelBlock({
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="rounded-full"
                 onClick={() =>
                   onChange({
                     ...value,
@@ -332,7 +330,7 @@ export function ModelsCard({
   readonly onChange: (next: SettingsForm) => void;
 }) {
   return (
-    <section className="jade-glass flex flex-col gap-6 rounded-[26px] p-6">
+    <section className="panel-surface flex flex-col gap-6 rounded-2xl p-6">
       <CardHeader title={s.models} />
       <ModelBlock
         role="embedding"
@@ -386,7 +384,7 @@ export function IdentityCard({
   }
 
   return (
-    <section className="jade-glass flex flex-col gap-4 rounded-[26px] p-6">
+    <section className="panel-surface flex flex-col gap-4 rounded-2xl p-6">
       <CardHeader title={s.identity} />
 
       <dl className="grid grid-cols-2 gap-3 rounded-2xl bg-surface/65 px-4 py-2.5 text-xs">
@@ -433,13 +431,7 @@ export function IdentityCard({
                 }
               }}
             />
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              className="pressable h-9 shrink-0 rounded-full px-4"
-              onClick={addHost}
-            >
+            <Button type="button" variant="outline" className="shrink-0" onClick={addHost}>
               {f.addHost}
             </Button>
           </div>
@@ -482,7 +474,7 @@ export function BehaviorCard({
   readonly onChange: (next: SettingsForm) => void;
 }) {
   return (
-    <section className="jade-glass flex flex-col gap-5 rounded-[26px] p-6">
+    <section className="panel-surface flex flex-col gap-5 rounded-2xl p-6">
       <CardHeader title={s.behavior} />
 
       <FieldGroup className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -706,17 +698,11 @@ export function ClientsCard({
   }
 
   return (
-    <section className="jade-glass flex flex-col gap-4 rounded-[26px] p-6">
+    <section id="clients" className="panel-surface flex flex-col gap-4 rounded-2xl p-6">
       <CardHeader
         title={s.clients}
         action={
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="pressable rounded-full px-3"
-            onClick={openPicker}
-          >
+          <Button type="button" variant="outline" size="xs" onClick={openPicker}>
             <Plus data-icon="inline-start" />
             {f.addClient}
           </Button>
@@ -888,7 +874,7 @@ export function ClientsCard({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => {
                       removeById(dialog.clientId);
                       setDialog(null);
@@ -901,16 +887,10 @@ export function ClientsCard({
                   <span />
                 )}
                 <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-full px-4"
-                    onClick={() => setDialog(null)}
-                  >
+                  <Button type="button" variant="outline" size="sm" onClick={() => setDialog(null)}>
                     {copy.common.cancel}
                   </Button>
-                  <Button type="submit" variant="default" size="sm" className="pressable rounded-full px-4">
+                  <Button type="submit" variant="default" size="sm">
                     {dialog.mode === "edit" ? f.clientDialogConfirmEdit : f.clientDialogConfirmAdd}
                   </Button>
                 </div>

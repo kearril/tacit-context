@@ -58,12 +58,14 @@ function TooltipContent({
 
 function TooltipHint({
   content,
+  disabled = false,
   variant = "pill",
   side = "top",
   sideOffset = 8,
   children,
 }: {
   readonly content: ReactNode;
+  readonly disabled?: boolean;
   readonly variant?: "pill" | "card";
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly sideOffset?: number;
@@ -73,7 +75,7 @@ function TooltipHint({
     return children;
   }
   return (
-    <Tooltip>
+    <Tooltip disabled={disabled}>
       <TooltipTrigger render={children} />
       <TooltipContent variant={variant} side={side} sideOffset={sideOffset}>
         {content}

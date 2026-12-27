@@ -3,7 +3,19 @@ import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import license from "rollup-plugin-license";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+// Modern desktop browsers all support woff2; drop legacy woff/ttf fallbacks from KaTeX CSS to save ~870 KB in dist/.
+const stripLegacyKatexFonts: Plugin = {
+  name: "strip-legacy-katex-fonts",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("katex.min.css")) {
+      return null;
+    }
+    return code.replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, "");
+  },
+};
 
 const UI_BASE = "/ui";
 
@@ -96,12 +108,37 @@ export default defineConfig(({ command }) => {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
       },
     },
-    plugins: [react(), tailwindcss(), thirdParty],
+    plugins: [stripLegacyKatexFonts, react(), tailwindcss(), thirdParty],
     build: {
-      // The interface is served to desktop browsers on the same machine or private network, and the largest chunk is the
-      // lazily loaded 3D starfield (three + 3d-force-graph, about 1.55 MB). The limit sits just above it, so the warning
-      // still fires when a chunk outgrows that baseline.
-      chunkSizeWarningLimit: 1700,
+      chunkSizeWarningLimit: 600,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "vendor-charts",
+                test: /[\\/]node_modules[\\/](recharts|d3-|victory-vendor|decimal\.js-light|eventemitter3)/,
+                priority: 30,
+              },
+              {
+                name: "vendor-markdown",
+                test: /[\\/]node_modules[\\/](react-markdown|remark-|rehype-|mdast-|micromark|hast-|unist-|vfile|property-information|space-separated-tokens|comma-separated-tokens|devlop|decode-named-character-reference|character-entities)/,
+                priority: 25,
+              },
+              {
+                name: "vendor-motion",
+                test: /[\\/]node_modules[\\/](motion|motion-dom|motion-utils|@number-flow)/,
+                priority: 20,
+              },
+              {
+                name: "vendor-react",
+                test: /[\\/]node_modules[\\/](react|react-dom|react-router|@tanstack|@base-ui|lucide-react|sonner)/,
+                priority: 15,
+              },
+            ],
+          },
+        },
+      },
     },
     server: {
       allowedHosts: devHosts,

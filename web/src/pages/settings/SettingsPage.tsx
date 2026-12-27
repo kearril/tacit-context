@@ -65,9 +65,10 @@ export function SettingsPage() {
   }>({ message: null, error: false });
 
   useEffect(() => {
-    if (location.hash === "#logs" && !settingsQuery.isPending) {
+    const targetId = location.hash === "#logs" ? "logs" : location.hash === "#clients" ? "clients" : null;
+    if (targetId && !settingsQuery.isPending) {
       document
-        .getElementById("logs")
+        .getElementById(targetId)
         ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
     }
   }, [location.hash, location.key, settingsQuery.isPending]);
@@ -184,7 +185,7 @@ export function SettingsPage() {
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-4 px-5 pt-2 pb-28">
           {needsRestart && (
-            <div className="jade-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+            <div className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <StatusDot tone="warn" size="md" pulse />
                 <div className="min-w-0">
@@ -204,7 +205,7 @@ export function SettingsPage() {
                 type="button"
                 size="sm"
                 variant="default"
-                className="pressable shrink-0 rounded-full px-4"
+                className="shrink-0"
                 disabled={restarting || !status.data}
                 onClick={() => void handleRestart()}
               >
@@ -215,24 +216,18 @@ export function SettingsPage() {
           )}
 
           {!needsRestart && restartState.message && (
-            <Alert variant={restartState.error ? "destructive" : "default"} className="jade-glass rounded-2xl">
+            <Alert variant={restartState.error ? "destructive" : "default"}>
               {restartState.error ? <AlertTriangle /> : <CheckCircle2 />}
               <AlertTitle>{restartState.message}</AlertTitle>
             </Alert>
           )}
 
           {conflict && (
-            <Alert variant="destructive" className="jade-glass rounded-2xl">
+            <Alert variant="destructive">
               <AlertTriangle />
               <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
                 <span>{t.saveBar.conflictTitle}</span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="pressable rounded-full px-3"
-                  onClick={() => void handleReloadLatest()}
-                >
+                <Button type="button" size="xs" variant="outline" onClick={() => void handleReloadLatest()}>
                   {t.saveBar.reload}
                 </Button>
               </AlertTitle>
@@ -241,7 +236,7 @@ export function SettingsPage() {
           )}
 
           {serverOtherErrors.length > 0 && (
-            <Alert variant="destructive" className="jade-glass rounded-2xl">
+            <Alert variant="destructive">
               <AlertTriangle />
               <AlertTitle>{t.saveBar.validationFailed}</AlertTitle>
               <AlertDescription>
@@ -253,17 +248,11 @@ export function SettingsPage() {
           )}
 
           {settingsQuery.isError && (
-            <Alert variant="destructive" className="jade-glass rounded-2xl">
+            <Alert variant="destructive">
               <AlertTriangle />
               <AlertTitle className="flex items-center justify-between gap-2">
                 <span>{copy.common.loadFailed(settingsQuery.error.message)}</span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="pressable rounded-full px-3"
-                  onClick={() => void settingsQuery.refetch()}
-                >
+                <Button type="button" size="xs" variant="outline" onClick={() => void settingsQuery.refetch()}>
                   {copy.common.retry}
                 </Button>
               </AlertTitle>
@@ -276,8 +265,8 @@ export function SettingsPage() {
             <div className="flex min-w-0 flex-col gap-4">
               {settingsQuery.isPending ? (
                 <>
-                  <Skeleton className="h-80 w-full rounded-[26px]" />
-                  <Skeleton className="h-52 w-full rounded-[26px]" />
+                  <Skeleton className="h-80 w-full rounded-2xl" />
+                  <Skeleton className="h-52 w-full rounded-2xl" />
                 </>
               ) : doc && activeForm ? (
                 <>
@@ -291,8 +280,8 @@ export function SettingsPage() {
             <div className="flex min-w-0 flex-col gap-4">
               {settingsQuery.isPending ? (
                 <>
-                  <Skeleton className="h-60 w-full rounded-[26px]" />
-                  <Skeleton className="h-52 w-full rounded-[26px]" />
+                  <Skeleton className="h-60 w-full rounded-2xl" />
+                  <Skeleton className="h-52 w-full rounded-2xl" />
                 </>
               ) : doc && activeForm ? (
                 <>
@@ -340,7 +329,7 @@ export function SettingsPage() {
               type="button"
               variant="default"
               size="sm"
-              className="pressable rounded-full px-4"
+              className="rounded-full px-4"
               disabled={hasProblems || saveMutation.isPending || !doc || !activeForm}
               onClick={() => {
                 if (doc && activeForm) {
@@ -369,12 +358,8 @@ export function SettingsPage() {
             <AlertDialogDescription>{t.saveBar.leaveBody(dirtyCount)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-full">{t.saveBar.stay}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              className="pressable rounded-full"
-              onClick={() => blocker.proceed?.()}
-            >
+            <AlertDialogCancel size="sm">{t.saveBar.stay}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" size="sm" onClick={() => blocker.proceed?.()}>
               {t.saveBar.leave}
             </AlertDialogAction>
           </AlertDialogFooter>

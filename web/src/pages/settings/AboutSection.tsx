@@ -47,7 +47,7 @@ export function AboutSection() {
     : [];
 
   return (
-    <section className="jade-glass flex flex-col gap-5 rounded-[26px] p-6">
+    <section className="panel-surface flex flex-col gap-5 rounded-2xl p-6">
       {/* Header: version + update check */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -63,7 +63,6 @@ export function AboutSection() {
             type="button"
             variant="outline"
             size="xs"
-            className="pressable rounded-full px-3"
             disabled={updateCheck.isPending || !status.data}
             onClick={() => updateCheck.mutate()}
           >
@@ -103,19 +102,13 @@ export function AboutSection() {
       <div className="flex flex-col gap-2">
         <h3 className="text-xs font-semibold text-muted-foreground">{t.pathsHeading}</h3>
         {status.isPending ? (
-          <Skeleton className="h-24 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-lg" />
         ) : status.isError ? (
-          <Alert variant="destructive" className="rounded-2xl">
+          <Alert variant="destructive">
             <AlertTriangle />
             <AlertTitle className="flex items-center justify-between gap-2">
               <span>{copy.common.loadFailed(status.error.message)}</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="rounded-full"
-                onClick={() => void status.refetch()}
-              >
+              <Button type="button" variant="outline" size="xs" onClick={() => void status.refetch()}>
                 {copy.common.retry}
               </Button>
             </AlertTitle>
@@ -134,7 +127,7 @@ export function AboutSection() {
       </div>
 
       {/* Danger zone: Clear all local raw sessions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-destructive/7 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/[0.06] px-4 py-3">
         <span className="text-[13.5px] font-medium text-destructive">{t.clearRaw}</span>
         <AlertDialog
           open={clearDialogOpen}
@@ -151,7 +144,7 @@ export function AboutSection() {
                 type="button"
                 variant="destructive"
                 size="xs"
-                className="pressable shrink-0 rounded-full px-3.5"
+                className="shrink-0"
                 disabled={clearRawMutation.isPending}
               >
                 {clearRawMutation.isPending ? (
@@ -169,12 +162,12 @@ export function AboutSection() {
               <AlertDialogDescription>{t.clearRawConfirmBody}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="rounded-full" disabled={clearRawMutation.isPending}>
+              <AlertDialogCancel size="sm" disabled={clearRawMutation.isPending}>
                 {copy.common.cancel}
               </AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
-                className="pressable rounded-full"
+                size="sm"
                 disabled={clearRawMutation.isPending}
                 onClick={() =>
                   clearRawMutation.mutate(undefined, {

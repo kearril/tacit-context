@@ -19,6 +19,8 @@ export const queryKeys = {
   rawSessions: ["raw-sessions"] as const,
   rawTranscriptPrefix: ["raw-transcript"] as const,
   rawTranscript: (id: string | null) => ["raw-transcript", id] as const,
+  rawOutlinePrefix: ["raw-outline"] as const,
+  rawOutline: (id: string | null) => ["raw-outline", id] as const,
   settings: ["settings"] as const,
   logs: ["logs"] as const,
   serviceLogsPrefix: ["service-logs"] as const,
@@ -77,6 +79,7 @@ export function useSyncMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.pagePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix });
     },
   });
 }
@@ -99,6 +102,7 @@ export function useRawScanMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
     onSettled: () => {
@@ -118,6 +122,7 @@ export function useClearRawMutation() {
     onSuccess: (_res, target) => {
       if (target?.id) {
         qc.removeQueries({ queryKey: queryKeys.rawTranscript(target.id) });
+        qc.removeQueries({ queryKey: queryKeys.rawOutline(target.id) });
         qc.setQueryData<components["schemas"]["RawSessionsReply"]>(queryKeys.rawSessions, (prev) => {
           if (!prev) return prev;
           const sessions = prev.sessions.filter((s) => s.id !== target.id);
@@ -128,6 +133,7 @@ export function useClearRawMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
+      void qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
@@ -305,6 +311,7 @@ export function useServiceRestart() {
             qc.invalidateQueries({ queryKey: queryKeys.pagePrefix }),
             qc.invalidateQueries({ queryKey: queryKeys.rawSessions }),
             qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix }),
+            qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix }),
             qc.invalidateQueries({ queryKey: queryKeys.logs }),
             qc.invalidateQueries({ queryKey: queryKeys.todayWarnings }),
           ]);
