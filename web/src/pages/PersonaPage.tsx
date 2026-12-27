@@ -17,12 +17,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { clientDisplayName, copy } from "@/copy";
 import {
   filterPersonaSections,
-  serializePersonaSections,
-  splitPersona,
   type PersonaApplyTag,
   type PersonaApplyTags,
   type PersonaSectionBlock,
-} from "@/lib/format";
+  serializePersonaSections,
+  splitPersona,
+} from "@/lib/persona";
 import { NAV_PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 

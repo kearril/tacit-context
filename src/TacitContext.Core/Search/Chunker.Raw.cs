@@ -21,7 +21,7 @@ internal static partial class Chunker
     private const int ShortFollowUpCarryLength = 160;
     internal const int MaxToolFtsLength = 1500;
 
-    private sealed record ParsedEntry(string Role, int LineNumber, string? Ts, string Text);
+    internal sealed record ParsedTranscriptLine(int LineNumber, string Role, string? Ts, string Text);
 
     private sealed record ExchangeItem(
         bool IsTool,
@@ -36,7 +36,7 @@ internal static partial class Chunker
 
     private sealed class ExchangeGroup
     {
-        public List<ParsedEntry> Entries { get; } = [];
+        public List<ParsedTranscriptLine> Entries { get; } = [];
         public bool HasDialogue { get; set; }
         public string? UserText { get; set; }
         public string? LastDialogueRole { get; set; }
@@ -48,7 +48,19 @@ internal static partial class Chunker
 
     public static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<string> jsonl)
     {
-        var (rawGroups, exchanges) = ParseExchangeGroups(jsonl);
+        var parsedLines = new List<ParsedTranscriptLine>(jsonl.Count);
+        for (var i = 0; i < jsonl.Count; i++)
+        {
+            if (ParseLine(jsonl[i], i + 1) is { } parsed)
+                parsedLines.Add(parsed);
+        }
+
+        return TranscriptWithExchanges(parsedLines);
+    }
+
+    internal static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<ParsedTranscriptLine> parsedLines)
+    {
+        var (rawGroups, exchanges) = ParseExchangeGroups(parsedLines);
         var dialogueGroups = MergeToolOnlyGroups(rawGroups);
         if (dialogueGroups.Count == 0)
             return new TranscriptChunkResult([], exchanges);
@@ -119,7 +131,7 @@ internal static partial class Chunker
         prevTail is { Length: > 0 }
         && group.UserText is { Length: > 0 and <= ShortFollowUpMaxChars };
 
-    private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<string> jsonl)
+    private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<ParsedTranscriptLine> parsedLines)
     {
         var groups = new List<ExchangeGroup>();
         var exchanges = new List<RawExchange>();
@@ -150,15 +162,9 @@ internal static partial class Chunker
             hasOpenTurn = false;
         }
 
-        for (var i = 0; i < jsonl.Count; i++)
+        foreach (var parsed in parsedLines)
         {
-            var rawLine = jsonl[i];
-            var lineNumber = i + 1;
-            if (rawLine.Trim().Length == 0)
-                continue;
-
-            if (ParseLine(rawLine) is not { } parsed)
-                continue;
+            var lineNumber = parsed.LineNumber;
 
             if (parsed.Role == "user")
             {
@@ -176,7 +182,7 @@ internal static partial class Chunker
                 groups.Add(current);
                 if (parsed.Text.Length > 0)
                 {
-                    current.Entries.Add(new ParsedEntry("user", lineNumber, parsed.Ts, parsed.Text));
+                    current.Entries.Add(parsed);
                     current.HasDialogue = true;
                     current.UserText = parsed.Text;
                     current.LastDialogueRole = "user";
@@ -215,7 +221,7 @@ internal static partial class Chunker
             {
                 turnToolCount++;
                 if (parsed.Text.Length > 0)
-                    current.Entries.Add(new ParsedEntry("tool", lineNumber, parsed.Ts, parsed.Text));
+                    current.Entries.Add(parsed);
             }
             else if (parsed.Role == "assistant")
             {
@@ -224,7 +230,7 @@ internal static partial class Chunker
                     turnAssistantChars += parsed.Text.Length;
                     if (TranscriptScanner.PreviewFirstLine(parsed.Text, TranscriptScanner.OutlinePreviewLength) is { } preview)
                         turnAssistantPreview = preview;
-                    current.Entries.Add(new ParsedEntry("assistant", lineNumber, parsed.Ts, parsed.Text));
+                    current.Entries.Add(parsed);
                     current.HasDialogue = true;
                     current.LastDialogueRole = "assistant";
                     current.LastDialogueText = parsed.Text;
@@ -234,7 +240,7 @@ internal static partial class Chunker
             {
                 // Non-standard speaker roles (e.g. named participants in multi-party transcripts) stay indexed in chunks
                 // without creating turns in raw_exchanges, keeping raw_exchanges aligned with TranscriptScanner.
-                current.Entries.Add(new ParsedEntry(parsed.Role, lineNumber, parsed.Ts, parsed.Text));
+                current.Entries.Add(parsed);
                 current.HasDialogue = true;
                 current.LastDialogueRole = parsed.Role;
                 current.LastDialogueText = parsed.Text;
@@ -248,7 +254,7 @@ internal static partial class Chunker
     private static List<ExchangeGroup> MergeToolOnlyGroups(List<ExchangeGroup> rawGroups)
     {
         var result = new List<ExchangeGroup>();
-        List<ParsedEntry>? leadingTools = null;
+        List<ParsedTranscriptLine>? leadingTools = null;
 
         foreach (var group in rawGroups)
         {
@@ -705,7 +711,31 @@ internal static partial class Chunker
         return text[..cut].TrimEnd();
     }
 
-    private static (string Role, string? Ts, string Text)? ParseLine(string line)
+    internal static ParsedTranscriptLine? ToParsedLine(JsonElement record, int lineNumber, string? role, string? normalizedTs)
+    {
+        if (record.ValueKind != JsonValueKind.Object || role is null or "meta")
+            return null;
+        if (role == "tool")
+        {
+            var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
+            return new ParsedTranscriptLine(lineNumber, "tool", normalizedTs, summary);
+        }
+        if (role is "user" or "assistant")
+        {
+            var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
+                ? said.GetString()?.Trim() ?? ""
+                : "";
+            return new ParsedTranscriptLine(lineNumber, role, normalizedTs, words);
+        }
+        if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
+        {
+            var words = otherText.GetString()?.Trim() ?? "";
+            return new ParsedTranscriptLine(lineNumber, role, normalizedTs, words);
+        }
+        return null;
+    }
+
+    private static ParsedTranscriptLine? ParseLine(string line, int lineNumber)
     {
         if (line.Trim().Length == 0)
             return null;
@@ -721,24 +751,7 @@ internal static partial class Chunker
             var ts = record.TryGetProperty("ts", out var t) && t.ValueKind == JsonValueKind.String
                 ? TranscriptCollector.NormalizeTimestamp(t.GetString())
                 : null;
-            if (role == "tool")
-            {
-                var summary = record.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()?.Trim() ?? "" : "";
-                return ("tool", ts, summary);
-            }
-            if (role is "user" or "assistant")
-            {
-                var words = record.TryGetProperty("text", out var said) && said.ValueKind == JsonValueKind.String
-                    ? said.GetString()?.Trim() ?? ""
-                    : "";
-                return (role, ts, words);
-            }
-            if (role.Length > 0 && record.TryGetProperty("text", out var otherText) && otherText.ValueKind == JsonValueKind.String)
-            {
-                var words = otherText.GetString()?.Trim() ?? "";
-                return (role, ts, words);
-            }
-            return null;
+            return ToParsedLine(record, lineNumber, role, ts);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {

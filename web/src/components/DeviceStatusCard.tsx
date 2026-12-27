@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowRight, Database, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
 import { Link } from "react-router";
 import type { components } from "@/api/schema";
-import { VectorCoverageRing } from "@/components/OverviewCharts";
+import { VectorCoverageRing } from "@/components/charts/VectorCoverageRing";
 import { StatusDot } from "@/components/StatusIndicator";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
