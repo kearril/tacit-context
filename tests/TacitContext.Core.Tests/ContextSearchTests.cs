@@ -291,7 +291,9 @@ public sealed class ContextSearchTests : IDisposable
             (texts, ct) =>
             {
                 embedCalls++;
-                return EmbedAsync(texts, ct);
+                return texts is ["semanticprobe"]
+                    ? EmbedAsync(["Use Valkey for the session cache."], ct)
+                    : EmbedAsync(texts, ct);
             },
             (state, instructions, options, ct) =>
             {
@@ -319,6 +321,21 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Equal(expectedNotes, raw.Notes);
         Assert.Equal(hasDecision, pages.Items[0].Probability.HasValue);
         Assert.Equal(hasDecision, raw.Items[0].Probability.HasValue);
+
+        if (hasEmbedding)
+        {
+            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
+            var vectorPages = await search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
+            var vectorRaw = await search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
+
+            Assert.Equal("valkey", Assert.Single(vectorPages.Items).Slug);
+            Assert.Single(vectorRaw.Items);
+            Assert.Equal(4, embedCalls);
+            Assert.Equal(expectedNotes, vectorPages.Notes);
+            Assert.Equal(expectedNotes, vectorRaw.Notes);
+            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
+            Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
+        }
     }
 
     [Fact]

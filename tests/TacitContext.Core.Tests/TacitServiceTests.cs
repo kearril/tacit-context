@@ -339,14 +339,16 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
 
         var embedCalls = 0;
         var decideCalls = 0;
+        Task<float[][]?> EmbedStub(IReadOnlyList<string> texts, CancellationToken _) =>
+            Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray());
         await using var service = new TacitService(
             settings,
             _home.Clock,
             NullLogger.Instance,
-            (texts, _) =>
+            (texts, ct) =>
             {
                 embedCalls++;
-                return Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray());
+                return EmbedStub(texts, ct);
             },
             (_, _, options, _) =>
             {
@@ -357,6 +359,8 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
                 return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
             });
         service.Index.SyncAll();
+        if (hasEmbedding)
+            await service.Index.FillVectorsAsync(EmbedStub, CancellationToken.None);
 
         var pageAnswer = await service.Search.SearchPagesAsync("Valkey", 5, CancellationToken.None);
         var rawAnswer = await service.Search.SearchRawAsync("Valkey", 5, CancellationToken.None);
@@ -376,6 +380,25 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
 
         Assert.Equal(hasDecision, pageAnswer.Items[0].Probability.HasValue);
         Assert.Equal(hasDecision, rawAnswer.Items[0].Probability.HasValue);
+
+        if (hasEmbedding)
+        {
+            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
+            var vectorPages = await service.Search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
+            var vectorRaw = await service.Search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
+
+            Assert.Equal("cache", Assert.Single(vectorPages.Items).Slug);
+            Assert.Single(vectorRaw.Items);
+            Assert.Equal(4, embedCalls);
+            Assert.Equal(expectDecisionNote, vectorPages.Notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.Equal(expectDecisionNote, vectorRaw.Notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorPages.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorRaw.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorPages.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorRaw.Notes);
+            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
+            Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
+        }
     }
 
     [Fact]

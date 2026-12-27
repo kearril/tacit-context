@@ -183,6 +183,9 @@ public sealed class InitAndServeTests : IAsyncLifetime
         var pagePath = Path.Combine(Home, "context", "pages", "guide.md");
         Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
         File.WriteAllText(pagePath, "---\ntitle: Guide\nsummary: Setup guide\nupdated: 2026-10-30\n---\n\nAlpha beta guide.\n");
+        var rawPath = Path.Combine(Home, "raw", "workstation", "claude", "2026-10", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(rawPath)!);
+        File.WriteAllText(rawPath, """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"Alpha beta transcript."}""" + "\n");
         using var stop = new CancellationTokenSource();
         var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
         var status = await StatusAsync(_cli.Port);
@@ -205,9 +208,15 @@ public sealed class InitAndServeTests : IAsyncLifetime
         Assert.Contains("Note: full-text only (embedding model not configured).", notes);
         Assert.Contains("Note: unranked (decision model not configured).", notes);
         Assert.Equal(0, pageSearchCli.ExitCode);
+        Assert.Contains("pages/guide.md", pageSearchCli.Stdout, StringComparison.Ordinal);
         Assert.Contains("Note: full-text only (embedding model not configured).", pageSearchCli.Stdout, StringComparison.Ordinal);
         Assert.Contains("Note: unranked (decision model not configured).", pageSearchCli.Stdout, StringComparison.Ordinal);
         Assert.Equal(0, rawSearchCli.ExitCode);
+        Assert.Contains("raw:", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Alpha beta transcript.", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: full-text only (embedding model not configured).", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: unranked (decision model not configured).", rawSearchCli.Stdout, StringComparison.Ordinal);
     }
 
     private static StringContent Body(string json) => new(json, System.Text.Encoding.UTF8, "application/json");

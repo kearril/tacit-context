@@ -6,7 +6,6 @@ namespace TacitContext.Core.Index;
 /// <summary>One normalized clause of a lexical `raw find` query.</summary>
 internal sealed record FindClause(
     string FtsExpression,
-    bool NeedsParensInOr,
     bool IsSinglePhrase,
     bool IsTrailingPrefix,
     IReadOnlyList<string> BodyTerms,
@@ -71,7 +70,7 @@ internal static class IndexText
             return null;
 
         var fts = matchAny
-            ? string.Join(" OR ", clauses.Select(clause => clause.NeedsParensInOr ? $"({clause.FtsExpression})" : clause.FtsExpression))
+            ? string.Join(" OR ", clauses.Select(clause => !clause.IsSinglePhrase ? $"({clause.FtsExpression})" : clause.FtsExpression))
             : string.Join(" AND ", clauses.Select(clause => clause.FtsExpression));
 
         return new FindQuery(fts, clauses);
@@ -207,7 +206,6 @@ internal static class IndexText
         var expression = Phrase(string.Join(' ', phraseTokens)) + (trailingSingleCjk ? "*" : "");
         return new FindClause(
             expression,
-            NeedsParensInOr: false,
             IsSinglePhrase: true,
             IsTrailingPrefix: trailingSingleCjk,
             bodyTerms,
@@ -275,7 +273,6 @@ internal static class IndexText
 
         return new FindClause(
             string.Join(" AND ", parts),
-            NeedsParensInOr: parts.Count > 1,
             IsSinglePhrase: parts.Count == 1,
             IsTrailingPrefix: lastPartIsPrefix,
             bodyTerms,
