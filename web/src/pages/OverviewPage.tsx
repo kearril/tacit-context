@@ -50,10 +50,11 @@ export function OverviewPage() {
   const ctx = status.data?.context;
   const shouldRevealMetrics = Boolean(ctx) || rawQuery.isSuccess || pagesQuery.isSuccess;
   const prefersReducedMotion = usePrefersReducedMotion();
-  const [metricsRevealed, setMetricsRevealed] = useState(false);
+  const [animateOnMount] = useState(() => !shouldRevealMetrics);
+  const [metricsRevealed, setMetricsRevealed] = useState(() => shouldRevealMetrics);
 
   useEffect(() => {
-    if (!shouldRevealMetrics) return;
+    if (!shouldRevealMetrics || metricsRevealed) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => setMetricsRevealed(true));
@@ -62,7 +63,7 @@ export function OverviewPage() {
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [shouldRevealMetrics]);
+  }, [shouldRevealMetrics, metricsRevealed]);
 
   const showMetricValues = metricsRevealed || prefersReducedMotion;
   const warningCount = warnings.data?.count ?? 0;
@@ -151,7 +152,13 @@ export function OverviewPage() {
             {rawQuery.isPending && pagesQuery.isPending ? (
               <Skeleton className="h-[322px] w-full rounded-2xl" />
             ) : (
-              <ActivityTrendChart sessions={sessions} pages={pages} context={ctx} showValues={showMetricValues} />
+              <ActivityTrendChart
+                sessions={sessions}
+                pages={pages}
+                context={ctx}
+                showValues={showMetricValues}
+                animateOnMount={animateOnMount}
+              />
             )}
           </div>
 
@@ -159,7 +166,7 @@ export function OverviewPage() {
             {rawQuery.isPending ? (
               <Skeleton className="h-[322px] w-full rounded-2xl" />
             ) : (
-              <MemoryBreakdownChart sessions={sessions} showValues={showMetricValues} />
+              <MemoryBreakdownChart sessions={sessions} showValues={showMetricValues} animateOnMount={animateOnMount} />
             )}
           </div>
         </div>

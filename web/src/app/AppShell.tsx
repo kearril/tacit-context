@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { AnimatePresence, LazyMotion, MotionConfig, domMax, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router";
 import { Toaster, toast } from "sonner";
 import { api, call } from "@/api/client";
@@ -23,6 +23,7 @@ import { JELLY_SPRING, NAV_PILL_SPRING, VIEW_SWAP_ENTER, VIEW_SWAP_EXIT, VIEW_SW
 import { PROJECT_URL, paths } from "@/lib/routes";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { preloadAllRoutes, preloadRoute } from "./route-loaders";
 
 function routeGroupKey(pathname: string): string {
   const first = pathname.split("/").filter(Boolean)[0];
@@ -55,21 +56,74 @@ function RouteSwapLayer({ children }: { readonly children: ReactNode }) {
   );
 }
 
-export function AppShell() {
-  const location = useLocation();
-  const status = useStatus();
-  const warnings = useTodayWarnings();
-  const { resolved } = useTheme();
-  const warningCount = warnings.data?.count ?? 0;
+function TopNav({ pathname, warningCount }: { readonly pathname: string; readonly warningCount: number }) {
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
-  const outlet = useOutlet();
-  const topRouteKey = routeGroupKey(location.pathname);
+  return (
+    <nav
+      aria-label={copy.nav.label}
+      className="jade-glass pointer-events-auto relative inline-flex h-11 items-center gap-0.5 justify-self-center rounded-full p-1"
+    >
+      {MAIN_NAV.map(({ to, label, icon: Icon, end }) => {
+        const active = end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
+        const iconActive = active || hoveredNav === to;
+        return (
+          <Tooltip key={to}>
+            <TooltipTrigger
+              render={
+                <NavLink
+                  to={to}
+                  end={end}
+                  onMouseEnter={() => {
+                    setHoveredNav(to);
+                    preloadRoute(to);
+                  }}
+                  onFocus={() => preloadRoute(to)}
+                  onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
+                  className={cn(
+                    "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
+                    active
+                      ? "font-semibold text-foreground"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {active && (
+                    <m.span
+                      layoutId="topbar-nav-pill"
+                      transition={NAV_PILL_SPRING}
+                      aria-hidden="true"
+                      className="jade-pill-active pointer-events-none absolute inset-0 z-0 rounded-full"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Icon active={iconActive} className="size-4 shrink-0" />
+                    <span className="sr-only lg:not-sr-only">{label}</span>
+                    {to === paths.settings && warningCount > 0 && (
+                      <span
+                        aria-label={copy.nav.todayWarningsAria(warningCount)}
+                        className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/18 px-1 font-mono text-[10.5px] font-semibold text-status-warn tabular-nums"
+                      >
+                        {warningCount}
+                      </span>
+                    )}
+                  </span>
+                </NavLink>
+              }
+            />
+            <TooltipContent side="bottom" className="lg:hidden">
+              {label}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </nav>
+  );
+}
 
+function VersionUpdatePill({ version }: { readonly version: string }) {
   const updateCheck = useMutation({
     mutationFn: () => call(api.GET("/api/update-check", { params: { query: { refresh: true } } })),
     onSuccess: (data) => {
-      const currentVersion = status.data?.version;
-      if (currentVersion && isNewerVersion(data.latestVersion, currentVersion)) {
+      if (isNewerVersion(data.latestVersion, version)) {
         const releaseUrl = data.releaseUrl;
         const safeUrl = releaseUrl && /^https?:\/\//i.test(releaseUrl) ? releaseUrl : null;
         toast.info(
@@ -91,6 +145,44 @@ export function AppShell() {
       toast.error(copy.about.checkFailed(err instanceof Error ? err.message : String(err)));
     },
   });
+
+  return (
+    <TooltipHint content={updateCheck.isPending ? copy.about.checking : copy.nav.versionTip} side="bottom">
+      <button
+        type="button"
+        disabled={updateCheck.isPending}
+        aria-label={`v${version} · ${updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}`}
+        onClick={() => updateCheck.mutate()}
+        className="jade-glass pressable hidden h-9 max-w-[184px] shrink-0 items-center gap-1.5 rounded-full px-3 font-mono text-[12px] font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-80 xl:inline-flex"
+      >
+        {updateCheck.isPending && <Spinner className="size-3 shrink-0 text-primary" />}
+        <span className="truncate">{`v${version}`}</span>
+      </button>
+    </TooltipHint>
+  );
+}
+
+export function AppShell() {
+  const location = useLocation();
+  const status = useStatus();
+  const warnings = useTodayWarnings();
+  const { resolved } = useTheme();
+  const warningCount = warnings.data?.count ?? 0;
+  const outlet = useOutlet();
+  const topRouteKey = routeGroupKey(location.pathname);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(preloadAllRoutes, { timeout: 2_000 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preloadAllRoutes, 800);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   return (
     <LazyMotion features={domMax}>
@@ -139,81 +231,11 @@ export function AppShell() {
               </div>
 
               {/* Center: Floating 6-route jade pill navigation */}
-              <nav
-                aria-label={copy.nav.label}
-                className="jade-glass pointer-events-auto relative inline-flex h-11 items-center gap-0.5 justify-self-center rounded-full p-1"
-              >
-                {MAIN_NAV.map(({ to, label, icon: Icon, end }) => {
-                  const active = end
-                    ? location.pathname === to
-                    : location.pathname === to || location.pathname.startsWith(`${to}/`);
-                  const iconActive = active || hoveredNav === to;
-                  return (
-                    <Tooltip key={to}>
-                      <TooltipTrigger
-                        render={
-                          <NavLink
-                            to={to}
-                            end={end}
-                            onMouseEnter={() => setHoveredNav(to)}
-                            onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
-                            className={cn(
-                              "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
-                              active
-                                ? "font-semibold text-foreground"
-                                : "font-medium text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {active && (
-                              <m.span
-                                layoutId="topbar-nav-pill"
-                                transition={NAV_PILL_SPRING}
-                                aria-hidden="true"
-                                className="jade-pill-active pointer-events-none absolute inset-0 z-0 rounded-full"
-                              />
-                            )}
-                            <span className="relative z-10 inline-flex items-center gap-1.5">
-                              <Icon active={iconActive} className="size-4 shrink-0" />
-                              <span className="sr-only lg:not-sr-only">{label}</span>
-                              {to === paths.settings && warningCount > 0 && (
-                                <span
-                                  aria-label={copy.nav.todayWarningsAria(warningCount)}
-                                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warn/18 px-1 font-mono text-[10.5px] font-semibold text-status-warn tabular-nums"
-                                >
-                                  {warningCount}
-                                </span>
-                              )}
-                            </span>
-                          </NavLink>
-                        }
-                      />
-                      <TooltipContent side="bottom" className="lg:hidden">
-                        {label}
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </nav>
+              <TopNav pathname={location.pathname} warningCount={warningCount} />
 
               {/* Right: Independent Version Pill + GitHub + Theme Toggle */}
               <div className="pointer-events-auto flex items-center gap-2 justify-self-end">
-                {status.data?.version && (
-                  <TooltipHint
-                    content={updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}
-                    side="bottom"
-                  >
-                    <button
-                      type="button"
-                      disabled={updateCheck.isPending}
-                      aria-label={`v${status.data.version} · ${updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}`}
-                      onClick={() => updateCheck.mutate()}
-                      className="jade-glass pressable hidden h-9 max-w-[184px] shrink-0 items-center gap-1.5 rounded-full px-3 font-mono text-[12px] font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-80 xl:inline-flex"
-                    >
-                      {updateCheck.isPending && <Spinner className="size-3 shrink-0 text-primary" />}
-                      <span className="truncate">{`v${status.data.version}`}</span>
-                    </button>
-                  </TooltipHint>
-                )}
+                {status.data?.version && <VersionUpdatePill version={status.data.version} />}
                 <TooltipHint content={copy.about.github} side="bottom">
                   <m.a
                     href={PROJECT_URL}

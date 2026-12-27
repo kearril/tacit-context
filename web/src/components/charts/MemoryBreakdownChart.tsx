@@ -156,14 +156,18 @@ function buildBreakdown(
 export function MemoryBreakdownChart({
   sessions,
   showValues,
+  animateOnMount = true,
 }: {
   readonly sessions: readonly RawItem[];
   readonly showValues: boolean;
+  readonly animateOnMount?: boolean;
 }) {
   const navigate = useNavigate();
   const [tab, setTab] = useState<BreakdownTab>("project");
+  const [interacted, setInteracted] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
+  const chartAnimated = !prefersReducedMotion && (animateOnMount || interacted);
 
   const clientData = useMemo(
     () =>
@@ -244,6 +248,7 @@ export function MemoryBreakdownChart({
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
+                  setInteracted(true);
                   setTab(item.id);
                   setHoveredKey(null);
                 }}
@@ -299,8 +304,8 @@ export function MemoryBreakdownChart({
                   dataKey="sessions"
                   barSize={16}
                   radius={[0, 6, 6, 0]}
-                  isAnimationActive={!prefersReducedMotion}
-                  animationDuration={420}
+                  isAnimationActive={chartAnimated}
+                  animationDuration={280}
                 >
                   {projectData.map((entry, idx) => (
                     <Cell key={entry.key} fill={idx === 0 ? "var(--chart-1)" : "var(--chart-2)"} fillOpacity={0.86} />
@@ -332,8 +337,8 @@ export function MemoryBreakdownChart({
                 paddingAngle={donutItems.length > 1 ? 3 : 0}
                 cornerRadius={5}
                 stroke="none"
-                isAnimationActive={!prefersReducedMotion}
-                animationDuration={420}
+                isAnimationActive={chartAnimated}
+                animationDuration={280}
                 onMouseEnter={(_, idx) => setHoveredKey(donutItems[idx]?.key ?? null)}
                 onMouseLeave={() => setHoveredKey(null)}
               >

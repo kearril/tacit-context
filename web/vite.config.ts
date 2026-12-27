@@ -116,23 +116,28 @@ export default defineConfig(({ command }) => {
           codeSplitting: {
             groups: [
               {
+                name: "vendor-react",
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack|clsx|tailwind-merge|class-variance-authority)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: "vendor-ui",
+                test: /[\\/]node_modules[\\/](@base-ui|lucide-react|sonner)[\\/]/,
+                priority: 35,
+              },
+              {
+                name: "vendor-motion",
+                test: /[\\/]node_modules[\\/](motion|motion-dom|motion-utils|@number-flow)[\\/]/,
+                priority: 30,
+              },
+              {
                 name: "vendor-charts",
                 test: /[\\/]node_modules[\\/](recharts|d3-|victory-vendor|decimal\.js-light|eventemitter3)/,
-                priority: 30,
+                priority: 20,
               },
               {
                 name: "vendor-markdown",
                 test: /[\\/]node_modules[\\/](react-markdown|remark-|rehype-|mdast-|micromark|hast-|unist-|vfile|property-information|space-separated-tokens|comma-separated-tokens|devlop|decode-named-character-reference|character-entities)/,
-                priority: 25,
-              },
-              {
-                name: "vendor-motion",
-                test: /[\\/]node_modules[\\/](motion|motion-dom|motion-utils|@number-flow)/,
-                priority: 20,
-              },
-              {
-                name: "vendor-react",
-                test: /[\\/]node_modules[\\/](react|react-dom|react-router|@tanstack|@base-ui|lucide-react|sonner)/,
                 priority: 15,
               },
             ],

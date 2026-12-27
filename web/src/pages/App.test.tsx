@@ -1096,7 +1096,7 @@ describe("TacitContext Web UI", () => {
     renderAt("/");
 
     // Device status card surfaces capture error in the bottom notice bar and expands extra notices in a popover.
-    const devicePanel = screen.getByLabelText("概览");
+    const devicePanel = await screen.findByLabelText("概览");
     expect(await within(devicePanel).findByText("Claude Code 采集异常")).toBeTruthy();
     const moreNoticesBtn = await within(devicePanel).findByRole("button", { name: "查看其余 1 项运行提醒" });
     await user.click(moreNoticesBtn);

@@ -93,15 +93,19 @@ export function ActivityTrendChart({
   pages,
   context,
   showValues,
+  animateOnMount = true,
 }: {
   readonly sessions: readonly RawItem[];
   readonly pages: readonly PageItem[];
   readonly context: ContextStatus | undefined;
   readonly showValues: boolean;
+  readonly animateOnMount?: boolean;
 }) {
   const [metric, setMetric] = useState<TrendMetric>("sessions");
+  const [interacted, setInteracted] = useState(false);
   const prefersReducedMotion = usePrefersReducedMotion();
   const gradientId = useId();
+  const chartAnimated = !prefersReducedMotion && (animateOnMount || interacted);
 
   const { series, recent30Added, hasAnyData } = useMemo(() => {
     const today = dateKey(new Date());
@@ -217,7 +221,10 @@ export function ActivityTrendChart({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setMetric(item.id)}
+                onClick={() => {
+                  setInteracted(true);
+                  setMetric(item.id);
+                }}
                 className={cn(
                   "relative rounded-md px-2 py-0.5 text-[11.5px] font-medium transition-colors",
                   active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -340,8 +347,8 @@ export function ActivityTrendChart({
                 strokeWidth={2}
                 fill={`url(#${gradientId})`}
                 activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)", fill: strokeColor }}
-                isAnimationActive={!prefersReducedMotion}
-                animationDuration={460}
+                isAnimationActive={chartAnimated}
+                animationDuration={320}
               />
             </AreaChart>
           </ResponsiveContainer>
