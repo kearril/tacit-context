@@ -1,89 +1,156 @@
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { copy } from "@/copy";
-import { CardHeader } from "./CardHeader";
-import type { Problems, SettingsForm } from "./draft";
+import { CardHeader, InfoHint } from "./CardHeader";
+import type { Problem, Problems, SettingsDocument, SettingsForm } from "./draft";
 import { problemMessage } from "./problemMessage";
 
 const f = copy.settings.fields;
 const s = copy.settings.sections;
+const d = copy.settings.descriptions;
+
+function SettingRow({
+  id,
+  label,
+  codeKey,
+  description,
+  defaultHint,
+  value,
+  inputMode,
+  unit,
+  problem,
+  onChange,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly codeKey: string;
+  readonly description: string;
+  readonly defaultHint: string;
+  readonly value: string;
+  readonly inputMode: "numeric" | "decimal";
+  readonly unit?: string;
+  readonly problem: Problem | undefined;
+  readonly onChange: (next: string) => void;
+}) {
+  const err = problemMessage(problem);
+  return (
+    <div
+      data-invalid={err ? true : undefined}
+      className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-8"
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label htmlFor={id} className="text-[13.5px] font-medium text-foreground">
+            {label}
+          </label>
+          <code className="font-mono text-[11px] text-muted-foreground/80">{codeKey}</code>
+          <InfoHint text={`${description}（${defaultHint}）`} />
+        </div>
+        {err && <FieldError>{err}</FieldError>}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <Input
+          id={id}
+          inputMode={inputMode}
+          value={value}
+          aria-invalid={err ? true : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-24 text-right font-mono tabular-nums"
+        />
+        <span aria-hidden={!unit} className="w-8 text-xs text-muted-foreground">
+          {unit ?? ""}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export function BehaviorCard({
+  document: doc,
   form,
   problems,
   onChange,
 }: {
+  readonly document: SettingsDocument;
   readonly form: SettingsForm;
   readonly problems: Problems;
   readonly onChange: (next: SettingsForm) => void;
 }) {
   return (
-    <section className="panel-surface flex flex-col gap-5 rounded-2xl p-6">
-      <CardHeader title={s.behavior} />
+    <section className="flex flex-col gap-6">
+      <CardHeader title={s.behavior} description={d.behavior} />
 
-      <FieldGroup className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <Field data-invalid={problems.pullMinutes ? true : undefined}>
-          <FieldLabel htmlFor="pull-minutes">{f.pullMinutes}</FieldLabel>
-          <Input
+      <div className="flex flex-col gap-3">
+        <h3 className="text-[13px] font-semibold text-foreground">{f.behaviorGroups.sync}</h3>
+        <div className="flex flex-col divide-y divide-border/45">
+          <SettingRow
             id="pull-minutes"
-            inputMode="numeric"
+            label={f.pullMinutes}
+            codeKey="pullMinutes"
+            description={f.pullMinutesDesc}
+            defaultHint={f.defaultValue(`${doc.pullMinutes.default} ${f.unitMinutes}`)}
             value={form.pullMinutes}
-            aria-invalid={problems.pullMinutes ? true : undefined}
-            onChange={(e) => onChange({ ...form, pullMinutes: e.target.value })}
+            inputMode="numeric"
+            unit={f.unitMinutes}
+            problem={problems.pullMinutes}
+            onChange={(pullMinutes) => onChange({ ...form, pullMinutes })}
           />
-          {problems.pullMinutes && <FieldError>{problemMessage(problems.pullMinutes)}</FieldError>}
-        </Field>
-
-        <Field data-invalid={problems.scanMinutes ? true : undefined}>
-          <FieldLabel htmlFor="scan-minutes">{f.scanMinutes}</FieldLabel>
-          <Input
+          <SettingRow
             id="scan-minutes"
-            inputMode="numeric"
+            label={f.scanMinutes}
+            codeKey="scanMinutes"
+            description={f.scanMinutesDesc}
+            defaultHint={f.defaultValue(`${doc.scanMinutes.default} ${f.unitMinutes}`)}
             value={form.scanMinutes}
-            aria-invalid={problems.scanMinutes ? true : undefined}
-            onChange={(e) => onChange({ ...form, scanMinutes: e.target.value })}
+            inputMode="numeric"
+            unit={f.unitMinutes}
+            problem={problems.scanMinutes}
+            onChange={(scanMinutes) => onChange({ ...form, scanMinutes })}
           />
-          {problems.scanMinutes && <FieldError>{problemMessage(problems.scanMinutes)}</FieldError>}
-        </Field>
-
-        <Field className="sm:col-span-2" data-invalid={problems.idleMinutes ? true : undefined}>
-          <FieldLabel htmlFor="idle-minutes">{f.idleMinutes}</FieldLabel>
-          <Input
+          <SettingRow
             id="idle-minutes"
-            inputMode="numeric"
+            label={f.idleMinutes}
+            codeKey="idleMinutes"
+            description={f.idleMinutesDesc}
+            defaultHint={f.defaultValue(`${doc.idleMinutes.default} ${f.unitMinutes}`)}
             value={form.idleMinutes}
-            aria-invalid={problems.idleMinutes ? true : undefined}
-            onChange={(e) => onChange({ ...form, idleMinutes: e.target.value })}
-          />
-          {problems.idleMinutes && <FieldError>{problemMessage(problems.idleMinutes)}</FieldError>}
-        </Field>
-      </FieldGroup>
-
-      <FieldGroup className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <Field data-invalid={problems.topK ? true : undefined}>
-          <FieldLabel htmlFor="top-k">{f.topK}</FieldLabel>
-          <Input
-            id="top-k"
             inputMode="numeric"
-            value={form.topK}
-            aria-invalid={problems.topK ? true : undefined}
-            onChange={(e) => onChange({ ...form, topK: e.target.value })}
+            unit={f.unitMinutes}
+            problem={problems.idleMinutes}
+            onChange={(idleMinutes) => onChange({ ...form, idleMinutes })}
           />
-          {problems.topK && <FieldError>{problemMessage(problems.topK)}</FieldError>}
-        </Field>
+        </div>
+      </div>
 
-        <Field data-invalid={problems.abstainThreshold ? true : undefined}>
-          <FieldLabel htmlFor="abstain-threshold">{f.abstainThreshold}</FieldLabel>
-          <Input
-            id="abstain-threshold"
-            inputMode="decimal"
-            value={form.abstainThreshold}
-            aria-invalid={problems.abstainThreshold ? true : undefined}
-            onChange={(e) => onChange({ ...form, abstainThreshold: e.target.value })}
+      <div className="flex flex-col gap-3 border-t border-border/55 pt-6">
+        <h3 className="text-[13px] font-semibold text-foreground">{f.behaviorGroups.retrieval}</h3>
+        <div className="flex flex-col divide-y divide-border/45">
+          <SettingRow
+            id="top-k"
+            label={f.topK}
+            codeKey="topK"
+            description={f.topKDesc}
+            defaultHint={f.defaultValue(`${doc.topK.default} ${f.unitItems}`)}
+            value={form.topK}
+            inputMode="numeric"
+            unit={f.unitItems}
+            problem={problems.topK}
+            onChange={(topK) => onChange({ ...form, topK })}
           />
-          {problems.abstainThreshold && <FieldError>{problemMessage(problems.abstainThreshold)}</FieldError>}
-        </Field>
-      </FieldGroup>
+          <SettingRow
+            id="abstain-threshold"
+            label={f.abstainThreshold}
+            codeKey="abstainThreshold"
+            description={f.abstainThresholdDesc}
+            defaultHint={f.defaultValue(doc.abstainThreshold.default)}
+            value={form.abstainThreshold}
+            inputMode="decimal"
+            problem={problems.abstainThreshold}
+            onChange={(abstainThreshold) => onChange({ ...form, abstainThreshold })}
+          />
+        </div>
+      </div>
     </section>
   );
 }

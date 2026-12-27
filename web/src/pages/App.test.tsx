@@ -7,7 +7,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { components } from "@/api/schema";
 import { routes } from "@/app/router";
-import { dateKey, shiftDateKey } from "@/lib/format";
+import { dateKey, formatClock, shiftDateKey } from "@/lib/format";
 import { resetThemeForTest } from "@/lib/theme";
 
 type TacitStatus = components["schemas"]["TacitStatus"];
@@ -867,22 +867,27 @@ describe("TacitContext Web UI", () => {
     await waitFor(() => expect(screen.queryByRole("link", { name: /Build new web interface/ })).toBeNull());
   });
 
-  it("handles unified settings bento edits, client modal editing, probe output, 409 reload, save, restart polling and log filtering", async () => {
+  it("handles grouped settings edits, client modal editing, probe output, 409 reload, save, restart polling and log filtering", async () => {
     const user = userEvent.setup();
     renderAt("/settings");
 
+    const settingsNav = await screen.findByRole("navigation", { name: "设置分组" });
+
+    // General / Identity section loads by default
     const descInput = await screen.findByLabelText("本机说明");
     await user.clear(descInput);
     await user.type(descInput, "Updated dev box");
 
-    // Verify topK and abstainThreshold allow free keyboard editing (clearing & decimal entry)
-    const abstainInput = screen.getByLabelText("决策弃答阈值（abstainThreshold）");
+    // Switch to Behavior section and verify topK / abstainThreshold allow free keyboard editing
+    await user.click(within(settingsNav).getByRole("button", { name: "同步与策略" }));
+    const abstainInput = await screen.findByLabelText("决策弃答阈值");
     await user.clear(abstainInput);
     await user.type(abstainInput, "0.75");
     expect((abstainInput as HTMLInputElement).value).toBe("0.75");
 
-    // Open two-step Add Client dialog: step 1 picker (presets + custom) -> step 2 form, cancel without dirtying draft
-    await user.click(screen.getByRole("button", { name: "新增客户端" }));
+    // Switch to Clients section and open two-step Add Client dialog
+    await user.click(within(settingsNav).getByRole("button", { name: "客户端接入" }));
+    await user.click(await screen.findByRole("button", { name: "新增客户端" }));
     const pickerDialog = await screen.findByRole("dialog");
     expect(within(pickerDialog).getByRole("button", { name: "自定义" })).toBeTruthy();
 
@@ -916,8 +921,9 @@ describe("TacitContext Web UI", () => {
     await user.click(within(editDialog).getByRole("button", { name: "确定" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Probe embedding model and confirm editing URL clears stale probe output
-    const probeButtons = screen.getAllByRole("button", { name: "探活测试" });
+    // Switch to Models section, probe embedding model and confirm editing URL clears stale probe output
+    await user.click(within(settingsNav).getByRole("button", { name: "辅助模型" }));
+    const probeButtons = await screen.findAllByRole("button", { name: "探活测试" });
     await user.click(probeButtons[0]);
     expect(await screen.findByText(/bge-m3.*42 ms/)).toBeTruthy();
     const embedUrl = screen.getAllByLabelText("接口 URL")[0];
@@ -949,7 +955,8 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByText("服务已完成热重启。")).toBeTruthy();
     expect(backend.status.generation).toBe(2);
 
-    // Logs card is rendered inline on the same page with radiogroup filtering
+    // Switch to Logs section and verify radiogroup filtering
+    await user.click(within(settingsNav).getByRole("button", { name: /运行日志/ }));
     expect(await screen.findByText(/Slow sync/)).toBeTruthy();
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
 
@@ -959,7 +966,7 @@ describe("TacitContext Web UI", () => {
     expect(screen.getByText(/Probe timeout/)).toBeTruthy();
   });
 
-  it("checks updates, copies paths, and confirms/cancels Clear Raw in Settings About card", async () => {
+  it("displays version, copies paths, and confirms/cancels Clear Raw in Settings Maintenance section", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -967,30 +974,81 @@ describe("TacitContext Web UI", () => {
       value: { writeText },
     });
 
-    renderAt("/settings");
+    renderAt("/settings#about");
 
-    const aboutHeading = await screen.findByRole("heading", { name: "关于与数据" });
+    const aboutHeading = await screen.findByRole("heading", { name: "数据与维护" });
     const aboutSection = aboutHeading.closest("section");
     if (!aboutSection) throw new Error("Expected About section wrapper.");
     expect(await within(aboutSection).findByText("v2.1.0")).toBeTruthy();
-    await user.click(within(aboutSection).getByRole("button", { name: "检查更新" }));
-    expect(await within(aboutSection).findByText("发现新版本 2.2.0")).toBeTruthy();
+    expect(within(aboutSection).queryByRole("button", { name: "检查更新" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "复制 config.yaml 路径" }));
     expect(writeText).toHaveBeenCalledWith("/home/dev/.tacit/config.yaml");
 
     // Cancel Clear Raw first
-    await user.click(screen.getByRole("button", { name: "清空原始会话" }));
+    await user.click(within(aboutSection).getByRole("button", { name: "清空" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(backend.clearRawCalled).toBe(0);
 
     // Confirm Clear Raw
-    await user.click(screen.getByRole("button", { name: "清空原始会话" }));
+    await user.click(within(aboutSection).getByRole("button", { name: "清空" }));
     const dialog2 = await screen.findByRole("alertdialog");
     await user.click(within(dialog2).getByRole("button", { name: "确认清空" }));
     expect(await screen.findByText("已清空 12 个原始会话文件")).toBeTruthy();
     expect(backend.clearRawCalled).toBe(1);
+  });
+
+  it("folds interleaved duplicate log entries in latest-timestamp order and expands all timestamps", async () => {
+    const user = userEvent.setup();
+    const today = dateKey(new Date());
+    const t1 = `${today}T08:10:00Z`;
+    const t2 = `${today}T09:30:00Z`;
+    const t3 = `${today}T14:30:00Z`;
+    backend.logDays = {
+      [today]: {
+        date: today,
+        today,
+        next: 0,
+        entries: [
+          { time: t1, level: "warning", message: "Warning A repeated" },
+          { time: t2, level: "error", message: "Error B middle" },
+          { time: t3, level: "warning", message: "Warning A repeated" },
+        ],
+      },
+    };
+
+    renderAt("/settings#logs");
+
+    const logsHeading = await screen.findByRole("heading", { name: "运行日志" });
+    const logsSection = logsHeading.closest("section");
+    if (!logsSection) throw new Error("Expected Logs section wrapper.");
+    await within(logsSection).findByText("Error B middle");
+
+    const items = within(logsSection).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(within(items[0]).getByText("Error B middle")).toBeTruthy();
+    expect(within(items[1]).getByText("Warning A repeated")).toBeTruthy();
+    expect(within(items[1]).getByText(formatClock(t3))).toBeTruthy();
+
+    const expandBtn = within(items[1]).getByRole("button", { name: "展开其余 1 条相同记录" });
+    expect(within(expandBtn).getByText("×2")).toBeTruthy();
+    await user.click(expandBtn);
+    expect(within(items[1]).getByText(formatClock(t1))).toBeTruthy();
+    expect(within(items[1]).getAllByText(formatClock(t3))).toHaveLength(2);
+  });
+
+  it("resets to identity section when navigating to /settings without hash and exposes warning count on logs nav button", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings#logs");
+
+    await screen.findByRole("heading", { name: "运行日志" });
+    const settingsNav = screen.getByRole("navigation", { name: "设置分组" });
+    expect(await within(settingsNav).findByRole("button", { name: /运行日志.*2 条今日日志告警/ })).toBeTruthy();
+
+    const topNav = screen.getByRole("navigation", { name: "主导航" });
+    await user.click(within(topNav).getByRole("link", { name: /设置/ }));
+    expect(await screen.findByRole("heading", { name: "常规与服务" })).toBeTruthy();
   });
 
   it("asks before in-app navigation drops unsaved settings edits", async () => {

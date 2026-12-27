@@ -61,7 +61,7 @@ function TopNav({ pathname, warningCount }: { readonly pathname: string; readonl
   return (
     <nav
       aria-label={copy.nav.label}
-      className="jade-glass pointer-events-auto relative inline-flex h-11 items-center gap-0.5 justify-self-center rounded-full p-1"
+      className="jade-glass pointer-events-auto relative inline-flex h-11 shrink-0 items-center gap-0.5 justify-self-center rounded-full p-1"
     >
       {MAIN_NAV.map(({ to, label, icon: Icon, end }) => {
         const active = end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
@@ -80,7 +80,7 @@ function TopNav({ pathname, warningCount }: { readonly pathname: string; readonl
                   onFocus={() => preloadRoute(to)}
                   onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
                   className={cn(
-                    "relative flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none",
+                    "relative flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none xl:px-3.5",
                     active
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground hover:text-foreground",
@@ -153,7 +153,7 @@ function VersionUpdatePill({ version }: { readonly version: string }) {
         disabled={updateCheck.isPending}
         aria-label={`v${version} · ${updateCheck.isPending ? copy.about.checking : copy.nav.versionTip}`}
         onClick={() => updateCheck.mutate()}
-        className="jade-glass pressable hidden h-9 max-w-[184px] shrink-0 items-center gap-1.5 rounded-full px-3 font-mono text-[12px] font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-80 xl:inline-flex"
+        className="jade-glass pressable hidden h-9 max-w-[184px] shrink-0 items-center gap-1.5 rounded-full px-3 font-mono text-[12px] font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-80 md:inline-flex"
       >
         {updateCheck.isPending && <Spinner className="size-3 shrink-0 text-primary" />}
         <span className="truncate">{`v${version}`}</span>
@@ -207,7 +207,7 @@ export function AppShell() {
             </a>
 
             {/* Floating 3-section top bar: bare brand left, 6-route pill center, tools right */}
-            <header className="pointer-events-none fixed inset-x-5 top-3.5 z-40 grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-3">
+            <header className="pointer-events-none fixed inset-x-4 top-3.5 z-40 flex h-12 items-center justify-between gap-2 xl:inset-x-5 xl:grid xl:grid-cols-[1fr_auto_1fr] xl:gap-3">
               {/* Left: Bare brand mark & title (no capsule shell) */}
               <div className="pointer-events-auto justify-self-start">
                 <NavLink

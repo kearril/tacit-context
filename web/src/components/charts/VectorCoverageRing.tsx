@@ -62,7 +62,7 @@ export function VectorCoverageRing({
           </span>
         ) : (
           <Link
-            to={paths.settings}
+            to={`${paths.settings}#models`}
             className="mt-0.5 inline-block text-[12px] font-medium text-muted-foreground no-underline transition-colors hover:text-primary"
           >
             {d.vectorsUnconfigured}

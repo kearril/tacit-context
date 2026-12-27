@@ -100,7 +100,7 @@ function NoticeAction({
   if (notice.action === "settings") {
     return (
       <Link
-        to={paths.settings}
+        to={`${paths.settings}#models`}
         className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-primary no-underline hover:underline"
       >
         <span>{t.goSettings}</span>

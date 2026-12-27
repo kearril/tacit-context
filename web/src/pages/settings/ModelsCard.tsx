@@ -3,27 +3,29 @@ import { CheckCircle2, Info, Zap } from "lucide-react";
 import { useState } from "react";
 import { api, call } from "@/api/client";
 import type { components } from "@/api/schema";
-import { StatusDot } from "@/components/StatusIndicator";
+import { StatusDot, type StatusTone } from "@/components/StatusIndicator";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { TooltipHint } from "@/components/ui/tooltip";
 import { copy } from "@/copy";
-import { CardHeader } from "./CardHeader";
+import { cn } from "@/lib/utils";
+import { CardHeader, InfoHint } from "./CardHeader";
 import type { ModelForm, ModelRole, Problems, SettingsDocument, SettingsForm } from "./draft";
 import { problemMessage } from "./problemMessage";
 
 const f = copy.settings.fields;
 const s = copy.settings.sections;
+const d = copy.settings.descriptions;
 
 type ProbeResult = components["schemas"]["ProbeResult"];
 
 function ModelBlock({
   role,
   title,
+  description,
   setting,
   value,
   problems,
@@ -31,6 +33,7 @@ function ModelBlock({
 }: {
   readonly role: ModelRole;
   readonly title: string;
+  readonly description: string;
   readonly setting: SettingsDocument["embedding"];
   readonly value: ModelForm;
   readonly problems: Problems;
@@ -77,24 +80,48 @@ function ModelBlock({
   const hasSavedKey = setting.apiKey.source === "configFile";
   const configured = value.url.trim() !== "" && value.model.trim() !== "";
   const canProbe = configured && !urlErr && !modelErr;
-  const statusTone =
-    probeError || (probeResult && probeResult.outcome !== "succeeded") || urlErr || modelErr || keyErr || queryPrefixErr
-      ? "error"
-      : configured
-        ? "ok"
-        : "muted";
+
+  let statusTone: StatusTone = "muted";
+  let statusLabel: string = f.modelStatus.unconfigured;
+  if (urlErr || modelErr || keyErr || queryPrefixErr) {
+    statusTone = "error";
+    statusLabel = f.modelStatus.invalid;
+  } else if (probeError || (probeResult && probeResult.outcome !== "succeeded")) {
+    statusTone = "error";
+    statusLabel = f.modelStatus.probeFailed;
+  } else if (probeResult?.outcome === "succeeded") {
+    statusTone = "ok";
+    statusLabel = f.modelStatus.connected(probeResult.elapsedMilliseconds ?? 0);
+  } else if (configured) {
+    statusTone = "ok";
+    statusLabel = f.modelStatus.configured;
+  }
 
   return (
-    <div className="flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <StatusDot tone={statusTone} size="sm" />
-          <h3 className="text-[13.5px] font-semibold text-foreground">{title}</h3>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-[14.5px] font-semibold text-foreground">{title}</h3>
+          <InfoHint text={description} />
+          <span
+            className={cn(
+              "ml-0.5 inline-flex items-center gap-1.5 text-xs font-medium",
+              statusTone === "ok"
+                ? "text-status-ok"
+                : statusTone === "error"
+                  ? "text-status-error"
+                  : "text-muted-foreground",
+            )}
+          >
+            <StatusDot tone={statusTone} size="sm" />
+            <span className="tabular-nums">{statusLabel}</span>
+          </span>
         </div>
         <Button
           type="button"
           variant="outline"
           size="xs"
+          className="shrink-0"
           disabled={!canProbe || probe.isPending}
           onClick={() => probe.mutate(probeKey)}
         >
@@ -103,34 +130,32 @@ function ModelBlock({
         </Button>
       </div>
 
-      <FieldGroup className="gap-3">
+      <FieldGroup className="gap-4">
         {role === "decision" && (
           <Field>
             <FieldLabel>{f.provider}</FieldLabel>
-            <div>
-              <Select
-                value={value.provider}
-                onValueChange={(next) => {
-                  if (next) {
-                    onChange({ ...value, provider: next });
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={`${title} ${f.provider}`} className="w-fit min-w-40">
-                  <SelectValue>{f.providers[value.provider] ?? value.provider}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="generic">{f.providers.generic}</SelectItem>
-                    <SelectItem value="cloudflare">{f.providers.cloudflare}</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
+            <Select
+              value={value.provider}
+              onValueChange={(next) => {
+                if (next) {
+                  onChange({ ...value, provider: next });
+                }
+              }}
+            >
+              <SelectTrigger size="default" aria-label={`${title} ${f.provider}`} className="w-full sm:max-w-64">
+                <SelectValue>{f.providers[value.provider] ?? value.provider}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="generic">{f.providers.generic}</SelectItem>
+                  <SelectItem value="cloudflare">{f.providers.cloudflare}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field data-invalid={urlErr ? true : undefined}>
             <FieldLabel htmlFor={`${role}-url`}>{f.url}</FieldLabel>
             <Input
@@ -139,7 +164,7 @@ function ModelBlock({
               spellCheck={false}
               autoComplete="off"
               value={value.url}
-              placeholder="http://127.0.0.1:8000/v1"
+              placeholder={f.urlPlaceholder}
               aria-invalid={urlErr ? true : undefined}
               onChange={(e) => onChange({ ...value, url: e.target.value })}
             />
@@ -163,7 +188,10 @@ function ModelBlock({
 
         <Field data-disabled={keyFromEnv ? true : undefined} data-invalid={keyErr ? true : undefined}>
           <div className="flex items-center justify-between gap-2">
-            <FieldLabel htmlFor={`${role}-key`}>{f.apiKey}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor={`${role}-key`}>{f.apiKey}</FieldLabel>
+              {!keyFromEnv && <InfoHint text={f.apiKeyHint} />}
+            </div>
             {hasSavedKey && !keyFromEnv && (
               <Button
                 type="button"
@@ -202,7 +230,7 @@ function ModelBlock({
           />
           {keyFromEnv && (
             <FieldDescription>
-              {f.envLocked} ({setting.apiKey.variable})
+              {f.envLocked}（{setting.apiKey.variable}）
             </FieldDescription>
           )}
           {keyErr && <FieldError>{keyErr}</FieldError>}
@@ -212,22 +240,15 @@ function ModelBlock({
           <Field data-invalid={queryPrefixErr ? true : undefined}>
             <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="embedding-queryPrefix">{f.queryPrefix}</FieldLabel>
-              <TooltipHint content={f.queryPrefixHint} side="top">
-                <button
-                  type="button"
-                  aria-label={f.queryPrefixHint}
-                  className="inline-flex items-center rounded-full text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <Info className="size-3.5" aria-hidden="true" />
-                </button>
-              </TooltipHint>
+              <code className="font-mono text-[11px] text-muted-foreground/80">queryPrefix</code>
+              <InfoHint text={f.queryPrefixHint} />
             </div>
             <Textarea
               id="embedding-queryPrefix"
               rows={1}
               spellCheck={false}
               autoComplete="off"
-              className="min-h-[34px] py-1.5 leading-[22px]"
+              className="min-h-[36px] py-1.5 leading-[22px]"
               viewportClassName="max-h-40"
               value={value.queryPrefix}
               placeholder={f.queryPrefixPlaceholder}
@@ -283,25 +304,42 @@ export function ModelsCard({
   readonly problems: Problems;
   readonly onChange: (next: SettingsForm) => void;
 }) {
+  const embeddingConfigured = form.embedding.url.trim() !== "" && form.embedding.model.trim() !== "";
+  const decisionConfigured = form.decision.url.trim() !== "" && form.decision.model.trim() !== "";
+  const neitherConfigured = !embeddingConfigured && !decisionConfigured;
+
   return (
-    <section className="panel-surface flex flex-col gap-6 rounded-2xl p-6">
-      <CardHeader title={s.models} />
+    <section className="flex flex-col gap-6">
+      <CardHeader title={s.models} description={d.models} />
+
+      {neitherConfigured && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-border/65 bg-surface/75 px-4 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
+          <Info className="mt-0.5 size-4 shrink-0 text-primary/80" aria-hidden="true" />
+          <p>{f.modelsFallbackNotice}</p>
+        </div>
+      )}
+
       <ModelBlock
         role="embedding"
         title={f.embeddingTitle}
+        description={f.embeddingDesc}
         setting={doc.embedding}
         value={form.embedding}
         problems={problems}
         onChange={(embedding) => onChange({ ...form, embedding })}
       />
-      <ModelBlock
-        role="decision"
-        title={f.decisionTitle}
-        setting={doc.decision}
-        value={form.decision}
-        problems={problems}
-        onChange={(decision) => onChange({ ...form, decision })}
-      />
+
+      <div className="border-t border-border/55 pt-6">
+        <ModelBlock
+          role="decision"
+          title={f.decisionTitle}
+          description={f.decisionDesc}
+          setting={doc.decision}
+          value={form.decision}
+          problems={problems}
+          onChange={(decision) => onChange({ ...form, decision })}
+        />
+      </div>
     </section>
   );
 }

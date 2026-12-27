@@ -4,12 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { copy } from "@/copy";
-import { CardHeader } from "./CardHeader";
+import { CardHeader, InfoHint } from "./CardHeader";
 import { isHostName, type Problems, type SettingsDocument, type SettingsForm } from "./draft";
 import { problemMessage } from "./problemMessage";
 
 const f = copy.settings.fields;
 const s = copy.settings.sections;
+const d = copy.settings.descriptions;
 
 export function IdentityCard({
   document: doc,
@@ -43,23 +44,28 @@ export function IdentityCard({
   }
 
   return (
-    <section className="panel-surface flex flex-col gap-4 rounded-2xl p-6">
-      <CardHeader title={s.identity} />
+    <section className="flex flex-col gap-6">
+      <CardHeader title={s.identity} description={d.identity} />
 
-      <dl className="grid grid-cols-2 gap-3 rounded-2xl bg-surface/65 px-4 py-2.5 text-xs">
+      <dl className="flex flex-wrap gap-x-10 gap-y-3 border-b border-border/55 pb-5">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[11px] text-muted-foreground">{f.machineName}</dt>
-          <dd className="truncate font-mono text-[13px] font-medium text-foreground">{doc.machineName.value}</dd>
+          <dt className="text-xs text-muted-foreground">{f.machineName}</dt>
+          <dd className="font-mono text-[13.5px] font-medium text-foreground">{doc.machineName.value}</dd>
         </div>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[11px] text-muted-foreground">{f.port}</dt>
-          <dd className="font-mono text-[13px] font-medium text-foreground tabular-nums">{doc.port.value}</dd>
+          <dt className="text-xs text-muted-foreground">{f.port}</dt>
+          <dd className="font-mono text-[13.5px] font-medium text-foreground tabular-nums">{doc.port.value}</dd>
         </div>
       </dl>
 
-      <FieldGroup className="gap-3.5">
+      <FieldGroup className="gap-5">
         <Field data-invalid={problems.description ? true : undefined}>
-          <FieldLabel htmlFor="machine-desc">{f.description}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="machine-desc" className="text-[13.5px] font-medium text-foreground">
+              {f.description}
+            </FieldLabel>
+            <InfoHint text={f.descriptionHint} />
+          </div>
           <Input
             id="machine-desc"
             value={form.description}
@@ -71,7 +77,12 @@ export function IdentityCard({
         </Field>
 
         <Field data-invalid={problems.allowedHosts || hostError ? true : undefined}>
-          <FieldLabel htmlFor="allowed-hosts-input">{f.allowedHosts}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="allowed-hosts-input" className="text-[13.5px] font-medium text-foreground">
+              {f.allowedHosts}
+            </FieldLabel>
+            <InfoHint text={f.allowedHostsHint} />
+          </div>
           <div className="flex gap-2">
             <Input
               id="allowed-hosts-input"
@@ -99,7 +110,7 @@ export function IdentityCard({
               {form.allowedHosts.map((host) => (
                 <span
                   key={host}
-                  className="inline-flex h-6 items-center gap-1 rounded-full bg-surface/80 pr-1.5 pl-2.5 font-mono text-xs text-foreground ring-1 ring-border/55"
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-surface pr-1.5 pl-3 font-mono text-xs text-foreground ring-1 ring-border/65"
                 >
                   <span>{host}</span>
                   <button
