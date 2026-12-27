@@ -19,9 +19,10 @@ use menu::{
 };
 use platform::{UiMessage, run_event_loop};
 use state::{
-    Ownership, ProbeOutcome, TRANSIENT_UPDATE_DURATION, TraySnapshot, UpdateState,
+    Ownership, ProbeOutcome, TRANSIENT_UPDATE_DURATION, TraySnapshot, UpdateNotice, UpdateState,
     classify_ownership, select_next_port,
 };
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::{Child, ExitCode};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -148,6 +149,9 @@ impl Controller {
     }
 
     fn start_backend(&mut self) {
+        if self.snapshot.ownership != Ownership::Stopped {
+            return;
+        }
         if self.snapshot.service_installed {
             run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "start"]);
         } else {
@@ -250,17 +254,25 @@ impl Controller {
         }
     }
 
-    fn run_update_check(&mut self, manual: bool) {
+    fn run_update_check(&mut self, manual: bool) -> Option<UpdateNotice> {
         if !matches!(
             self.snapshot.ownership,
             Ownership::Service | Ownership::Tray | Ownership::External
         ) {
-            return;
+            return None;
         }
         let current = self.snapshot.version.clone().unwrap_or_default();
+        let mut manual_alert = None;
         match check_update(self.snapshot.port, manual) {
             Ok(release) => {
                 if is_newer_version(&release.latest_version, &current) {
+                    if manual {
+                        manual_alert = Some(UpdateNotice::Available {
+                            version: release.latest_version.clone(),
+                            current: current.clone(),
+                            url: release.release_url.clone(),
+                        });
+                    }
                     self.snapshot.update = UpdateState::Available {
                         version: release.latest_version,
                         url: release.release_url,
@@ -272,9 +284,10 @@ impl Controller {
                         current
                     };
                     self.snapshot.update = UpdateState::UpToDate {
-                        version: display,
+                        version: display.clone(),
                         until: Instant::now() + TRANSIENT_UPDATE_DURATION,
                     };
+                    manual_alert = Some(UpdateNotice::UpToDate { version: display });
                 } else if matches!(self.snapshot.update, UpdateState::Available { .. }) {
                     self.snapshot.update = UpdateState::Idle;
                 }
@@ -283,14 +296,16 @@ impl Controller {
                 self.snapshot.update = UpdateState::Failed {
                     until: Instant::now() + TRANSIENT_UPDATE_DURATION,
                 };
+                manual_alert = Some(UpdateNotice::Failed);
             }
             Err(_) => {}
         }
         self.next_update_check = Instant::now() + UPDATE_POLL_INTERVAL;
         self.push_ui();
+        manual_alert
     }
 
-    fn handle_menu(&mut self, id: &str) -> bool {
+    fn handle_menu(&mut self, id: &str) -> (bool, Option<UpdateNotice>) {
         match id {
             ID_OPEN_WEB => {
                 let _ = open::that(format!("http://127.0.0.1:{}", self.snapshot.port));
@@ -308,7 +323,7 @@ impl Controller {
             ID_OPEN_LOGS => {
                 open_folder_or_fallback(&self.tacit_home.join("logs"), &self.tacit_home)
             }
-            ID_CHECK_UPDATES => self.run_update_check(true),
+            ID_CHECK_UPDATES => return (true, self.run_update_check(true)),
             ID_QUIT => {
                 if let Some(mut child) = self.child.take()
                     && matches!(child.try_wait(), Ok(None))
@@ -316,27 +331,50 @@ impl Controller {
                     stop_serve_child(&mut child, self.snapshot.port);
                 }
                 let _ = self.ui_tx.send(UiMessage::Quit);
-                return false;
+                return (false, None);
             }
             _ => {}
         }
-        true
+        (true, None)
     }
 
     fn run_loop(mut self, cmd_rx: Receiver<String>) {
         self.startup();
         let mut last_poll = Instant::now();
+        let mut pending = VecDeque::new();
 
         loop {
-            let wait = POLL_INTERVAL
-                .checked_sub(last_poll.elapsed())
-                .unwrap_or(Duration::from_millis(50))
-                .min(Duration::from_millis(500));
+            let next_cmd = if let Some(cmd) = pending.pop_front() {
+                Ok(cmd)
+            } else {
+                let wait = POLL_INTERVAL
+                    .checked_sub(last_poll.elapsed())
+                    .unwrap_or(Duration::from_millis(50))
+                    .min(Duration::from_millis(500));
+                cmd_rx.recv_timeout(wait)
+            };
 
-            match cmd_rx.recv_timeout(wait) {
+            match next_cmd {
                 Ok(id) => {
-                    if !self.handle_menu(&id) {
+                    let (keep_running, alert) = self.handle_menu(&id);
+                    if !keep_running {
                         return;
+                    }
+                    if id == ID_CHECK_UPDATES {
+                        // Drop duplicate queued update checks and suppress the modal if Quit is already pending.
+                        let mut quitting = false;
+                        while let Ok(queued) = cmd_rx.try_recv() {
+                            if queued == ID_CHECK_UPDATES {
+                                continue;
+                            }
+                            if queued == ID_QUIT {
+                                quitting = true;
+                            }
+                            pending.push_back(queued);
+                        }
+                        if !quitting && let Some(notice) = alert {
+                            let _ = self.ui_tx.send(UiMessage::UpdateAlert(notice));
+                        }
                     }
                     last_poll = Instant::now();
                 }
@@ -347,7 +385,7 @@ impl Controller {
                         last_poll = now;
                     }
                     if now >= self.next_update_check {
-                        self.run_update_check(false);
+                        let _ = self.run_update_check(false);
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,

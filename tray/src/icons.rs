@@ -76,13 +76,19 @@ fn render_macos_icon(badge: IconBadge) -> RenderedIcon {
             }
         }
         IconBadge::Conflict | IconBadge::Update => {
-            // Non-template mode for colored alert/update dot: render neutral slate silhouette with subtle contrast so
-            // it remains legible on both light and dark macOS menu bars.
-            for px in rgba.as_chunks_mut::<4>().0 {
-                if px[3] > 0 {
-                    px[0] = 110;
-                    px[1] = 118;
-                    px[2] = 132;
+            // Non-template mode for colored alert/update dot: render a bright neutral silhouette with a
+            // subtle dark halo so it stays legible over both dark and light menu bar wallpapers.
+            let original = rgba.clone();
+            apply_halo(&mut rgba, &original, width, height, [46, 52, 64, 185]);
+            for (px, src) in rgba
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(original.as_chunks::<4>().0.iter())
+            {
+                if src[3] > 0 {
+                    let coverage = src[3] as f32 / 255.0;
+                    blend_over(px, [236, 240, 246, 255], coverage);
                 }
             }
             let dot_color = if badge == IconBadge::Conflict {
@@ -90,7 +96,7 @@ fn render_macos_icon(badge: IconBadge) -> RenderedIcon {
             } else {
                 [59, 130, 246, 255]
             };
-            overlay_dot(&mut rgba, width, height, dot_color, [255, 255, 255, 235]);
+            overlay_dot(&mut rgba, width, height, dot_color, [46, 52, 64, 220]);
             RenderedIcon {
                 rgba,
                 width,
@@ -115,6 +121,43 @@ fn decode_png(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
         .expect("embedded icon PNG frame decodes");
     buf.truncate(info.buffer_size());
     (buf, info.width, info.height)
+}
+
+fn apply_halo(dst: &mut [u8], src: &[u8], width: u32, height: u32, color: [u8; 4]) {
+    dst.fill(0);
+    let w = width as i32;
+    let h = height as i32;
+    for y in 0..h {
+        for x in 0..w {
+            let mut max_cov = 0.0_f32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                        continue;
+                    }
+                    let idx = ((ny * w + nx) * 4 + 3) as usize;
+                    let alpha = src[idx] as f32 / 255.0;
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let weight = if dx == 0 && dy == 0 {
+                        1.0
+                    } else if dx == 0 || dy == 0 {
+                        0.95
+                    } else {
+                        0.6
+                    };
+                    max_cov = max_cov.max(alpha * weight);
+                }
+            }
+            if max_cov > 0.0 {
+                let idx = ((y * w + x) * 4) as usize;
+                blend_over(&mut dst[idx..idx + 4], color, max_cov);
+            }
+        }
+    }
 }
 
 fn desaturate(rgba: &mut [u8], alpha_scale: f32) {

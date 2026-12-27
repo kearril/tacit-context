@@ -42,6 +42,19 @@ pub enum UpdateState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateNotice {
+    Available {
+        version: String,
+        current: String,
+        url: String,
+    },
+    UpToDate {
+        version: String,
+    },
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraySnapshot {
     pub ownership: Ownership,
     pub port: u16,
