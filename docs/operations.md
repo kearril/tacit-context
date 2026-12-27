@@ -23,14 +23,14 @@
     └── <machine>/<client>/<YYYY-MM>/<session>.jsonl
 ```
 
-所有仓库文件统一 **UTF-8 无 BOM + LF 换行**（`tacit init` 自动写入 `.gitattributes`），`<slug>` 限定 `[a-z0-9-]` 且首尾非连字符。随时可跑离线校验 `tacit check [--context <路径>] [--json]` 检查格式、双目录 `[[slug]]` 死链与高置信度秘钥。
+所有仓库文件统一 **UTF-8 无 BOM + LF 换行**（`tacit init` 自动写入 `.gitattributes`），`<slug>` 限定 `[a-z0-9-]` 且首尾非连字符。随时可跑离线校验 `tacit check [--context <路径>] [--json]` 检查格式、双目录 `[[slug]]` 死链、无效 `{expr}` 适用标签与错位/非 UTF-8 文件。
 
 | 文件 | 格式要点 |
 | :--- | :--- |
 | `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
 | `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要，已全部解析的纯 wikilink `## References` 小节不重复展示。 |
 | `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
-| `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间，`--since`/`--until` 按会话区间 `[started, ended]` 与过滤区间相交匹配。宿主落盘前经 Picket 加载 Gitleaks 默认规则与本地补充规则（`secret-rules.toml`）统一脱敏为 `[REDACTED]`，覆盖 PEM 私钥、Authorization、URL 账密、JWT、常见平台 token、Context7 `ctx7sk-` 与赋值型密钥；脱敏失败时该端本轮不落盘且不推进水位线。检索与列表默认展示确定性 8 位 hex 短句柄 `raw:<hash8>#L<from>-<to>`（碰撞时自动延长），同时兼容完整规范路径 `raw:<machine>/<client>/<YYYY-MM>/<session>#L<from>-<to>`。 |
+| `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间，`--since`/`--until` 按会话区间 `[started, ended]` 与过滤区间相交匹配。宿主落盘前按内置 Gitleaks 规则与随程序集内嵌的补充规则（`secret-rules.toml`）统一脱敏为 `[REDACTED]`，覆盖 PEM 私钥、Authorization、URL 账密、JWT、常见平台 token、Context7 `ctx7sk-` 与赋值型密钥；脱敏失败时该端本轮不落盘且不推进水位线。检索与列表默认展示确定性 8 位 hex 短句柄 `raw:<hash8>#L<from>-<to>`（碰撞时自动延长），同时兼容完整规范路径。 |
 
 ## 2. 环境变量与 `config.yaml`
 
@@ -117,7 +117,7 @@ retrieval:
 - 常用控制命令：`tacit service status`、`tacit service start`、`tacit service stop`、`tacit service restart`（进程级重启，改 `server.port` 或升级二进制后使用）、`tacit service uninstall`；全部支持 `--json`，`install --no-start` 仅写配置不立即启动。
 - **系统托盘伴生应用（`tacit-tray`）**：发行包随 `tacit` 并排提供轻量纯托盘可执行文件 `tacit-tray`（Windows 为 `tacit-tray.exe`），可通过 `tacit tray [--no-autostart]` 分离启动，或在桌面机上执行 `tacit service install --tray` 一并注册登录自启（`tacit service uninstall` 幂等清理两者）：
   - **macOS**：图形会话 LaunchAgent（`~/Library/LaunchAgents/io.tacitcontext.tray.plist`，`KeepAlive: false`、`LimitLoadToSessionType: Aqua`）与本机免公证快捷壳 `~/Applications/TacitContext.app`（支持 Spotlight 搜索启动）；
-  - **Linux**：XDG 桌面自启文件 `~/.config/autostart/tacit-tray.desktop`（采用纯 Rust `ksni` D-Bus StatusNotifierItem 后端，零 GTK 依赖）；
+  - **Linux**：XDG 桌面自启文件 `~/.config/autostart/tacit-tray.desktop`（使用 D-Bus StatusNotifierItem 协议，零 GTK 依赖）；
   - **Windows**：当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TacitContextTray`（Scoop 安装同步创建开始菜单快捷方式）。
   - 托盘通过混合附着自动识别 `Service` / `Tray` / `External` / `Stopped` / `Conflict` 五态：启动时若未运行则默认自动拉起（已装服务走 `tacit service start`，未装则拉起无黑窗子进程）；退出时仅停止托盘自己拉起的子进程，不中断 OS 托管服务或外部手动启动的 `tacit serve`。
   - 托盘菜单随系统语言自动切换中/英（macOS 读 `NSLocale`、Windows 读 `GetUserDefaultUILanguage`、Linux 遵循 `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE` 优先级），状态区仅保留单行运行状态与版本号（端口、归属模式及冲突详情保留在图标 Hover Tooltip），启停操作合并为单个动态菜单项；每 6 小时低频调用 `GET /api/update-check` 更新菜单与角标，手动点击「检查更新」后通过原生弹窗或通知直接反馈结果（macOS `NSAlert`、Windows `MessageBoxW`、Linux `notify-send`）。
@@ -134,12 +134,7 @@ retrieval:
 
 ## 5. 排障速查
 
-CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`docs`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断与维护入口：
-
-- `tacit status`：查看版本、数据目录、双仓（`context` / `raw`）各自同步状态（`Synced` / `Local` / `Offline` / `Paused`）与待推送提交数 `Ahead`、模型配置来源、各客户端托管区块注入与采集运行状态（含最近成功时间、最近新会话时间与末次报错摘要），以及上下文计数与向量覆盖率（`EmbeddedChunks / TotalChunks`）。
-- `tacit check`：离线只读校验 `config.yaml` 与 `context/` 的页头/结构格式、双目录 `[[slug]]` 死链、无效 `{expr}` 适用标签与高置信度秘钥。
-- `tacit probe [embedding|decision]`：独立实测当前或待配置模型端点的连通性与响应格式。
-- `tacit sync` / `tacit reindex` / `tacit raw scan|clear`：分别用于手动双仓同步与冲突解暂停、重建派生索引、触发或清理本机原始对话采集。
+CLI 退出码：`0` 成功，`1` 运行/服务失败或检出问题，`2` 用法错误（附紧凑用法或命令目录，除 `init`、`serve`、`tray`、`docs`、`help` 外均支持 `--json`）；完整命令与参数目录见 `tacit --help`（源码定义在 [`CliHelp.cs`](../src/TacitContext.Cli/CliHelp.cs)）。常用诊断入口：`tacit status`（双仓同步、`Ahead` 提交数、客户端注入与采集运行状态、向量覆盖率）、`tacit check`（离线格式、死链与 `{expr}` 适用标签校验）、`tacit probe [embedding|decision]`（实测模型端点）及 `tacit sync` / `reindex` / `raw scan|clear`。
 
 | 现象 | 根因与处置 |
 | :--- | :--- |

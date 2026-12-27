@@ -9,41 +9,33 @@
 ## 未发布
 
 ### 新增
-- **跨平台轻量系统托盘伴生应用（`tacit-tray`）**：随三端发行包并排提供原生 Rust 托盘伴生程序（Linux 使用纯 Rust `ksni` 后端，零 GTK 依赖），支持五态混合附着识别（`Service` / `Tray` / `External` / `Stopped` / `Conflict`）、一键打开 Web 控制台/数据目录/日志、托盘侧低频更新检查、`tacit tray [--no-autostart]` 启动入口以及 `tacit service install --tray` 登录自启集成（macOS 同步生成本机免公证 `~/Applications/TacitContext.app` 快捷壳）。
-- **跨平台用户级后台常驻服务管理（`tacit service`）**：新增 `tacit service install [--no-start] [--tray]`、`uninstall`、`start`、`stop`、`restart` 与 `status`，三端免提权管理 macOS `LaunchAgent`、Linux `systemd --user` 与 Windows 计划任务并自动归一 Homebrew/Scoop 稳定路径，同时补齐仅限本机回环的优雅停服接口（`POST /api/shutdown`）与 `GET /api/status` 进程归属字段（`pid`、`managed`）。
-- **渐进式长对话精读（`tacit raw outline` 与 `tacit raw show --around` / `--full`）**：新增独立 `tacit raw outline <id> [--full]` 生成按轮次折叠的零模型会话目录，`tacit raw show` 支持围绕命中行按逻辑轮次扩读、12,000 字总输出预算与超长单条头尾折叠，并默认折叠连续工具调用且内联前 3 条摘要预览（`GET /api/raw/lines` 仍保持原始 JSONL 无损）。
-- **单会话定位与增强词法检索（`tacit raw locate` 与 `tacit raw find`）**：新增独立 `tacit raw locate <id> <query>`（`POST /api/raw/locate`，`--sort lines|relevance`）在单会话内不按会话去重列出全部命中切块；`tacit raw find` 支持未加引号的 ASCII 词尾前缀通配（`prefix*`）、跨会话结果附注 `+N more in session`（`sessionHits`）以及命中工具摘要时内联显示 `Tool:` 行（`matchedTool`）。
-- **确定性 8 位十六进制短句柄（`raw:<hash8>`）**：原始会话检索、列表与交互默认展示 8 位短句柄（碰撞时自动延长），`raw outline`、`raw locate`、`raw show`、`raw clear` 与对应 HTTP API 同时兼容 6 位及以上短前缀与完整规范路径，歧义前缀返回 `409` 并列出候选会话。
-- **内置使用说明文档（`tacit docs how-to-use`）**：新增面向新用户上手讲解的离线手册，并更新客户端托管区块引导 Agent 在用户询问用法时优先读取。
-- **原始对话语义检索置信度与次级锚点（`tacit raw search`）**：结果卡片首位透出整数置信百分比，并在同会话存在高置信次级证据块时附注 `Also: #L起-止`（JSON 同步返回可选 `secondaryRange`）。
-- **交互终端视觉排版与慢命令进度指示**：在交互终端下启用语义状态图标、`tacit status` 向量嵌入进度条、支持中文双宽对齐的带表头无框表格（含 `tacit raw list`）、检索结果与 `tacit raw show` 轻度着色，以及慢命令 `stderr` 转圈计时，同时保持管道、`TERM=dumb` 与 `--json` 的紧凑纯文本输出不变。
-- **采集运行可观测性（`tacit status` 与 Web 控制台）**：持久化记录各采集客户端的最近扫描时间、最近成功时间、最近新会话落盘时间与脱敏后的末次报错摘要，并在 `tacit status`、概览页设备状态卡通知条与客户端卡片中直观展示异常并直达日志排障。
+- **跨平台系统托盘（`tacit-tray`）**：随三端发行包提供原生托盘程序（Linux 零 GTK 依赖），支持自动识别后台服务状态、菜单中英文自适应、快捷打开控制台/目录/日志与原生更新弹窗，并提供 `tacit tray` 与 `tacit service install --tray` 登录自启（macOS 同步生成 `~/Applications/TacitContext.app` 快捷壳）。
+- **用户级后台服务管理（`tacit service`）**：支持 macOS、Linux 与 Windows 免提权注册、启停、重启与状态查询，并新增仅限本机回环的优雅停服接口 `POST /api/shutdown`。
+- **渐进式长对话精读（`tacit raw outline` / `raw show --around`）**：新增按逻辑轮次折叠的零模型会话目录，支持围绕命中行扩读并折叠超长输出与连续工具调用。
+- **单会话定位与增强词法检索（`tacit raw locate` / `raw find`）**：新增单会话全量命中列表，`raw find` 支持 ASCII 词尾前缀通配、同会话命中计数与 `Tool:` 行内展示。
+- **确定性 8 位短句柄（`raw:<hash8>`）**：原始会话检索、列表与命令默认展示 8 位短句柄并兼容完整路径，歧义前缀返回 `409` 与候选列表。
+- **语义检索置信度与次级锚点（`tacit raw search`）**：结果卡片首位展示整数置信百分比，并在同会话存在强相关次级块时附注 `Also: #L起-止`。
+- **采集运行状态可观测**：持久化记录各客户端最近扫描时间、新会话落盘时间与脱敏报错，在 `tacit status`、Web 概览页与客户端卡片中展示并直达日志。
+- **内置使用手册（`tacit docs how-to-use`）**：新增面向新用户的离线系统概览与日常用法手册，并更新客户端托管区块引导 Agent 按需读取。
+- **交互终端排版与进度指示**：交互终端下启用语义图标、`tacit status` 向量进度条、中文对齐无框表格、轻度着色与慢命令转圈计时，管道与 `--json` 输出保持纯文本。
 
 ### 变更
-- **`page search` 与 `raw search` 支持无模型与单模型优雅降级**：未配置嵌入或决策模型时不再返回 `503`，自动走可用词法或向量路径并在 `notes` 中区分 `not configured` 与 `unavailable` 原因。
-- **Web 概览页重构为单屏数据仪表盘**：以半年活跃热力图、设备运行状态与向量覆盖圆环、已接入客户端卡片、记忆积累趋势与会话分布图替代原有 3D 星图，并将同步、扫描、重建索引与重启快捷操作迁入设备状态卡，移除顶栏状态胶囊。
-- **Web 概览页设备状态卡精简重组并新增顶栏版本更新胶囊**：移除卡片内的同步、模型中栏与版本号，改为机器名、四枚快捷图标按钮、三列运行摘要、可点击切换的使用提示条与全高向量覆盖圆环；版本号移至顶栏右侧独立胶囊并支持点击检查更新。
-- **Web 概览页切换流畅度与首屏加载优化**：将热力图提示合并为单一共享委托实例，热切回概览页跳过缓存数字与图表重播，并启用路由按需懒加载且将图表与 Markdown 依赖移出首屏预加载。
-- **Web 概览页记忆分布交互矩阵与圆形快捷按钮**：将原有会话分布环形图替换为分段占比条与可交互排行列表，设备状态卡四枚快捷操作按钮统一为圆形玻璃样式。
-- **Web 设置页重构为分组侧边栏与悬浮提示**：合并双栏卡片为单页分组导航与独立内容区（支持 Hash 深链定位与顶部未保存状态浮条），次要说明收进轻量悬浮提示图标。
-- **Web 配色方案切换为 Nord（Snow Storm / Polar Night）**：浅色与深色主题令牌、热力图蓝青渐变、图表序列与代码语法高亮统一迁移至 Nord 色系，并同步调整徽标阴影色相与文本对比度。
-- **Web 控制台新增手机与窄屏基础适配**：手机竖屏下主导航停靠底部居中悬浮并预留安全区与通知避让间距，`Pages`、`Persona`、`Workstreams`、`Raw` 四页改为列表与详情单栏切换，概览页热力图支持横向滚动并自动定位最新周次，同时修复窄屏下操作按钮、弹窗、关联标签与设置页保存浮条的裁切问题。
-- **系统托盘菜单本地化、精简状态行与更新结果弹窗**：`tacit-tray` 随系统语言自动切换中/英，状态行精简为单行状态与版本号且将端口和归属信息保留在 Hover Tooltip，启停合并为单个动态菜单项，手动检查更新改为通过原生弹窗或通知直接反馈结果。
-- **Web 上下文阅读与导航升级**：为 Markdown 正文补齐按需代码语法高亮、KaTeX 数学公式与外链标识，新增右侧悬浮目录与 Raw 全会话提问跨页导航，同时优化 Pages 关联弹层、Raw 超长提问折叠与 Workstreams 紧凑日志列及倒序切换。
-- **Web 全站基础控件圆角与表面质感统一**：统一按钮、输入框、选择框、浮层与对话框的圆角层级、阴影质感与过渡动效，提升浅色与深色主题下的界面一致性。
-- **raw 采集脱敏改用嵌入式 Gitleaks 规则集**：宿主在落盘前通过 Picket 加载 Gitleaks 默认规则与本地补充规则统一检测并打码，补齐 Context7 `ctx7sk-`、Authorization 头、URL 账密与短赋值等形态；解码命中整行替换，脱敏失败时跳过该客户端本轮采集且不推进水位线。
-- **两层 `help` 结构与 `tacit docs how-to-*` 命令重命名**：`tacit --help` 直接平铺全量命令与核心签名，组帮助（`tacit <group> --help`）直接展示各子命令参数而组级报错保持精简；离线文档统一为 `tacit docs how-to-use` / `how-to-search` / `how-to-write` 并移除旧 `tacit guide` 命令组。
-- **Raw 派生索引升级至 Schema v2（自动无损重建）**：按逻辑回合切块并前置局部提问锚点、拆分为独立 `pages_fts` 与加权三栏 `raw_fts`、记录切块级精确日期并将单块工具索引上限提升至 1,500 字；启动升级时自动重建 `cache/index.db`，绝不触碰 `state/capture.db` 水位线。
-- **Raw 语义检索多块受控入池与同源概率归并**：双通道各自按单会话上限召回并采用陡峭 RRF 融合，以 24 槽位（16 异源会话保底 + 非重叠同会话第 2 块）附切块级日期与紧凑工具摘要送检，决策后对同源多块 Softmax 概率求和排序，兼顾长对话块级定位精度与多目标召回。
+- **Web 控制台全面焕新**：采用 Nord 浅/深色配色，概览页重构为含活跃热力图、向量覆盖圆环、快捷操作、客户端卡片与分段占比矩阵的单屏仪表盘，设置页改为分组侧边栏与悬浮提示，版本号移至顶栏独立更新胶囊。
+- **Web 阅读、移动端适配与加载体验**：补齐代码高亮、KaTeX 公式、外链标识与右侧悬浮导航，支持手机竖屏底部导航、单栏列表/详情切换与热力图横向滚动，并通过按需懒加载加快切页与首屏加载。
+- **模型未配置时的检索降级**：`page search` 与 `raw search` 在未配置嵌入或决策模型时自动退回可用路径并在 `notes` 注明原因，不再返回 `503`。
+- **Raw 派生索引升级至 Schema v2 与检索优化**：按逻辑回合切块并改善长会话多块定位与召回，升级启动时自动无损重建 `cache/index.db`，不影响 `state/capture.db` 水位线。
+- **raw 采集脱敏改用 Gitleaks 规则集**：补齐常见 token、Authorization 头、URL 账密与短赋值等凭据规则，脱敏失败时跳过该端本轮采集且不推进水位线。
+- **两层 `help` 布局与 `tacit docs` 命令组**：`tacit --help` 平铺全量命令与核心签名，组帮助直接展示子命令参数，离线文档统一迁至 `tacit docs how-to-use` / `how-to-search` / `how-to-write`。
 
 ### 移除
-- **`context/` 侧的密钥检测**：移除 workstream 写入前凭据拦截与 `tacit check` 密钥巡检，删除 `--confirm-no-secret` 与请求字段 `confirmNoSecret`（旧调用按未知参数或未知字段拒绝）。
+- **`context/` 侧密钥检测与相关参数**：移除 workstream 写入拦截、`tacit check` 密钥巡检、`--confirm-no-secret` 与 HTTP 请求字段 `confirmNoSecret`。
+- **`tacit guide` 命令组**：由 `tacit docs how-to-*` 替代，旧调用按未知命令返回退出码 2。
 
 ### 修复
-- **参考采集插件丢弃 Shell 命令文本**：修复 `claude.py`、`omp.py` 与 `antigravity.py` 在工具调用同时包含描述与命令时优先写入泛化描述而丢弃具体命令行的问题，统一优先保留真实命令文本。
-- **`--until` 时间过滤漏掉跨日长会话**：将 `tacit raw list`、`raw search` 与 `raw find` 的 `--since`/`--until` 统一改为会话时间区间与目标区间相交匹配，避免跨越多日的长对话被截止时间误滤。
-- **Web 详情页正文横向溢出不折行**：修复 Raw 对话回放及 Pages、Workstreams、Persona 详情页在包含宽代码块或宽表格时，整页段落被撑宽向右溢出视口的问题。
-- **采集插件 `stderr` 脱敏与网页扫描提示反馈**：插件 `stderr` 写入服务日志与状态摘要前统一执行凭据脱敏；Web 快捷「扫描会话」提示同步统计新增与更新会话数，遇插件失败直接点名报错。
+- **参考采集插件丢弃 Shell 命令文本**：修复 `claude.py`、`omp.py` 与 `antigravity.py` 在同时存在描述与命令时丢弃真实命令行的问题。
+- **`--until` 过滤漏掉跨日长会话**：将 `raw list`、`raw search` 与 `raw find` 的时间过滤统一为区间相交匹配，避免跨日会话被截止日期误滤。
+- **Web 详情页正文横向溢出**：修复宽代码块或表格撑宽详情容器、导致正文段落无法在视口内折行的问题。
+- **采集插件 `stderr` 脱敏与网页扫描反馈**：插件报错写入日志与状态前执行脱敏，Web 扫描提示同步统计新增与更新会话数并直接提示失败原因。
 
 ## 2.4.0 - 2026-12-24
 
