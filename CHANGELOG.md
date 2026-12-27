@@ -6,6 +6,14 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## 2.5.1 - 2026-12-28
+
+### Fixed
+- **Windows tray falsely reporting port in use on startup**: widened loopback connection timeouts and separated response timeout handling so stopped services start automatically instead of showing a port conflict.
+- **Windows tray executable icon**: embeds the TacitContext brand icon into `tacit-tray.exe` for Explorer, Task Manager, and startup entries.
+- **Windows non-ASCII root data paths in tray**: fixed a crash when `TACIT_HOME` resides directly under a drive root with non-ASCII characters.
+- **macOS menu bar icon missing on macOS 27**: launches `tacit-tray` directly from `~/Applications/TacitContext.app` with `LSEnvironment` for custom `TACIT_HOME` paths and refreshes LaunchServices registration on install so the menu bar item stays attached.
+
 ## 2.5.0 - 2026-12-28
 
 Adds a cross-platform system tray, user-level background service management with automatic first-run initialization, progressive long-session reading with short handles, a redesigned Nord Web console, and upgraded raw retrieval and redaction.
