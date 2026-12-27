@@ -322,7 +322,7 @@ export function RawPage() {
   const detailRootRef = useRef<HTMLDivElement>(null);
   const loadMoreListRef = useRef<HTMLDivElement>(null);
   const loadMoreTurnsRef = useRef<HTMLDivElement>(null);
-  const jumpTargetLineRef = useRef<number | null>(null);
+  const jumpTargetLineRef = useRef<{ readonly sessionId: string; readonly line: number } | null>(null);
   const pendingScrollRef = useRef<{ readonly sessionId: string; readonly target: number | "bottom" } | null>(null);
 
   const selectedClients = useMemo(() => {
@@ -464,8 +464,11 @@ export function RawPage() {
       if (!activeId) {
         return Promise.reject(new Error("Missing session id"));
       }
-      const targetLine = jumpTargetLineRef.current;
-      jumpTargetLineRef.current = null;
+      const pendingJump = jumpTargetLineRef.current;
+      const targetLine = pendingJump?.sessionId === activeId ? pendingJump.line : null;
+      if (pendingJump?.sessionId === activeId) {
+        jumpTargetLineRef.current = null;
+      }
       const limit =
         pageParam > 1 && targetLine !== null && targetLine >= pageParam
           ? Math.max(PAGE_SIZE, targetLine - pageParam + PAGE_SIZE)
@@ -950,6 +953,46 @@ export function RawPage() {
     return activeLayer?.querySelector<HTMLElement>(`[data-line="${lineId}"]`) ?? null;
   }, []);
 
+  const scrollDetailToBottom = useCallback(() => {
+    const root = detailRootRef.current;
+    if (!root) {
+      return;
+    }
+    const activeLayer = root.querySelector<HTMLElement>('[aria-hidden="false"]') ?? root;
+    const scrollContainer =
+      activeLayer.closest<HTMLElement>("[data-split-scroll]") ?? root.closest<HTMLElement>("[data-split-scroll]");
+    const behavior: ScrollBehavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth";
+    if (scrollContainer) {
+      if (typeof scrollContainer.scrollTo === "function") {
+        scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior });
+      } else {
+        scrollContainer.scrollTop = scrollContainer.scrollHeight;
+      }
+      return;
+    }
+    const items = activeLayer.querySelectorAll<HTMLElement>("ol > li");
+    const lastItem = items.length > 0 ? items[items.length - 1] : null;
+    lastItem?.scrollIntoView({ behavior, block: "end" });
+  }, []);
+
+  useEffect(() => {
+    if (jumpTargetLineRef.current && jumpTargetLineRef.current.sessionId !== activeId) {
+      jumpTargetLineRef.current = null;
+    }
+    if (pendingScrollRef.current && pendingScrollRef.current.sessionId !== activeId) {
+      pendingScrollRef.current = null;
+    }
+  }, [activeId]);
+
+  useEffect(() => {
+    if (isFetchNextPageError) {
+      jumpTargetLineRef.current = null;
+      pendingScrollRef.current = null;
+    }
+  }, [isFetchNextPageError]);
+
   // Complete deferred jump once the requested line range finishes loading and renders.
   useEffect(() => {
     const pending = pendingScrollRef.current;
@@ -960,9 +1003,7 @@ export function RawPage() {
       if (hasNextPage) {
         return;
       }
-      const turnsList = detailRootRef.current?.querySelectorAll<HTMLElement>("[data-line]");
-      const lastTurn = turnsList && turnsList.length > 0 ? turnsList[turnsList.length - 1] : null;
-      lastTurn?.scrollIntoView({ behavior: "smooth", block: "end" });
+      scrollDetailToBottom();
       pendingScrollRef.current = null;
       return;
     }
@@ -973,7 +1014,7 @@ export function RawPage() {
     } else if (!hasNextPage) {
       pendingScrollRef.current = null;
     }
-  }, [loadedId, isStaleSession, isTurnsStale, hasNextPage, deferredTurns, resolveTurnElement]);
+  }, [loadedId, isStaleSession, isTurnsStale, hasNextPage, deferredTurns, resolveTurnElement, scrollDetailToBottom]);
 
   const handleSelectPromptLine = useCallback(
     (lineId: string) => {
@@ -987,7 +1028,7 @@ export function RawPage() {
         return;
       }
       if (hasNextPage && targetLine > loadedToLine) {
-        jumpTargetLineRef.current = targetLine;
+        jumpTargetLineRef.current = { sessionId: loadedId, line: targetLine };
         pendingScrollRef.current = { sessionId: loadedId, target: targetLine };
         void fetchNextPage();
       }
@@ -997,13 +1038,11 @@ export function RawPage() {
 
   function jumpToBottom(close: () => void) {
     if (hasNextPage && loadedId && totalLines > loadedToLine) {
-      jumpTargetLineRef.current = totalLines;
+      jumpTargetLineRef.current = { sessionId: loadedId, line: totalLines };
       pendingScrollRef.current = { sessionId: loadedId, target: "bottom" };
       void fetchNextPage();
     } else {
-      const turnsList = detailRootRef.current?.querySelectorAll<HTMLElement>("[data-line]");
-      const lastTurn = turnsList && turnsList.length > 0 ? turnsList[turnsList.length - 1] : null;
-      lastTurn?.scrollIntoView({ behavior: "smooth", block: "end" });
+      scrollDetailToBottom();
     }
     close();
   }

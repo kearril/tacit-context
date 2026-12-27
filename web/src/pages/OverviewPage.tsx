@@ -47,12 +47,12 @@ export function OverviewPage() {
   });
 
   const ctx = status.data?.context;
-  const hasCtx = Boolean(ctx);
+  const shouldRevealMetrics = Boolean(ctx) || rawQuery.isSuccess || pagesQuery.isSuccess;
   const prefersReducedMotion = usePrefersReducedMotion();
   const [metricsRevealed, setMetricsRevealed] = useState(false);
 
   useEffect(() => {
-    if (!hasCtx) return;
+    if (!shouldRevealMetrics) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => setMetricsRevealed(true));
@@ -61,7 +61,7 @@ export function OverviewPage() {
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [hasCtx]);
+  }, [shouldRevealMetrics]);
 
   const showMetricValues = metricsRevealed || prefersReducedMotion;
   const warningCount = warnings.data?.count ?? 0;

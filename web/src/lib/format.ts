@@ -2,9 +2,6 @@ import type { components } from "@/api/schema";
 import { copy } from "@/copy";
 
 export type TacitStatus = components["schemas"]["TacitStatus"];
-export type WorkstreamItem = components["schemas"]["WorkstreamItem"];
-export type PageItem = components["schemas"]["PageItem"];
-export type RawItem = components["schemas"]["RawItem"];
 
 export function dateKey(date: Date): string {
   const y = date.getFullYear();
@@ -18,6 +15,15 @@ export function shiftDateKey(key: string, days: number): string {
   const dt = new Date(y, (m ?? 1) - 1, d ?? 1);
   dt.setDate(dt.getDate() + days);
   return dateKey(dt);
+}
+
+export function normalizeDayKey(isoOrDate: string | null | undefined): string | null {
+  if (!isoOrDate) return null;
+  const trimmed = isoOrDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return dateKey(parsed);
 }
 
 const CLOCK_FMT = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });

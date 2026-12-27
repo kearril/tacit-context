@@ -29,11 +29,16 @@ export function loadKatex(): Promise<KatexModule> {
     return Promise.resolve(katexInstance);
   }
   if (!katexLoadPromise) {
-    katexLoadPromise = Promise.all([import("katex"), import("katex/dist/katex.min.css")]).then(([mod]) => {
-      const resolved = ("default" in mod ? mod.default : mod) as KatexModule;
-      katexInstance = resolved;
-      return resolved;
-    });
+    katexLoadPromise = Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+      .then(([mod]) => {
+        const resolved = ("default" in mod ? mod.default : mod) as KatexModule;
+        katexInstance = resolved;
+        return resolved;
+      })
+      .catch((err) => {
+        katexLoadPromise = null;
+        throw err;
+      });
   }
   return katexLoadPromise;
 }

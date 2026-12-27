@@ -20,7 +20,7 @@ import {
 import type { components } from "@/api/schema";
 import { ClientIcon } from "@/components/ClientIcon";
 import { clientDisplayName, copy } from "@/copy";
-import { dateKey, shiftDateKey } from "@/lib/format";
+import { dateKey, normalizeDayKey, shiftDateKey } from "@/lib/format";
 import { NAV_PILL_SPRING } from "@/lib/motion";
 import { paths } from "@/lib/routes";
 import { usePrefersReducedMotion } from "@/lib/theme";
@@ -43,15 +43,6 @@ const CHART_COLORS = [
   "var(--chart-4)",
   "var(--chart-5)",
 ] as const;
-
-function normalizeDayKey(isoOrDate: string | null | undefined): string | null {
-  if (!isoOrDate) return null;
-  const trimmed = isoOrDate.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return dateKey(parsed);
-}
 
 function formatCompact(value: number): string {
   if (value >= 10_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
@@ -216,6 +207,8 @@ export function ActivityTrendChart({
   const { series, recent30Added, hasAnyData } = useMemo(() => {
     const today = dateKey(new Date());
     const recent30Start = shiftDateKey(today, -29);
+    // SIMPLIFIED: Cap cumulative trend span at 365 days so outlier early dates do not produce thousands of chart points; older entries roll into the initial baseline.
+    const maxStart = shiftDateKey(today, -364);
 
     let earliest: string | null = null;
     for (const s of sessions) {
@@ -228,7 +221,8 @@ export function ActivityTrendChart({
     }
 
     const minStart = shiftDateKey(today, -13);
-    const startKey = earliest && earliest < minStart ? earliest : minStart;
+    const rawStart = earliest && earliest < minStart ? earliest : minStart;
+    const startKey = rawStart < maxStart ? maxStart : rawStart;
     const totalDays = dayDiffInclusive(startKey, today);
 
     let baselineSessions = 0;
@@ -238,12 +232,12 @@ export function ActivityTrendChart({
     const dailyMap = new Map<string, { sessions: number; pages: number }>();
 
     for (const s of sessions) {
-      const k = normalizeDayKey(s.ended ?? s.started);
-      if (!k || k < startKey) {
+      const rawKey = normalizeDayKey(s.ended ?? s.started);
+      if (!rawKey || rawKey < startKey) {
         baselineSessions += 1;
         continue;
       }
-      if (k > today) continue;
+      const k = rawKey > today ? today : rawKey;
       if (k >= recent30Start) recent30Sessions += 1;
       const bucket = dailyMap.get(k) ?? { sessions: 0, pages: 0 };
       bucket.sessions += 1;
@@ -251,12 +245,12 @@ export function ActivityTrendChart({
     }
 
     for (const p of pages) {
-      const k = normalizeDayKey(p.updated);
-      if (!k || k < startKey) {
+      const rawKey = normalizeDayKey(p.updated);
+      if (!rawKey || rawKey < startKey) {
         baselinePages += 1;
         continue;
       }
-      if (k > today) continue;
+      const k = rawKey > today ? today : rawKey;
       if (k >= recent30Start) recent30Pages += 1;
       const bucket = dailyMap.get(k) ?? { sessions: 0, pages: 0 };
       bucket.pages += 1;

@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import { useMemo } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import type { components } from "@/api/schema";
 import { ClientIcon } from "@/components/ClientIcon";
 import { StatusDot } from "@/components/StatusIndicator";
@@ -28,8 +28,6 @@ export function ConnectedClientsCard({
   readonly scanMinutes: number;
   readonly isPending: boolean;
 }) {
-  const navigate = useNavigate();
-
   const sessionCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of sessions) {
@@ -207,11 +205,10 @@ export function ConnectedClientsCard({
 
               return (
                 <TooltipHint key={client.name} content={tip} variant="card" side="bottom">
-                  <button
-                    type="button"
-                    onClick={() => void navigate(target)}
+                  <Link
+                    to={target}
                     className={cn(
-                      "pressable group flex min-w-0 items-center gap-3 rounded-xl border border-border/45 bg-surface/65 px-3 py-2.5 text-left transition-colors hover:border-border/80 hover:bg-muted/75 focus-visible:outline-2 focus-visible:outline-ring dark:bg-white/[0.025] dark:hover:bg-white/[0.055]",
+                      "pressable group flex min-w-0 items-center gap-3 rounded-xl border border-border/45 bg-surface/65 px-3 py-2.5 text-left no-underline transition-colors hover:border-border/80 hover:bg-muted/75 focus-visible:outline-2 focus-visible:outline-ring dark:bg-white/[0.025] dark:hover:bg-white/[0.055]",
                       hasCaptureError &&
                         "border-status-error/35 bg-status-error/7 hover:border-status-error/55 hover:bg-status-error/11 dark:bg-status-error/10 dark:hover:bg-status-error/15",
                       state === "idle" && "opacity-65",
@@ -247,7 +244,7 @@ export function ConnectedClientsCard({
                         {statusText}
                       </p>
                     </div>
-                  </button>
+                  </Link>
                 </TooltipHint>
               );
             })}

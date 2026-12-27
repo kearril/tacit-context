@@ -4,6 +4,7 @@ import {
   extractMarkdownHeadings,
   filterPersonaSections,
   isNewerVersion,
+  normalizeDayKey,
   parseApplyTags,
   rewriteWikilinks,
   serializePersonaSections,
@@ -215,6 +216,10 @@ describe("format utilities", () => {
 
     expect(dateKey(new Date(2026, 10, 5))).toBe("2026-11-05");
     expect(shiftDateKey("2026-11-01", -1)).toBe("2026-10-31");
+    expect(normalizeDayKey("2026-11-05")).toBe("2026-11-05");
+    expect(normalizeDayKey(" 2026-11-05T12:00:00Z ")).toBe(dateKey(new Date("2026-11-05T12:00:00Z")));
+    expect(normalizeDayKey("not-a-date")).toBeNull();
+    expect(normalizeDayKey(null)).toBeNull();
   });
 
   it("extracts Markdown h2/h3 headings outside fenced code blocks and strips inline syntax", () => {

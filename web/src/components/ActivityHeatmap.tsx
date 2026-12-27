@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { clientDisplayName, copy } from "@/copy";
-import { dateKey, shiftDateKey } from "@/lib/format";
+import { dateKey, normalizeDayKey, shiftDateKey } from "@/lib/format";
 import { pagePath, rawSessionPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,7 @@ interface DayBucket {
   readonly date: string;
   readonly sessions: RawItem[];
   readonly pages: PageItem[];
-  readonly entries: number;
+  entries: number;
 }
 
 interface SelectedCell {
@@ -27,18 +27,8 @@ interface SelectedCell {
 }
 
 const WEEKS = 26;
-const MONTH_LABELS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
 const d = copy.overview.dashboard;
-
-function normalizeDayKey(isoOrDate: string | null | undefined): string | null {
-  if (!isoOrDate) return null;
-  const trimmed = isoOrDate.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return dateKey(parsed);
-}
 
 function dayMetric(bucket: DayBucket | undefined): number {
   if (!bucket) return 0;
@@ -101,7 +91,7 @@ export function ActivityHeatmap({
       if (!k || k < startMonday || k > today) continue;
       const bucket = ensure(k);
       bucket.sessions.push(s);
-      (bucket as { entries: number }).entries += s.entries;
+      bucket.entries += s.entries;
     }
 
     for (const p of pages) {
@@ -128,7 +118,7 @@ export function ActivityHeatmap({
             const skipEdgeCol0 = w === 0 && dayOfMonth > 23;
             const prevCol = markers[markers.length - 1]?.col ?? -4;
             if (!skipEdgeCol0 && w - prevCol >= 2) {
-              markers.push({ col: w, label: MONTH_LABELS[monthIdx] ?? "" });
+              markers.push({ col: w, label: d.monthLabels[monthIdx] ?? "" });
             }
             lastMonth = monthIdx;
           }
@@ -309,8 +299,18 @@ export function ActivityHeatmap({
       {/* Floating day drill-down popover anchored to the clicked cell */}
       <Popover
         open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null);
+        onOpenChange={(open, eventDetails) => {
+          if (!open) {
+            if (
+              eventDetails.reason === "outside-press" &&
+              eventDetails.event.target instanceof Node &&
+              selected?.anchor.contains(eventDetails.event.target)
+            ) {
+              eventDetails.cancel();
+              return;
+            }
+            setSelected(null);
+          }
         }}
       >
         <PopoverContent

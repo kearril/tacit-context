@@ -22,10 +22,15 @@ function loadHighlighter(): Promise<HighlightModule> {
     return Promise.resolve(cachedHighlighter);
   }
   if (!highlighterPromise) {
-    highlighterPromise = import("@/lib/highlight").then((mod) => {
-      cachedHighlighter = mod;
-      return mod;
-    });
+    highlighterPromise = import("@/lib/highlight")
+      .then((mod) => {
+        cachedHighlighter = mod;
+        return mod;
+      })
+      .catch((err) => {
+        highlighterPromise = null;
+        throw err;
+      });
   }
   return highlighterPromise;
 }
@@ -67,11 +72,13 @@ function MathContent({ expression, displayMode }: { readonly expression: string;
       return;
     }
     let cancelled = false;
-    void loadKatex().then((loaded) => {
-      if (!cancelled) {
-        setKatex(() => loaded);
-      }
-    });
+    void loadKatex()
+      .then((loaded) => {
+        if (!cancelled) {
+          setKatex(() => loaded);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -129,11 +136,13 @@ function MarkdownCodeBlock({ children }: { readonly children?: ReactNode }) {
       return;
     }
     let cancelled = false;
-    void loadHighlighter().then((mod) => {
-      if (!cancelled) {
-        setHighlighter(() => mod);
-      }
-    });
+    void loadHighlighter()
+      .then((mod) => {
+        if (!cancelled) {
+          setHighlighter(() => mod);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

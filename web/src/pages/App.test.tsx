@@ -1228,4 +1228,106 @@ describe("TacitContext Web UI", () => {
     const reversedItems = screen.getAllByText(/milestone\./);
     expect(reversedItems[0]?.textContent).toContain("Latest milestone.");
   });
+
+  it("closes the ActivityHeatmap popover when clicking the selected day cell again", async () => {
+    const user = userEvent.setup();
+    renderAt("/");
+
+    const heatmap = await screen.findByLabelText("近半年记忆活跃热力图");
+    const today = dateKey(new Date());
+    const todayCell = within(heatmap).getByRole("button", { name: new RegExp(`^${today}`) });
+
+    await user.click(todayCell);
+    const dayPopover = await screen.findByRole("dialog");
+    expect(within(dayPopover).getByText("Build new web interface")).toBeTruthy();
+
+    await user.click(todayCell);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("loads out-of-page turns via prompt navigation and scrolls the active pane to the bottom when ending on tools", async () => {
+    const user = userEvent.setup();
+    const id = backend.rawSessions[0].id;
+    const lines = Array.from({ length: 170 }, (_, i) => {
+      const lineNum = i + 1;
+      if (lineNum === 165) {
+        return JSON.stringify({ ts: "2026-11-12T11:00:00Z", role: "user", text: "Late target prompt" });
+      }
+      if (lineNum >= 169) {
+        return JSON.stringify({ ts: "2026-11-12T11:05:00Z", role: "tool", summary: `tool-tail-${lineNum}` });
+      }
+      return JSON.stringify({
+        ts: "2026-11-12T09:00:00Z",
+        role: i % 2 === 0 ? "user" : "assistant",
+        text: `Cross-page turn ${lineNum}`,
+      });
+    });
+    backend.rawSessions[0] = { ...backend.rawSessions[0], entries: lines.length };
+    backend.rawLines[id] = lines;
+
+    renderAt(`/raw/${id}`);
+
+    expect(await screen.findByText("Cross-page turn 1")).toBeTruthy();
+    expect(screen.queryByText("Late target prompt")).toBeNull();
+
+    // Open prompt outline rail and click a prompt beyond the initial 80-line page
+    await user.click(await screen.findByRole("button", { name: /^提问 \(/ }));
+    const navDialog = await screen.findByRole("dialog");
+    await user.click(within(navDialog).getByRole("button", { name: /Late target prompt/ }));
+
+    expect(await screen.findByText("Late target prompt")).toBeTruthy();
+    const crossPageFetch = fetchSpy.mock.calls.find(([input]) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(rawUrl, "http://localhost");
+      return url.pathname === "/api/raw/lines" && Number(url.searchParams.get("from")) > 80;
+    });
+    expect(crossPageFetch).toBeTruthy();
+    const crossPageUrl = new URL(
+      typeof crossPageFetch![0] === "string"
+        ? crossPageFetch![0]
+        : crossPageFetch![0] instanceof URL
+          ? crossPageFetch![0].toString()
+          : crossPageFetch![0].url,
+      "http://localhost",
+    );
+    expect(Number(crossPageUrl.searchParams.get("from"))).toBe(81);
+    expect(Number(crossPageUrl.searchParams.get("limit"))).toBeGreaterThanOrEqual(164);
+
+    // Ensure "跳至末尾" scrolls the active [data-split-scroll] container to scrollHeight even when ending with ToolGroupRow
+    const tailTool = await screen.findByText("2 次工具调用");
+    const scrollContainer = tailTool.closest<HTMLElement>("[data-split-scroll]");
+    expect(scrollContainer).toBeTruthy();
+    Object.defineProperty(scrollContainer!, "scrollHeight", { configurable: true, value: 2400 });
+    const scrollToMock = vi.fn();
+    Object.defineProperty(scrollContainer!, "scrollTo", { configurable: true, value: scrollToMock });
+
+    await user.click(screen.getByRole("button", { name: /^提问 \(/ }));
+    const navDialog2 = await screen.findByRole("dialog");
+    await user.click(within(navDialog2).getByRole("button", { name: "跳至末尾" }));
+
+    await waitFor(() => expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ top: 2400 })));
+  });
+
+  it("renders valid inline math with KaTeX while preserving currency dollar amounts as plain text", async () => {
+    const id = backend.rawSessions[0].id;
+    backend.rawLines[id] = [
+      JSON.stringify({ ts: "2026-11-12T09:00:00Z", role: "user", text: "Show complexity and cost" }),
+      JSON.stringify({
+        ts: "2026-11-12T09:01:00Z",
+        role: "assistant",
+        text: "Complexity is $O(n^2)$ and price is $10 to $20.",
+      }),
+    ];
+
+    const { container } = renderAt(`/raw/${id}`);
+
+    expect(await screen.findByText(/price is \$10 to \$20\./)).toBeTruthy();
+    await waitFor(() => {
+      const mathNode = container.querySelector(".prose-math-inline .katex");
+      expect(mathNode).toBeTruthy();
+    });
+    const mathNodes = container.querySelectorAll(".prose-math-inline");
+    expect(mathNodes).toHaveLength(1);
+    expect(mathNodes[0]?.textContent).not.toContain("10 to");
+  });
 });

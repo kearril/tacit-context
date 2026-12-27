@@ -5,7 +5,6 @@ const t = copy.overview;
 
 export interface HealthSummary {
   readonly tone: "ok" | "warn" | "error";
-  readonly shortLabel: string;
   readonly title: string;
   readonly action?: "settings" | "logs" | "restart";
 }
@@ -22,7 +21,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
     notices.push({
       id: "restart-problem",
       tone: "error",
-      shortLabel: t.statusPill.problemShort,
       title: t.restartProblem(status.restartProblem),
       action: "logs",
     });
@@ -31,7 +29,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
     notices.push({
       id: "restart-needed",
       tone: "warn",
-      shortLabel: t.statusPill.restartShort,
       title: t.restartNeeded,
       action: "restart",
     });
@@ -48,7 +45,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
     notices.push({
       id: "missing-models",
       tone: "warn",
-      shortLabel: t.statusPill.modelShort,
       title: t.modelMissing(missingModels.join(" / ")),
       action: "settings",
     });
@@ -59,7 +55,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
       notices.push({
         id: `repo-${repo.repo}`,
         tone: "warn",
-        shortLabel: t.statusPill.repoShort,
         title: t.repoIssue(t.side.repoNames[repo.repo] ?? repo.repo, repo.state),
         action: "logs",
       });
@@ -72,7 +67,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
     notices.push({
       id: "capture-failed",
       tone: "warn",
-      shortLabel: t.statusPill.captureShort,
       title: t.captureIssue(names),
       action: "logs",
     });
@@ -82,7 +76,6 @@ export function collectHealthNotices(status: TacitStatus, warningCount = 0): Hea
     notices.push({
       id: "today-warnings",
       tone: "warn",
-      shortLabel: t.statusPill.warningsShort(warningCount),
       title: t.statusPill.todayWarnings(warningCount),
       action: "logs",
     });
@@ -98,7 +91,6 @@ export function resolveHealth(status: TacitStatus, warningCount = 0): HealthSumm
   }
   return {
     tone: "ok",
-    shortLabel: t.statusPill.healthyShort,
     title: t.healthy,
   };
 }

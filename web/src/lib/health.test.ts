@@ -81,7 +81,6 @@ describe("resolveHealth", () => {
 
     const summary = resolveHealth(status, 4);
     expect(summary.tone).toBe("warn");
-    expect(summary.shortLabel).toBe("采集异常");
     expect(summary.title).toBe("Claude Code / Oh My Pi 采集异常");
     expect(summary.action).toBe("logs");
   });
@@ -106,11 +105,11 @@ describe("resolveHealth", () => {
     });
 
     const summary = resolveHealth(status, 2);
-    expect(summary.shortLabel).toBe("同步异常");
+    expect(summary.title).toBe("raw/ 同步已暂停");
   });
 
   it("falls through to warningCount and ok when no capture errors exist", () => {
-    expect(resolveHealth(baseStatus(), 3).shortLabel).toBe("3 告警");
+    expect(resolveHealth(baseStatus(), 3).title).toBe("今日有 3 条服务日志告警");
     expect(resolveHealth(baseStatus(), 0).tone).toBe("ok");
   });
 

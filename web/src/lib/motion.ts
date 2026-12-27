@@ -20,23 +20,6 @@ export const VIEW_SWAP_EXIT = {
   ease: [0.23, 1, 0.32, 1],
 } as const;
 
-export const PANEL_SPRING = {
-  type: "spring",
-  stiffness: 540,
-  damping: 40,
-  mass: 0.65,
-} as const;
-
-export const PANEL_EXIT = {
-  duration: 0.1,
-  ease: [0.23, 1, 0.32, 1],
-} as const;
-
-export const PANEL_SWAP = {
-  duration: 0.16,
-  ease: [0.23, 1, 0.32, 1],
-} as const;
-
 export const JELLY_SPRING = {
   type: "spring",
   stiffness: 520,
