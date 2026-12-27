@@ -201,7 +201,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         await service.IdleAsync();
 
         Assert.StartsWith("raw: capture sessions on box-a", Remote("raw", "log", "-1", "--format=%s"), StringComparison.Ordinal);
-        var hits = service.Index.Search(Layers.Raw, "cache miss", null);
+        var hits = service.Index.SearchRaw("cache miss", null, new RawFilter());
         Assert.NotEmpty(hits);
         Assert.Equal(RepoState.Synced, service.Raw.Status.State);
     }
@@ -255,7 +255,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var service = Start("box-a");
         await service.IdleAsync();
 
-        Assert.NotEmpty(service.Index.Search(Layers.Raw, "cache miss", null));
+        Assert.NotEmpty(service.Index.SearchRaw("cache miss", null, new RawFilter()));
     }
 
     [Fact]
@@ -268,7 +268,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var a = Start("box-a");
         await a.IdleAsync();
         // B pushed first, so A's start pulled it already.
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "cache miss", null));
+        Assert.NotEmpty(a.Index.SearchRaw("cache miss", null, new RawFilter()));
 
         WriteSession("s2", "Where is the queue config?");
         await b.ScanAsync(dryRun: false, CancellationToken.None);
@@ -278,7 +278,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         await a.ScanAsync(dryRun: false, CancellationToken.None);
         await a.IdleAsync();
 
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "queue config", null));
+        Assert.NotEmpty(a.Index.SearchRaw("queue config", null, new RawFilter()));
     }
 
     [Fact]
