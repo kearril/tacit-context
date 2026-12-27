@@ -110,8 +110,10 @@ export function RawDetailHeader({
   return (
     <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{detailTitle}</h1>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <h1 className="min-w-[min(100%,14rem)] flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">
+          {detailTitle}
+        </h1>
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
           {totalToolCalls > 0 && (
             <Button
               type="button"

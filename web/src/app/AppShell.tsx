@@ -61,7 +61,7 @@ function TopNav({ pathname, warningCount }: { readonly pathname: string; readonl
   return (
     <nav
       aria-label={copy.nav.label}
-      className="jade-glass pointer-events-auto relative inline-flex h-11 shrink-0 items-center gap-0.5 justify-self-center rounded-full p-1"
+      className="jade-glass pointer-events-auto fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-40 inline-flex h-12 shrink-0 -translate-x-1/2 items-center gap-0.5 rounded-full p-1 sm:static sm:z-auto sm:h-11 sm:translate-x-0 sm:justify-self-center"
     >
       {MAIN_NAV.map(({ to, label, icon: Icon, end }) => {
         const active = end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
@@ -80,7 +80,7 @@ function TopNav({ pathname, warningCount }: { readonly pathname: string; readonl
                   onFocus={() => preloadRoute(to)}
                   onMouseLeave={() => setHoveredNav((cur) => (cur === to ? null : cur))}
                   className={cn(
-                    "relative flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none xl:px-3.5",
+                    "relative flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2.5 text-[13.5px] whitespace-nowrap no-underline transition-colors select-none sm:h-9 sm:min-w-0 xl:px-3.5",
                     active
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground hover:text-foreground",
@@ -206,12 +206,13 @@ export function AppShell() {
               {copy.skipToContent}
             </a>
 
-            {/* Floating 3-section top bar: bare brand left, 6-route pill center, tools right */}
-            <header className="pointer-events-none fixed inset-x-4 top-3.5 z-40 flex h-12 items-center justify-between gap-2 xl:inset-x-5 xl:grid xl:grid-cols-[1fr_auto_1fr] xl:gap-3">
-              {/* Left: Bare brand mark & title (no capsule shell) */}
+            {/* Floating 3-section top bar (nav docks to bottom on phones < sm) */}
+            <header className="pointer-events-none fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-40 flex h-12 items-center justify-between gap-2 sm:inset-x-4 sm:top-3.5 xl:inset-x-5 xl:grid xl:grid-cols-[1fr_auto_1fr] xl:gap-3">
+              {/* Left: Bare brand mark & title (icon-only on phones < sm) */}
               <div className="pointer-events-auto justify-self-start">
                 <NavLink
                   to={paths.overview}
+                  aria-label={copy.brand}
                   className="group inline-flex items-center gap-2.5 px-1 py-1 text-foreground no-underline select-none"
                 >
                   <m.img
@@ -226,7 +227,7 @@ export function AppShell() {
                     transition={JELLY_SPRING}
                     className="size-8 shrink-0 drop-shadow-[0_6px_14px_oklch(0.28_0.03_264/0.3)]"
                   />
-                  <span className="text-[15.5px] font-semibold tracking-[-0.025em]">{copy.brand}</span>
+                  <span className="hidden text-[15.5px] font-semibold tracking-[-0.025em] sm:inline">{copy.brand}</span>
                 </NavLink>
               </div>
 
@@ -256,7 +257,7 @@ export function AppShell() {
 
             <main
               id="content"
-              className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden pt-16"
+              className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden pt-[calc(3.75rem+env(safe-area-inset-top))] pb-[calc(4.25rem+env(safe-area-inset-bottom))] sm:pt-16 sm:pb-0"
             >
               <AnimatePresence initial={false} mode="sync">
                 <RouteSwapLayer key={topRouteKey}>{outlet}</RouteSwapLayer>
@@ -267,6 +268,7 @@ export function AppShell() {
               theme={resolved}
               position="bottom-center"
               offset={72}
+              mobileOffset={{ bottom: "calc(4.5rem + env(safe-area-inset-bottom))" }}
               toastOptions={{
                 className: "jade-glass-strong !rounded-2xl !text-[13px] !text-foreground",
               }}

@@ -112,7 +112,7 @@ export function OverviewPage() {
 
   return (
     <ScrollArea className="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-3.5 px-5 pt-2 pb-8">
+      <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-3.5 px-3 pt-1.5 pb-6 md:px-5 md:pt-2 md:pb-8">
         {/* Row 1: Left = Half-year Activity Heatmap, Right = Device Identity + Runtime Status + Quick Actions + Notifications */}
         <div className="grid grid-cols-1 items-stretch gap-3.5 lg:grid-cols-[max-content_minmax(0,1fr)]">
           {rawQuery.isPending && pagesQuery.isPending ? (

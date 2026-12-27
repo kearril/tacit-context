@@ -282,7 +282,12 @@ export function DeviceStatusCard({
         {/* Left column: Identity + Icon Actions (top), Runtime Stats (middle), Tip + Notice stack (bottom) */}
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 px-5 py-4">
           {/* Top group: Machine identity left, 4 icon buttons right */}
-          <div className={cn("flex justify-between gap-3", status.description ? "items-start" : "items-center")}>
+          <div
+            className={cn(
+              "flex flex-wrap justify-between gap-x-3 gap-y-2 sm:flex-nowrap",
+              status.description ? "items-start" : "items-center",
+            )}
+          >
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <StatusDot tone={health.tone} size="sm" />
@@ -337,7 +342,7 @@ export function DeviceStatusCard({
           </div>
 
           {/* Middle band: concise non-duplicated service runtime summary */}
-          <dl className="grid grid-cols-3 gap-4 py-0.5">
+          <dl className="grid grid-cols-3 gap-2.5 py-0.5 sm:gap-4">
             <div className="min-w-0">
               <dt className="text-[11px] font-medium text-muted-foreground">{d.runtimeLastScan}</dt>
               <dd className="mt-0.5 truncate text-[15px] leading-snug font-semibold tracking-[-0.015em] text-foreground tabular-nums">
@@ -418,7 +423,7 @@ export function DeviceStatusCard({
                         sideOffset={8}
                         initialFocus={false}
                         closeLabel={copy.common.close}
-                        className="w-[340px]"
+                        className="w-[340px] max-w-[calc(100vw-2rem)]"
                       >
                         <PopoverHeader>
                           <PopoverTitle>{d.deviceNoticesTitle(notices.length)}</PopoverTitle>

@@ -107,14 +107,18 @@ function PersonaSectionsView({
             {section.heading ? (
               <div
                 className={cn(
-                  "flex items-center justify-between gap-4",
+                  "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
                   section.level === 2 && "border-b border-border/55 pb-2",
                 )}
               >
                 {section.level === 2 ? (
-                  <h2 className="text-[17px] font-semibold tracking-[-0.018em] text-foreground">{section.heading}</h2>
+                  <h2 className="min-w-0 text-[17px] font-semibold tracking-[-0.018em] break-words text-foreground">
+                    {section.heading}
+                  </h2>
                 ) : (
-                  <h3 className="text-[15px] font-semibold tracking-[-0.012em] text-foreground">{section.heading}</h3>
+                  <h3 className="min-w-0 text-[15px] font-semibold tracking-[-0.012em] break-words text-foreground">
+                    {section.heading}
+                  </h3>
                 )}
                 {showActionInline && <div className="shrink-0">{topRightAction}</div>}
               </div>
@@ -164,6 +168,7 @@ function PersonaSectionsView({
 export function PersonaPage() {
   useDocumentTitle(t.title);
   const [selection, setSelection] = useState<Selection>({ kind: "global" });
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
   const [selectedClients, setSelectedClients] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedMachines, setSelectedMachines] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -250,7 +255,30 @@ export function PersonaPage() {
     setSelectedMachines(new Set());
   }
 
-  const list = (
+  const list = persona.isPending ? (
+    <div className="flex flex-col gap-2 p-3.5">
+      <Skeleton className="h-10 w-full rounded-xl" />
+      <Skeleton className="h-10 w-full rounded-xl" />
+      <Skeleton className="h-10 w-full rounded-xl" />
+    </div>
+  ) : persona.isError ? (
+    <div className="p-3.5">
+      <Alert variant="destructive">
+        <AlertTriangle />
+        <AlertTitle className="flex items-center justify-between gap-2">
+          <span>{copy.common.loadFailed(persona.error.message)}</span>
+          <Button type="button" variant="outline" size="xs" onClick={() => void persona.refetch()}>
+            {copy.common.retry}
+          </Button>
+        </AlertTitle>
+      </Alert>
+    </div>
+  ) : !personaText.trim() ? (
+    <div className="px-4 py-10 text-center">
+      <p className="text-sm font-medium text-foreground">{t.empty}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{t.subtitle}</p>
+    </div>
+  ) : (
     <div className="flex flex-col gap-4 p-3.5">
       {/* Multi-select filter toggles at top (applies to both Global and Domains) */}
       {(clientOptions.length > 0 || machineOptions.length > 0) && (
@@ -342,7 +370,10 @@ export function PersonaPage() {
         <button
           type="button"
           aria-current={isGlobalActive ? "page" : undefined}
-          onClick={() => setSelection({ kind: "global" })}
+          onClick={() => {
+            setSelection({ kind: "global" });
+            setMobileView("detail");
+          }}
           className={cn(
             "pressable relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13.5px] transition-colors",
             isGlobalActive
@@ -377,7 +408,10 @@ export function PersonaPage() {
                   <button
                     type="button"
                     aria-current={active ? "page" : undefined}
-                    onClick={() => setSelection({ kind: "domain", index })}
+                    onClick={() => {
+                      setSelection({ kind: "domain", index });
+                      setMobileView("detail");
+                    }}
                     className={cn(
                       "pressable relative flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors",
                       active
@@ -416,7 +450,7 @@ export function PersonaPage() {
   );
 
   const detail = (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-5 sm:px-8 sm:py-7">
       {persona.isPending ? (
         <div className="flex flex-col gap-3">
           <Skeleton className="h-7 w-40" />
@@ -444,9 +478,9 @@ export function PersonaPage() {
       ) : (
         <DetailSwap swapKey={selectionKey}>
           {activeDomain && (
-            <header className="flex items-start justify-between gap-4 border-b border-border/55 pb-4">
-              <div className="min-w-0">
-                <h1 className="font-mono text-lg font-semibold tracking-[-0.02em] text-foreground">
+            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border/55 pb-4">
+              <div className="min-w-[min(100%,12rem)] flex-1">
+                <h1 className="font-mono text-lg font-semibold tracking-[-0.02em] break-words text-foreground">
                   {activeDomain.name}
                 </h1>
                 {activeDomain.trigger && (
@@ -483,5 +517,14 @@ export function PersonaPage() {
     </div>
   );
 
-  return <SplitPane listClassName="w-64 xl:w-72" list={list} detail={detail} detailScrollKey={selectionKey} />;
+  return (
+    <SplitPane
+      listClassName="md:w-64 xl:w-72"
+      list={list}
+      detail={detail}
+      detailScrollKey={selectionKey}
+      mobileView={mobileView}
+      onMobileBack={() => setMobileView("list")}
+    />
+  );
 }

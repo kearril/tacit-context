@@ -591,7 +591,7 @@ export function RawPage() {
       </Empty>
     </div>
   ) : linesQuery.isPending ? (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-5 py-5 sm:px-8 sm:py-7">
       <Skeleton className="h-8 w-72 rounded-xl" />
       <Skeleton className="h-20 w-full rounded-2xl" />
       <Skeleton className="h-28 w-full rounded-2xl" />
@@ -609,7 +609,7 @@ export function RawPage() {
       </Empty>
     </div>
   ) : linesQuery.isError && !linesQuery.data ? (
-    <div className="mx-auto w-full max-w-3xl px-8 py-7">
+    <div className="mx-auto w-full max-w-3xl px-5 py-5 sm:px-8 sm:py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle className="flex items-center justify-between gap-2">
@@ -621,7 +621,7 @@ export function RawPage() {
       </Alert>
     </div>
   ) : (
-    <div ref={detailRootRef} className="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-8 py-7">
+    <div ref={detailRootRef} className="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-5 py-5 sm:px-8 sm:py-7">
       <DetailSwap swapKey={loadedId ?? activeId}>
         <RawDetailHeader
           loadedId={loadedId}
@@ -715,12 +715,17 @@ export function RawPage() {
 
   return (
     <SplitPane
-      listClassName="w-80 xl:w-92"
+      listClassName="md:w-80 xl:w-92"
       header={header}
       list={list}
       detail={detail}
       detailOverlay={detailOverlay}
       detailScrollKey={loadedId ?? activeId}
+      mobileView={selectedId ? "detail" : "list"}
+      onMobileBack={() => {
+        const search = searchParams.toString();
+        void navigate({ pathname: paths.raw, search: search ? `?${search}` : "" });
+      }}
     />
   );
 }

@@ -70,6 +70,14 @@ export function ActivityHeatmap({
   const [hovered, setHovered] = useState<SelectedCell | null>(null);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, []);
 
   const clearHoverTimer = () => {
     if (hoverTimerRef.current !== null) {
@@ -268,66 +276,74 @@ export function ActivityHeatmap({
         </div>
       </div>
 
-      {/* Fixed-size GitHub-proportioned matrix (14px cells, 3px gap, 26 weeks) */}
-      <div className="flex flex-col gap-1 py-0.5">
-        {/* Month axis */}
-        <div className="flex gap-[3px]">
-          {Array.from({ length: WEEKS }, (_, colIdx) => (
-            <span
-              key={colIdx}
-              className="w-[14px] overflow-visible text-[10.5px] leading-4 whitespace-nowrap text-muted-foreground"
-            >
-              {monthMarkerByCol.get(colIdx) ?? ""}
-            </span>
-          ))}
-        </div>
+      {/* Fixed-size GitHub-proportioned matrix (14px cells, 3px gap, 26 weeks); scrolls horizontally on narrow screens */}
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        role="region"
+        aria-label={d.heatmapGridLabel}
+        className="-mx-1 overflow-x-auto px-1 py-0.5 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <div className="flex w-max flex-col gap-1">
+          {/* Month axis */}
+          <div className="flex gap-[3px]">
+            {Array.from({ length: WEEKS }, (_, colIdx) => (
+              <span
+                key={colIdx}
+                className="w-[14px] overflow-visible text-[10.5px] leading-4 whitespace-nowrap text-muted-foreground"
+              >
+                {monthMarkerByCol.get(colIdx) ?? ""}
+              </span>
+            ))}
+          </div>
 
-        {/* 26×7 fixed 14px cells with single delegated tooltip */}
-        <div
-          className="flex gap-[3px]"
-          onPointerOver={handleGridPointerOver}
-          onPointerLeave={handleGridPointerLeave}
-          onFocus={handleGridFocus}
-          onBlur={handleGridBlur}
-        >
-          {gridWeeks.map((col, colIdx) => (
-            <div key={colIdx} className="flex flex-col gap-[3px]">
-              {col.map((cell) => {
-                if (cell.future) {
-                  return <span key={cell.date} aria-hidden="true" className="size-[14px]" />;
-                }
-                const bucket = buckets.get(cell.date);
-                const count = dayMetric(bucket);
-                const level = heatLevel(count, maxCount);
-                const isSelected = selectedDate === cell.date;
-                const isToday = cell.date === todayKey;
+          {/* 26×7 fixed 14px cells with single delegated tooltip */}
+          <div
+            className="flex gap-[3px]"
+            onPointerOver={handleGridPointerOver}
+            onPointerLeave={handleGridPointerLeave}
+            onFocus={handleGridFocus}
+            onBlur={handleGridBlur}
+          >
+            {gridWeeks.map((col, colIdx) => (
+              <div key={colIdx} className="flex flex-col gap-[3px]">
+                {col.map((cell) => {
+                  if (cell.future) {
+                    return <span key={cell.date} aria-hidden="true" className="size-[14px]" />;
+                  }
+                  const bucket = buckets.get(cell.date);
+                  const count = dayMetric(bucket);
+                  const level = heatLevel(count, maxCount);
+                  const isSelected = selectedDate === cell.date;
+                  const isToday = cell.date === todayKey;
 
-                return (
-                  <button
-                    key={cell.date}
-                    type="button"
-                    data-date={cell.date}
-                    aria-label={`${cell.date} · ${count}`}
-                    aria-expanded={isSelected}
-                    aria-haspopup="dialog"
-                    onClick={(event) => {
-                      const target = event.currentTarget;
-                      clearHoverTimer();
-                      setTooltipOpen(false);
-                      setSelected((cur) => (cur?.date === cell.date ? null : { date: cell.date, anchor: target }));
-                    }}
-                    style={{ backgroundColor: HEAT_BG[level] }}
-                    className={cn(
-                      "size-[14px] rounded-[3px] transition-[transform,box-shadow] duration-150 ease-[var(--ease-ui)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                      count > 0 && "hover:scale-120",
-                      isToday && !isSelected && "ring-1 ring-foreground/40",
-                      isSelected && "ring-1.5 scale-120 ring-primary ring-offset-1 ring-offset-card",
-                    )}
-                  />
-                );
-              })}
-            </div>
-          ))}
+                  return (
+                    <button
+                      key={cell.date}
+                      type="button"
+                      data-date={cell.date}
+                      aria-label={`${cell.date} · ${count}`}
+                      aria-expanded={isSelected}
+                      aria-haspopup="dialog"
+                      onClick={(event) => {
+                        const target = event.currentTarget;
+                        clearHoverTimer();
+                        setTooltipOpen(false);
+                        setSelected((cur) => (cur?.date === cell.date ? null : { date: cell.date, anchor: target }));
+                      }}
+                      style={{ backgroundColor: HEAT_BG[level] }}
+                      className={cn(
+                        "size-[14px] rounded-[3px] transition-[transform,box-shadow] duration-150 ease-[var(--ease-ui)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        count > 0 && "hover:scale-120",
+                        isToday && !isSelected && "ring-1 ring-foreground/40",
+                        isSelected && "ring-1.5 scale-120 ring-primary ring-offset-1 ring-offset-card",
+                      )}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 

@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, FileText, RotateCcw, Search, X } from "lucide-react";
 import * as m from "motion/react-m";
 import { useCallback, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { api, ApiError, call } from "@/api/client";
 import { queryKeys, useGraph } from "@/api/queries";
 import type { components } from "@/api/schema";
@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/copy";
 import { extractMarkdownHeadings, stripFrontMatter } from "@/lib/markdown";
 import { NAV_PILL_SPRING } from "@/lib/motion";
-import { pagePath, workstreamPath } from "@/lib/routes";
+import { pagePath, paths, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 const t = copy.pages;
@@ -42,6 +42,7 @@ const COLLAPSED_INLINE_RELATED = 3;
 
 export function PagesPage() {
   const { slug } = useParams();
+  const navigate = useNavigate();
   const [filterText, setFilterText] = useState("");
   const deferredFilter = useDeferredValue(filterText);
   const [sortBy, setSortBy] = useState<SortBy>("updated");
@@ -373,7 +374,7 @@ export function PagesPage() {
       </Empty>
     </div>
   ) : detailQuery.isPending ? (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-5 py-5 sm:px-8 sm:py-7">
       <Skeleton className="h-8 w-64 rounded-xl" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />
@@ -391,7 +392,7 @@ export function PagesPage() {
       </Empty>
     </div>
   ) : detailQuery.isError ? (
-    <div className="mx-auto w-full max-w-3xl px-8 py-7">
+    <div className="mx-auto w-full max-w-3xl px-5 py-5 sm:px-8 sm:py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle className="flex items-center justify-between gap-2">
@@ -403,12 +404,14 @@ export function PagesPage() {
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex w-full max-w-3xl flex-col px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col px-5 py-5 sm:px-8 sm:py-7">
       <DetailSwap swapKey={detailQuery.data.slug}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">{displayTitle}</h1>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <h1 className="min-w-[min(100%,12rem)] flex-1 text-xl font-semibold tracking-[-0.02em] text-foreground">
+              {displayTitle}
+            </h1>
+            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
               {detailMeta?.path && (
                 <CopyButton
                   value={detailMeta.path}
@@ -486,7 +489,7 @@ export function PagesPage() {
                       </button>
                     }
                   />
-                  <PopoverContent align="start" className="w-84 p-3">
+                  <PopoverContent align="start" className="w-84 max-w-[calc(100vw-2rem)] p-3">
                     <div className="flex items-center justify-between pb-2 text-xs font-medium text-foreground">
                       <span>{t.relatedAllTitle(allRelated.length)}</span>
                     </div>
@@ -561,6 +564,8 @@ export function PagesPage() {
       detail={detail}
       detailOverlay={detailOverlay}
       detailScrollKey={detailQuery.data?.slug ?? activeSlug}
+      mobileView={slug ? "detail" : "list"}
+      onMobileBack={() => void navigate(paths.pages)}
     />
   );
 }

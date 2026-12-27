@@ -366,7 +366,7 @@ export function SettingsPage() {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col gap-3 px-5 pt-2 pb-4 lg:flex-row lg:items-stretch lg:gap-7">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col gap-3 px-3 pt-1.5 pb-2 md:px-5 md:pt-2 md:pb-4 lg:flex-row lg:items-stretch lg:gap-7">
         {/* Single responsive nav: horizontal pill bar on narrow screens, bare sticky sidebar on desktop */}
         <aside className="shrink-0 lg:w-52 lg:pt-3">
           <nav
@@ -391,7 +391,7 @@ export function SettingsPage() {
         {/* Right single solid matte panel with single-layer scrolling */}
         <section className="panel-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
           <ScrollArea viewportRef={contentViewportRef} className="min-h-0 flex-1">
-            <div className="flex flex-col gap-5 px-6 pt-6 pb-24 sm:px-8 sm:pt-8">
+            <div className="flex flex-col gap-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-8">
               {needsRestart && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-warn/30 bg-status-warn/[0.08] px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -479,41 +479,47 @@ export function SettingsPage() {
             <div
               role="region"
               aria-label={t.saveBar.regionLabel}
-              className="float-bar-enter pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-6"
+              className="float-bar-enter pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3 sm:bottom-5 sm:px-6"
             >
-              <div className="jade-glass-strong pointer-events-auto flex items-center gap-3 rounded-full py-2 pr-2.5 pl-4">
-                <StatusDot tone={hasProblems ? "error" : "warn"} size="sm" pulse={!hasProblems} />
-                <span className="text-[13px] font-medium tabular-nums">{t.saveBar.changes(dirtyCount)}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="rounded-full"
-                  disabled={saveMutation.isPending}
-                  onClick={() => {
-                    setEdited(null);
-                    setServerFieldProblems({});
-                    setServerOtherErrors([]);
-                    setConflict(false);
-                  }}
-                >
-                  {copy.common.discard}
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  className="rounded-full px-4"
-                  disabled={hasProblems || saveMutation.isPending || !doc || !activeForm}
-                  onClick={() => {
-                    if (doc && activeForm) {
-                      saveMutation.mutate({ hash: doc.hash, changes, form: activeForm });
-                    }
-                  }}
-                >
-                  {saveMutation.isPending && <Spinner data-icon="inline-start" />}
-                  {saveMutation.isPending ? t.saveBar.saving : copy.common.save}
-                </Button>
+              <div className="jade-glass-strong pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl px-3 py-2 sm:flex-nowrap sm:gap-3 sm:rounded-full sm:py-2 sm:pr-2.5 sm:pl-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusDot tone={hasProblems ? "error" : "warn"} size="sm" pulse={!hasProblems} />
+                  <span className="min-w-0 truncate text-[13px] font-medium tabular-nums">
+                    {t.saveBar.changes(dirtyCount)}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="rounded-full"
+                    disabled={saveMutation.isPending}
+                    onClick={() => {
+                      setEdited(null);
+                      setServerFieldProblems({});
+                      setServerOtherErrors([]);
+                      setConflict(false);
+                    }}
+                  >
+                    {copy.common.discard}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="rounded-full px-4"
+                    disabled={hasProblems || saveMutation.isPending || !doc || !activeForm}
+                    onClick={() => {
+                      if (doc && activeForm) {
+                        saveMutation.mutate({ hash: doc.hash, changes, form: activeForm });
+                      }
+                    }}
+                  >
+                    {saveMutation.isPending && <Spinner data-icon="inline-start" />}
+                    {saveMutation.isPending ? t.saveBar.saving : copy.common.save}
+                  </Button>
+                </div>
               </div>
             </div>
           )}

@@ -20,7 +20,7 @@ import { copy } from "@/copy";
 import { stripFrontMatter } from "@/lib/markdown";
 import { splitWorkstreamBody, type WorkstreamSection } from "@/lib/workstream";
 import { NAV_PILL_SPRING } from "@/lib/motion";
-import { pagePath, workstreamPath } from "@/lib/routes";
+import { pagePath, paths, workstreamPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 const t = copy.workstreams;
@@ -433,13 +433,13 @@ export function WorkstreamsPage() {
       </Empty>
     </div>
   ) : detailQuery.isPending ? (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-5 py-5 sm:px-8 sm:py-7">
       <Skeleton className="h-8 w-56 rounded-xl" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />
     </div>
   ) : detailQuery.isError ? (
-    <div className="mx-auto w-full max-w-3xl px-8 py-7">
+    <div className="mx-auto w-full max-w-3xl px-5 py-5 sm:px-8 sm:py-7">
       <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle className="flex items-center justify-between gap-2">
@@ -451,7 +451,7 @@ export function WorkstreamsPage() {
       </Alert>
     </div>
   ) : (
-    <div className="mx-auto flex w-full max-w-3xl flex-col px-8 py-7">
+    <div className="mx-auto flex w-full max-w-3xl flex-col px-5 py-5 sm:px-8 sm:py-7">
       <DetailSwap swapKey={detailQuery.data.name}>
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -536,10 +536,10 @@ export function WorkstreamsPage() {
                 <Link
                   key={ref.slug}
                   to={pagePath(ref.slug)}
-                  className="pressable inline-flex h-7 items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                  className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
                 >
                   <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span>{ref.title || ref.slug}</span>
+                  <span className="truncate">{ref.title || ref.slug}</span>
                 </Link>
               ))}
             </div>
@@ -551,5 +551,13 @@ export function WorkstreamsPage() {
     </div>
   );
 
-  return <SplitPane list={list} detail={detail} detailScrollKey={activeName} />;
+  return (
+    <SplitPane
+      list={list}
+      detail={detail}
+      detailScrollKey={activeName}
+      mobileView={name ? "detail" : "list"}
+      onMobileBack={() => void navigate(paths.workstreams)}
+    />
+  );
 }
