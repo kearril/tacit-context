@@ -53,9 +53,11 @@ internal static class ManagedBlock
             [
                 "- Ground truth: verify what current files, commands or tools show before relying on saved context.",
                 "- Lookup: before guessing prior context or past conversations not visible in this session or workspace, look them up — run `tacit docs how-to-search` before querying (if not yet read in this session).",
-                "- Writing: update a workstream when work wraps up, pauses, finishes, or diverges from its recorded state; save durable conclusions, lessons or reference facts (skip what current files or git history already show, and one-off details); write right away when the user asks. Run `tacit docs how-to-write` before creating or editing any context (if not yet read in this session).",
-                "- Persona (`persona.md`): edit directly only when the user asks or agrees; when you notice a lasting preference or correction on your own, mention it briefly in your reply and wait for confirmation.",
-                "- Usage: when the user asks how to use TacitContext (e.g. writing `persona.md`, creating pages or daily workflow), run `tacit docs how-to-use` first.",
+                "- Writing (proactive — no need to ask): run `tacit docs how-to-write` first (if not yet read in this session), write right away when asked, and proactively:",
+                "  - update an existing workstream when work wraps up, pauses, finishes, or diverges from its recorded state;",
+                "  - save or update a `pages/` note when work uncovers a non-obvious pitfall or root cause, a reusable decision, research findings, or cross-session reference facts (skip one-off details or what current files and git history already show), and briefly mention what you saved.",
+                "- Ask first: only edit `persona.md` or create a new workstream when the user asks or agrees; if you notice a lasting preference or correction, mention it briefly and wait for confirmation.",
+                "- Usage: when you or the user need an overview of TacitContext or how to use it, run `tacit docs how-to-use`.",
             ]);
         block.Append(ResidentBlock.EndMarker);
         return block.ToString();

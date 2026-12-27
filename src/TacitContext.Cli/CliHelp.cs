@@ -84,7 +84,7 @@ internal static class CliHelp
             ("probe [embedding|decision]", "Test configured models (offline)"),
         ]),
         ("Docs & Help", [
-            ("docs how-to-use", "Explain daily usage to users (offline)"),
+            ("docs how-to-use", "System overview & daily usage guide (offline)"),
             ("docs how-to-search", "Agent search & reading reference (offline)"),
             ("docs how-to-write", "Agent writing & validation reference (offline)"),
             ("help [command...]", "Show help for a command or group (offline)"),
@@ -637,8 +637,8 @@ internal static class CliHelp
 
         new(
             "docs how-to-use",
-            "Print the offline guide for explaining daily usage",
-            "Print the offline guide for AI agents explaining TacitContext concepts, persona writing, pages, workstreams and daily workflow to users.",
+            "Print the offline system overview and usage guide",
+            "Print the offline guide covering TacitContext capabilities, the four context layers, daily workflows, persona hygiene and permission boundaries.",
             "tacit docs how-to-use",
             [],
             [],
