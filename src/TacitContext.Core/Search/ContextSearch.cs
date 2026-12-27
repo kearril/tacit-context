@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using TacitContext.Core.Index;
 using TacitContext.Core.Transcripts;
 
@@ -159,6 +158,7 @@ internal sealed record RawSearchAnswer(
 /// Independent search pipelines for pages and raw transcripts. Pages run FTS5 + embedding RRF recall and Decision
 /// reranking. Raw transcripts support SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>),
 /// zero-model cross-session lexical lookup (<see cref="FindRaw"/>), and single-session chunk lookup (<see cref="LocateRaw"/>).
+/// Raw pool/merge/tool helpers live in <c>ContextSearch.Raw.cs</c>; snippet excerpting lives in <c>ContextSearch.Excerpt.cs</c>.
 /// </summary>
 internal sealed partial class ContextSearch(
     SearchIndex index,
@@ -166,15 +166,12 @@ internal sealed partial class ContextSearch(
     Decide decide,
     double abstainThreshold = ContextSearch.DefaultAbstain,
     TimeProvider? time = null,
-    string? queryPrefix = null)
+    string? queryPrefix = null,
+    bool hasEmbedding = true,
+    bool hasDecision = true)
 {
     public const double DefaultAbstain = 0.85;
     public const int DefaultFindLimit = 10;
-    internal const int RawPoolSize = 24;
-    internal const int RawReserveSessions = 16;
-    internal const int RawMaxChunksPerSession = 2;
-    internal const double SecondaryChunkMinProbability = 0.05;
-    internal const int MaxToolDigestLength = 160;
     private const double MinOption = 0.01;
     private const int PoolSize = 16;
     private const int Candidates = 30;
@@ -193,7 +190,9 @@ internal sealed partial class ContextSearch(
     public const string LocateZeroMatchesAndHint = "Hint: raw locate matches exact terms in one chunk (AND). Try fewer keywords, --any, or 'tacit raw outline <id>'.";
     public const string LocateZeroMatchesAnyHint = "Hint: raw locate matches exact terms only. Try broader keywords or 'tacit raw outline <id>'.";
     public const string Unranked = "Note: unranked (decision model unavailable).";
+    public const string UnrankedNotConfigured = "Note: unranked (decision model not configured).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
+    public const string FullTextOnlyNotConfigured = "Note: full-text only (embedding model not configured).";
 
     private const string PageInstructions =
         "The state is a question to a personal context. Each option is a stored excerpt. Choose the excerpt that best helps "
@@ -272,17 +271,26 @@ internal sealed partial class ContextSearch(
 
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = BestPerSource(index.Search(Layers.Page, query, vector, Candidates)).Take(PoolSize).ToList();
+        var pool = BestPerSource(index.SearchPages(query, vector, Candidates)).Take(PoolSize).ToList();
         if (pool.Count == 0)
             return new PageSearchAnswer([], 0, notes);
 
         var items = DescribePages(pool, query);
-        var options = BuildOptions(items, PageOption);
-        if (await decide(query, PageInstructions, options, cancellationToken) is not { } probabilities)
+        IReadOnlyDictionary<string, double>? probabilities = null;
+        if (!hasDecision)
         {
-            notes.Add(Unranked);
-            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
+            notes.Add(UnrankedNotConfigured);
         }
+        else
+        {
+            var options = BuildOptions(items, PageOption);
+            probabilities = await decide(query, PageInstructions, options, cancellationToken);
+            if (probabilities is null)
+                notes.Add(Unranked);
+        }
+
+        if (probabilities is null)
+            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
             return new PageSearchAnswer([], 0, notes);
@@ -317,10 +325,21 @@ internal sealed partial class ContextSearch(
             return new RawSearchAnswer([], 0, notes);
 
         var items = DescribeRaw(pool, query, findClauses: null);
-        var choiceOptions = BuildOptions(items, RawOption);
-        if (await decide(query, RawInstructions, choiceOptions, cancellationToken) is not { } probabilities)
+        IReadOnlyDictionary<string, double>? probabilities = null;
+        if (!hasDecision)
         {
-            notes.Add(Unranked);
+            notes.Add(UnrankedNotConfigured);
+        }
+        else
+        {
+            var choiceOptions = BuildOptions(items, RawOption);
+            probabilities = await decide(query, RawInstructions, choiceOptions, cancellationToken);
+            if (probabilities is null)
+                notes.Add(Unranked);
+        }
+
+        if (probabilities is null)
+        {
             var deduped = BestItemPerSession(items);
             return new RawSearchAnswer(deduped.Take(limit).ToList(), deduped.Count, notes);
         }
@@ -427,6 +446,12 @@ internal sealed partial class ContextSearch(
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
     {
+        if (!hasEmbedding)
+        {
+            notes.Add(FullTextOnlyNotConfigured);
+            return null;
+        }
+
         var input = string.IsNullOrEmpty(queryPrefix) ? query : queryPrefix + query;
         // A vector of another length than the stored ones (the model changed, vectors not refilled yet) matches nothing.
         var vector = await embed([input], cancellationToken) is [{ Length: > 0 } first] && (index.Dimensions ?? first.Length) == first.Length
@@ -456,253 +481,11 @@ internal sealed partial class ContextSearch(
         return $"{header}\n{item.ChunkText}";
     }
 
-    private static string RawOption(RawSearchItem item)
-    {
-        var meta = new List<string>(3);
-        if (item.Date is { Length: > 0 } date)
-            meta.Add(date);
-        meta.Add($"{item.Machine}/{item.Client}");
-        if (item.Project is { Length: > 0 } project)
-            meta.Add(project);
-        var title = item.Title is { Length: > 0 } t ? $" {t}" : "";
-        var body = FormatOptionChunkText(item.ChunkText, item.ToolText);
-        return $"[raw {string.Join(" | ", meta)}]{title}\n{body}";
-    }
-
-    /// <summary>
-    /// Enriches a decision-option body with a compact tool digest (&lt;= 160 chars) built from <paramref name="toolText"/>.
-    /// Replaces only the first standalone <c>[N tools]</c> line so multi-turn chunks do not bloat and inline dialogue mentions
-    /// stay intact; appends a line when absent.
-    /// </summary>
-    internal static string FormatOptionChunkText(string chunkText, string? toolText)
-    {
-        var digest = BuildCompactToolDigest(toolText);
-        if (digest is null)
-            return chunkText;
-
-        var match = StandaloneToolPlaceholder().Match(chunkText);
-        if (match.Success)
-            return string.Concat(chunkText.AsSpan(0, match.Index), digest, chunkText.AsSpan(match.Index + match.Length));
-
-        return chunkText.Length == 0 ? digest : $"{chunkText}\n{digest}";
-    }
-
-    private static string? BuildCompactToolDigest(string? toolText)
-    {
-        if (string.IsNullOrWhiteSpace(toolText))
-            return null;
-
-        var entries = new List<string>();
-        foreach (var rawLine in toolText.Split('\n'))
-        {
-            var line = IndexText.CollapseWhitespace(rawLine);
-            if (line.Length > 0)
-                entries.Add(line);
-        }
-
-        if (entries.Count == 0)
-            return null;
-
-        const string prefix = "[tools: ";
-        const string suffix = "]";
-        var included = new List<string>();
-        var bodyLength = 0;
-
-        for (var i = 0; i < entries.Count; i++)
-        {
-            var entry = entries[i];
-            var remainingAfter = entries.Count - i - 1;
-            var moreTail = remainingAfter > 0
-                ? string.Create(CultureInfo.InvariantCulture, $" (+{remainingAfter} more)")
-                : "";
-            var sep = included.Count > 0 ? 2 : 0; // "; "
-            var candidateTotal = prefix.Length + bodyLength + sep + entry.Length + moreTail.Length + suffix.Length;
-            if (candidateTotal <= MaxToolDigestLength)
-            {
-                included.Add(entry);
-                bodyLength += sep + entry.Length;
-                continue;
-            }
-
-            if (included.Count == 0)
-            {
-                var maxFirstLen = MaxToolDigestLength - prefix.Length - moreTail.Length - suffix.Length;
-                included.Add(TruncateWithEllipsis(entry, maxFirstLen));
-            }
-            break;
-        }
-
-        var remaining = entries.Count - included.Count;
-        var joined = string.Join("; ", included);
-        return remaining > 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{prefix}{joined} (+{remaining} more){suffix}")
-            : $"{prefix}{joined}{suffix}";
-    }
-
-    private static string TruncateWithEllipsis(string text, int maxLength)
-    {
-        if (maxLength <= 0)
-            return "";
-        if (text.Length <= maxLength)
-            return text;
-        if (maxLength == 1)
-            return "…";
-
-        var cut = maxLength - 1;
-        if (char.IsHighSurrogate(text[cut - 1]))
-            cut--;
-        return cut > 0 ? text[..cut].TrimEnd() + "…" : "…";
-    }
-
     // Hits come best first; a source keeps its best chunk.
     private static List<ChunkHit> BestPerSource(IReadOnlyList<ChunkHit> hits)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         return hits.Where(hit => seen.Add(hit.Source)).ToList();
-    }
-
-    private static List<RawSearchItem> BestItemPerSession(IReadOnlyList<RawSearchItem> items)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        return items.Where(item => seen.Add(item.Source)).ToList();
-    }
-
-    /// <summary>
-    /// Reserve-then-Expand controlled multi-chunk pool selection for raw search:
-    /// Phase A reserves up to <paramref name="reserveSessions"/> distinct sessions (top-1 chunk each);
-    /// Phase B expands remaining slots with non-strongly-overlapping second chunks of reserved sessions (up to
-    /// <paramref name="maxPerSession"/> per session);
-    /// Phase C fills any remaining slots with additional distinct sessions.
-    /// Selected hits are returned in their original RRF order.
-    /// </summary>
-    internal static List<ChunkHit> SelectRawPool(
-        IReadOnlyList<ChunkHit> hits,
-        int poolSize = RawPoolSize,
-        int reserveSessions = RawReserveSessions,
-        int maxPerSession = RawMaxChunksPerSession)
-    {
-        if (hits.Count == 0 || poolSize <= 0)
-            return [];
-
-        var reserveTarget = Math.Min(Math.Max(0, reserveSessions), poolSize);
-        var selectedIndices = new List<int>(Math.Min(poolSize, hits.Count));
-        var chosen = new HashSet<int>();
-        var perSession = new Dictionary<string, List<ChunkHit>>(StringComparer.Ordinal);
-
-        // Phase A: distinct-session reserve (top-1 chunk per session).
-        for (var i = 0; i < hits.Count && selectedIndices.Count < reserveTarget; i++)
-        {
-            var hit = hits[i];
-            if (perSession.ContainsKey(hit.Source))
-                continue;
-            perSession[hit.Source] = [hit];
-            selectedIndices.Add(i);
-            chosen.Add(i);
-        }
-
-        // Phase B: controlled second-chunk expansion for already-reserved sessions.
-        if (selectedIndices.Count < poolSize && maxPerSession > 1)
-        {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
-            {
-                if (chosen.Contains(i))
-                    continue;
-                var hit = hits[i];
-                if (!perSession.TryGetValue(hit.Source, out var existing) || existing.Count >= maxPerSession)
-                    continue;
-                if (existing.Any(prev => IsStronglyOverlapping(prev, hit)))
-                    continue;
-                existing.Add(hit);
-                selectedIndices.Add(i);
-                chosen.Add(i);
-            }
-        }
-
-        // Phase C: backfill any remaining slots with additional distinct sessions.
-        if (selectedIndices.Count < poolSize)
-        {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
-            {
-                if (chosen.Contains(i))
-                    continue;
-                var hit = hits[i];
-                if (perSession.ContainsKey(hit.Source))
-                    continue;
-                perSession[hit.Source] = [hit];
-                selectedIndices.Add(i);
-                chosen.Add(i);
-            }
-        }
-
-        selectedIndices.Sort();
-        return selectedIndices.Select(i => hits[i]).ToList();
-    }
-
-    /// <summary>
-    /// Returns true when two chunks of the same session overlap by at least 50% of the shorter chunk's line span.
-    /// Under exchange-aware chunking this also prevents multiple continuations split from a single oversized line
-    /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
-    /// for a distinct turn.
-    /// </summary>
-    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b)
-    {
-        if (a.LineFrom is not { } aFrom || a.LineTo is not { } aTo || b.LineFrom is not { } bFrom || b.LineTo is not { } bTo)
-            return a.Ordinal == b.Ordinal;
-
-        var overlapStart = Math.Max(aFrom, bFrom);
-        var overlapEnd = Math.Min(aTo, bTo);
-        if (overlapEnd < overlapStart)
-            return false;
-
-        var overlapLines = overlapEnd - overlapStart + 1;
-        var minSpan = Math.Min(Math.Max(1, aTo - aFrom + 1), Math.Max(1, bTo - bFrom + 1));
-        return overlapLines * 2 >= minSpan;
-    }
-
-    /// <summary>
-    /// Aggregates mutually-exclusive Softmax probabilities across chunks of the same session by summing them,
-    /// selects the highest-probability chunk as the card's primary anchor, and attaches a secondary line range when
-    /// the runner-up chunk scores at least <see cref="SecondaryChunkMinProbability"/> on a distinct line span.
-    /// </summary>
-    internal static List<RawSearchItem> MergeRawDecisions(
-        IReadOnlyList<RawSearchItem> items,
-        IReadOnlyDictionary<string, double> probabilities)
-    {
-        var merged = new List<(RawSearchItem Item, double TotalProb, int PrimaryRrfIndex)>();
-
-        foreach (var group in items.Select((item, index) => (Item: item, Prob: probabilities.GetValueOrDefault(Key(index)), RrfIndex: index))
-            .GroupBy(entry => entry.Item.Source, StringComparer.Ordinal))
-        {
-            var ordered = group
-                .OrderByDescending(entry => entry.Prob)
-                .ThenBy(entry => entry.RrfIndex)
-                .ToList();
-            var totalProb = ordered.Sum(entry => entry.Prob);
-            if (!double.IsFinite(totalProb) || totalProb < MinOption)
-                continue;
-
-            var primary = ordered[0];
-            RawLineRange? secondaryRange = null;
-            if (ordered.Count > 1)
-            {
-                var second = ordered[1];
-                if (second.Prob >= SecondaryChunkMinProbability
-                    && second.Item.LineFrom is { } sFrom
-                    && second.Item.LineTo is { } sTo
-                    && (sFrom != primary.Item.LineFrom || sTo != primary.Item.LineTo))
-                {
-                    secondaryRange = new RawLineRange(sFrom, sTo);
-                }
-            }
-
-            merged.Add((primary.Item with { Probability = totalProb, SecondaryRange = secondaryRange }, totalProb, primary.RrfIndex));
-        }
-
-        return merged
-            .OrderByDescending(entry => entry.TotalProb)
-            .ThenBy(entry => entry.PrimaryRrfIndex)
-            .Select(entry => entry.Item)
-            .ToList();
     }
 
     private List<PageSearchItem> DescribePages(List<ChunkHit> pool, string query)
@@ -779,416 +562,4 @@ internal sealed partial class ContextSearch(
                 ToolText: hit.ToolText);
         }).ToList();
     }
-
-    private static string? FindMatchedToolLine(
-        string? toolText, string? headerText, string dialogueText, IReadOnlyList<FindClause> clauses)
-    {
-        if (string.IsNullOrWhiteSpace(toolText) || clauses.Count == 0)
-            return null;
-
-        var hasHeader = !string.IsNullOrWhiteSpace(headerText);
-        var hasDialogue = !string.IsNullOrWhiteSpace(dialogueText);
-        var headerTokens = hasHeader ? IndexText.ExtractUnicode61Tokens(headerText!) : [];
-        var dialogueTokens = hasDialogue ? IndexText.ExtractUnicode61Tokens(dialogueText) : [];
-
-        var missingFromBody = new List<int>();
-        for (var i = 0; i < clauses.Count; i++)
-        {
-            var inHeader = hasHeader && ClauseMatchesText(clauses[i], headerText!, headerTokens);
-            var inDialogue = hasDialogue && ClauseMatchesText(clauses[i], dialogueText, dialogueTokens);
-            if (!inHeader && !inDialogue)
-                missingFromBody.Add(i);
-        }
-
-        string? bestLine = null;
-        var bestMissing = 0;
-        var bestClauses = 0;
-        var bestExact = 0;
-
-        foreach (var rawLine in toolText.Split('\n'))
-        {
-            var line = rawLine.Trim();
-            if (line.Length == 0)
-                continue;
-            var lineTokens = IndexText.ExtractUnicode61Tokens(line);
-            var matchedMissing = 0;
-            var matchedClauses = 0;
-            var exactMatches = 0;
-            for (var i = 0; i < clauses.Count; i++)
-            {
-                var clause = clauses[i];
-                if (!ClauseMatchesText(clause, line, lineTokens))
-                    continue;
-                matchedClauses++;
-                if (missingFromBody.Contains(i))
-                    matchedMissing++;
-                if (clause.ExcerptTerms.Count > 0 && line.Contains(clause.ExcerptTerms[0], StringComparison.OrdinalIgnoreCase))
-                    exactMatches++;
-            }
-
-            // Only surface a tool line when it satisfies all clauses or supplies a clause absent from header/dialogue.
-            if (matchedClauses < clauses.Count && matchedMissing == 0)
-                continue;
-
-            if (matchedMissing > bestMissing
-                || (matchedMissing == bestMissing && matchedClauses > bestClauses)
-                || (matchedMissing == bestMissing && matchedClauses == bestClauses && exactMatches > bestExact))
-            {
-                bestMissing = matchedMissing;
-                bestClauses = matchedClauses;
-                bestExact = exactMatches;
-                bestLine = line;
-            }
-        }
-
-        return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
-    }
-
-    private static bool ClauseMatchesText(FindClause clause, string line, IReadOnlyList<string> lineTokens)
-    {
-        if (clause.BodyTerms.Count == 0)
-            return false;
-
-        // Quoted phrases (single FTS5 phrase without AND) with multiple non-CJK tokens must match consecutively.
-        var isSinglePhrase = !clause.NeedsParensInOr && !clause.FtsExpression.Contains(" AND ", StringComparison.Ordinal);
-        var isTrailingPrefix = clause.FtsExpression.EndsWith("\"*", StringComparison.Ordinal);
-
-        if (isSinglePhrase && clause.BodyTerms.Count > 1 && clause.BodyTerms.All(t => !ContainsCjk(t)))
-            return ContainsConsecutiveTokens(lineTokens, clause.BodyTerms, trailingPrefix: isTrailingPrefix);
-
-        for (var i = 0; i < clause.BodyTerms.Count; i++)
-        {
-            var term = clause.BodyTerms[i];
-            if (ContainsCjk(term))
-            {
-                if (!line.Contains(term, StringComparison.OrdinalIgnoreCase))
-                    return false;
-                continue;
-            }
-
-            var allowPrefix = isTrailingPrefix && i == clause.BodyTerms.Count - 1;
-            var found = false;
-            for (var j = 0; j < lineTokens.Count; j++)
-            {
-                if (allowPrefix
-                    ? lineTokens[j].StartsWith(term, StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[j].Equals(term, StringComparison.OrdinalIgnoreCase))
-                {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool ContainsConsecutiveTokens(IReadOnlyList<string> lineTokens, IReadOnlyList<string> phraseTokens, bool trailingPrefix)
-    {
-        var count = phraseTokens.Count;
-        if (count == 0 || lineTokens.Count < count)
-            return false;
-        for (var start = 0; start <= lineTokens.Count - count; start++)
-        {
-            var matched = true;
-            for (var k = 0; k < count; k++)
-            {
-                var allowPrefix = trailingPrefix && k == count - 1;
-                var ok = allowPrefix
-                    ? lineTokens[start + k].StartsWith(phraseTokens[k], StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[start + k].Equals(phraseTokens[k], StringComparison.OrdinalIgnoreCase);
-                if (!ok)
-                {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched)
-                return true;
-        }
-        return false;
-    }
-
-    private static bool ContainsCjk(string text)
-    {
-        foreach (var c in text)
-        {
-            if (c is (>= '\u3400' and <= '\u9FFF') or (>= '\uF900' and <= '\uFAFF') or (>= '\u3040' and <= '\u30FF') or (>= '\uAC00' and <= '\uD7AF'))
-                return true;
-        }
-        return false;
-    }
-
-    internal static string MatchExcerpt(
-        string chunkText,
-        string query,
-        int maxLength = PageMatchLength,
-        int lead = PageMatchLead,
-        IReadOnlyList<FindClause>? findClauses = null)
-    {
-        var folded = IndexText.CollapseWhitespace(chunkText);
-        if (folded.Length <= maxLength)
-            return folded;
-
-        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses);
-        int start;
-        int end;
-        if (anchor is { } hit)
-        {
-            start = Math.Max(0, hit.Start);
-            end = Math.Min(folded.Length, start + maxLength);
-            if (end == folded.Length)
-                start = Math.Max(0, end - maxLength);
-            if (start > 0)
-                start = SnapStart(folded, start, hit.MustKeepStart);
-            if (end < folded.Length)
-                end = SnapEnd(folded, end, hit.MustKeepEnd);
-        }
-        else
-        {
-            start = 0;
-            end = SnapEnd(folded, maxLength, 1);
-        }
-
-        var snippet = folded[start..end].Trim();
-        var prefix = start > 0 ? "..." : "";
-        var suffix = end < folded.Length ? "..." : "";
-        return prefix + snippet + suffix;
-    }
-
-    private readonly record struct ExcerptAnchor(int Start, int MustKeepStart, int MustKeepEnd);
-
-    private static ExcerptAnchor? FindBestAnchor(
-        string folded,
-        string query,
-        int maxLength,
-        int lead,
-        IReadOnlyList<FindClause>? findClauses)
-    {
-        if (findClauses is { Count: >= 1 })
-        {
-            if (FindMultiClauseWindow(folded, findClauses, maxLength, lead) is { } multi)
-                return multi;
-        }
-
-        var hit = FindQueryHit(folded, query);
-        if (hit >= 0)
-            return new ExcerptAnchor(hit - lead, hit, hit + 1);
-
-        // When a transcript chunk matched only via folded tool summaries, anchor to the first `[N tools]` placeholder.
-        var toolPlaceholder = ToolPlaceholder().Match(folded);
-        if (toolPlaceholder.Success)
-            return new ExcerptAnchor(toolPlaceholder.Index - lead, toolPlaceholder.Index, toolPlaceholder.Index + toolPlaceholder.Length);
-
-        return null;
-    }
-
-    private static ExcerptAnchor? FindMultiClauseWindow(
-        string folded,
-        IReadOnlyList<FindClause> clauses,
-        int maxLength,
-        int lead)
-    {
-        // Collect occurrences per clause (preferring its highest-specificity matching term), then pick the window
-        // covering the most distinct clauses with the tightest span.
-        var events = new List<(int Pos, int End, int ClauseIndex)>();
-        for (var c = 0; c < clauses.Count; c++)
-        {
-            var foundAny = false;
-            foreach (var term in clauses[c].ExcerptTerms)
-            {
-                var pos = 0;
-                var count = 0;
-                while (count < 32 && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
-                {
-                    events.Add((pos, pos + term.Length, c));
-                    pos += Math.Max(1, term.Length);
-                    count++;
-                    foundAny = true;
-                }
-
-                if (foundAny)
-                    break;
-            }
-        }
-
-        if (events.Count == 0)
-            return null;
-
-        events.Sort((a, b) => a.Pos != b.Pos ? a.Pos.CompareTo(b.Pos) : a.ClauseIndex.CompareTo(b.ClauseIndex));
-
-        var counts = new int[clauses.Count];
-        var distinct = 0;
-        var bestDistinct = 0;
-        var bestSpan = int.MaxValue;
-        var bestFirstPos = 0;
-        var bestLastEnd = 0;
-
-        var left = 0;
-        for (var right = 0; right < events.Count; right++)
-        {
-            if (counts[events[right].ClauseIndex]++ == 0)
-                distinct++;
-
-            while (left < right && events[right].End - events[left].Pos > maxLength)
-            {
-                if (--counts[events[left].ClauseIndex] == 0)
-                    distinct--;
-                left++;
-            }
-
-            // Trim redundant duplicate clause hits from the left to tighten the span inside the window.
-            while (left < right && counts[events[left].ClauseIndex] > 1)
-            {
-                counts[events[left].ClauseIndex]--;
-                left++;
-            }
-
-            var span = events[right].End - events[left].Pos;
-            if (distinct > bestDistinct || (distinct == bestDistinct && span < bestSpan))
-            {
-                bestDistinct = distinct;
-                bestSpan = span;
-                bestFirstPos = events[left].Pos;
-                bestLastEnd = events[right].End;
-            }
-        }
-
-        var margin = Math.Max(0, (maxLength - bestSpan) / 2);
-        var windowStart = bestDistinct >= 2
-            ? bestFirstPos - Math.Min(lead, margin)
-            : bestFirstPos - lead;
-        return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(folded.Length, bestLastEnd));
-    }
-
-    private static int FindQueryHit(string folded, string query)
-    {
-        var trimmed = IndexText.CollapseWhitespace(query);
-        if (trimmed.Length >= 2)
-        {
-            var direct = folded.IndexOf(trimmed, StringComparison.OrdinalIgnoreCase);
-            if (direct >= 0)
-                return direct;
-        }
-
-        var primary = new List<string>();
-        var secondary = new List<string>();
-        var token = new StringBuilder();
-        var cjkRun = new StringBuilder();
-
-        void FlushToken()
-        {
-            if (token.Length >= 2)
-            {
-                var full = token.ToString();
-                primary.Add(full);
-                if (full.IndexOfAny(['-', '_', '.', '/']) >= 0)
-                {
-                    foreach (var sub in IndexText.ExtractUnicode61Tokens(full))
-                        if (sub.Length >= 2)
-                            secondary.Add(sub);
-                }
-            }
-            else if (token.Length == 1)
-            {
-                secondary.Add(token.ToString());
-            }
-            token.Clear();
-        }
-
-        void FlushCjk()
-        {
-            if (cjkRun.Length == 0)
-                return;
-            var run = cjkRun.ToString();
-            if (run.Length >= 2)
-            {
-                primary.Add(run);
-                for (var i = 0; i + 1 < run.Length; i++)
-                    secondary.Add(run.Substring(i, 2));
-            }
-            else
-            {
-                secondary.Add(run);
-            }
-            cjkRun.Clear();
-        }
-
-        foreach (var c in trimmed)
-        {
-            if (IndexText.IsCjk(c))
-            {
-                FlushToken();
-                cjkRun.Append(c);
-            }
-            else if (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/')
-            {
-                FlushCjk();
-                token.Append(c);
-            }
-            else
-            {
-                FlushToken();
-                FlushCjk();
-            }
-        }
-        FlushToken();
-        FlushCjk();
-
-        foreach (var term in primary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
-        {
-            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0)
-                return index;
-        }
-
-        foreach (var term in secondary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
-        {
-            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0)
-                return index;
-        }
-
-        return -1;
-    }
-
-    private static int SnapStart(string text, int start, int maxStart)
-    {
-        if (char.IsLowSurrogate(text[start]))
-            start++;
-        if (start > 0 && IsAsciiWord(text[start]) && IsAsciiWord(text[start - 1]))
-        {
-            var space = text.IndexOf(' ', start, Math.Min(15, text.Length - start));
-            if (space > start && space + 1 <= maxStart)
-                return space + 1;
-        }
-        return start;
-    }
-
-    private static int SnapEnd(string text, int end, int minEnd)
-    {
-        if (end < text.Length && char.IsHighSurrogate(text[end - 1]))
-            end--;
-        if (end < text.Length && IsAsciiWord(text[end - 1]) && IsAsciiWord(text[end]))
-        {
-            var lookback = Math.Min(15, end - minEnd);
-            if (lookback > 0)
-            {
-                var space = text.LastIndexOf(' ', end - 1, lookback);
-                if (space >= minEnd)
-                    return space;
-            }
-        }
-        return end;
-    }
-
-    private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
-
-    [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
-    private static partial Regex ToolPlaceholder();
-
-    [GeneratedRegex(@"^\[\d+ tools?\]$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex StandaloneToolPlaceholder();
 }

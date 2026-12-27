@@ -6,7 +6,8 @@ namespace TacitContext.Core.Index;
 /// <summary>One normalized clause of a lexical `raw find` query.</summary>
 internal sealed record FindClause(
     string FtsExpression,
-    bool NeedsParensInOr,
+    bool IsSinglePhrase,
+    bool IsTrailingPrefix,
     IReadOnlyList<string> BodyTerms,
     IReadOnlyList<string> ExcerptTerms);
 
@@ -69,7 +70,7 @@ internal static class IndexText
             return null;
 
         var fts = matchAny
-            ? string.Join(" OR ", clauses.Select(clause => clause.NeedsParensInOr ? $"({clause.FtsExpression})" : clause.FtsExpression))
+            ? string.Join(" OR ", clauses.Select(clause => !clause.IsSinglePhrase ? $"({clause.FtsExpression})" : clause.FtsExpression))
             : string.Join(" AND ", clauses.Select(clause => clause.FtsExpression));
 
         return new FindQuery(fts, clauses);
@@ -203,7 +204,12 @@ internal static class IndexText
             AddDistinctIgnoreCase(excerptTerms, sub);
 
         var expression = Phrase(string.Join(' ', phraseTokens)) + (trailingSingleCjk ? "*" : "");
-        return new FindClause(expression, false, bodyTerms, excerptTerms);
+        return new FindClause(
+            expression,
+            IsSinglePhrase: true,
+            IsTrailingPrefix: trailingSingleCjk,
+            bodyTerms,
+            excerptTerms);
     }
 
     private static FindClause? BuildUnquotedClause(string segment)
@@ -218,6 +224,7 @@ internal static class IndexText
         if (runs.Count > 1 && trimmed.Length > 0)
             AddDistinctIgnoreCase(excerptTerms, trimmed);
 
+        var lastPartIsPrefix = false;
         foreach (var (run, isCjk) in runs)
         {
             if (isCjk)
@@ -227,11 +234,13 @@ internal static class IndexText
                 if (run.Length == 1)
                 {
                     parts.Add(Phrase(run) + "*");
+                    lastPartIsPrefix = true;
                 }
                 else
                 {
                     var bigrams = Bigrams(run).ToList();
                     parts.Add(Phrase(string.Join(' ', bigrams)));
+                    lastPartIsPrefix = false;
                     if (run.Length > 2)
                         foreach (var bigram in bigrams)
                             AddDistinctIgnoreCase(subwordExcerpts, bigram);
@@ -244,6 +253,7 @@ internal static class IndexText
                     continue;
                 var isPrefixWildcard = IsTrailingAsciiPrefixWildcard(run, tokens);
                 parts.Add(Phrase(string.Join(' ', tokens)) + (isPrefixWildcard ? "*" : ""));
+                lastPartIsPrefix = isPrefixWildcard;
                 var cleanRun = isPrefixWildcard ? run[..^1].Trim() : run.Trim();
                 if (cleanRun.Length > 0 && cleanRun.IndexOf('"') < 0)
                     AddDistinctIgnoreCase(excerptTerms, cleanRun);
@@ -261,7 +271,12 @@ internal static class IndexText
         foreach (var sub in subwordExcerpts.OrderByDescending(term => term.Length))
             AddDistinctIgnoreCase(excerptTerms, sub);
 
-        return new FindClause(string.Join(" AND ", parts), parts.Count > 1, bodyTerms, excerptTerms);
+        return new FindClause(
+            string.Join(" AND ", parts),
+            IsSinglePhrase: parts.Count == 1,
+            IsTrailingPrefix: lastPartIsPrefix,
+            bodyTerms,
+            excerptTerms);
     }
 
     // Allows safe trailing FTS5 prefix wildcards (e.g. `migrat*`) only for unquoted ASCII alphanumeric prefixes of length >= 2.

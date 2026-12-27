@@ -201,7 +201,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         await service.IdleAsync();
 
         Assert.StartsWith("raw: capture sessions on box-a", Remote("raw", "log", "-1", "--format=%s"), StringComparison.Ordinal);
-        var hits = service.Index.Search(Layers.Raw, "cache miss", null);
+        var hits = service.Index.SearchRaw("cache miss", null, new RawFilter());
         Assert.NotEmpty(hits);
         Assert.Equal(RepoState.Synced, service.Raw.Status.State);
     }
@@ -255,7 +255,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var service = Start("box-a");
         await service.IdleAsync();
 
-        Assert.NotEmpty(service.Index.Search(Layers.Raw, "cache miss", null));
+        Assert.NotEmpty(service.Index.SearchRaw("cache miss", null, new RawFilter()));
     }
 
     [Fact]
@@ -268,7 +268,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var a = Start("box-a");
         await a.IdleAsync();
         // B pushed first, so A's start pulled it already.
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "cache miss", null));
+        Assert.NotEmpty(a.Index.SearchRaw("cache miss", null, new RawFilter()));
 
         WriteSession("s2", "Where is the queue config?");
         await b.ScanAsync(dryRun: false, CancellationToken.None);
@@ -278,7 +278,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         await a.ScanAsync(dryRun: false, CancellationToken.None);
         await a.IdleAsync();
 
-        Assert.NotEmpty(a.Index.Search(Layers.Raw, "queue config", null));
+        Assert.NotEmpty(a.Index.SearchRaw("queue config", null, new RawFilter()));
     }
 
     [Fact]
@@ -318,9 +318,11 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
     }
 
     [Theory]
-    [InlineData(true, false, "decision model is")]
-    [InlineData(false, true, "embedding model is")]
-    public void RequireModels_refuses_when_only_one_model_is_configured(bool hasEmbedding, bool hasDecision, string expectedMessage)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, true, false)]
+    public async Task Search_falls_back_gracefully_according_to_configured_models(
+        bool hasEmbedding, bool hasDecision, bool expectEmbedNote, bool expectDecisionNote)
     {
         var baseSettings = Settings("box-a");
         var settings = baseSettings with
@@ -328,12 +330,75 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             Embedding = hasEmbedding ? baseSettings.Embedding : null,
             Decision = hasDecision ? baseSettings.Decision : null,
         };
-        var service = Create(settings);
+        var pagePath = Path.Combine(settings.ContextPath, "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for cache.\n");
+        var rawPath = Path.Combine(settings.RawPath, "box-a", "claude", "2026-11", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(rawPath)!);
+        File.WriteAllText(rawPath, """{"ts":"2026-11-01T09:00:00Z","role":"user","text":"Use Valkey for cache."}""" + "\n");
 
-        var error = Assert.Throws<TacitException>(() => service.RequireModels());
+        var embedCalls = 0;
+        var decideCalls = 0;
+        Task<float[][]?> EmbedStub(IReadOnlyList<string> texts, CancellationToken _) =>
+            Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray());
+        await using var service = new TacitService(
+            settings,
+            _home.Clock,
+            NullLogger.Instance,
+            (texts, ct) =>
+            {
+                embedCalls++;
+                return EmbedStub(texts, ct);
+            },
+            (_, _, options, _) =>
+            {
+                decideCalls++;
+                var probs = options.Keys.ToDictionary(k => k, _ => 0.0);
+                probs["none"] = 0.05;
+                probs["o1"] = 0.95;
+                return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
+            });
+        service.Index.SyncAll();
+        if (hasEmbedding)
+            await service.Index.FillVectorsAsync(EmbedStub, CancellationToken.None);
 
-        Assert.Equal(TacitError.ModelsNotConfigured, error.Error);
-        Assert.Contains(expectedMessage, error.Message, StringComparison.Ordinal);
+        var pageAnswer = await service.Search.SearchPagesAsync("Valkey", 5, CancellationToken.None);
+        var rawAnswer = await service.Search.SearchRawAsync("Valkey", 5, CancellationToken.None);
+
+        Assert.Single(pageAnswer.Items);
+        Assert.Single(rawAnswer.Items);
+        Assert.Equal(hasEmbedding ? 2 : 0, embedCalls);
+        Assert.Equal(hasDecision ? 2 : 0, decideCalls);
+
+        foreach (var notes in new[] { pageAnswer.Notes, rawAnswer.Notes })
+        {
+            Assert.Equal(expectEmbedNote, notes.Contains(ContextSearch.FullTextOnlyNotConfigured));
+            Assert.Equal(expectDecisionNote, notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, notes);
+            Assert.DoesNotContain(ContextSearch.Unranked, notes);
+        }
+
+        Assert.Equal(hasDecision, pageAnswer.Items[0].Probability.HasValue);
+        Assert.Equal(hasDecision, rawAnswer.Items[0].Probability.HasValue);
+
+        if (hasEmbedding)
+        {
+            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
+            var vectorPages = await service.Search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
+            var vectorRaw = await service.Search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
+
+            Assert.Equal("cache", Assert.Single(vectorPages.Items).Slug);
+            Assert.Single(vectorRaw.Items);
+            Assert.Equal(4, embedCalls);
+            Assert.Equal(expectDecisionNote, vectorPages.Notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.Equal(expectDecisionNote, vectorRaw.Notes.Contains(ContextSearch.UnrankedNotConfigured));
+            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorPages.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorRaw.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorPages.Notes);
+            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorRaw.Notes);
+            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
+            Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
+        }
     }
 
     [Fact]

@@ -67,18 +67,18 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var shortHit = Assert.Single(index.Search(Layers.Page, "Valkey", null));
+        var shortHit = Assert.Single(index.SearchPages("Valkey", null));
         Assert.Equal("## Decision\nUse Valkey.", shortHit.Text);
         // Lines: 1 ---, 2 title, 3 summary, 4 updated, 5 ---, 6 blank, 7 ## Decision, 8 Use Valkey.
         Assert.Equal((7, 8), (shortHit.LineFrom, shortHit.LineTo));
 
-        var chunks = Enumerable.Range(1, 30).Select(n => index.Search(Layers.Page, $"word{n}", null).Single()).ToList();
+        var chunks = Enumerable.Range(1, 30).Select(n => index.SearchPages($"word{n}", null).Single()).ToList();
         Assert.All(chunks, hit => Assert.True(hit.Text.Length <= 1500, $"{hit.Text.Length} chars"));
         Assert.True(chunks.Select(hit => hit.Ordinal).Distinct().Count() > 1);
-        var intro = index.Search(Layers.Page, "Intro", null).Single();
+        var intro = index.SearchPages("Intro", null).Single();
         Assert.StartsWith("Intro line.", intro.Text, StringComparison.Ordinal);
         Assert.Equal((7, 7), (intro.LineFrom, intro.LineTo));
-        var tail = index.Search(Layers.Page, "Tail marker", null).Single();
+        var tail = index.SearchPages("Tail marker", null).Single();
         Assert.StartsWith("## Tail", tail.Text, StringComparison.Ordinal);
         Assert.True(tail.LineFrom > 60, $"Expected tail LineFrom > 60, got {tail.LineFrom}");
         Assert.Equal(tail.LineFrom + 1, tail.LineTo);
@@ -92,8 +92,8 @@ public sealed class SearchIndexTests : IDisposable
         index.SyncAll();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
 
-        Assert.Equal("tls", Assert.Single(index.Search(Layers.Page, "ACME wildcard", null)).Source);
-        var byVector = index.Search(Layers.Page, "zzz", Embed("Reverse Proxy TLS\nAutomatic ACME wildcard certificate renewal\nConfigured on the gateway."));
+        Assert.Equal("tls", Assert.Single(index.SearchPages("ACME wildcard", null)).Source);
+        var byVector = index.SearchPages("zzz", Embed("Reverse Proxy TLS\nAutomatic ACME wildcard certificate renewal\nConfigured on the gateway."));
         Assert.Equal("tls", Assert.Single(byVector).Source);
     }
 
@@ -107,18 +107,18 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var first = index.Search(Layers.Raw, "turn2", null).Single();
+        var first = index.SearchRaw("turn2", null, new RawFilter()).Single();
         Assert.Equal("workstation/claude/2026-10/s1", first.Source);
         // Exchange-aware packing keeps complete exchanges intact (turns 1-4 in chunk 0; turn 5 + tool + turn 6 in chunk 1).
         Assert.Equal((1, 4), (first.LineFrom, first.LineTo));
         Assert.StartsWith("user: turn1 ", first.Text, StringComparison.Ordinal);
         // Tool summary is searchable via FTS5 even though chunks.text folds it to [1 tool].
-        var toolHits = index.Search(Layers.Raw, "make build", null);
+        var toolHits = index.SearchRaw("make build", null, new RawFilter());
         Assert.Single(toolHits);
         Assert.Equal((5, 9), (toolHits[0].LineFrom, toolHits[0].LineTo));
         Assert.Contains("[1 tool]", toolHits[0].Text, StringComparison.Ordinal);
         Assert.DoesNotContain("make build", toolHits[0].Text, StringComparison.Ordinal);
-        Assert.All(index.Search(Layers.Raw, "xxxx", null, candidates: 100), hit => Assert.True(hit.Text.Length <= 1600));
+        Assert.All(index.SearchRaw("xxxx", null, new RawFilter(), candidates: 100), hit => Assert.True(hit.Text.Length <= 1600));
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var hits = index.Search(Layers.Raw, "w1 w300 w600", null).OrderBy(hit => hit.Ordinal).ToList();
+        var hits = index.SearchRaw("w1 w300 w600", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
         Assert.True(hits.Count >= 2);
         Assert.All(hits, hit => Assert.Equal((1, 1), (hit.LineFrom, hit.LineTo)));
         // Every continuation piece preserves the "assistant: " role prefix and drops no words.
@@ -197,7 +197,7 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var hits = index.Search(Layers.Raw, "中中 文文", null).OrderBy(hit => hit.Ordinal).ToList();
+        var hits = index.SearchRaw("中中 文文", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
         Assert.Equal(2, hits.Count);
         Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
         Assert.All(hits, hit => Assert.InRange(hit.Text.Length, 800, 950));
@@ -213,7 +213,7 @@ public sealed class SearchIndexTests : IDisposable
 
         index.SyncAll();
 
-        var hit = Assert.Single(index.Search(Layers.Raw, "short long", null));
+        var hit = Assert.Single(index.SearchRaw("short long", null, new RawFilter()));
         Assert.True(hit.Text.Length <= 1600, $"{hit.Text.Length} chars");
     }
 
@@ -226,8 +226,8 @@ public sealed class SearchIndexTests : IDisposable
         var index = Open();
         index.SyncAll();
 
-        Assert.Equal(["lesson", "valkey"], index.Search(Layers.Page, "缓存", null).Select(hit => hit.Source).Order());
-        Assert.Equal(["workstation/claude/2026-10/s1"], index.Search(Layers.Raw, "缓存", null).Select(hit => hit.Source));
+        Assert.Equal(["lesson", "valkey"], index.SearchPages("缓存", null).Select(hit => hit.Source).Order());
+        Assert.Equal(["workstation/claude/2026-10/s1"], index.SearchRaw("缓存", null, new RawFilter()).Select(hit => hit.Source));
     }
 
     [Fact]
@@ -238,15 +238,15 @@ public sealed class SearchIndexTests : IDisposable
         var index = Open();
         index.SyncAll();
 
-        Assert.Empty(index.Search(Layers.Page, "zzz", Embed("snapshot primary")));
+        Assert.Empty(index.SearchPages("zzz", Embed("snapshot primary")));
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         Assert.Empty(index.PendingEmbeds(10));
 
         var embedText = "Backups\nNightly backups\nNightly snapshot of the primary.";
-        var hits = index.Search(Layers.Page, "zzz", Embed(embedText));
+        var hits = index.SearchPages("zzz", Embed(embedText));
         Assert.Equal("backup", hits[0].Source);
         Assert.Equal(1.0 / 61, hits[0].Rrf, 9);
-        var both = index.Search(Layers.Page, "snapshot", Embed(embedText));
+        var both = index.SearchPages("snapshot", Embed(embedText));
         Assert.Equal(2.0 / 61, both[0].Rrf, 9);
     }
 
@@ -260,7 +260,7 @@ public sealed class SearchIndexTests : IDisposable
         index.SyncAll();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         var query = Embed("session cache");
-        var before = (index.Search(Layers.Page, "session cache", query), index.Search(Layers.Raw, "session cache", query));
+        var before = (index.SearchPages("session cache", query), index.SearchRaw("session cache", query, new RawFilter()));
         index.Dispose();
         _indexes.Remove(index);
         File.Delete(Database);
@@ -268,7 +268,7 @@ public sealed class SearchIndexTests : IDisposable
         var rebuilt = Open();
         rebuilt.SyncAll();
         await rebuilt.FillVectorsAsync(StubEmbed, CancellationToken.None);
-        var after = (rebuilt.Search(Layers.Page, "session cache", query), rebuilt.Search(Layers.Raw, "session cache", query));
+        var after = (rebuilt.SearchPages("session cache", query), rebuilt.SearchRaw("session cache", query, new RawFilter()));
 
         Assert.Equal(before.Item1, after.Item1);
         Assert.Equal(before.Item2, after.Item2);
@@ -287,7 +287,7 @@ public sealed class SearchIndexTests : IDisposable
         index.SyncPage("zeta");
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         var query = Embed("cache eviction");
-        var before = index.Search(Layers.Page, "cache eviction", query);
+        var before = index.SearchPages("cache eviction", query);
         index.Dispose();
         _indexes.Remove(index);
         File.Delete(Database);
@@ -297,7 +297,7 @@ public sealed class SearchIndexTests : IDisposable
         await rebuilt.FillVectorsAsync(StubEmbed, CancellationToken.None);
 
         Assert.Equal(["alpha", "zeta"], before.Select(hit => hit.Source));
-        Assert.Equal(before, rebuilt.Search(Layers.Page, "cache eviction", query));
+        Assert.Equal(before, rebuilt.SearchPages("cache eviction", query));
     }
 
     [Fact]
@@ -315,8 +315,8 @@ public sealed class SearchIndexTests : IDisposable
 
         // Every page now has a 3-dimension vector; none of the old 64-dimension ones is compared with the query.
         Assert.Empty(index.PendingEmbeds(10));
-        Assert.Empty(index.Search(Layers.Page, "zzz", Embed("snapshot")));
-        Assert.Equal(3, index.Search(Layers.Page, "zzz", [1, 0, 0]).Count);
+        Assert.Empty(index.SearchPages("zzz", Embed("snapshot")));
+        Assert.Equal(3, index.SearchPages("zzz", [1, 0, 0]).Count);
     }
 
     [Fact]
@@ -332,9 +332,9 @@ public sealed class SearchIndexTests : IDisposable
         File.Delete(Path.Combine(Raw, "workstation/claude/2026-10/s1.jsonl"));
         index.SyncAll();
 
-        Assert.DoesNotContain(index.Search(Layers.Page, "Use Valkey", null), hit => hit.Text.Contains("Use Valkey", StringComparison.Ordinal));
-        Assert.Single(index.Search(Layers.Page, "Dragonfly", null));
-        Assert.Empty(index.Search(Layers.Raw, "flush", null));
+        Assert.DoesNotContain(index.SearchPages("Use Valkey", null), hit => hit.Text.Contains("Use Valkey", StringComparison.Ordinal));
+        Assert.Single(index.SearchPages("Dragonfly", null));
+        Assert.Empty(index.SearchRaw("flush", null, new RawFilter()));
     }
 
     [Fact]
@@ -382,7 +382,7 @@ public sealed class SearchIndexTests : IDisposable
         var recovered = Open();
         recovered.SyncAll();
 
-        Assert.Single(recovered.Search(Layers.Page, "Valkey", null));
+        Assert.Single(recovered.SearchPages("Valkey", null));
     }
 
     [Fact]
@@ -401,7 +401,7 @@ public sealed class SearchIndexTests : IDisposable
         Assert.Single(index.PendingEmbeds(10));
         await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray()), CancellationToken.None);
         Assert.Equal(3, index.Dimensions);
-        Assert.Single(index.Search(Layers.Page, "zzz", [1, 0, 0]));
+        Assert.Single(index.SearchPages("zzz", [1, 0, 0]));
     }
 
     [Fact]

@@ -274,6 +274,70 @@ public sealed class ContextSearchTests : IDisposable
         Assert.EndsWith("Note: full-text only (embedding model unavailable).\n", answer.Render(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Unconfigured_models_report_not_configured_notes_and_skip_unconfigured_calls(bool hasEmbedding, bool hasDecision)
+    {
+        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
+        await Index();
+
+        var embedCalls = 0;
+        var decideCalls = 0;
+        var search = new ContextSearch(
+            _index,
+            (texts, ct) =>
+            {
+                embedCalls++;
+                return texts is ["semanticprobe"]
+                    ? EmbedAsync(["Use Valkey for the session cache."], ct)
+                    : EmbedAsync(texts, ct);
+            },
+            (state, instructions, options, ct) =>
+            {
+                decideCalls++;
+                _answer = Answer(0.05, ("Valkey", 0.95));
+                return DecideAsync(state, instructions, options, ct);
+            },
+            hasEmbedding: hasEmbedding,
+            hasDecision: hasDecision);
+
+        var pages = await search.SearchPagesAsync("session cache", 5, CancellationToken.None);
+        var raw = await search.SearchRawAsync("session cache", 5, CancellationToken.None);
+
+        Assert.Single(pages.Items);
+        Assert.Single(raw.Items);
+        Assert.Equal(hasEmbedding ? 2 : 0, embedCalls);
+        Assert.Equal(hasDecision ? 2 : 0, decideCalls);
+
+        var expectedNotes = new List<string>();
+        if (!hasEmbedding)
+            expectedNotes.Add(ContextSearch.FullTextOnlyNotConfigured);
+        if (!hasDecision)
+            expectedNotes.Add(ContextSearch.UnrankedNotConfigured);
+        Assert.Equal(expectedNotes, pages.Notes);
+        Assert.Equal(expectedNotes, raw.Notes);
+        Assert.Equal(hasDecision, pages.Items[0].Probability.HasValue);
+        Assert.Equal(hasDecision, raw.Items[0].Probability.HasValue);
+
+        if (hasEmbedding)
+        {
+            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
+            var vectorPages = await search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
+            var vectorRaw = await search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
+
+            Assert.Equal("valkey", Assert.Single(vectorPages.Items).Slug);
+            Assert.Single(vectorRaw.Items);
+            Assert.Equal(4, embedCalls);
+            Assert.Equal(expectedNotes, vectorPages.Notes);
+            Assert.Equal(expectedNotes, vectorRaw.Notes);
+            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
+            Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
+        }
+    }
+
     [Fact]
     public async Task Decision_model_gets_the_whole_transcript_chunk()
     {

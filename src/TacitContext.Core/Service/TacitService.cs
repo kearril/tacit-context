@@ -75,7 +75,15 @@ internal sealed class TacitService : IAsyncDisposable
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
         Writes = new ContextWrites(settings.ContextPath, settings.Machine.Name, time,
             new WriteHooks((write, ct) => Context.WriteAsync(write, ct), OnCommitted));
-        Search = new ContextSearch(Index, embed, decide, settings.AbstainThreshold, time, settings.Embedding?.QueryPrefix);
+        Search = new ContextSearch(
+            Index,
+            embed,
+            decide,
+            settings.AbstainThreshold,
+            time,
+            settings.Embedding?.QueryPrefix,
+            hasEmbedding: settings.Embedding is not null,
+            hasDecision: settings.Decision is not null);
         Reads = new ContextReads(settings.ContextPath, settings.RawPath, settings.Machine.Name, settings.Clients.Select(client => client.Name).ToList(), Index, time);
 
         _vectors = new Background("Embedding", logger,
@@ -122,23 +130,6 @@ internal sealed class TacitService : IAsyncDisposable
     /// </summary>
     public void BeginRestart() =>
         _restart = new RestartSnapshot(Volatile.Read(ref _appliedGeneration), null);
-
-    /// <summary>
-    /// Refuses a search while a model is not configured: without both, search would silently degrade below the standard
-    /// it is built for. A configured model that does not answer is another matter, handled per call.
-    /// </summary>
-    public void RequireModels()
-    {
-        var missing = new[] { (_settings.Embedding, ModelRole.Embedding), (_settings.Decision, ModelRole.Decision) }
-            .Where(model => model.Item1 is null)
-            .Select(model => ModelRoles.Name(model.Item2))
-            .ToList();
-        if (missing.Count > 0)
-            throw new TacitException(TacitError.ModelsNotConfigured,
-                $"Not available: the {string.Join(" and ", missing)} model{(missing.Count == 1 ? " is" : "s are")} not configured. "
-                + "Configure them in config.yaml (or on the web settings page), then run `tacit restart`. "
-                + "For model-free lookup, use `tacit page list --verbose` or `tacit raw find`.");
-    }
 
     /// <summary>How many results a search returns when it does not say.</summary>
     public int TopK => _settings.TopK;
@@ -228,8 +219,8 @@ internal sealed class TacitService : IAsyncDisposable
         File.Exists(contextFile) && TextFile.Read(contextFile)?.Text.Contains(ResidentBlock.BeginMarker, StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// The models of the settings, called through the shared client with its short retries. A model that is not
-    /// configured is never called; nothing reaches it, as <see cref="RequireModels"/> refuses what would.
+    /// The models of the settings, called through the shared client with its short retries. Unconfigured models return
+    /// null and <see cref="ContextSearch"/> falls back with explicit not-configured notes without calling them.
     /// </summary>
     public static (Embed Embed, Decide Decide) Models(TacitSettings settings, HttpClient http, TimeProvider time, ILogger logger)
     {

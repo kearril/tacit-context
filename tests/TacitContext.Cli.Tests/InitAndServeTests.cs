@@ -180,19 +180,43 @@ public sealed class InitAndServeTests : IAsyncLifetime
     {
         await _cli.RunAsync("init");
         File.WriteAllText(Path.Combine(Home, "config.yaml"), $"server:\n  port: {_cli.Port}\n");
+        var pagePath = Path.Combine(Home, "context", "pages", "guide.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Guide\nsummary: Setup guide\nupdated: 2026-10-30\n---\n\nAlpha beta guide.\n");
+        var rawPath = Path.Combine(Home, "raw", "workstation", "claude", "2026-10", "s1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(rawPath)!);
+        File.WriteAllText(rawPath, """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"Alpha beta transcript."}""" + "\n");
         using var stop = new CancellationTokenSource();
         var serving = _cli.RunAsync(["serve"], cancellationToken: stop.Token);
         var status = await StatusAsync(_cli.Port);
         var statusCli = await _cli.RunAsync("status");
         using var http = new HttpClient();
-        using var search = await http.PostAsync($"http://127.0.0.1:{_cli.Port}/api/pages/search", Body("""{"query":"anything"}"""));
+        using var search = await http.PostAsync($"http://127.0.0.1:{_cli.Port}/api/pages/search", Body("""{"query":"Alpha"}"""));
+        var searchJson = JsonNode.Parse(await search.Content.ReadAsStringAsync())!;
+        var pageSearchCli = await _cli.RunAsync("page", "search", "Alpha");
+        var rawSearchCli = await _cli.RunAsync("raw", "search", "Alpha");
         await stop.CancelAsync();
         var served = await serving;
 
         Assert.Equal(0, served.ExitCode);
         Assert.Equal(0, statusCli.ExitCode);
         Assert.Null(status!["embedding"]);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, search.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        Assert.Equal("guide", searchJson["items"]![0]!["slug"]!.GetValue<string>());
+        Assert.Null(searchJson["items"]![0]!["probability"]);
+        var notes = searchJson["notes"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Contains("Note: full-text only (embedding model not configured).", notes);
+        Assert.Contains("Note: unranked (decision model not configured).", notes);
+        Assert.Equal(0, pageSearchCli.ExitCode);
+        Assert.Contains("pages/guide.md", pageSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: full-text only (embedding model not configured).", pageSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: unranked (decision model not configured).", pageSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, rawSearchCli.ExitCode);
+        Assert.Contains("raw:", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("workstation/claude", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Alpha beta transcript.", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: full-text only (embedding model not configured).", rawSearchCli.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Note: unranked (decision model not configured).", rawSearchCli.Stdout, StringComparison.Ordinal);
     }
 
     private static StringContent Body(string json) => new(json, System.Text.Encoding.UTF8, "application/json");

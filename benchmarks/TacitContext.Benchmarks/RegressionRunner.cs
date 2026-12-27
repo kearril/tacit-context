@@ -331,7 +331,7 @@ internal static partial class RegressionRunner
                         queryVector = first;
                     }
                     var poolHits = query.Layer == Layers.Page
-                        ? index.Search(Layers.Page, query.Query, queryVector, PoolMaxK)
+                        ? index.SearchPages(query.Query, queryVector, PoolMaxK)
                         : index.SearchRaw(query.Query, queryVector, new RawFilter());
                     poolSources = poolHits.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).Take(PoolMaxK).ToList();
                 }

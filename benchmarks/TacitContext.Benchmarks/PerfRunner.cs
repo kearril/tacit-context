@@ -133,9 +133,9 @@ internal static class PerfRunner
             var chunks = embedded;
 
             var fts = MeasureSync(options.Warmup, options.Iterations,
-                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], null));
+                i => index.SearchPages(SampleQueries[i % SampleQueries.Length], null));
             var hybrid = MeasureSync(options.Warmup, options.Iterations,
-                i => index.Search(Layers.Page, SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length]));
+                i => index.SearchPages(SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length]));
 
             var search = new ContextSearch(index, embed, decide);
             var endToEnd = await MeasureAsync(options.Warmup, options.Iterations,
