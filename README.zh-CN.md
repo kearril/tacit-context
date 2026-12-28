@@ -84,6 +84,8 @@ T1  L2-11 [09:04]  user: 早高峰接口大量报 connection pool exhausted，�
 
 预编译包覆盖 `osx-arm64`、`win-x64`、`linux-x64`、`linux-arm64`，运行期仅需 `PATH` 中有 `git`。
 
+> **未签名与未公证说明**：预编译二进制暂未做 Apple 公证与 Windows 代码签名（macOS 产物仅做 ad-hoc 签名）。建议优先通过 `brew` / `scoop` 安装；若直接从 Releases 下载压缩包，macOS 遇无法验证开发者提示可执行 `xattr -cr <解压目录>`，Windows 遇 SmartScreen 提示点「更多信息 → 仍要运行」。所有发行包均附带 `.sha256` 校验和与 GitHub 构建来源证明（`gh attestation verify <压缩包> --repo kearril/tacit-context`）。
+
 > **让 AI Agent 代劳部署（推荐）**：把下面这段发给有命令行权限的 Agent，它会按文档完成安装、启动、客户端接入和采集插件配置（写入模型端点、远端地址、插件命令或全局规则文件前会先与你确认）：
 >
 > ```text

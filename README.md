@@ -84,6 +84,8 @@ Expand neighboring turns with `tacit raw show raw:a1b2c3d4#L28-41 --around 1` (o
 
 Prebuilt archives cover `osx-arm64`, `win-x64`, `linux-x64`, and `linux-arm64`. Only `git` on `PATH` is required at runtime.
 
+> **Unsigned binaries**: Prebuilt binaries are not Apple-notarized or Windows code-signed (macOS builds use ad-hoc signing). Prefer `brew` or `scoop` to install; if downloading an archive directly from Releases, run `xattr -cr <extracted-dir>` on macOS or choose **More info → Run anyway** on Windows SmartScreen. Every archive ships with a `.sha256` checksum and GitHub build provenance attestation (`gh attestation verify <archive> --repo kearril/tacit-context`).
+
 > **Let an AI agent set it up (recommended)**: Send the prompt below to an agent with shell access. It will install, start, connect your clients, and configure capture plugins while asking before writing model endpoints, remotes, plugin commands, or global rule files:
 >
 > ```text

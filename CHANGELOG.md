@@ -6,6 +6,21 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## 2.5.2 - 2026-12-28
+
+> [!NOTE]
+> Upgrading from an earlier desktop tray setup that registered an OS background service (such as the Windows `\TacitContext\Service` scheduled task)? Run `tacit service uninstall && tacit service install --tray` once after updating to switch cleanly to tray-managed mode. Headless servers using `tacit service install` (without `--tray`) need no changes.
+
+### Changed
+- **Decoupled tray login autostart across platforms**: `tacit service install --tray` and the **Start at Login** checkbox now manage only `tacit-tray` autostart on Windows, macOS, and Linux, without installing or removing OS background services, starting or stopping the backend, or altering Quit behavior.
+- **No console window and faster responses on Windows**: `tacit-tray.exe` now launches `tacit.exe serve` directly without a console window, checks port listeners directly to eliminate multi-second polling lag, probes status before displaying the tray icon so running services do not flash **Stopped**, and shows immediate **Starting… / Stopping… / Restarting…** states.
+- **Non-blocking Windows update and error notifications**: replaces modal update dialogs on Windows with native tray banner notifications that keep the menu responsive and open the release page on click, and logs tray failures to `logs/tray.log`.
+
+### Fixed
+- **Windows tray tooltip and autostart validation**: keeps hover tooltips updating dynamically on state changes, stops reporting empty, malformed, or deleted Windows Run entries as active autostart, and ensures `tacit service uninstall` removes stale tray autostart entries.
+- **Windows default data directory mismatch**: resolves `~/.tacit` from `USERPROFILE` before `HOME` in `tacit-tray`, matching the CLI when launched from shells that override `HOME`.
+- **Restart status label and timeout cleanup**: keeps the tray label on **Restarting…** throughout tray-managed restarts, and stops unready `tacit serve` child processes if startup times out.
+
 ## 2.5.1 - 2026-12-28
 
 ### Fixed
