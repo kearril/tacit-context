@@ -37,81 +37,105 @@ pub fn configure_no_window(cmd: &mut Command) {
 }
 
 #[cfg(target_os = "windows")]
+const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const WINDOWS_TRAY_RUN_VALUE: &str = "TacitContextTray";
+
+#[cfg(target_os = "windows")]
 pub fn find_tcp_listener_pid(port: u16) -> Result<Option<u32>, String> {
     use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-        TCP_TABLE_OWNER_PID_LISTENER,
+        GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
+        MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
-    fn query_table(af: u32) -> Result<Vec<u8>, String> {
+    fn query_table(af: u32) -> Result<(Vec<u32>, usize), String> {
         let mut size: u32 = 0;
         for _ in 0..5 {
-            let mut buffer = vec![0u8; size as usize];
-            let ptr = if size == 0 {
+            let len_u32 = (size as usize).div_ceil(std::mem::size_of::<u32>());
+            let mut buffer = vec![0u32; len_u32];
+            let mut buf_bytes = (len_u32 * std::mem::size_of::<u32>()) as u32;
+            let ptr = if buf_bytes == 0 {
                 std::ptr::null_mut()
             } else {
                 buffer.as_mut_ptr() as *mut core::ffi::c_void
             };
             let rc = unsafe {
-                GetExtendedTcpTable(ptr, &mut size, 0, af, TCP_TABLE_OWNER_PID_LISTENER, 0)
+                GetExtendedTcpTable(ptr, &mut buf_bytes, 0, af, TCP_TABLE_OWNER_PID_LISTENER, 0)
             };
             if rc == NO_ERROR {
-                return Ok(buffer);
+                let valid_bytes = (buf_bytes as usize).min(len_u32 * std::mem::size_of::<u32>());
+                return Ok((buffer, valid_bytes));
             }
             if rc != ERROR_INSUFFICIENT_BUFFER {
                 return Err(format!(
                     "GetExtendedTcpTable(af={af}) failed with code {rc}"
                 ));
             }
+            size = buf_bytes;
         }
         Err(format!(
             "GetExtendedTcpTable(af={af}) repeatedly returned ERROR_INSUFFICIENT_BUFFER"
         ))
     }
 
-    if let Ok(v4) = query_table(AF_INET as u32)
-        && v4.len() >= std::mem::size_of::<MIB_TCPTABLE_OWNER_PID>()
-    {
-        let table = unsafe { &*(v4.as_ptr() as *const MIB_TCPTABLE_OWNER_PID) };
-        let count = table.dwNumEntries as usize;
-        let row_size = std::mem::size_of::<
-            windows_sys::Win32::NetworkManagement::IpHelper::MIB_TCPROW_OWNER_PID,
-        >();
-        let header = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
-        if header.saturating_add(count.saturating_mul(row_size)) <= v4.len() {
-            let rows_ptr = table.table.as_ptr();
-            for i in 0..count {
-                let row = unsafe { &*rows_ptr.add(i) };
-                if u16::from_be(row.dwLocalPort as u16) == port {
-                    return Ok(Some(row.dwOwningPid));
-                }
-            }
-        }
-    }
-
-    match query_table(AF_INET6 as u32) {
-        Ok(v6) if v6.len() >= std::mem::size_of::<MIB_TCP6TABLE_OWNER_PID>() => {
-            let table = unsafe { &*(v6.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID) };
-            let count = table.dwNumEntries as usize;
-            let row_size = std::mem::size_of::<
-                windows_sys::Win32::NetworkManagement::IpHelper::MIB_TCP6ROW_OWNER_PID,
-            >();
-            let header = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
-            if header.saturating_add(count.saturating_mul(row_size)) <= v6.len() {
-                let rows_ptr = table.table.as_ptr();
-                for i in 0..count {
-                    let row = unsafe { &*rows_ptr.add(i) };
-                    if u16::from_be(row.dwLocalPort as u16) == port {
-                        return Ok(Some(row.dwOwningPid));
+    let mut v4_err = None;
+    match query_table(AF_INET as u32) {
+        Ok((v4, byte_len)) => {
+            let count_off = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, dwNumEntries);
+            let header = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+            let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
+            if byte_len >= header {
+                let base = v4.as_ptr().cast::<u8>();
+                let count = unsafe { base.add(count_off).cast::<u32>().read_unaligned() } as usize;
+                if header.saturating_add(count.saturating_mul(row_size)) <= byte_len {
+                    for i in 0..count {
+                        let row = unsafe {
+                            base.add(header + i * row_size)
+                                .cast::<MIB_TCPROW_OWNER_PID>()
+                                .read_unaligned()
+                        };
+                        if u16::from_be(row.dwLocalPort as u16) == port {
+                            return Ok(Some(row.dwOwningPid));
+                        }
                     }
                 }
             }
-            Ok(None)
         }
-        Ok(_) => Ok(None),
-        Err(err) => Err(err),
+        Err(err) => v4_err = Some(err),
+    }
+
+    let mut v6_err = None;
+    match query_table(AF_INET6 as u32) {
+        Ok((v6, byte_len)) => {
+            let count_off = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, dwNumEntries);
+            let header = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
+            let row_size = std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>();
+            if byte_len >= header {
+                let base = v6.as_ptr().cast::<u8>();
+                let count = unsafe { base.add(count_off).cast::<u32>().read_unaligned() } as usize;
+                if header.saturating_add(count.saturating_mul(row_size)) <= byte_len {
+                    for i in 0..count {
+                        let row = unsafe {
+                            base.add(header + i * row_size)
+                                .cast::<MIB_TCP6ROW_OWNER_PID>()
+                                .read_unaligned()
+                        };
+                        if u16::from_be(row.dwLocalPort as u16) == port {
+                            return Ok(Some(row.dwOwningPid));
+                        }
+                    }
+                }
+            }
+        }
+        Err(err) => v6_err = Some(err),
+    }
+
+    if let Some(err) = v4_err.or(v6_err) {
+        Err(err)
+    } else {
+        Ok(None)
     }
 }
 
@@ -120,11 +144,11 @@ pub fn windows_query_autostart() -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 
-    let subkey: Vec<u16> = crate::backend::WINDOWS_RUN_KEY
+    let subkey: Vec<u16> = WINDOWS_RUN_KEY
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let value_name: Vec<u16> = crate::backend::WINDOWS_TRAY_RUN_VALUE
+    let value_name: Vec<u16> = WINDOWS_TRAY_RUN_VALUE
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -171,11 +195,11 @@ pub fn windows_set_autostart(command: Option<&str>) -> Result<(), String> {
         HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
     };
 
-    let subkey: Vec<u16> = crate::backend::WINDOWS_RUN_KEY
+    let subkey: Vec<u16> = WINDOWS_RUN_KEY
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let value_name: Vec<u16> = crate::backend::WINDOWS_TRAY_RUN_VALUE
+    let value_name: Vec<u16> = WINDOWS_TRAY_RUN_VALUE
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -311,6 +335,7 @@ fn build_tray(
 
 fn apply_snapshot(
     tray: &TrayIcon,
+    guid: u128,
     widgets: &mut TrayMenuWidgets,
     last_model: &mut MenuModel,
     last_badge: &mut crate::icons::IconBadge,
@@ -320,7 +345,13 @@ fn apply_snapshot(
     let model = MenuModel::from_snapshot(snapshot, locale);
     if model != *last_model {
         widgets.apply(&model);
-        let _ = tray.set_tooltip(Some(&model.tooltip));
+        #[cfg(target_os = "windows")]
+        win_notify::set_tooltip(tray.window_handle(), guid, &model.tooltip);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = guid;
+            let _ = tray.set_tooltip(Some(&model.tooltip));
+        }
         *last_model = model;
     } else {
         // Native CheckMenuItem flips visually on click; always resync so failed toggles revert immediately.
@@ -352,9 +383,9 @@ mod win_notify {
     use std::cell::RefCell;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{
-        DefSubclassProc, NIF_GUID, NIF_INFO, NIIF_INFO, NIIF_WARNING, NIM_MODIFY, NIN_BALLOONHIDE,
-        NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, RemoveWindowSubclass,
-        SetWindowSubclass, Shell_NotifyIconW,
+        DefSubclassProc, NIF_GUID, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_MODIFY,
+        NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
+        RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
     };
     use windows_sys::core::GUID;
 
@@ -409,6 +440,22 @@ mod win_notify {
         CLICK_URL.with(|slot| *slot.borrow_mut() = None);
         unsafe {
             let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), BALLOON_SUBCLASS_ID);
+        }
+    }
+
+    // tray-icon 0.29 omits NIF_GUID in TrayIcon::set_tooltip, which makes Shell_NotifyIconW fail
+    // for icons registered with with_guid. Update the tooltip directly with NIF_GUID | NIF_TIP.
+    pub fn set_tooltip(hwnd: HWND, guid_u128: u128, text: &str) {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uFlags: NIF_GUID | NIF_TIP,
+            guidItem: GUID::from_u128(guid_u128),
+            ..unsafe { std::mem::zeroed() }
+        };
+        copy_utf16(&mut nid.szTip, text);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
@@ -645,6 +692,7 @@ pub fn run_event_loop(
             for snapshot in &snapshots {
                 apply_snapshot(
                     &tray,
+                    guid,
                     &mut widgets,
                     &mut last_model,
                     &mut last_badge,
@@ -710,6 +758,7 @@ pub fn run_event_loop(
         for snapshot in &snapshots {
             apply_snapshot(
                 &tray,
+                guid,
                 &mut widgets,
                 &mut last_model,
                 &mut last_badge,
@@ -768,6 +817,7 @@ pub fn run_event_loop(
         for snapshot in &snapshots {
             apply_snapshot(
                 &tray,
+                guid,
                 &mut widgets,
                 &mut last_model,
                 &mut last_badge,

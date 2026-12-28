@@ -82,7 +82,7 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
 
     private string ResolveXdgConfigHome()
     {
-        var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var xdg = system.XdgConfigHome;
         return string.IsNullOrWhiteSpace(xdg) ? Path.Combine(options.UserHome, ".config") : xdg;
     }
 
@@ -209,11 +209,11 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
     {
         var port = ReadPort();
         var (managerAvailable, installed) = await QueryServiceRegistrationAsync(cancellationToken);
-        var trayInstalled = await QueryTrayRegistrationAsync(cancellationToken);
-        if (!managerAvailable && !trayInstalled)
+        var hasTrayEntry = await HasTrayRegistrationEntryAsync(cancellationToken);
+        if (!managerAvailable && !hasTrayEntry)
             throw new ServiceException("User service manager is not available in this session; run `tacit serve` directly.");
 
-        if (!installed && !trayInstalled)
+        if (!installed && !hasTrayEntry)
             return new ServiceActionReply("uninstall", true, $"Service '{ServiceName}' is not installed.", ServiceName, ConfigPath, TrayInstalled: false);
 
         if (installed)
@@ -375,6 +375,22 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
     }
 
 
+    private async Task<bool> HasTrayRegistrationEntryAsync(CancellationToken cancellationToken)
+    {
+        switch (system.Platform)
+        {
+            case ServicePlatform.MacOS:
+                return system.FileExists(TrayConfigPath) || system.DirectoryExists(MacAppPath);
+            case ServicePlatform.Linux:
+                return system.FileExists(TrayConfigPath);
+            case ServicePlatform.Windows:
+                var query = await system.RunAsync("reg", ["query", ServiceTemplates.WindowsRunRegistryKey, "/v", TrayServiceName], cancellationToken);
+                return query.ExitCode == 0;
+            default:
+                return false;
+        }
+    }
+
     private async Task<bool> QueryTrayRegistrationAsync(CancellationToken cancellationToken)
     {
         switch (system.Platform)
@@ -388,23 +404,19 @@ internal sealed partial class ServiceManager(TacitOptions options, IServiceSyste
                 if (query.ExitCode != 0)
                     return false;
                 var exe = ParseWindowsRunExecutable(query.StdOut, TrayServiceName);
-                return exe is null || system.FileExists(exe);
+                return exe is not null && system.FileExists(exe);
             default:
                 return false;
         }
     }
 
-    private static bool IsDesktopEntryHidden(string path)
+    private bool IsDesktopEntryHidden(string path)
     {
-        try
-        {
-            return File.ReadLines(path).Any(line =>
-                string.Equals(line.Trim(), "Hidden=true", StringComparison.OrdinalIgnoreCase));
-        }
-        catch
-        {
+        var content = system.ReadAllText(path);
+        if (content is null)
             return false;
-        }
+        return content.Split('\n').Any(line =>
+            string.Equals(line.Trim(), "Hidden=true", StringComparison.OrdinalIgnoreCase));
     }
 
     internal static string? ParseWindowsRunExecutable(string regQueryOutput, string valueName)

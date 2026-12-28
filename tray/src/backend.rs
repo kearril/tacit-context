@@ -1,5 +1,7 @@
-use crate::platform::{self, configure_no_window};
-use crate::state::{ApiStatusInfo, ProbeOutcome, homes_equal, normalize_home_string};
+use crate::platform::configure_no_window;
+#[cfg(not(target_os = "macos"))]
+use crate::state::homes_equal;
+use crate::state::{ApiStatusInfo, ProbeOutcome, normalize_home_string};
 use serde::Deserialize;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -17,10 +19,6 @@ const PROBE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_GLOBAL_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub const DEFAULT_PORT: u16 = 18888;
-#[cfg(any(target_os = "windows", test))]
-pub const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-#[cfg(any(target_os = "windows", test))]
-pub const WINDOWS_TRAY_RUN_VALUE: &str = "TacitContextTray";
 
 #[derive(Debug, Deserialize)]
 struct ApiStatusDto {
@@ -91,6 +89,7 @@ pub fn resolve_user_home() -> PathBuf {
     .unwrap_or_else(|| PathBuf::from("."))
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn is_custom_tacit_home(tacit_home: &Path) -> bool {
     !homes_equal(tacit_home, &resolve_user_home().join(".tacit"))
 }
@@ -229,7 +228,7 @@ pub fn probe_status(port: u16) -> ProbeOutcome {
     // On Windows, check the kernel TCP listener table first so an unbound port returns immediately
     // instead of hitting Windows' ~2s loopback WSAECONNREFUSED retry delay.
     #[cfg(target_os = "windows")]
-    if let Ok(None) = platform::find_tcp_listener_pid(port) {
+    if let Ok(None) = crate::platform::find_tcp_listener_pid(port) {
         return ProbeOutcome::Stopped;
     }
 
@@ -592,7 +591,7 @@ fn mac_tray_plist_path() -> PathBuf {
 pub fn query_tray_autostart() -> bool {
     #[cfg(target_os = "windows")]
     {
-        platform::windows_query_autostart()
+        crate::platform::windows_query_autostart()
             .and_then(|cmd| parse_windows_run_exe(&cmd))
             .is_some_and(|exe| Path::new(&exe).is_file())
     }
@@ -621,9 +620,9 @@ pub fn set_tray_autostart(
             let exe_str = normalize_scoop_path(&exe.to_string_lossy());
             let cmd =
                 format_windows_run_command(&exe_str, tacit_home, is_custom_tacit_home(tacit_home));
-            platform::windows_set_autostart(Some(&cmd))
+            crate::platform::windows_set_autostart(Some(&cmd))
         } else {
-            platform::windows_set_autostart(None)
+            crate::platform::windows_set_autostart(None)
         };
         if let Err(ref msg) = result {
             record_tray_error(tacit_home, msg);
@@ -882,7 +881,7 @@ server:
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(
-            platform::find_tcp_listener_pid(port).unwrap(),
+            crate::platform::find_tcp_listener_pid(port).unwrap(),
             Some(std::process::id())
         );
         drop(listener);

@@ -137,10 +137,14 @@ impl Controller {
     }
 
     fn start_backend(&mut self) {
+        self.start_backend_with_pending(PendingAction::Starting);
+    }
+
+    fn start_backend_with_pending(&mut self, pending: PendingAction) {
         if self.snapshot.ownership != Ownership::Stopped {
             return;
         }
-        self.snapshot.pending = Some(PendingAction::Starting);
+        self.snapshot.pending = Some(pending);
         self.snapshot.detail = None;
         self.push_ui();
 
@@ -209,6 +213,9 @@ impl Controller {
         self.snapshot.pending = None;
         self.refresh(true);
         if !ready && self.snapshot.ownership == Ownership::Stopped {
+            if let Some(mut child) = self.child.take() {
+                stop_serve_child(&mut child, self.snapshot.port);
+            }
             let msg = format!(
                 "`tacit serve` did not start listening on port {} within {}s.",
                 self.snapshot.port,
@@ -266,7 +273,7 @@ impl Controller {
                     stop_serve_child(&mut child, self.snapshot.port);
                 }
                 self.snapshot.ownership = Ownership::Stopped;
-                self.start_backend();
+                self.start_backend_with_pending(PendingAction::Restarting);
                 return;
             }
             Ownership::Service => {

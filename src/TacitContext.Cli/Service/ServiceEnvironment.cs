@@ -31,10 +31,12 @@ internal interface IServiceSystem
     ServicePlatform Platform { get; }
     string ExecutablePath { get; }
     string? PathEnv { get; }
+    string? XdgConfigHome { get; }
     string GetUnixUid();
     string GetWindowsUserSid();
     bool FileExists(string path);
     bool DirectoryExists(string path);
+    string? ReadAllText(string path);
     void EnsureDirectory(string path);
     void WriteAllText(string path, string content, Encoding encoding);
     void WriteAllBytes(string path, byte[] content);
@@ -66,6 +68,8 @@ internal sealed class RealServiceSystem : IServiceSystem
 
     public string? PathEnv => Environment.GetEnvironmentVariable("PATH");
 
+    public string? XdgConfigHome => Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+
     public string GetUnixUid()
     {
         if (OperatingSystem.IsWindows())
@@ -84,6 +88,8 @@ internal sealed class RealServiceSystem : IServiceSystem
     public bool FileExists(string path) => File.Exists(path);
 
     public bool DirectoryExists(string path) => Directory.Exists(path);
+
+    public string? ReadAllText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
     public void EnsureDirectory(string path) => Directory.CreateDirectory(path);
 
