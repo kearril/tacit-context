@@ -11,6 +11,13 @@ pub enum Ownership {
     Conflict,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingAction {
+    Starting,
+    Stopping,
+    Restarting,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiStatusInfo {
     pub version: String,
@@ -24,13 +31,6 @@ pub enum ProbeOutcome {
     Running(ApiStatusInfo),
     Stopped,
     Conflict(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServiceRegistration {
-    pub service_installed: bool,
-    pub tray_installed: bool,
-    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,14 +60,15 @@ pub struct TraySnapshot {
     pub port: u16,
     pub version: Option<String>,
     pub detail: Option<String>,
-    pub service_installed: bool,
+    pub pending: Option<PendingAction>,
     pub tray_installed: bool,
     pub update: UpdateState,
 }
 
 impl TraySnapshot {
+    /// Start at Login strictly reflects whether the tray companion itself is registered for login autostart.
     pub fn start_at_login(&self) -> bool {
-        self.service_installed && self.tray_installed
+        self.tray_installed
     }
 
     pub fn icon_badge(&self) -> IconBadge {
@@ -156,12 +157,12 @@ pub fn homes_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn normalize_home_string(path: &Path) -> String {
+pub fn normalize_home_string(path: &Path) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     normalize_home_str(&canonical.to_string_lossy())
 }
 
-fn normalize_home_str(raw: &str) -> String {
+pub fn normalize_home_str(raw: &str) -> String {
     let slashed = raw.replace('\\', "/");
     // Strip Windows verbatim prefixes produced by std::fs::canonicalize (e.g. \\?\C:\... or \\?\UNC\srv\share).
     let stripped = if let Some(rest) = slashed.strip_prefix("//?/") {
@@ -178,6 +179,33 @@ fn normalize_home_str(raw: &str) -> String {
         slashed
     };
     stripped.trim_end_matches('/').to_string()
+}
+
+/// Truncates `text` so its UTF-16 encoding plus a trailing null terminator fits within
+/// `max_units_with_nul` code units without splitting surrogate pairs or UTF-8 scalar values.
+pub fn truncate_utf16(text: &str, max_units_with_nul: usize) -> String {
+    if max_units_with_nul <= 1 {
+        return String::new();
+    }
+    let max_units = max_units_with_nul - 1;
+    let total: usize = text.encode_utf16().count();
+    if total <= max_units {
+        return text.to_string();
+    }
+    let ellipsis = '…';
+    let budget = max_units.saturating_sub(ellipsis.len_utf16());
+    let mut used = 0;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        if used + len > budget {
+            break;
+        }
+        out.push(ch);
+        used += len;
+    }
+    out.push(ellipsis);
+    out
 }
 
 pub const TRANSIENT_UPDATE_DURATION: Duration = Duration::from_secs(15);
@@ -230,13 +258,29 @@ mod tests {
     }
 
     #[test]
+    fn start_at_login_reflects_only_tray_autostart() {
+        let mut s = TraySnapshot {
+            ownership: Ownership::Service,
+            port: 18888,
+            version: Some("2.5.1".into()),
+            detail: None,
+            pending: None,
+            tray_installed: false,
+            update: UpdateState::Idle,
+        };
+        assert!(!s.start_at_login());
+        s.tray_installed = true;
+        assert!(s.start_at_login());
+    }
+
+    #[test]
     fn icon_badge_priority_is_conflict_over_update_over_running_over_stopped() {
         let base = TraySnapshot {
             ownership: Ownership::Service,
             port: 18888,
             version: Some("2.5.0".into()),
             detail: None,
-            service_installed: true,
+            pending: None,
             tray_installed: true,
             update: UpdateState::Available {
                 version: "2.6.0".into(),
@@ -289,5 +333,20 @@ mod tests {
             "//server/share/.tacit"
         );
         assert_eq!(normalize_home_str(r"\\?\D:\记忆\.tacit"), "D:/记忆/.tacit");
+    }
+
+    #[test]
+    fn truncates_tooltip_within_windows_utf16_limit_without_splitting_surrogates() {
+        let long_ascii = "a".repeat(200);
+        let truncated = truncate_utf16(&long_ascii, 128);
+        assert!(truncated.encode_utf16().count() < 128);
+        assert!(truncated.ends_with('…'));
+
+        let emoji_heavy = "😀".repeat(80);
+        let truncated_emoji = truncate_utf16(&emoji_heavy, 128);
+        assert!(truncated_emoji.encode_utf16().count() < 128);
+        assert!(truncated_emoji.ends_with('…'));
+
+        assert_eq!(truncate_utf16("short", 128), "short");
     }
 }

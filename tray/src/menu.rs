@@ -1,4 +1,4 @@
-use crate::state::{Ownership, TraySnapshot, UpdateState};
+use crate::state::{Ownership, PendingAction, TraySnapshot, UpdateState, truncate_utf16};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 
 pub const ID_UPDATE: &str = "update";
@@ -12,6 +12,8 @@ pub const ID_OPEN_DATA: &str = "open_data";
 pub const ID_OPEN_LOGS: &str = "open_logs";
 pub const ID_CHECK_UPDATES: &str = "check_updates";
 pub const ID_QUIT: &str = "quit";
+
+pub const WINDOWS_TOOLTIP_MAX_UTF16: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToggleAction {
@@ -78,6 +80,9 @@ pub fn resolve_posix_locale(
 
 pub struct Strings {
     pub running: &'static str,
+    pub starting: &'static str,
+    pub stopping: &'static str,
+    pub restarting: &'static str,
     pub stopped: &'static str,
     pub conflict: &'static str,
     pub ownership_service: &'static str,
@@ -113,6 +118,9 @@ pub fn strings(locale: Locale) -> &'static Strings {
 
 const ZH_STRINGS: Strings = Strings {
     running: "运行中",
+    starting: "正在启动…",
+    stopping: "正在停止…",
+    restarting: "正在重启…",
     stopped: "已停止",
     conflict: "端口被占用",
     ownership_service: "系统服务",
@@ -141,6 +149,9 @@ const ZH_STRINGS: Strings = Strings {
 
 const EN_STRINGS: Strings = Strings {
     running: "Running",
+    starting: "Starting…",
+    stopping: "Stopping…",
+    restarting: "Restarting…",
     stopped: "Stopped",
     conflict: "Port in use",
     ownership_service: "Service",
@@ -237,12 +248,17 @@ impl MenuModel {
             Ownership::Service | Ownership::Tray | Ownership::External
         );
 
-        let status_line = match s.ownership {
-            Ownership::Service | Ownership::Tray | Ownership::External => {
-                format!("{}{ver}", t.running)
-            }
-            Ownership::Stopped => t.stopped.to_string(),
-            Ownership::Conflict => t.conflict.to_string(),
+        let status_line = match s.pending {
+            Some(PendingAction::Starting) => t.starting.to_string(),
+            Some(PendingAction::Stopping) => t.stopping.to_string(),
+            Some(PendingAction::Restarting) => t.restarting.to_string(),
+            None => match s.ownership {
+                Ownership::Service | Ownership::Tray | Ownership::External => {
+                    format!("{}{ver}", t.running)
+                }
+                Ownership::Stopped => t.stopped.to_string(),
+                Ownership::Conflict => t.conflict.to_string(),
+            },
         };
 
         let update_line = match &s.update {
@@ -252,14 +268,22 @@ impl MenuModel {
             _ => None,
         };
 
-        let (toggle_label, toggle_enabled, toggle_action) = match s.ownership {
-            Ownership::Stopped => (t.start_service.to_string(), true, ToggleAction::Start),
-            Ownership::Service | Ownership::Tray => {
-                (t.stop_service.to_string(), true, ToggleAction::Stop)
+        let (toggle_label, toggle_enabled, toggle_action) = match s.pending {
+            Some(PendingAction::Starting) => {
+                (t.start_service.to_string(), false, ToggleAction::Disabled)
             }
-            Ownership::External | Ownership::Conflict => {
+            Some(PendingAction::Stopping | PendingAction::Restarting) => {
                 (t.stop_service.to_string(), false, ToggleAction::Disabled)
             }
+            None => match s.ownership {
+                Ownership::Stopped => (t.start_service.to_string(), true, ToggleAction::Start),
+                Ownership::Service | Ownership::Tray => {
+                    (t.stop_service.to_string(), true, ToggleAction::Stop)
+                }
+                Ownership::External | Ownership::Conflict => {
+                    (t.stop_service.to_string(), false, ToggleAction::Disabled)
+                }
+            },
         };
 
         let check_updates_label = match &s.update {
@@ -268,62 +292,77 @@ impl MenuModel {
             _ => t.check_updates.to_string(),
         };
 
-        let quit_label = if s.ownership == Ownership::Tray {
-            t.quit_app.to_string()
-        } else {
-            t.quit_tray.to_string()
+        // Keep Quit semantics stable: only detach silently for external/legacy OS service processes.
+        let quit_label = match s.ownership {
+            Ownership::Service | Ownership::External | Ownership::Conflict => {
+                t.quit_tray.to_string()
+            }
+            Ownership::Tray | Ownership::Stopped => t.quit_app.to_string(),
         };
 
-        let tooltip = match s.ownership {
-            Ownership::Conflict | Ownership::Stopped => {
-                if let Some(detail) = s.detail.as_deref() {
-                    format!("TacitContext — {detail}")
-                } else {
-                    let label = if s.ownership == Ownership::Conflict {
-                        t.conflict
+        let raw_tooltip = match s.pending {
+            Some(PendingAction::Starting) => format!("TacitContext — {} · :{}", t.starting, s.port),
+            Some(PendingAction::Stopping) => format!("TacitContext — {} · :{}", t.stopping, s.port),
+            Some(PendingAction::Restarting) => {
+                format!("TacitContext — {} · :{}", t.restarting, s.port)
+            }
+            None => match s.ownership {
+                Ownership::Conflict | Ownership::Stopped => {
+                    if let Some(detail) = s.detail.as_deref() {
+                        format!("TacitContext — {detail}")
                     } else {
-                        t.stopped
-                    };
-                    format!("TacitContext — {label} · :{}", s.port)
+                        let label = if s.ownership == Ownership::Conflict {
+                            t.conflict
+                        } else {
+                            t.stopped
+                        };
+                        format!("TacitContext — {label} · :{}", s.port)
+                    }
                 }
-            }
-            Ownership::Service => {
-                format!(
-                    "TacitContext — {} ({}) · :{ver_port}{ver}",
-                    t.running,
-                    t.ownership_service,
-                    ver_port = s.port
-                )
-            }
-            Ownership::Tray => {
-                format!(
-                    "TacitContext — {} ({}) · :{ver_port}{ver}",
-                    t.running,
-                    t.ownership_tray,
-                    ver_port = s.port
-                )
-            }
-            Ownership::External => {
-                format!(
-                    "TacitContext — {} ({}) · :{ver_port}{ver}",
-                    t.running,
-                    t.ownership_external,
-                    ver_port = s.port
-                )
-            }
+                Ownership::Service => {
+                    format!(
+                        "TacitContext — {} ({}) · :{ver_port}{ver}",
+                        t.running,
+                        t.ownership_service,
+                        ver_port = s.port
+                    )
+                }
+                Ownership::Tray => {
+                    format!(
+                        "TacitContext — {} ({}) · :{ver_port}{ver}",
+                        t.running,
+                        t.ownership_tray,
+                        ver_port = s.port
+                    )
+                }
+                Ownership::External => {
+                    format!(
+                        "TacitContext — {} ({}) · :{ver_port}{ver}",
+                        t.running,
+                        t.ownership_external,
+                        ver_port = s.port
+                    )
+                }
+            },
+        };
+        let tooltip = if cfg!(target_os = "windows") {
+            truncate_utf16(&raw_tooltip, WINDOWS_TOOLTIP_MAX_UTF16)
+        } else {
+            raw_tooltip
         };
 
         Self {
             status_line,
             update_line,
-            open_web_enabled: is_running,
+            open_web_enabled: is_running && s.pending.is_none(),
             toggle_label,
             toggle_enabled,
             toggle_action,
-            restart_enabled: matches!(s.ownership, Ownership::Service | Ownership::Tray),
+            restart_enabled: s.pending.is_none()
+                && matches!(s.ownership, Ownership::Service | Ownership::Tray),
             start_at_login_checked: s.start_at_login(),
             check_updates_label,
-            check_updates_enabled: is_running,
+            check_updates_enabled: is_running && s.pending.is_none(),
             quit_label,
             tooltip,
         }
@@ -467,7 +506,7 @@ mod tests {
             port: 18888,
             version: Some("2.5.0".into()),
             detail: None,
-            service_installed: ownership == Ownership::Service,
+            pending: None,
             tray_installed: ownership == Ownership::Service,
             update: UpdateState::Idle,
         }
@@ -506,11 +545,40 @@ mod tests {
         assert_eq!(stopped.toggle_label, "Start Service");
         assert!(stopped.toggle_enabled);
         assert!(!stopped.check_updates_enabled);
+        assert_eq!(stopped.quit_label, "Quit TacitContext");
 
         let conflict = MenuModel::from_snapshot(&sample(Ownership::Conflict), Locale::En);
         assert_eq!(conflict.status_line, "Port in use");
         assert!(!conflict.open_web_enabled);
         assert!(!conflict.toggle_enabled);
+        assert_eq!(conflict.quit_label, "Quit Tray");
+    }
+
+    #[test]
+    fn maps_pending_actions_to_disabled_transitional_state() {
+        let mut s = sample(Ownership::Stopped);
+        s.pending = Some(PendingAction::Starting);
+        let starting = MenuModel::from_snapshot(&s, Locale::Zh);
+        assert_eq!(starting.status_line, "正在启动…");
+        assert!(!starting.toggle_enabled);
+        assert!(!starting.restart_enabled);
+        assert!(!starting.open_web_enabled);
+        assert_eq!(starting.quit_label, "退出 TacitContext");
+
+        let mut s2 = sample(Ownership::Tray);
+        s2.pending = Some(PendingAction::Stopping);
+        let stopping = MenuModel::from_snapshot(&s2, Locale::En);
+        assert_eq!(stopping.status_line, "Stopping…");
+        assert!(!stopping.toggle_enabled);
+        assert!(!stopping.restart_enabled);
+        assert!(!stopping.open_web_enabled);
+        assert!(!stopping.check_updates_enabled);
+
+        s2.pending = Some(PendingAction::Restarting);
+        let restarting = MenuModel::from_snapshot(&s2, Locale::Zh);
+        assert_eq!(restarting.status_line, "正在重启…");
+        assert!(!restarting.toggle_enabled);
+        assert!(!restarting.restart_enabled);
     }
 
     #[test]
@@ -546,7 +614,7 @@ mod tests {
         let stopped = MenuModel::from_snapshot(&sample(Ownership::Stopped), Locale::Zh);
         assert_eq!(stopped.status_line, "已停止");
         assert_eq!(stopped.toggle_label, "启动服务");
-        assert_eq!(stopped.quit_label, "退出托盘");
+        assert_eq!(stopped.quit_label, "退出 TacitContext");
     }
 
     #[test]

@@ -9,8 +9,9 @@ mod state;
 
 use backend::{
     check_update, ensure_initialized, is_newer_version, open_folder_or_fallback, probe_status,
-    query_service_registration, read_configured_port, resolve_tacit_cli, resolve_tacit_home,
-    run_service_command, spawn_serve_child, stop_serve_child,
+    query_tray_autostart, read_configured_port, record_tray_error, resolve_tacit_cli,
+    resolve_tacit_home, run_service_command, set_tray_autostart, spawn_serve_child,
+    stable_tray_guid, stop_serve_child,
 };
 use cli::{CliAction, LaunchConfig, TrayLock, help_text, parse_args, version_line};
 use menu::{
@@ -19,8 +20,8 @@ use menu::{
 };
 use platform::{UiMessage, run_event_loop};
 use state::{
-    Ownership, ProbeOutcome, TRANSIENT_UPDATE_DURATION, TraySnapshot, UpdateNotice, UpdateState,
-    classify_ownership, select_next_port,
+    Ownership, PendingAction, ProbeOutcome, TRANSIENT_UPDATE_DURATION, TraySnapshot, UpdateNotice,
+    UpdateState, classify_ownership, select_next_port,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -29,6 +30,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(4);
+const START_TIMEOUT: Duration = Duration::from_secs(12);
+const START_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const INITIAL_UPDATE_DELAY: Duration = Duration::from_secs(30);
 const UPDATE_POLL_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -53,24 +56,19 @@ impl Drop for Controller {
 }
 
 impl Controller {
-    fn new(config: LaunchConfig, ui_tx: Sender<UiMessage>) -> Self {
-        let tacit_home = resolve_tacit_home(config.home_override.as_deref());
+    fn new(
+        config: LaunchConfig,
+        tacit_home: PathBuf,
+        initial: TraySnapshot,
+        ui_tx: Sender<UiMessage>,
+    ) -> Self {
         let tacit_cli = resolve_tacit_cli();
-        let port = read_configured_port(&tacit_home);
         Self {
             tacit_cli,
             tacit_home,
             no_autostart: config.no_autostart,
             child: None,
-            snapshot: TraySnapshot {
-                ownership: Ownership::Stopped,
-                port,
-                version: None,
-                detail: None,
-                service_installed: false,
-                tray_installed: false,
-                update: UpdateState::Idle,
-            },
+            snapshot: initial,
             next_update_check: Instant::now() + INITIAL_UPDATE_DELAY,
             ui_tx,
         }
@@ -86,21 +84,10 @@ impl Controller {
         None
     }
 
-    fn refresh(&mut self, query_registration: bool, explicit_refresh: bool) {
-        let prev_ownership = self.snapshot.ownership;
+    fn refresh(&mut self, explicit_refresh: bool) {
         let probe = probe_status(self.snapshot.port);
-
-        let need_registration =
-            query_registration || explicit_refresh || !matches!(probe, ProbeOutcome::Running(_));
-
-        let configured_port = if need_registration {
-            if let Some(reg) = query_service_registration(&self.tacit_cli, &self.tacit_home) {
-                self.snapshot.service_installed = reg.service_installed;
-                self.snapshot.tray_installed = reg.tray_installed;
-                reg.port
-            } else {
-                Some(read_configured_port(&self.tacit_home))
-            }
+        let configured_port = if explicit_refresh || !matches!(probe, ProbeOutcome::Running(_)) {
+            Some(read_configured_port(&self.tacit_home))
         } else {
             None
         };
@@ -118,17 +105,13 @@ impl Controller {
             probe
         };
 
+        if explicit_refresh {
+            self.snapshot.tray_installed = query_tray_autostart();
+        }
+
         let child_pid = self.live_child_pid();
         let (ownership, version, detail) =
             classify_ownership(&final_probe, &self.tacit_home, child_pid);
-
-        if ownership != prev_ownership
-            && !need_registration
-            && let Some(reg) = query_service_registration(&self.tacit_cli, &self.tacit_home)
-        {
-            self.snapshot.service_installed = reg.service_installed;
-            self.snapshot.tray_installed = reg.tray_installed;
-        }
 
         self.snapshot.ownership = ownership;
         self.snapshot.version = version;
@@ -141,8 +124,13 @@ impl Controller {
         let _ = self.ui_tx.send(UiMessage::Update(self.snapshot.clone()));
     }
 
+    fn report_error(&mut self, message: String) {
+        self.snapshot.detail = Some(message.clone());
+        self.push_ui();
+        let _ = self.ui_tx.send(UiMessage::ErrorAlert(message));
+    }
+
     fn startup(&mut self) {
-        self.refresh(true, true);
         if !self.no_autostart && self.snapshot.ownership == Ownership::Stopped {
             self.start_backend();
         }
@@ -152,56 +140,127 @@ impl Controller {
         if self.snapshot.ownership != Ownership::Stopped {
             return;
         }
+        self.snapshot.pending = Some(PendingAction::Starting);
+        self.snapshot.detail = None;
+        self.push_ui();
+
         if let Err(err) = ensure_initialized(&self.tacit_cli, &self.tacit_home) {
-            self.snapshot.detail = Some(err);
-            self.push_ui();
+            self.snapshot.pending = None;
+            self.report_error(err);
             return;
         }
-        if self.snapshot.service_installed {
-            run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "start"]);
-        } else {
-            match spawn_serve_child(&self.tacit_cli, &self.tacit_home) {
-                Ok(child) => self.child = Some(child),
-                Err(_) => return,
+
+        let port = read_configured_port(&self.tacit_home);
+        self.snapshot.port = port;
+
+        match spawn_serve_child(&self.tacit_cli, &self.tacit_home) {
+            Ok(child) => self.child = Some(child),
+            Err(err) => {
+                self.snapshot.pending = None;
+                self.report_error(err);
+                return;
             }
         }
-        for _ in 0..25 {
-            std::thread::sleep(Duration::from_millis(150));
+
+        let mut ready = false;
+        let deadline = Instant::now() + START_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Some(child) = self.child.as_mut() {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        self.child = None;
+                        self.snapshot.pending = None;
+                        let msg = format!("`tacit serve` exited early ({status}).");
+                        record_tray_error(&self.tacit_home, &msg);
+                        self.refresh(true);
+                        self.report_error(msg);
+                        return;
+                    }
+                    Err(err) => {
+                        self.child = None;
+                        self.snapshot.pending = None;
+                        let msg = format!("Failed waiting for `tacit serve`: {err}");
+                        record_tray_error(&self.tacit_home, &msg);
+                        self.refresh(true);
+                        self.report_error(msg);
+                        return;
+                    }
+                    Ok(None) => {}
+                }
+            }
+
             let probe = probe_status(self.snapshot.port);
             let child_pid = self.live_child_pid();
             let (ownership, version, detail) =
                 classify_ownership(&probe, &self.tacit_home, child_pid);
-            self.snapshot.ownership = ownership;
-            self.snapshot.version = version;
-            self.snapshot.detail = detail;
-            self.push_ui();
-            if matches!(ownership, Ownership::Service | Ownership::Tray) {
+            if matches!(
+                ownership,
+                Ownership::Tray | Ownership::Service | Ownership::Conflict
+            ) {
+                self.snapshot.ownership = ownership;
+                self.snapshot.version = version;
+                self.snapshot.detail = detail;
+                ready = true;
                 break;
             }
+            std::thread::sleep(START_POLL_INTERVAL);
         }
-        self.refresh(true, true);
+
+        self.snapshot.pending = None;
+        self.refresh(true);
+        if !ready && self.snapshot.ownership == Ownership::Stopped {
+            let msg = format!(
+                "`tacit serve` did not start listening on port {} within {}s.",
+                self.snapshot.port,
+                START_TIMEOUT.as_secs()
+            );
+            record_tray_error(&self.tacit_home, &msg);
+            self.report_error(msg);
+        }
     }
 
     fn stop_backend(&mut self) {
-        match self.snapshot.ownership {
-            Ownership::Service => {
-                run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "stop"]);
-            }
+        let ownership = self.snapshot.ownership;
+        if !matches!(ownership, Ownership::Tray | Ownership::Service) {
+            return;
+        }
+        self.snapshot.pending = Some(PendingAction::Stopping);
+        self.push_ui();
+
+        let mut error = None;
+        match ownership {
             Ownership::Tray => {
                 if let Some(mut child) = self.child.take() {
                     stop_serve_child(&mut child, self.snapshot.port);
                 }
             }
-            _ => return,
+            Ownership::Service => {
+                if let Err(err) =
+                    run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "stop"])
+                {
+                    error = Some(err);
+                }
+            }
+            _ => {}
         }
-        self.refresh(true, true);
+
+        self.snapshot.pending = None;
+        self.refresh(true);
+        if let Some(err) = error {
+            self.report_error(err);
+        }
     }
 
     fn restart_backend(&mut self) {
-        match self.snapshot.ownership {
-            Ownership::Service => {
-                run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "restart"]);
-            }
+        let ownership = self.snapshot.ownership;
+        if !matches!(ownership, Ownership::Tray | Ownership::Service) {
+            return;
+        }
+        self.snapshot.pending = Some(PendingAction::Restarting);
+        self.push_ui();
+
+        let mut error = None;
+        match ownership {
             Ownership::Tray => {
                 if let Some(mut child) = self.child.take() {
                     stop_serve_child(&mut child, self.snapshot.port);
@@ -210,53 +269,31 @@ impl Controller {
                 self.start_backend();
                 return;
             }
-            _ => return,
+            Ownership::Service => {
+                if let Err(err) =
+                    run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "restart"])
+                {
+                    error = Some(err);
+                }
+            }
+            _ => {}
         }
-        self.refresh(true, true);
+
+        self.snapshot.pending = None;
+        self.refresh(true);
+        if let Some(err) = error {
+            self.report_error(err);
+        }
     }
 
     fn toggle_start_at_login(&mut self) {
-        if self.snapshot.start_at_login() {
-            let was_running_service = self.snapshot.ownership == Ownership::Service;
-            run_service_command(&self.tacit_cli, &self.tacit_home, &["service", "uninstall"]);
-            self.refresh(true, true);
-            // Seamlessly hand back to a tray-owned child so unchecking Start at Login does not drop an active session.
-            if was_running_service && self.snapshot.ownership == Ownership::Stopped {
-                self.start_backend();
-            }
-        } else {
-            match self.snapshot.ownership {
-                Ownership::Tray => {
-                    if let Some(mut child) = self.child.take() {
-                        stop_serve_child(&mut child, self.snapshot.port);
-                    }
-                    let ok = run_service_command(
-                        &self.tacit_cli,
-                        &self.tacit_home,
-                        &["service", "install", "--tray"],
-                    );
-                    self.refresh(true, true);
-                    if !ok && self.snapshot.ownership == Ownership::Stopped {
-                        self.start_backend();
-                    }
-                }
-                Ownership::External => {
-                    run_service_command(
-                        &self.tacit_cli,
-                        &self.tacit_home,
-                        &["service", "install", "--tray", "--no-start"],
-                    );
-                    self.refresh(true, true);
-                }
-                _ => {
-                    run_service_command(
-                        &self.tacit_cli,
-                        &self.tacit_home,
-                        &["service", "install", "--tray"],
-                    );
-                    self.refresh(true, true);
-                }
-            }
+        // Only toggles tray login autostart; never installs/uninstalls OS services or starts/stops the backend.
+        let desired = !self.snapshot.tray_installed;
+        let result = set_tray_autostart(&self.tacit_cli, &self.tacit_home, desired);
+        self.snapshot.tray_installed = query_tray_autostart();
+        match result {
+            Ok(()) => self.push_ui(),
+            Err(err) => self.report_error(err),
         }
     }
 
@@ -298,7 +335,8 @@ impl Controller {
                     self.snapshot.update = UpdateState::Idle;
                 }
             }
-            Err(_) if manual => {
+            Err(err) if manual => {
+                record_tray_error(&self.tacit_home, &format!("Update check failed: {err}"));
                 self.snapshot.update = UpdateState::Failed {
                     until: Instant::now() + TRANSIENT_UPDATE_DURATION,
                 };
@@ -356,7 +394,7 @@ impl Controller {
                 let wait = POLL_INTERVAL
                     .checked_sub(last_poll.elapsed())
                     .unwrap_or(Duration::from_millis(50))
-                    .min(Duration::from_millis(500));
+                    .min(Duration::from_millis(250));
                 cmd_rx.recv_timeout(wait)
             };
 
@@ -367,7 +405,7 @@ impl Controller {
                         return;
                     }
                     if id == ID_CHECK_UPDATES {
-                        // Drop duplicate queued update checks and suppress the modal if Quit is already pending.
+                        // Drop duplicate queued update checks and suppress the alert if Quit is already pending.
                         let mut quitting = false;
                         while let Ok(queued) = cmd_rx.try_recv() {
                             if queued == ID_CHECK_UPDATES {
@@ -387,7 +425,7 @@ impl Controller {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
                     if last_poll.elapsed() >= POLL_INTERVAL {
-                        self.refresh(false, false);
+                        self.refresh(false);
                         last_poll = now;
                     }
                     if now >= self.next_update_check {
@@ -397,6 +435,22 @@ impl Controller {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+fn build_initial_snapshot(tacit_home: &std::path::Path) -> TraySnapshot {
+    let port = read_configured_port(tacit_home);
+    let probe = probe_status(port);
+    let (ownership, version, detail) = classify_ownership(&probe, tacit_home, None);
+    let tray_installed = query_tray_autostart();
+    TraySnapshot {
+        ownership,
+        port,
+        version,
+        detail,
+        pending: None,
+        tray_installed,
+        update: UpdateState::Idle,
     }
 }
 
@@ -432,23 +486,17 @@ fn main() -> ExitCode {
         }
     };
 
-    let initial = TraySnapshot {
-        ownership: Ownership::Stopped,
-        port: read_configured_port(&tacit_home),
-        version: None,
-        detail: None,
-        service_installed: false,
-        tray_installed: false,
-        update: UpdateState::Idle,
-    };
+    // Probe synchronously before creating the tray icon so an already-running backend never flashes Stopped.
+    let initial = build_initial_snapshot(&tacit_home);
+    let guid = stable_tray_guid(&tacit_home);
 
     let (ui_tx, ui_rx) = mpsc::channel();
     let (cmd_tx, cmd_rx) = mpsc::channel();
 
-    let controller = Controller::new(config, ui_tx);
+    let controller = Controller::new(config, tacit_home, initial.clone(), ui_tx);
     let worker = std::thread::spawn(move || controller.run_loop(cmd_rx));
 
-    let loop_result = run_event_loop(initial, ui_rx, move |id| {
+    let loop_result = run_event_loop(initial, guid, ui_rx, move |id| {
         let _ = cmd_tx.send(id);
     });
 

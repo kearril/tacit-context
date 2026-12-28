@@ -531,6 +531,9 @@ public sealed class ServiceCommandTests : IDisposable
         var installJson = JsonNode.Parse(install.Stdout)!;
         Assert.True(installJson["trayInstalled"]!.GetValue<bool>());
 
+        var servicePlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.plist");
+        Assert.False(sys.WrittenFiles.ContainsKey(servicePlistPath));
+
         var trayPlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.tray.plist");
         var appDir = Path.Combine(opts.UserHome, "Applications", "io.tacitcontext.test.app");
         Assert.True(sys.WrittenFiles.TryGetValue(trayPlistPath, out var trayPlist));
@@ -570,6 +573,7 @@ public sealed class ServiceCommandTests : IDisposable
         var status = await RunServiceAsync(opts, sys, "service", "status", "--json");
         Assert.Equal(0, status.ExitCode);
         var statusJson = JsonNode.Parse(status.Stdout)!;
+        Assert.False(statusJson["installed"]!.GetValue<bool>());
         Assert.True(statusJson["trayInstalled"]!.GetValue<bool>());
         Assert.Equal(trayPlistPath, statusJson["trayConfigPath"]!.GetValue<string>());
         Assert.Contains(sys.Commands, c => c.Contains("lsregister -f ", StringComparison.Ordinal) && c.Contains(appDir, StringComparison.Ordinal));
@@ -616,13 +620,28 @@ public sealed class ServiceCommandTests : IDisposable
         winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\current\tacit-tray.exe");
         var winOpts = OptionsFor(_home, serviceNameOverride: @"\TacitContext\TestSvc");
 
+        Assert.Equal(
+            @"C:\Program Files\Tacit\tacit-tray.exe",
+            ServiceManager.ParseWindowsRunExecutable(
+                "    TacitContextTray    REG_SZ    \"C:\\Program Files\\Tacit\\tacit-tray.exe\" --home \"D:\\data\"",
+                "TacitContextTray"));
+        Assert.Equal(
+            @"C:\tacit\tacit-tray.exe",
+            ServiceManager.ParseWindowsRunExecutable(
+                @"    TacitContextTray    REG_SZ    C:\tacit\tacit-tray.exe",
+                "TacitContextTray"));
+
         var winInstall = await RunServiceAsync(winOpts, winSys, "service", "install", "--tray", "--json");
         Assert.Equal(0, winInstall.ExitCode);
+        Assert.DoesNotContain(winSys.Commands, c => c.StartsWith("schtasks /Create", StringComparison.Ordinal));
         Assert.Contains(winSys.Commands, c => c.StartsWith("reg add ", StringComparison.Ordinal) && c.Contains("TacitContext-TestSvcTray", StringComparison.Ordinal) && c.Contains(@"current\tacit-tray.exe", StringComparison.Ordinal));
+        Assert.Contains(winSys.DetachedLaunches, d => d.FileName.EndsWith(@"current\tacit-tray.exe", StringComparison.Ordinal));
 
         var winStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
         Assert.Equal(0, winStatus.ExitCode);
-        Assert.True(JsonNode.Parse(winStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
+        var winStatusJson = JsonNode.Parse(winStatus.Stdout)!;
+        Assert.False(winStatusJson["installed"]!.GetValue<bool>());
+        Assert.True(winStatusJson["trayInstalled"]!.GetValue<bool>());
 
         var winUninstall = await RunServiceAsync(winOpts, winSys, "service", "uninstall", "--json");
         Assert.Equal(0, winUninstall.ExitCode);
@@ -637,10 +656,18 @@ public sealed class ServiceCommandTests : IDisposable
 
         var linuxInstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "install", "--tray", "--json");
         Assert.Equal(0, linuxInstall.ExitCode);
+        Assert.DoesNotContain(linuxSys.Commands, c => c.StartsWith("systemctl ", StringComparison.Ordinal));
         var desktopPath = Path.Combine(linuxOpts.UserHome, ".config", "autostart", "tacit-test-tray.desktop");
         Assert.True(linuxSys.WrittenFiles.TryGetValue(desktopPath, out var desktop));
         Assert.Contains("Type=Application", desktop, StringComparison.Ordinal);
         Assert.Contains("/usr/local/bin/tacit-tray", desktop, StringComparison.Ordinal);
+        Assert.Contains(linuxSys.DetachedLaunches, d => d.FileName == "/usr/local/bin/tacit-tray");
+
+        var linuxStatus = await RunServiceAsync(linuxOpts, linuxSys, "service", "status", "--json");
+        Assert.Equal(0, linuxStatus.ExitCode);
+        var linuxStatusJson = JsonNode.Parse(linuxStatus.Stdout)!;
+        Assert.False(linuxStatusJson["installed"]!.GetValue<bool>());
+        Assert.True(linuxStatusJson["trayInstalled"]!.GetValue<bool>());
 
         var linuxUninstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "uninstall", "--json");
         Assert.Equal(0, linuxUninstall.ExitCode);
