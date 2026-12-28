@@ -462,13 +462,13 @@ internal static class CliHelp
 
         new(
             "service install",
-            "Register and start the user background service",
-            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Automatically initializes TACIT_HOME when config.yaml is missing. Pass --tray to also register tray autostart at login (and ~/Applications/TacitContext.app on macOS). Idempotent: re-running refreshes the executable path and config.",
+            "Register the user background service or tray autostart",
+            "Register a user-level background service (macOS LaunchAgent, Linux systemd --user, Windows Task Scheduler) and start it immediately unless --no-start is set. Pass --tray to register only the system tray companion for login autostart (and ~/Applications/TacitContext.app on macOS) without installing an OS background service. Automatically initializes TACIT_HOME when config.yaml is missing. Idempotent: re-running refreshes the executable path and config.",
             "tacit service install [options]",
             [],
             [
-                new("--no-start", null, "Write and register the service configuration without starting it"),
-                new("--tray", null, "Also register the system tray companion to start at login"),
+                new("--no-start", null, "Write and register the configuration without starting it"),
+                new("--tray", null, "Register only the system tray companion for login autostart (no OS background service)"),
                 OfflineJsonOption,
             ],
             [
@@ -480,8 +480,8 @@ internal static class CliHelp
 
         new(
             "service uninstall",
-            "Stop and remove the user background service",
-            "Stop the managed background service if running and remove its OS service registration. Idempotent when already uninstalled.",
+            "Stop and remove the user background service and tray autostart",
+            "Stop the managed background service if running and remove both the OS service registration and tray autostart entry. Idempotent when already uninstalled.",
             "tacit service uninstall [options]",
             [],
             [OfflineJsonOption],

@@ -531,6 +531,9 @@ public sealed class ServiceCommandTests : IDisposable
         var installJson = JsonNode.Parse(install.Stdout)!;
         Assert.True(installJson["trayInstalled"]!.GetValue<bool>());
 
+        var servicePlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.plist");
+        Assert.False(sys.WrittenFiles.ContainsKey(servicePlistPath));
+
         var trayPlistPath = Path.Combine(opts.UserHome, "Library", "LaunchAgents", "io.tacitcontext.test.tray.plist");
         var appDir = Path.Combine(opts.UserHome, "Applications", "io.tacitcontext.test.app");
         Assert.True(sys.WrittenFiles.TryGetValue(trayPlistPath, out var trayPlist));
@@ -570,6 +573,7 @@ public sealed class ServiceCommandTests : IDisposable
         var status = await RunServiceAsync(opts, sys, "service", "status", "--json");
         Assert.Equal(0, status.ExitCode);
         var statusJson = JsonNode.Parse(status.Stdout)!;
+        Assert.False(statusJson["installed"]!.GetValue<bool>());
         Assert.True(statusJson["trayInstalled"]!.GetValue<bool>());
         Assert.Equal(trayPlistPath, statusJson["trayConfigPath"]!.GetValue<string>());
         Assert.Contains(sys.Commands, c => c.Contains("lsregister -f ", StringComparison.Ordinal) && c.Contains(appDir, StringComparison.Ordinal));
@@ -616,13 +620,44 @@ public sealed class ServiceCommandTests : IDisposable
         winSys.ExistingFiles.Add(@"C:\Users\dev\scoop\apps\tacit\current\tacit-tray.exe");
         var winOpts = OptionsFor(_home, serviceNameOverride: @"\TacitContext\TestSvc");
 
+        Assert.Equal(
+            @"C:\Program Files\Tacit\tacit-tray.exe",
+            ServiceManager.ParseWindowsRunExecutable(
+                "    TacitContextTray    REG_SZ    \"C:\\Program Files\\Tacit\\tacit-tray.exe\" --home \"D:\\data\"",
+                "TacitContextTray"));
+        Assert.Equal(
+            @"C:\tacit\tacit-tray.exe",
+            ServiceManager.ParseWindowsRunExecutable(
+                @"    TacitContextTray    REG_SZ    C:\tacit\tacit-tray.exe",
+                "TacitContextTray"));
+
         var winInstall = await RunServiceAsync(winOpts, winSys, "service", "install", "--tray", "--json");
         Assert.Equal(0, winInstall.ExitCode);
+        Assert.DoesNotContain(winSys.Commands, c => c.StartsWith("schtasks /Create", StringComparison.Ordinal));
         Assert.Contains(winSys.Commands, c => c.StartsWith("reg add ", StringComparison.Ordinal) && c.Contains("TacitContext-TestSvcTray", StringComparison.Ordinal) && c.Contains(@"current\tacit-tray.exe", StringComparison.Ordinal));
+        Assert.Contains(winSys.DetachedLaunches, d => d.FileName.EndsWith(@"current\tacit-tray.exe", StringComparison.Ordinal));
 
         var winStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
         Assert.Equal(0, winStatus.ExitCode);
-        Assert.True(JsonNode.Parse(winStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
+        var winStatusJson = JsonNode.Parse(winStatus.Stdout)!;
+        Assert.False(winStatusJson["installed"]!.GetValue<bool>());
+        Assert.True(winStatusJson["trayInstalled"]!.GetValue<bool>());
+
+        // Deleted executable should report trayInstalled=false instead of trusting the stale Run entry.
+        winSys.ExistingFiles.Remove(@"C:\Users\dev\scoop\apps\tacit\current\tacit-tray.exe");
+        var winMissingExeStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
+        Assert.Equal(0, winMissingExeStatus.ExitCode);
+        Assert.False(JsonNode.Parse(winMissingExeStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
+
+        // Malformed or empty REG_SZ command must not short-circuit as installed.
+        winSys.WindowsRunValues["TacitContext-TestSvcTray"] = "\"C:\\unclosed\\tacit-tray.exe";
+        var winMalformedStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
+        Assert.Equal(0, winMalformedStatus.ExitCode);
+        Assert.False(JsonNode.Parse(winMalformedStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
+        winSys.WindowsRunValues["TacitContext-TestSvcTray"] = string.Empty;
+        var winEmptyStatus = await RunServiceAsync(winOpts, winSys, "service", "status", "--json");
+        Assert.Equal(0, winEmptyStatus.ExitCode);
+        Assert.False(JsonNode.Parse(winEmptyStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
 
         var winUninstall = await RunServiceAsync(winOpts, winSys, "service", "uninstall", "--json");
         Assert.Equal(0, winUninstall.ExitCode);
@@ -631,16 +666,30 @@ public sealed class ServiceCommandTests : IDisposable
         var linuxSys = new FakeServiceSystem(ServicePlatform.Linux)
         {
             ExecutablePath = "/usr/local/bin/tacit",
+            XdgConfigHome = "/custom/xdg",
         };
         linuxSys.ExistingFiles.Add("/usr/local/bin/tacit-tray");
         var linuxOpts = OptionsFor(_home, serviceNameOverride: "tacit-test");
 
         var linuxInstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "install", "--tray", "--json");
         Assert.Equal(0, linuxInstall.ExitCode);
-        var desktopPath = Path.Combine(linuxOpts.UserHome, ".config", "autostart", "tacit-test-tray.desktop");
+        Assert.DoesNotContain(linuxSys.Commands, c => c.StartsWith("systemctl ", StringComparison.Ordinal));
+        var desktopPath = Path.Combine("/custom/xdg", "autostart", "tacit-test-tray.desktop");
         Assert.True(linuxSys.WrittenFiles.TryGetValue(desktopPath, out var desktop));
         Assert.Contains("Type=Application", desktop, StringComparison.Ordinal);
         Assert.Contains("/usr/local/bin/tacit-tray", desktop, StringComparison.Ordinal);
+        Assert.Contains(linuxSys.DetachedLaunches, d => d.FileName == "/usr/local/bin/tacit-tray");
+
+        var linuxStatus = await RunServiceAsync(linuxOpts, linuxSys, "service", "status", "--json");
+        Assert.Equal(0, linuxStatus.ExitCode);
+        var linuxStatusJson = JsonNode.Parse(linuxStatus.Stdout)!;
+        Assert.False(linuxStatusJson["installed"]!.GetValue<bool>());
+        Assert.True(linuxStatusJson["trayInstalled"]!.GetValue<bool>());
+
+        linuxSys.WrittenFiles[desktopPath] = desktop + "Hidden=true\n";
+        var linuxHiddenStatus = await RunServiceAsync(linuxOpts, linuxSys, "service", "status", "--json");
+        Assert.Equal(0, linuxHiddenStatus.ExitCode);
+        Assert.False(JsonNode.Parse(linuxHiddenStatus.Stdout)!["trayInstalled"]!.GetValue<bool>());
 
         var linuxUninstall = await RunServiceAsync(linuxOpts, linuxSys, "service", "uninstall", "--json");
         Assert.Equal(0, linuxUninstall.ExitCode);
@@ -678,12 +727,13 @@ public sealed class ServiceCommandTests : IDisposable
         public ServicePlatform Platform { get; } = platform;
         public string ExecutablePath { get; set; } = "/usr/local/bin/tacit";
         public string? PathEnv { get; set; } = "/usr/local/bin:/usr/bin:/bin";
+        public string? XdgConfigHome { get; set; }
         public bool LaunchdLoaded { get; set; }
         public bool FailTrayBootstrap { get; set; }
         public bool SystemdAvailable { get; set; } = true;
         public bool SystemdActive { get; set; }
         public bool WindowsTaskExists { get; set; }
-        public bool WindowsRunExists { get; set; }
+        public Dictionary<string, string> WindowsRunValues { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ShutdownStopsPort { get; set; } = true;
         public bool KillStopsPort { get; set; } = true;
         public int ShutdownCalls { get; private set; }
@@ -702,6 +752,7 @@ public sealed class ServiceCommandTests : IDisposable
         public string GetWindowsUserSid() => "S-1-5-21-1000-2000-3000-1001";
         public bool FileExists(string path) => ExistingFiles.Contains(path) || WrittenFiles.ContainsKey(path) || WrittenBytes.ContainsKey(path);
         public bool DirectoryExists(string path) => ExistingDirectories.Contains(path);
+        public string? ReadAllText(string path) => WrittenFiles.TryGetValue(path, out var content) ? content : null;
         public void EnsureDirectory(string path) => ExistingDirectories.Add(path);
 
         public void WriteAllText(string path, string content, Encoding encoding)
@@ -776,15 +827,27 @@ public sealed class ServiceCommandTests : IDisposable
             if (fileName == "reg")
             {
                 if (arguments[0] == "query")
-                    return Task.FromResult(new ProcessOutcome(WindowsRunExists ? 0 : 1, string.Empty, string.Empty));
+                {
+                    var nameIdx = arguments.ToList().IndexOf("/v");
+                    var valueName = nameIdx >= 0 && nameIdx + 1 < arguments.Count ? arguments[nameIdx + 1] : string.Empty;
+                    if (!WindowsRunValues.TryGetValue(valueName, out var cmd))
+                        return Task.FromResult(new ProcessOutcome(1, string.Empty, string.Empty));
+                    return Task.FromResult(new ProcessOutcome(0, $"    {valueName}    REG_SZ    {cmd}\r\n", string.Empty));
+                }
                 if (arguments[0] == "add")
                 {
-                    WindowsRunExists = true;
+                    var argsList = arguments.ToList();
+                    var nameIdx = argsList.IndexOf("/v");
+                    var dataIdx = argsList.IndexOf("/d");
+                    if (nameIdx >= 0 && nameIdx + 1 < argsList.Count && dataIdx >= 0 && dataIdx + 1 < argsList.Count)
+                        WindowsRunValues[argsList[nameIdx + 1]] = argsList[dataIdx + 1];
                     return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
                 }
                 if (arguments[0] == "delete")
                 {
-                    WindowsRunExists = false;
+                    var nameIdx = arguments.ToList().IndexOf("/v");
+                    if (nameIdx >= 0 && nameIdx + 1 < arguments.Count)
+                        WindowsRunValues.Remove(arguments[nameIdx + 1]);
                     return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
                 }
             }

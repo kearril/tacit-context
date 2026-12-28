@@ -106,7 +106,7 @@ brew install kearril/tap/tacit
 tacit tray
 ```
 
-Toggle Start at Login from the tray menu. To also create `~/Applications/TacitContext.app` (launchable from Spotlight) and register the background service in one step, run `tacit service install --tray`.
+Toggle Start at Login from the tray menu. To also create `~/Applications/TacitContext.app` (launchable from Spotlight) and register tray login autostart in one step, run `tacit service install --tray`.
 
 ### Linux
 

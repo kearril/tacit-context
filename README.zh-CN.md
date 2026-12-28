@@ -106,7 +106,7 @@ brew install kearril/tap/tacit
 tacit tray
 ```
 
-托盘菜单可勾选开机自启。若想同时生成可用 Spotlight 搜索打开的 `~/Applications/TacitContext.app` 并注册后台服务，改跑 `tacit service install --tray`。
+托盘菜单可勾选开机自启。若想同时生成可用 Spotlight 搜索打开的 `~/Applications/TacitContext.app` 并注册托盘登录自启，改跑 `tacit service install --tray`。
 
 ### Linux
 
