@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ACTION_TOOLS = frozenset({"bash", "sh", "shell", "exec", "edit", "write", "patch", "delete", "notebookedit", "notebook_edit"})
+ACTION_TOOLS = frozenset({"bash", "sh", "shell", "exec", "eval", "edit", "write", "patch", "delete", "notebookedit", "notebook_edit"})
 COMMAND_KEYS = ("commandline", "command", "cmd")
 PATH_KEYS = ("file_path", "filepath", "path", "notebook_path")
 FALLBACK_KEYS = (*PATH_KEYS, "description")
@@ -114,6 +114,15 @@ def clean_user_text(raw: str) -> str | None:
     return cleaned
 
 
+def is_noise_assistant_text(text: str, has_tool_call: bool) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+    if not any(ch.isalnum() for ch in cleaned):
+        return True
+    return has_tool_call and len(cleaned) == 1
+
+
 def short_path(path: str | None, intent: str) -> str | None:
     if not path or not path.strip():
         return None
@@ -143,6 +152,16 @@ def tool_summary(name: str, arguments: Any, intent: str | None) -> str:
         path = next((lower_strings[k] for k in PATH_KEYS if lower_strings.get(k, "").strip()), None)
         suffix = short_path(path, clean_intent)
         return f"{head}: {clean_intent} ({suffix})" if suffix else f"{head}: {clean_intent}"
+
+    if head.lower() == "eval":
+        title = lower_strings.get("title", "").strip()
+        if title:
+            return f"{head}: {WHITESPACE_RE.sub(' ', title).strip()}"
+        for code_line in lower_strings.get("code", "").splitlines():
+            line = WHITESPACE_RE.sub(" ", code_line).strip()
+            if line:
+                return f"{head}: {line}"
+        return head
 
     arg = next((lower_strings[k] for k in FALLBACK_KEYS if lower_strings.get(k, "").strip()), None)
     if arg is None:
@@ -210,12 +229,17 @@ def parse_session(path: Path, fallback_ts: str) -> tuple[dict[str, str], list[di
             if role not in ("user", "assistant"):
                 continue
             content = message["content"]
+            has_tool_call = role == "assistant" and isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "toolCall" for block in content
+            )
 
             def add_text(text_val: Any) -> None:
                 if not isinstance(text_val, str) or not text_val.strip():
                     return
                 if role == "assistant":
-                    entries.append({"ts": last_ts, "role": "assistant", "text": text_val.strip()})
+                    cleaned = text_val.strip()
+                    if not is_noise_assistant_text(cleaned, has_tool_call):
+                        entries.append({"ts": last_ts, "role": "assistant", "text": cleaned})
                 else:
                     cleaned = clean_user_text(text_val)
                     if cleaned:

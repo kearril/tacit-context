@@ -376,6 +376,138 @@ class ReferencePluginTests(unittest.TestCase):
             )
             self.assertEqual(second, [])
 
+    def test_omp_filters_placeholder_text_and_summarizes_eval(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session_file = root / "eval-and-noise.jsonl"
+            session_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "session", "cwd": "/work/my-app", "timestamp": "2026-11-12T11:00:00Z"}),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:01Z",
+                                "message": {"role": "user", "content": "Check placeholder noise filtering and eval summaries in omp sessions."},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:02Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "text", "text": "."},
+                                        {
+                                            "type": "toolCall",
+                                            "name": "eval",
+                                            "intent": "Fetch release notes",
+                                            "arguments": {"language": "js", "code": "await fetch('https://example.test/releases')"},
+                                        },
+                                        {"type": "toolCall", "name": "task", "intent": "Delegate work", "arguments": {}},
+                                    ],
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:03Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "text", "text": "점"},
+                                        {"type": "toolCall", "name": "bash", "arguments": {"command": "echo ok"}},
+                                    ],
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:04Z",
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}]},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:05Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "text", "text": ".."},
+                                        {
+                                            "type": "toolCall",
+                                            "name": "eval",
+                                            "arguments": {"language": "py", "code": "print(1)", "title": "Run local probe"},
+                                        },
+                                    ],
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:06Z",
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": "好"}]},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "message",
+                                "timestamp": "2026-11-12T11:00:07Z",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "text", "text": "Done"},
+                                        {
+                                            "type": "toolCall",
+                                            "name": "eval",
+                                            "arguments": {"language": "js", "code": "const out={};\nconsole.log(out)"},
+                                        },
+                                    ],
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            make_old(session_file)
+
+            events = run_plugin_in_process(
+                "omp.py",
+                {
+                    "version": "1.1",
+                    "client": "omp",
+                    "machine": "dev-box",
+                    "idleMinutes": 5,
+                    "force": False,
+                    "known": {},
+                },
+                args=["--sessions-dir", str(root)],
+            )
+            self.assertEqual(len(events), 1)
+            self.assertEqual(
+                events[0]["entries"],
+                [
+                    {
+                        "ts": "2026-11-12T11:00:01Z",
+                        "role": "user",
+                        "text": "Check placeholder noise filtering and eval summaries in omp sessions.",
+                    },
+                    {"ts": "2026-11-12T11:00:02Z", "role": "tool", "summary": "eval: Fetch release notes"},
+                    {"ts": "2026-11-12T11:00:03Z", "role": "tool", "summary": "bash: echo ok"},
+                    {"ts": "2026-11-12T11:00:05Z", "role": "tool", "summary": "eval: Run local probe"},
+                    {"ts": "2026-11-12T11:00:06Z", "role": "assistant", "text": "好"},
+                    {"ts": "2026-11-12T11:00:07Z", "role": "assistant", "text": "Done"},
+                    {"ts": "2026-11-12T11:00:07Z", "role": "tool", "summary": "eval: const out={};"},
+                ],
+            )
+
     def test_antigravity_uses_summaries_db_for_meta_and_subagent_filtering(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # Include '#' in the parent directory name to verify SQLite URI percent-encoding.
