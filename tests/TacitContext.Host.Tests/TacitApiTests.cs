@@ -185,7 +185,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     }
 
     [Fact]
-    public async Task Pages_list_supports_workstream_and_standalone_filters_and_page_detail_returns_links_and_backlinks()
+    public async Task Pages_list_supports_workstream_filter_and_page_detail_returns_links_and_backlinks()
     {
         var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
         var wsDir = Path.Combine(_home.TacitHome, "context", "workstreams");
@@ -212,6 +212,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Equal(8, olderListItem["lines"]!.GetValue<int>());
         Assert.Equal(["active-ws", "done-ws"], olderListItem["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
         Assert.Equal(["active", "done"], olderListItem["workstreams"]!.AsArray().Select(w => w!["status"]!.GetValue<string>()));
+        Assert.Equal(["Active one", "Done one"], olderListItem["workstreams"]!.AsArray().Select(w => w!["summary"]!.GetValue<string>()));
         var undatedItem = Assert.Single(list, item => item!["slug"]!.GetValue<string>() == "undated")!;
         Assert.Null(undatedItem["updated"]);
         Assert.Empty(undatedItem["workstreams"]!.AsArray());
@@ -221,12 +222,6 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
 
         var emptyWs = (await GetAsync("/api/pages?ws=empty-ws"))["pages"]!.AsArray();
         Assert.Empty(emptyWs);
-
-        var standalone = (await GetAsync("/api/pages?standalone=true"))["pages"]!.AsArray();
-        Assert.Equal(["alpha-ref", "zeta", "code-only", "undated"], standalone.Select(item => item!["slug"]!.GetValue<string>()));
-
-        using var conflict = await _local.GetAsync(Url("/api/pages?ws=active-ws&standalone=true"));
-        Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);
 
         using var missingWs = await _local.GetAsync(Url("/api/pages?ws=no-such-ws"));
         Assert.Equal(HttpStatusCode.NotFound, missingWs.StatusCode);

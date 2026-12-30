@@ -93,7 +93,7 @@ public sealed class CliTests : IAsyncLifetime
             ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n"),
             ("pages/undated.md", "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n"),
             ("workstreams/active-ws.md", "---\nstatus: active\nsummary: Active work\n---\n\n## References\n- [[newer]]\n- [[older]]\n"),
-            ("workstreams/beta-ws.md", "---\nstatus: active\nsummary: Second active work\n---\n\n## References\n- [[newer]]\n"),
+            ("workstreams/beta-ws.md", "---\nstatus: active\n---\n\nSee [[newer]].\n"),
             ("workstreams/paused-empty.md", "---\nstatus: paused\nsummary: Empty paused work\n---\n\n## State\nNo pages yet.\n"),
             ("workstreams/paused-ws.md", "---\nstatus: paused\nsummary: Paused work\n---\n\n## References\n- [[older]]\n"),
             ("workstreams/done-ws.md", "---\nstatus: done\nsummary: Done work\n---\n\n## References\n- [[older]]\n"));
@@ -111,22 +111,15 @@ public sealed class CliTests : IAsyncLifetime
         Assert.DoesNotContain(".md", listed.Stdout, StringComparison.Ordinal);
         Assert.Equal(
             [
-                "active-ws (active, 2)",
-                "  newer  2026-10-15  Newer Cache — Valkey setup",
-                "  older  2026-01-01  Older Note — Earlier guide",
-                "",
-                "beta-ws (active, 1)",
-                "  newer  2026-10-15  Newer Cache — Valkey setup",
+                "By workstream (2 pages — use --ws <name>, --all, or `tacit ws show <name>`):",
+                "  active-ws  active  2 pages  Active work",
+                "  beta-ws    active  1 page",
+                "  paused-ws  paused  1 page   Paused work",
+                "  done-ws    done    1 page   Done work",
                 "",
                 "Standalone (2)",
                 "  alpha    2026-01-01  Alpha Note",
                 "  undated  -           undated — No date yet",
-                "",
-                "paused-ws (paused, 1)",
-                "  older  2026-01-01  Older Note — Earlier guide",
-                "",
-                "done-ws (done, 1)",
-                "  older  2026-01-01  Older Note — Earlier guide",
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
@@ -144,21 +137,24 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, emptyWs.ExitCode);
         Assert.Equal("No pages.", emptyWs.Stdout.Trim());
 
-        var standalone = await _cli.RunAsync("page", "list", "--standalone");
-        Assert.Equal(0, standalone.ExitCode);
+        var all = await _cli.RunAsync("page", "list", "--all");
+        Assert.Equal(0, all.ExitCode);
         Assert.Equal(
             [
-                "Standalone (2)",
+                "All pages (4)",
+                "  newer    2026-10-15  Newer Cache — Valkey setup  [active-ws, beta-ws]",
                 "  alpha    2026-01-01  Alpha Note",
+                "  older    2026-01-01  Older Note — Earlier guide  [active-ws, paused-ws, done-ws]",
                 "  undated  -           undated — No date yet",
             ],
-            standalone.Stdout.TrimEnd().Split('\n'));
+            all.Stdout.TrimEnd().Split('\n'));
 
         var missingWs = await _cli.RunAsync("page", "list", "--ws", "missing-ws");
         Assert.Equal(1, missingWs.ExitCode);
         Assert.Contains("missing-ws", missingWs.Stderr, StringComparison.Ordinal);
 
-        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--ws", "active-ws", "--standalone")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--ws", "active-ws", "--all")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--standalone")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("page", "list", "--verbose")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("page", "list", "--limit", "1")).ExitCode);
         Assert.Equal(2, (await _cli.RunAsync("page", "search", "Valkey")).ExitCode);
@@ -169,6 +165,14 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(4, jsonPages.Count);
         Assert.Equal(7, jsonPages[0]!["lines"]!.GetValue<int>());
         Assert.Equal(["active-ws", "paused-ws", "done-ws"], jsonPages[2]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
+        Assert.Equal(["Active work", "Paused work", "Done work"], jsonPages[2]!["workstreams"]!.AsArray().Select(w => w!["summary"]!.GetValue<string>()));
+
+        // When every page belongs to a workstream, omit the Standalone heading.
+        CliHarness.Commit(_cli.Context, "workstreams/beta-ws.md", "---\nstatus: active\nsummary: Second active work\n---\n\n## References\n- [[newer]]\n- [[alpha]]\n- [[undated]]\n");
+        var wsOnly = await _cli.RunAsync("page", "list");
+        Assert.Equal(0, wsOnly.ExitCode);
+        Assert.DoesNotContain("Standalone", wsOnly.Stdout, StringComparison.Ordinal);
+        Assert.StartsWith("By workstream (4 pages", wsOnly.Stdout, StringComparison.Ordinal);
 
         var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
         Assert.Equal(0, rawSearch.ExitCode);

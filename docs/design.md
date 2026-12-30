@@ -34,16 +34,16 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | **Persona** | `context/` | 个人长期红线、默认偏好、背景、本机工具与按场景触发的领域规则 | 用户或 Agent 原生文件编辑 + `tacit check` | 按当前机器与客户端过滤后常驻托管区块；`Domain` 仅注入触发器，正文按需经 `tacit persona` 加载 |
 | **Workstreams** | `context/` | 持续推进事务的背景、约定、当前状态与滚动 4 条交接日志 | 用户或 Agent 原生文件编辑 + `tacit check`（Web 端可切 `status`） | `active` 主线的一行摘要常驻托管区块；进入事务时经 `tacit ws show` 读取状态、摘要、交接与关联 Page 摘要 |
-| **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经 `tacit page list` 浏览按主线分组的全量目录，再用 `tacit page show <slug>` 阅读正文及双向链接 |
+| **Pages** | `context/` | 扁平存放的常青手册与知识卡片（三键页头 + `[[slug]]` 互链） | 用户或 Agent 原生文件编辑 + `tacit check` | 不注入；按需经 `tacit page list` 查看主线折叠汇总与独立页（`--ws` 展开单主线、`--all` 扁平去重展开全量），再用 `tacit page show <slug>` 阅读正文及双向链接 |
 | **Transcripts** | `raw/` | 跨客户端、跨设备自动采集并强制脱敏的 4-role 原始主对话归档 | 外部插件采集 + 宿主校验脱敏落盘 | 永不注入；按需经 Raw 语义检索（`tacit raw search`）、零模型词法查找（`tacit raw find`）与可读对话渲染（`tacit raw show`） |
 
 **统一原生写入与权限边界**：
 - **`context/` 三层统一为原生文件编辑 + 只读 CLI**：`persona.md`、`workstreams/` 与 `pages/` 全部由用户或 Agent 用原生文件工具直接编辑，改后由 `tacit check` 做格式、死链与 `{expr}` 标签校验；后台 `FileSystemWatcher` 在静默 5 秒后自动逐文件提交并推送。`persona.md` 与 `workstreams/` 变更同步刷新托管区块；`pages/` 变更仅提交并推送，不触碰托管区块和检索索引。CLI 对 `context/` 保持完全只读；Web 控制台仅额外提供 `PUT /api/workstreams/{name}/status` 轻量状态切换入口（在仓级锁内保留页头其余字段与正文原样、原子写盘、单次提交、同步刷新托管区块并异步推送）。
-- **Agent 写入权限与确认边界**（完整规范以 `tacit docs how-to-write` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线、修改 `config.yaml` 及执行状态变更型服务/仓库/归档命令（如 `init`、`service`、`restart`、`sync`、`reindex`、`raw scan`、`raw clear`）前须经用户要求或同意；已有主线与 `pages/` 允许 Agent 主动沉淀与维护（建页前须先用 `tacit page list` 查重、及时补全 `[[slug]]` 互链尤其是挂入相关主线的持久化小节、删页前通过 `tacit page show` 核对反链并清理引用、过时页就地更新或删除并运行 `tacit check`）；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
+- **Agent 写入权限与确认边界**（完整规范以 `tacit docs how-to-write` 与 [`AgentGuide.cs`](../src/TacitContext.Cli/AgentGuide.cs) 为准）：修改 `persona.md`、新建主线、修改 `config.yaml` 及执行状态变更型服务/仓库/归档命令（如 `init`、`service`、`restart`、`sync`、`reindex`、`raw scan`、`raw clear`）前须经用户要求或同意；已有主线与 `pages/` 允许 Agent 主动沉淀与维护（建页前须先用 `tacit page list --all` 查重、及时补全 `[[slug]]` 互链尤其是挂入相关主线的持久化小节、删页前通过 `tacit page show` 核对反链并清理引用、过时页就地更新或删除并运行 `tacit check`）；所有改动均自动记入独立私有 Git 仓库提交，支持随时审计与回滚。
 
 ## 3. 文件直读与 `raw/` 检索管道
 
-`context/` 全量保持纯文件直读、零派生索引：数十篇自带单行 `summary` 的常青笔记经 `tacit page list` 按主线分组输出全量目录，由主 Agent 直接完成语义路由与选页，再用 `tacit page show <slug>` 沿 `[[slug]]` 出链与反链双向跳转；正文深处的精确标识可由本机文件搜索工具直查 `<context>/pages/`。
+`context/` 全量保持纯文件直读、零派生索引：数十篇自带单行 `summary` 的常青笔记默认经 `tacit page list` 折叠汇总主线关联页并展开独立页（`--ws <name>` 展开单主线、`--all` 扁平去重输出全量目录），由主 Agent 直接完成语义路由、选页与查重，再用 `tacit page show <slug>` 沿 `[[slug]]` 出链与反链双向跳转；正文深处的精确标识可由本机文件搜索工具直查 `<context>/pages/`。
 
 派生索引 `cache/index.db` 与双模型检索管道专职服务海量 `raw/` 原始对话（`POST /api/raw/search` 与 `POST /api/raw/find`），在本地单进程内完成「混合召回 → 概率决策门控」两阶段流程：
 

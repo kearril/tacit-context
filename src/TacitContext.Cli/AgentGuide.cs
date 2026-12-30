@@ -53,7 +53,7 @@ internal static class AgentGuide
           - `Domain` blocks (`## Domain: <slug>` with `Trigger:`) — situational rules for specific task types (e.g. release notes, slide layout); only the trigger line stays loaded, while the body loads on demand.
           - Scope tags (`{workstation|laptop,claude}`) — optional filters when multiple machines or clients need different rules; single-machine users can ignore them.
         - `workstreams/` (active summaries loaded): living handoffs (`Background`, `Conventions`, `State`, rolling `Log`) for ongoing projects or multi-session tracks; set `paused` or `done` when inactive so the managed block stays lean.
-        - `pages/` (loaded on demand): open-ended evergreen notes worth reusing across sessions (design decisions and trade-offs, non-obvious pitfalls and root causes, research summaries, reference facts). Link related pages with `[[slug]]` and attach them to relevant workstreams (`## References`, `Background`, or `State`) so `tacit ws show` and `tacit page list` surface their summaries automatically.
+        - `pages/` (loaded on demand): open-ended evergreen notes worth reusing across sessions (design decisions and trade-offs, non-obvious pitfalls and root causes, research summaries, reference facts). Link related pages with `[[slug]]` and attach them to relevant workstreams (`## References`, `Background`, or `State`) so `tacit ws show` and `tacit page list --ws <name>` surface their summaries automatically.
         - `raw/` (searchable archive): your automatic safety net of past chats. Because `raw/` keeps details searchable across devices, skip one-off scratch notes and anything current files or Git history already show — promote only what you expect to reuse.
 
         ## Day-to-day workflows & rhythms
@@ -62,7 +62,7 @@ internal static class AgentGuide
         - "Add this preference to my `persona.md`: ..." -> agent confirms and updates `persona.md`.
         - "Start a workstream for `my-app`." -> agent confirms scope and creates `workstreams/my-app.md`.
         - "Wrap up `my-app` for now and update the workstream." -> agent refreshes `State` and `Log` (or toggles status) in `workstreams/my-app.md` for the next session.
-        - "Save these findings as a page and link it to `my-app`." -> agent checks duplicates with `tacit page list`, writes or updates `pages/<slug>.md`, wires `[[slug]]` links, and runs `tacit check`.
+        - "Save these findings as a page and link it to `my-app`." -> agent checks duplicates with `tacit page list --all`, writes or updates `pages/<slug>.md`, wires `[[slug]]` links, and runs `tacit check`.
         - "Check what we decided or debugged earlier about ..." -> agent browses `pages/`, non-active workstreams, or searches `raw/` across clients and machines.
         - "Review my `pages/` for outdated or overlapping notes." -> agent audits pages, merges or deletes stale ones, cleans broken `[[slug]]` links, and runs `tacit check`.
 
@@ -101,13 +101,13 @@ internal static class AgentGuide
 
         ## Quick routing
 
-        - Curated notes & conclusions -> `tacit page list` (grouped by workstream with summaries), then `tacit page show <slug>` (includes outgoing links and backlinks).
+        - Curated notes & conclusions -> `tacit page list` (workstream summaries + standalone pages; add `--ws <name>` for one workstream or `--all` for the flat catalog), then `tacit page show <slug>` (includes outgoing links and backlinks).
         - Non-active workstreams (`paused`/`done`) -> `tacit ws list`, then `tacit ws show <name>`.
         - Past chats (`raw/`) -> `tacit raw search "<question>"` for natural-language recall; `tacit raw find "<terms>"` for exact errors, identifiers, filenames, or fallback; for long sessions, locate turns with `raw outline` or `raw locate` before reading ranges with `raw show`.
 
         ## Pages
 
-        - `tacit page list [--ws <name>|--standalone]` — lists pages grouped by workstream (`active`, `Standalone`, `paused`, `done`) with updated date, title, and summary; `--ws <name>` filters to one workstream's directly linked pages, `--standalone` filters to unlinked pages.
+        - `tacit page list [--ws <name>|--all]` — folds workstream-linked pages into per-workstream counts and summaries and expands standalone pages by default; `--ws <name>` expands one workstream's directly linked pages, and `--all` lists every page once (updated desc) with `[ws]` tags.
         - `tacit page show <slug>` — prints title, updated date, summary, body, outgoing `Links`, and `Referenced by` backlinks (accepts `<slug>` or `pages/<slug>.md`).
         - Exact identifiers buried deep inside page bodies: search `{{contextPath}}/pages/` directly with local file search tools.
 
@@ -131,6 +131,7 @@ internal static class AgentGuide
         Examples:
           tacit page list
           tacit page list --ws my-app
+          tacit page list --all
           tacit page show my-note
           tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw find "migrat* busy_timeout" --cwd my-app --since 14d
@@ -177,7 +178,7 @@ internal static class AgentGuide
 
         ## Pages (`pages/<slug>.md`)
 
-        - Check duplicates first with `tacit page list`. Update existing pages in place (refresh `updated`); before deleting a page, check `Referenced by` via `tacit page show <slug>` and remove every `[[slug]]` link pointing to it across `{{contextPath}}`.
+        - Check duplicates first with `tacit page list --all`. Update existing pages in place (refresh `updated`); before deleting a page, check `Referenced by` via `tacit page show <slug>` and remove every `[[slug]]` link pointing to it across `{{contextPath}}`.
         - Write for future sessions to read standalone: focus on conclusions, root causes, trade-offs, or lookup facts rather than chronological session diaries.
         - Flat file `pages/<slug>.md` (no subdirectories), lowercase slug (`a-z`, `0-9`, `-`), UTF-8, non-empty body, and ONLY these three single-line YAML keys (no extra keys like `tags`; quote values containing `:`):
           ```yaml

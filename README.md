@@ -31,7 +31,7 @@ Each ongoing project or track has a file under `context/workstreams/<slug>.md` w
 
 ### 3. Keep hard-won fixes and decisions easy to find again
 
-Debugging notes, research summaries, and configuration facts live in `context/pages/<slug>.md` with `[[slug]]` links. They occupy zero prompt budget by default and need no search index; when needed, agents scan the workstream-grouped catalog with `tacit page list`, then open a page along with its outgoing links and backlinks via `tacit page show <slug>`.
+Debugging notes, research summaries, and configuration facts live in `context/pages/<slug>.md` with `[[slug]]` links. They occupy zero prompt budget by default and need no search index; when needed, agents orient from workstream summaries and standalone notes before opening a page with its outgoing links and backlinks.
 
 ### 4. Look up past commands and conversations not yet promoted to notes
 
@@ -64,8 +64,8 @@ On-demand browsing and lookup (`raw/` returns deterministic 8-character `raw:<ha
 
 ```text
 $ tacit page list
-query-latency (active, 1)
-  postgres-slow-query  2026-10-06  PostgreSQL connection pool exhaustion and slow queries — Sorted pg_stat_statements on event_logs and added statement_timeout
+By workstream (1 page — use --ws <name>, --all, or `tacit ws show <name>`):
+  query-latency  active  1 page  Bring event table P99 query latency back under 100ms
 
 Standalone (1)
   cloud-snapshot-backup  2026-10-02  Cloud snapshot backup policy — Daily incremental snapshots with 30-day retention

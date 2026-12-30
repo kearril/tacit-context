@@ -193,8 +193,8 @@ function createMockBackend(): MockBackend {
         lines: 28,
         path: "pages/cache-choice.md",
         workstreams: [
-          { name: "my-app", status: "active" },
-          { name: "db-migration", status: "paused" },
+          { name: "my-app", status: "active", summary: "Ship clean web UI" },
+          { name: "db-migration", status: "paused", summary: "Migrate database schema" },
         ],
       },
       {

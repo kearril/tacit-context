@@ -47,7 +47,7 @@ internal static class CliHelp
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Signature, string Summary)> Entries)> RootSections { get; } =
     [
         ("Context", [
-            ("page list [--ws <name>|--standalone]", "List knowledge pages by workstream"),
+            ("page list [--ws <name>|--all]", "List pages (folded by workstream)"),
             ("page show <slug>", "Print a knowledge page and its links"),
             ("ws list", "List workstreams by status"),
             ("ws show <name>", "Print a workstream handoff"),
@@ -120,22 +120,22 @@ internal static class CliHelp
         new(
             "page list",
             "List knowledge pages",
-            "List knowledge pages grouped by workstream (active workstreams, Standalone, paused, done), ordered by updated date descending within each group, showing slug, updated date, title and summary.",
+            "List knowledge pages. By default, workstream-linked pages are folded into per-workstream counts and summaries while standalone pages are expanded. Pass --ws <name> to expand one workstream's directly referenced pages, or --all to list every page once with workstream tags.",
             "tacit page list [options]",
             [],
             [
                 new("--ws", "<name>", "Only list pages directly referenced by this workstream"),
-                new("--standalone", null, "Only list pages not directly referenced by any workstream"),
+                new("--all", null, "List every page once in a flat list with workstream tags"),
                 JsonOption,
             ],
             [
                 "tacit page list",
                 "tacit page list --ws my-app",
-                "tacit page list --standalone",
+                "tacit page list --all",
             ],
             Notes:
             [
-                "--ws and --standalone are mutually exclusive.",
+                "--ws and --all are mutually exclusive.",
             ]),
 
         new(

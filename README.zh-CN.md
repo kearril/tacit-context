@@ -31,7 +31,7 @@
 
 ### 3. 踩过的坑和定下来的方案，随时翻出原处
 
-排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持 `[[slug]]` 互链。它们平时不占对话窗口，也不依赖额外的搜索索引；需要时 Agent 通过 `tacit page list` 浏览按主线分组、带一行摘要的全量目录，再用 `tacit page show <slug>` 打开正文及双向出链/反链。
+排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持 `[[slug]]` 互链。它们平时不占对话窗口，也不依赖额外的搜索索引；需要时 Agent 先按主线摘要与独立目录定位，再按需展开对应页面及其双向出链与反链。
 
 ### 4. 翻旧账：查笔记外聊过、敲过的原话和命令
 
@@ -64,8 +64,8 @@ When the work enters one, run `tacit ws show <name>` first.
 
 ```text
 $ tacit page list
-query-latency (active, 1)
-  postgres-slow-query  2026-10-06  PostgreSQL 连接池耗尽与慢查询积压 — 开启 pg_stat_statements 定位 event_logs 慢查询并加 statement_timeout
+By workstream (1 page — use --ws <name>, --all, or `tacit ws show <name>`):
+  query-latency  active  1 page  将事件表 P99 查询延迟压回 100ms 以内
 
 Standalone (1)
   cloud-snapshot-backup  2026-10-02  云端快照备份策略 — 每日增量快照与保留 30 天轮转规则

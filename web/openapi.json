@@ -1155,13 +1155,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "standalone",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -1171,16 +1164,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PagesReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
                 }
               }
             }
@@ -2268,7 +2251,7 @@
           "workstreams": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PageWorkstreamBacklink"
+              "$ref": "#/components/schemas/PageWorkstreamRef"
             }
           },
           "pages": {
@@ -2397,7 +2380,7 @@
           }
         }
       },
-      "PageWorkstreamBacklink": {
+      "PageWorkstreamRef": {
         "required": [
           "name",
           "status",
@@ -2412,21 +2395,6 @@
             "type": "string"
           },
           "summary": {
-            "type": "string"
-          }
-        }
-      },
-      "PageWorkstreamRef": {
-        "required": [
-          "name",
-          "status"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "status": {
             "type": "string"
           }
         }

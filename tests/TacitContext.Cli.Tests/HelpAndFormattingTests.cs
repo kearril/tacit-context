@@ -122,7 +122,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     }
 
     [Theory]
-    [InlineData("page", "list", "--ws", "my-app", "--standalone")]
+    [InlineData("page", "list", "--ws", "my-app", "--all")]
     [InlineData("sync", "--repo", "bogus")]
     [InlineData("probe", "invalid")]
     [InlineData("-v", "extra")]
@@ -189,7 +189,8 @@ public sealed class HelpAndFormattingTests : IDisposable
             ["page", "search", "q"],
             ["page", "list", "--verbose"],
             ["page", "list", "--limit", "5"],
-            ["page", "list", "--ws", "my-app", "--standalone"],
+            ["page", "list", "--standalone"],
+            ["page", "list", "--ws", "my-app", "--all"],
             ["raw", "search"],
             ["persona"],
             ["persona", ""],

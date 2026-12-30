@@ -11,7 +11,7 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 Makes the `context/` layer read-only in the CLI with direct file editing, dedicates derived indexing and dual-model search exclusively to `raw/` transcripts, and upgrades Pages and Workstreams directory grouping, bidirectional navigation, and Web console views.
 
 ### Added
-- **Workstream-grouped Pages listing and filters (`tacit page list` / `GET /api/pages`)**: lists all pages by default grouped across active workstreams, standalone pages, paused workstreams, and done workstreams with mutually exclusive `--ws <name>` and `--standalone` filters, bare `<slug>` identifiers, and untruncated summaries.
+- **Workstream-folded Pages catalog and views (`tacit page list` / `GET /api/pages`)**: folds workstream-linked pages into per-workstream counts and summaries while expanding standalone pages by default, and adds mutually exclusive `--ws <name>` (expand one workstream) and `--all` (flat deduplicated list with trailing `[ws]` tags) views with bare `<slug>` identifiers and untruncated summaries.
 - **Lightweight workstream status endpoint (`PUT /api/workstreams/{name}/status`)**: updates `active`, `paused`, or `done` status for the Web console and repairs missing or invalid `status` values in place while preserving other frontmatter and body content verbatim, then commits and refreshes managed blocks.
 
 ### Changed

@@ -1270,7 +1270,6 @@ export interface paths {
             parameters: {
                 query?: {
                     ws?: string;
-                    standalone?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -1285,15 +1284,6 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["PagesReply"];
-                    };
-                };
-                /** @description Bad Request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
                 /** @description Forbidden */
@@ -1998,7 +1988,7 @@ export interface components {
             key: null | components["schemas"]["SecretSource"];
         };
         PageBacklinks: {
-            workstreams: components["schemas"]["PageWorkstreamBacklink"][];
+            workstreams: components["schemas"]["PageWorkstreamRef"][];
             pages: components["schemas"]["PageLinkRef"][];
         };
         PageDocument: {
@@ -2030,14 +2020,10 @@ export interface components {
         PagesReply: {
             pages: components["schemas"]["PageItem"][];
         };
-        PageWorkstreamBacklink: {
-            name: string;
-            status: string;
-            summary: string;
-        };
         PageWorkstreamRef: {
             name: string;
             status: string;
+            summary: string;
         };
         PersonaReply: {
             text: string;

@@ -259,16 +259,47 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
         Assert.DoesNotContain("✓", statusPlain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("━", statusPlain.Stdout, StringComparison.Ordinal);
 
-        // page list / ws list / raw list: grouped page list with full summary on narrow TTY (never truncated to …), compact on non-TTY
+        // page list / page list --all / ws list / raw list: folded workstream summary + full standalone/all summaries on narrow TTY (never truncated to …)
+        CliHarness.Commit(_cli.Context, "pages/app-notes.md", """
+            ---
+            title: 应用发布笔记
+            summary: 关联到主线的发布要点
+            updated: 2026-10-16
+            ---
+
+            Release checklist.
+            """);
+        CliHarness.Commit(_cli.Context, "workstreams/my-app.md", """
+            ---
+            status: active
+            summary: 应用主线迭代与发布
+            ---
+
+            ## State
+            Running smoothly. See [[app-notes]].
+            """);
+
         var pageTty = await _cli.RunAsync(["page", "list"], outColor: true, width: 80);
         Assert.Equal(0, pageTty.ExitCode);
         Assert.Contains("\x1b[", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("By workstream (1 page", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("my-app", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("应用主线迭代与发布", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("app-notes", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("Standalone (1)", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("cache-guide", pageTty.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("pages/cache-guide.md", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("缓存配置指南", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains(longSummary, pageTty.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("…", pageTty.Stdout, StringComparison.Ordinal);
+
+        var pageAllTty = await _cli.RunAsync(["page", "list", "--all"], outColor: true, width: 80);
+        Assert.Equal(0, pageAllTty.ExitCode);
+        Assert.Contains("All pages (2)", pageAllTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[my-app]", pageAllTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("app-notes", pageAllTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains(longSummary, pageAllTty.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("…", pageAllTty.Stdout, StringComparison.Ordinal);
 
         var wsTty = await _cli.RunAsync(["ws", "list"], outColor: true);
         Assert.Equal(0, wsTty.ExitCode);

@@ -10,133 +10,189 @@ namespace TacitContext.Cli;
 
 internal sealed partial class ContextCommands
 {
-    /// <summary>List knowledge pages grouped by workstream, or filtered by one workstream or standalone pages.</summary>
+    /// <summary>List knowledge pages: collapsed by workstream with standalone pages expanded by default, or filtered/full.</summary>
     /// <param name="ws">Only list pages directly referenced by this workstream.</param>
-    /// <param name="standalone">Only list pages not directly referenced by any workstream.</param>
+    /// <param name="all">List every page once in a flat list with workstream tags.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("page list")]
-    public Task<int> PageList(string? ws = null, bool standalone = false, bool json = false, CancellationToken cancellationToken = default) =>
+    public Task<int> PageList(string? ws = null, bool all = false, bool json = false, CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
             var trimmedWs = string.IsNullOrWhiteSpace(ws) ? null : ws.Trim();
             if (ws is not null && trimmedWs is null)
                 throw new UsageException("Workstream name must not be blank.");
-            if (trimmedWs is not null && standalone)
-                throw new UsageException("Specify either --ws or --standalone, not both.");
+            if (trimmedWs is not null && all)
+                throw new UsageException("Specify either --ws or --all, not both.");
 
-            var query = Query(("ws", trimmedWs), ("standalone", standalone ? "true" : null));
+            var query = Query(("ws", trimmedWs));
             return run.Print<PagesReply>(
                 await api.GetAsync("pages" + query, cancellationToken),
                 json,
-                reply => FormatPageList(reply, trimmedWs, standalone, run.Console.OutStyle));
+                reply => FormatPageList(reply, trimmedWs, all, run.Console.OutStyle));
         });
 
-    private static string FormatPageList(PagesReply reply, string? wsFilter, bool standaloneFilter, TerminalStyle style)
+    private static string FormatPageList(PagesReply reply, string? wsFilter, bool showAll, TerminalStyle style)
     {
         if (reply.Pages.Count == 0)
             return style.Interactive ? $"{style.IdleIcon} {style.Dim("No pages.")}" : "No pages.";
 
-        var groups = BuildPageGroups(reply.Pages, wsFilter, standaloneFilter);
-        if (groups.Count == 0)
-            return style.Interactive ? $"{style.IdleIcon} {style.Dim("No pages.")}" : "No pages.";
-
         var text = new StringBuilder();
-        for (var g = 0; g < groups.Count; g++)
-        {
-            if (g > 0)
-                text.Append('\n');
-            var (heading, pages) = groups[g];
-            text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
-
-            var slugWidth = pages.Max(page => page.Slug.Length);
-            foreach (var page in pages)
-            {
-                var date = page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-";
-                if (style.Interactive)
-                {
-                    text.Append("  ")
-                        .Append(style.Accent(page.Slug.PadRight(slugWidth)))
-                        .Append("  ")
-                        .Append(style.Dim(date.PadRight(10)))
-                        .Append("  ")
-                        .Append(page.Title)
-                        .Append('\n');
-                    if (page.Summary.Length > 0)
-                        text.Append("    ").Append(style.Dim(page.Summary)).Append('\n');
-                }
-                else
-                {
-                    var summaryTail = page.Summary.Length > 0 ? $" — {page.Summary}" : "";
-                    text.Append("  ")
-                        .Append(page.Slug.PadRight(slugWidth))
-                        .Append("  ")
-                        .Append(date.PadRight(10))
-                        .Append("  ")
-                        .Append(page.Title)
-                        .Append(summaryTail)
-                        .Append('\n');
-                }
-            }
-        }
-        return text.ToString();
-    }
-
-    private static List<(string Heading, List<PageItem> Pages)> BuildPageGroups(
-        IReadOnlyList<PageItem> pages, string? wsFilter, bool standaloneFilter)
-    {
-        if (standaloneFilter)
-            return [(string.Create(CultureInfo.InvariantCulture, $"Standalone ({pages.Count})"), [.. pages])];
-
         if (wsFilter is not null)
         {
-            var matchedWs = pages
+            var matchedWs = reply.Pages
                 .SelectMany(page => page.Workstreams)
                 .FirstOrDefault(item => string.Equals(item.Name, wsFilter, StringComparison.Ordinal));
             var status = matchedWs?.Status;
             var heading = status is { Length: > 0 }
-                ? string.Create(CultureInfo.InvariantCulture, $"{wsFilter} ({status}, {pages.Count})")
-                : string.Create(CultureInfo.InvariantCulture, $"{wsFilter} ({pages.Count})");
-            return [(heading, [.. pages])];
+                ? string.Create(CultureInfo.InvariantCulture, $"{wsFilter} ({status}, {reply.Pages.Count})")
+                : string.Create(CultureInfo.InvariantCulture, $"{wsFilter} ({reply.Pages.Count})");
+            text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
+            AppendPageEntries(text, reply.Pages, showWorkstreamTags: false, style);
+            return text.ToString();
+        }
+
+        if (showAll)
+        {
+            var heading = string.Create(CultureInfo.InvariantCulture, $"All pages ({reply.Pages.Count})");
+            text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
+            AppendPageEntries(text, reply.Pages, showWorkstreamTags: true, style);
+            return text.ToString();
         }
 
         var standalonePages = new List<PageItem>();
-        var byWorkstream = new Dictionary<string, (string Status, List<PageItem> Pages)>(StringComparer.Ordinal);
-        foreach (var page in pages)
+        var workstreamLinkedCount = 0;
+        var byWorkstream = new Dictionary<string, (string Status, string Summary, int Count)>(StringComparer.Ordinal);
+        foreach (var page in reply.Pages)
         {
             if (page.Workstreams.Count == 0)
             {
                 standalonePages.Add(page);
                 continue;
             }
+            workstreamLinkedCount++;
             foreach (var ws in page.Workstreams)
             {
-                if (!byWorkstream.TryGetValue(ws.Name, out var bucket))
-                {
-                    bucket = (ws.Status, []);
-                    byWorkstream[ws.Name] = bucket;
-                }
-                bucket.Pages.Add(page);
+                byWorkstream[ws.Name] = byWorkstream.TryGetValue(ws.Name, out var bucket)
+                    ? (bucket.Status, bucket.Summary, bucket.Count + 1)
+                    : (ws.Status, ws.Summary, 1);
             }
         }
 
         var orderedWorkstreams = byWorkstream
-            .Select(entry => (Name: entry.Key, entry.Value.Status, entry.Value.Pages))
+            .Select(entry => (Name: entry.Key, entry.Value.Status, entry.Value.Summary, entry.Value.Count))
             .OrderBy(entry => ContextReads.StatusOrder(entry.Status))
             .ThenBy(entry => entry.Name, StringComparer.Ordinal)
             .ToList();
 
-        var groups = new List<(string Heading, List<PageItem> Pages)>();
-        foreach (var entry in orderedWorkstreams.Where(entry => entry.Status == "active"))
-            groups.Add((string.Create(CultureInfo.InvariantCulture, $"{entry.Name} ({entry.Status}, {entry.Pages.Count})"), entry.Pages));
+        if (orderedWorkstreams.Count > 0)
+        {
+            var heading = $"By workstream ({PageCountLabel(workstreamLinkedCount)} — use --ws <name>, --all, or `tacit ws show <name>`):";
+            text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
+
+            var nameWidth = orderedWorkstreams.Max(entry => entry.Name.Length);
+            var countWidth = orderedWorkstreams.Max(entry => PageCountLabel(entry.Count).Length);
+            if (style.Interactive)
+            {
+                var statusCells = orderedWorkstreams.Select(entry => FormatWorkstreamStatus(entry.Status, style)).ToList();
+                var statusWidth = statusCells.Max(TerminalStyle.DisplayWidth);
+                for (var i = 0; i < orderedWorkstreams.Count; i++)
+                {
+                    var entry = orderedWorkstreams[i];
+                    var countLabel = PageCountLabel(entry.Count);
+                    var statusCell = statusCells[i];
+                    var statusPad = Math.Max(0, statusWidth - TerminalStyle.DisplayWidth(statusCell));
+                    text.Append("  ")
+                        .Append(style.Accent(entry.Name.PadRight(nameWidth)))
+                        .Append("  ")
+                        .Append(statusCell)
+                        .Append(' ', statusPad)
+                        .Append("  ")
+                        .Append(style.Dim(entry.Summary.Length > 0 ? countLabel.PadRight(countWidth) : countLabel));
+                    if (entry.Summary.Length > 0)
+                        text.Append("  ").Append(entry.Summary);
+                    text.Append('\n');
+                }
+            }
+            else
+            {
+                var statusWidth = orderedWorkstreams.Max(entry => entry.Status.Length);
+                foreach (var entry in orderedWorkstreams)
+                {
+                    var countLabel = PageCountLabel(entry.Count);
+                    text.Append("  ")
+                        .Append(entry.Name.PadRight(nameWidth))
+                        .Append("  ")
+                        .Append(entry.Status.PadRight(statusWidth))
+                        .Append("  ")
+                        .Append(entry.Summary.Length > 0 ? countLabel.PadRight(countWidth) : countLabel);
+                    if (entry.Summary.Length > 0)
+                        text.Append("  ").Append(entry.Summary);
+                    text.Append('\n');
+                }
+            }
+        }
 
         if (standalonePages.Count > 0)
-            groups.Add((string.Create(CultureInfo.InvariantCulture, $"Standalone ({standalonePages.Count})"), standalonePages));
+        {
+            if (orderedWorkstreams.Count > 0)
+                text.Append('\n');
+            var heading = string.Create(CultureInfo.InvariantCulture, $"Standalone ({standalonePages.Count})");
+            text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
+            AppendPageEntries(text, standalonePages, showWorkstreamTags: false, style);
+        }
 
-        foreach (var entry in orderedWorkstreams.Where(entry => entry.Status != "active"))
-            groups.Add((string.Create(CultureInfo.InvariantCulture, $"{entry.Name} ({entry.Status}, {entry.Pages.Count})"), entry.Pages));
-
-        return groups;
+        return text.ToString();
     }
+
+    private static void AppendPageEntries(StringBuilder text, IReadOnlyList<PageItem> pages, bool showWorkstreamTags, TerminalStyle style)
+    {
+        var slugWidth = pages.Max(page => page.Slug.Length);
+        foreach (var page in pages)
+        {
+            var date = page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-";
+            var tag = showWorkstreamTags && page.Workstreams.Count > 0
+                ? $"  [{string.Join(", ", page.Workstreams.Select(ws => ws.Name))}]"
+                : "";
+            if (style.Interactive)
+            {
+                text.Append("  ")
+                    .Append(style.Accent(page.Slug.PadRight(slugWidth)))
+                    .Append("  ")
+                    .Append(style.Dim(date.PadRight(10)))
+                    .Append("  ")
+                    .Append(page.Title);
+                if (tag.Length > 0)
+                    text.Append(style.Dim(tag));
+                text.Append('\n');
+                if (page.Summary.Length > 0)
+                    text.Append("    ").Append(style.Dim(page.Summary)).Append('\n');
+            }
+            else
+            {
+                var summaryTail = page.Summary.Length > 0 ? $" — {page.Summary}" : "";
+                text.Append("  ")
+                    .Append(page.Slug.PadRight(slugWidth))
+                    .Append("  ")
+                    .Append(date.PadRight(10))
+                    .Append("  ")
+                    .Append(page.Title)
+                    .Append(summaryTail)
+                    .Append(tag)
+                    .Append('\n');
+            }
+        }
+    }
+
+    private static string PageCountLabel(int count) =>
+        count == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{count} pages");
+
+    private static string FormatWorkstreamStatus(string status, TerminalStyle style) => status switch
+    {
+        "active" => $"{style.OkIcon} {style.Green("active")}",
+        "paused" => $"{style.IdleIcon} {style.Yellow("paused")}",
+        "done" => $"{style.OkIcon} {style.Dim("done")}",
+        _ => status,
+    };
 
     /// <summary>Print a page with its header metadata, body, outgoing links and backlinks.</summary>
     /// <param name="slug">Page slug or pages/&lt;slug&gt;.md path.</param>
@@ -213,16 +269,9 @@ internal sealed partial class ContextCommands
         var rows = new List<TableRow>(reply.Workstreams.Count);
         foreach (var ws in reply.Workstreams)
         {
-            var status = ws.Status switch
-            {
-                "active" => $"{style.OkIcon} {style.Green("active")}",
-                "paused" => $"{style.IdleIcon} {style.Yellow("paused")}",
-                "done" => $"{style.OkIcon} {style.Dim("done")}",
-                _ => ws.Status,
-            };
             rows.Add(new TableRow([
                 new(ws.Name, style.Accent),
-                TableCell.Styled(status),
+                TableCell.Styled(FormatWorkstreamStatus(ws.Status, style)),
                 new(ws.Summary),
             ]));
         }

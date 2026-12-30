@@ -11,7 +11,7 @@
 将 `context/` 层统一为 CLI 纯只读与原生文件编辑，把检索索引与双模型能力专用于 `raw/` 历史会话，并升级 Pages 与 Workstreams 的分组目录、双向导航与 Web 控制台视图。
 
 ### 新增
-- **Pages 按主线归属分组与筛选（`tacit page list` / `GET /api/pages`）**：默认全量展示所有页面并按活跃主线、独立页、暂停主线、已完成主线分组，新增互斥筛选 `--ws <主线>` 与 `--standalone`，输出裸 `<slug>` 与完整摘要。
+- **Pages 主线折叠目录与筛选（`tacit page list` / `GET /api/pages`）**：默认按主线折叠汇总关联页数与主线摘要并展开独立页，新增互斥选项 `--ws <主线>`（展开单主线关联页）与 `--all`（扁平去重展示全部页面并附行尾 `[ws]` 标签），统一输出裸 `<slug>` 与完整摘要。
 - **Web 控制台主线状态接口（`PUT /api/workstreams/{name}/status`）**：支持直接切换 `active` / `paused` / `done` 并一键修正缺失或非法状态，在原样保留其余页头与正文的前提下自动提交并刷新托管区块。
 
 ### 变更

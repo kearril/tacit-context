@@ -293,8 +293,8 @@ internal static class TacitApi
         }).Accepts<WorkstreamStatusBody>("application/json").Produces<WorkstreamItem>()
             .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status422UnprocessableEntity);
 
-        api.MapGet("/pages", (string? ws, bool? standalone) => Reply(new PagesReply(reads.Pages(ws, standalone ?? false))))
-            .Produces<PagesReply>().Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
+        api.MapGet("/pages", (string? ws) => Reply(new PagesReply(reads.Pages(ws))))
+            .Produces<PagesReply>().Errors(StatusCodes.Status404NotFound);
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
 

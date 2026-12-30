@@ -351,25 +351,24 @@ cli reindex --json | jq -e '(.transcripts | type == "number") and (has("pages") 
 expect_exit 2 page search "test"
 expect_exit 2 ws new foo --summary "bar"
 expect_exit 2 ws update foo --status paused
-expect_exit 2 page list --ws smoke --standalone
+expect_exit 2 page list --ws smoke --all
+expect_exit 2 page list --standalone
 expect_exit 2 page list --verbose
 expect_exit 2 page list --limit 5
 expect_exit 1 page list --ws nonexistent
 
 api GET pages | jq -e '(.pages | length == 2) and all(.pages[]; has("path") and has("workstreams"))' > /dev/null || fail "GET /api/pages did not return flat unique pages with path and workstreams"
 api GET "pages?ws=smoke" | jq -e '.pages | length == 1 and .[0].slug == "smoke-primary"' > /dev/null || fail "GET /api/pages?ws=smoke did not filter correctly"
-api GET "pages?standalone=true" | jq -e '.pages | length == 1 and .[0].slug == "smoke-linked"' > /dev/null || fail "GET /api/pages?standalone=true did not filter correctly"
-expect_status 400 GET "pages?ws=smoke&standalone=true"
 expect_status 404 GET "pages?ws=nonexistent"
 api GET pages/smoke-primary | jq -e '(.links | length == 1 and .[0].slug == "smoke-linked") and (.referencedBy.workstreams | length == 1 and .[0].name == "smoke")' > /dev/null || fail "GET /api/pages/smoke-primary did not return links and referencedBy"
 
 page_list=$(cli page list)
 case $page_list in
-    *"smoke (active, 1)"*"smoke-primary"*"Standalone (1)"*"smoke-linked"*) ;;
-    *) fail "tacit page list did not group active workstream before Standalone: $page_list" ;;
+    *"By workstream (1 page"*"smoke"*"1 page"*"Smoke workstream"*"Standalone (1)"*"smoke-linked"*) ;;
+    *) fail "tacit page list did not fold workstreams before Standalone: $page_list" ;;
 esac
 case $page_list in
-    *"pages/smoke-primary.md"*|*"pages/smoke-linked.md"*) fail "tacit page list should output bare slugs without pages/ prefix or .md suffix" ;;
+    *"smoke-primary"*|*"pages/smoke-primary.md"*|*"pages/smoke-linked.md"*) fail "tacit page list should fold workstream-linked pages and use bare slugs: $page_list" ;;
 esac
 case $(cli page list --ws smoke) in
     *"smoke-primary"*) ;;
@@ -378,12 +377,14 @@ esac
 case $(cli page list --ws smoke) in
     *"smoke-linked"*) fail "tacit page list --ws smoke should not include smoke-linked" ;;
 esac
-case $(cli page list --standalone) in
-    *"smoke-linked"*) ;;
-    *) fail "tacit page list --standalone did not return smoke-linked" ;;
+page_all=$(cli page list --all)
+case $page_all in
+    *"All pages (2)"*"smoke-primary"*"[smoke]"*) ;;
+    *) fail "tacit page list --all did not include tagged smoke-primary: $page_all" ;;
 esac
-case $(cli page list --standalone) in
-    *"smoke-primary"*) fail "tacit page list --standalone should not include smoke-primary" ;;
+case $page_all in
+    *"smoke-linked"*) ;;
+    *) fail "tacit page list --all did not include smoke-linked: $page_all" ;;
 esac
 cli page list --json > /dev/null
 

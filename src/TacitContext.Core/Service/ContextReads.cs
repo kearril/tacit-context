@@ -5,7 +5,7 @@ using TacitContext.Core.Settings;
 
 namespace TacitContext.Core.Service;
 
-internal sealed record PageWorkstreamRef(string Name, string Status);
+internal sealed record PageWorkstreamRef(string Name, string Status, string Summary);
 
 internal sealed record PageItem(
     string Slug,
@@ -18,10 +18,8 @@ internal sealed record PageItem(
 
 internal sealed record PageLinkRef(string Slug, string Title, string Summary);
 
-internal sealed record PageWorkstreamBacklink(string Name, string Status, string Summary);
-
 internal sealed record PageBacklinks(
-    IReadOnlyList<PageWorkstreamBacklink> Workstreams,
+    IReadOnlyList<PageWorkstreamRef> Workstreams,
     IReadOnlyList<PageLinkRef> Pages);
 
 internal sealed record PageDocument(
@@ -110,11 +108,9 @@ internal sealed partial class ContextReads(
 
     private sealed record LoadedPage(string Slug, string Text, PageText Parsed, int Lines);
 
-    public IReadOnlyList<PageItem> Pages(string? ws = null, bool standalone = false)
+    public IReadOnlyList<PageItem> Pages(string? ws = null)
     {
         var trimmedWs = string.IsNullOrWhiteSpace(ws) ? null : ws.Trim();
-        if (trimmedWs is not null && standalone)
-            throw new TacitException(TacitError.RequestInvalid, "Specify either ws or standalone, not both.");
 
         var workstreams = LoadAllWorkstreams();
         LoadedWorkstream? targetWs = null;
@@ -129,7 +125,7 @@ internal sealed partial class ContextReads(
         var workstreamsByPage = new Dictionary<string, List<PageWorkstreamRef>>(StringComparer.Ordinal);
         foreach (var item in workstreams)
         {
-            var reference = new PageWorkstreamRef(item.Name, item.Status);
+            var reference = new PageWorkstreamRef(item.Name, item.Status, item.Summary);
             foreach (var pageSlug in item.DirectPageLinks)
             {
                 if (!workstreamsByPage.TryGetValue(pageSlug, out var list))
@@ -159,8 +155,6 @@ internal sealed partial class ContextReads(
 
         if (targetWs is not null)
             pages = pages.Where(page => targetWs.DirectPageLinks.Contains(page.Slug));
-        else if (standalone)
-            pages = pages.Where(page => page.Workstreams.Count == 0);
 
         return pages
             .OrderByDescending(page => page.Updated.HasValue)
@@ -191,7 +185,7 @@ internal sealed partial class ContextReads(
 
         var backlinkWorkstreams = LoadAllWorkstreams()
             .Where(ws => ws.DirectPageLinks.Contains(slug))
-            .Select(ws => new PageWorkstreamBacklink(ws.Name, ws.Status, ws.Summary))
+            .Select(ws => new PageWorkstreamRef(ws.Name, ws.Status, ws.Summary))
             .ToList();
 
         var backlinkPages = allPages
