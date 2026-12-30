@@ -6,7 +6,7 @@
 
 | 文档 | 内容 | 动手前读 |
 | :--- | :--- | :--- |
-| `docs/design.md` | 系统核心设计：四层模型、独立双管道检索、托管区块投影、双仓同步与安全边界 | 改动上下文行为、规则、检索或安全边界 |
+| `docs/design.md` | 系统核心设计：四层模型、`context/` 文件直读与 `raw/` 检索管道、托管区块投影、双仓同步与安全边界 | 改动上下文行为、规则、检索或安全边界 |
 | `docs/operations.md` | 数据布局、文件格式速查、环境变量与 `config.yaml` 参数表、多机同步、采集维护、排障与打包 | 改动配置项、文件读写格式、运维行为或发布脚本 |
 | `docs/capture-plugins.md` | Capture Plugin Protocol v1.1 契约、参考插件默认粒度与调试方法 | 改动采集插件协议、配置或 `plugins/capture/` |
 | `docs/development.md` | 程序集边界、采集插件与前端工程约定、测试接缝与内置措辞约束 | 改动模块、测试、Web 界面或公开文案 |
@@ -27,7 +27,7 @@ just web-dev                                              # 看 Web 界面效果
 ```
 
 - 改动 HTTP API 契约后，一键刷新 `web/openapi.json`、`web/src/api/schema.ts` 并做前端类型检查：`just api-sync`（等价于 `TACIT_UPDATE_OPENAPI=1 dotnet test tests/TacitContext.Host.Tests --filter "FullyQualifiedName~OpenApiTests"` 后在 `web/` 执行 `bun run generate && bun run typecheck`）。
-- 裁剪发行包冒烟验证：`build/smoke.sh <发布目录>`。
+- 裁剪发行包冒烟验证：先运行 `build/package.sh <rid> <输出目录>` 生成含 `tacit-tray` 的完整发行包，再运行 `build/smoke.sh <输出目录>/tacit`（直接对 `dotnet publish` 目录跑会因缺少 `tacit-tray` 失败）。
 
 ## 3. 开发与提交规范
 
