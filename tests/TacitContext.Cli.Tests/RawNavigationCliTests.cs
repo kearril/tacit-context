@@ -50,9 +50,10 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
             Assert.True(plain.Length <= 12_500, $"Expected budget-controlled output, got {plain.Length} chars (tty={tty}).");
             Assert.True(plain.Length >= 6_000, $"Expected multiple messages within budget, got {plain.Length} chars (tty={tty}).");
 
-            // Per-message truncation preserves head/tail and prints exact single-line --full hint (using short handle).
+            // Per-message truncation preserves head/tail and prints exact single-line hint without redundant --full.
             Assert.Contains("chars omitted — pass raw:", plain, StringComparison.Ordinal);
-            Assert.Contains("#L3 --full to read full message", plain, StringComparison.Ordinal);
+            Assert.Contains("#L3 to read full message", plain, StringComparison.Ordinal);
+            Assert.DoesNotContain("#L3 --full to read full message", plain, StringComparison.Ordinal);
             Assert.Contains("Reply #01:", plain, StringComparison.Ordinal);
             Assert.Contains(new string('t', 100), plain, StringComparison.Ordinal);
             Assert.DoesNotContain("Reply #20:", plain, StringComparison.Ordinal);
@@ -73,16 +74,16 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
             Assert.Contains("--full", plain, StringComparison.Ordinal);
         }
 
-        // Explicit single line (#L3 and --from 3 --to 3) disables per-message truncation.
+        // Explicit single line (#L3 and #L03-3) disables per-message truncation.
         var singleHash = await _cli.RunAsync("raw", "show", "raw:" + id + "#L3");
         Assert.Equal(0, singleHash.ExitCode);
         Assert.DoesNotContain("chars omitted", singleHash.Stdout, StringComparison.Ordinal);
         Assert.Contains(midPad, singleHash.Stdout, StringComparison.Ordinal);
 
-        var singleFromTo = await _cli.RunAsync("raw", "show", "raw:" + id, "--from", "3", "--to", "3");
-        Assert.Equal(0, singleFromTo.ExitCode);
-        Assert.DoesNotContain("chars omitted", singleFromTo.Stdout, StringComparison.Ordinal);
-        Assert.Contains(midPad, singleFromTo.Stdout, StringComparison.Ordinal);
+        var singleEqualRange = await _cli.RunAsync("raw", "show", "raw:" + id + "#L03-3");
+        Assert.Equal(0, singleEqualRange.ExitCode);
+        Assert.DoesNotContain("chars omitted", singleEqualRange.Stdout, StringComparison.Ordinal);
+        Assert.Contains(midPad, singleEqualRange.Stdout, StringComparison.Ordinal);
 
         // --full disables both per-message truncation and total budget.
         var fullRun = await _cli.RunAsync("raw", "show", "raw:" + id, "--full");
@@ -187,11 +188,13 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
         Assert.DoesNotContain("T25  ", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T26  L102-105", folded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T45  L178-181", folded.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("[Read a range with", folded.Stdout, StringComparison.Ordinal);
 
         // raw outline --full expands all 45 turns.
         var expanded = await _cli.RunAsync("raw", "outline", "raw:" + id, "--full");
         Assert.Equal(0, expanded.ExitCode);
         Assert.DoesNotContain("turns omitted", expanded.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("[Read a range with", expanded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T11  L42-45", expanded.Stdout, StringComparison.Ordinal);
         Assert.Contains("T25  L98-101", expanded.Stdout, StringComparison.Ordinal);
 
@@ -288,10 +291,53 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
         var s1Hit = items.Single(n => n!["source"]!.GetValue<string>() == s1)!;
         Assert.Equal(3, s1Hit["sessionHits"]!.GetValue<int>());
 
-        // raw locate returns all 3 chunks in line order; --sort relevance orders by BM25.
+        // raw locate prints a single-session header once in both plain and TTY modes, and omits it on empty hits.
+        var s1Short = TacitContext.Core.Configuration.ContentHash.Of(s1)[..8];
+        foreach (var tty in new[] { false, true })
+        {
+            var locateRendered = await _cli.RunAsync(["raw", "locate", "raw:" + s1Short, "busy_timeout"], outColor: tty);
+            Assert.Equal(0, locateRendered.ExitCode);
+            var plain = StripAnsi(locateRendered.Stdout);
+            Assert.StartsWith($"raw:{s1Short}  (2026-12-20 · workstation/claude · my-app)  SQLite tuning\n\n1. raw:{s1Short}#L", plain, StringComparison.Ordinal);
+            Assert.Equal(1, plain.Split("SQLite tuning", StringSplitOptions.None).Length - 1);
+
+            var locateEmpty = await _cli.RunAsync(["raw", "locate", "raw:" + s1Short, "nonexistent_term_xyz"], outColor: tty);
+            Assert.Equal(0, locateEmpty.ExitCode);
+            var emptyPlain = StripAnsi(locateEmpty.Stdout);
+            Assert.StartsWith("No matching chunks in this transcript.", emptyPlain, StringComparison.Ordinal);
+            Assert.DoesNotContain("SQLite tuning", emptyPlain, StringComparison.Ordinal);
+            Assert.Contains($"'tacit raw outline raw:{s1Short}'", emptyPlain, StringComparison.Ordinal);
+            Assert.DoesNotContain("<id>", emptyPlain, StringComparison.Ordinal);
+        }
+
+        // Multi-day session locate renders full session date range in header and differing chunk dates in both plain and TTY modes.
+        const string multiDayId = "workstation/claude/2026-12/s-multiday";
+        CliHarness.Commit(_cli.Raw, multiDayId + ".jsonl", string.Join('\n', new[]
+        {
+            """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"Multi-day rollout","cwd":"/work/my-app"}""",
+            $$"""{"ts":"2026-12-20T09:00:00Z","role":"user","text":"Day one multiday_needle check. {{filler}}"}""",
+            $$"""{"ts":"2026-12-20T09:01:00Z","role":"assistant","text":"Day one complete. {{filler}}"}""",
+            $$"""{"ts":"2026-12-22T15:00:00Z","role":"user","text":"Day three multiday_needle multiday_needle denser hit. {{filler}}"}""",
+            $$"""{"ts":"2026-12-22T15:01:00Z","role":"assistant","text":"Day three complete. {{filler}}"}""",
+        }) + "\n");
+        await _cli.RunAsync("reindex");
+        var multiShort = TacitContext.Core.Configuration.ContentHash.Of(multiDayId)[..8];
+        foreach (var tty in new[] { false, true })
+        {
+            var multiOut = await _cli.RunAsync(["raw", "locate", "raw:" + multiShort, "multiday_needle", "--sort", "relevance"], outColor: tty);
+            Assert.Equal(0, multiOut.ExitCode);
+            var plain = StripAnsi(multiOut.Stdout);
+            Assert.StartsWith($"raw:{multiShort}  (2026-12-20..2026-12-22 · workstation/claude · my-app)  Multi-day rollout\n\n", plain, StringComparison.Ordinal);
+            Assert.Contains("  (2026-12-22)\n", plain, StringComparison.Ordinal);
+            Assert.Contains("  (2026-12-20)\n", plain, StringComparison.Ordinal);
+        }
+
+        // raw locate returns all 3 chunks in line order with session metadata in JSON; --sort relevance orders by BM25.
         var inSession = await _cli.RunAsync("raw", "locate", "raw:" + s1, "busy_timeout", "--json");
         Assert.Equal(0, inSession.ExitCode);
-        var inItems = JsonNode.Parse(inSession.Stdout)!["items"]!.AsArray();
+        var inDoc = JsonNode.Parse(inSession.Stdout)!.AsObject();
+        Assert.Equal(s1, inDoc["session"]!["source"]!.GetValue<string>());
+        var inItems = inDoc["items"]!.AsArray();
         Assert.Equal(3, inItems.Count);
         Assert.True(inItems[0]!["lineFrom"]!.GetValue<int>() < inItems[1]!["lineFrom"]!.GetValue<int>());
         Assert.True(inItems[1]!["lineFrom"]!.GetValue<int>() < inItems[2]!["lineFrom"]!.GetValue<int>());

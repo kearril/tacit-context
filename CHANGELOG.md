@@ -19,12 +19,16 @@ Makes the `context/` layer read-only in the CLI with direct file editing, dedica
 - **Derived index dedicated to `raw/` transcripts (Schema v3)**: `cache/index.db` and `tacit reindex` / `POST /api/reindex` index and report transcripts only, rebuilding automatically on upgrade without touching `state/capture.db` cursors, while editing `pages/` commits and syncs without triggering embedding calls or client managed-block refreshes.
 - **Upgraded Pages, Workstreams, and Overview views in the Web console**: Pages render as single rows with workstream badges, workstream/standalone scope filters, and clickable outgoing links and backlinks; Workstreams surface and repair missing frontmatter status in one click; the Overview vector coverage ring displays an empty placeholder when zero sessions are indexed.
 - **Direct-editing guide (`tacit docs how-to-write`)**: unifies maintenance of `persona.md`, `workstreams/`, and `pages/` around native file edits and documents the minimal workstream template and log format.
+- **Compact single-session `raw locate` output and trimmed `raw outline` / `raw show` hints**: `raw locate` now prints a single session header once above compact `#L` hit entries with per-hit dates only on multi-day mismatches and real short handles in empty hints; removes the static footer from `raw outline` and redundant `--full` from single-message truncation markers.
+- **Consistent `raw` transcript ID validation and strict JSON request bodies**: `raw show`, `outline`, `locate`, and `clear` uniformly reject malformed IDs, path traversal, and disallowed `#L` ranges with HTTP `400` and CLI exit code `2` (`raw clear` validates ID before checking `--yes`), and all remaining top-level HTTP JSON request bodies now disallow unknown fields.
 
 ### Removed
 - **Pages semantic search and legacy graph route**: removes `tacit page search`, `POST /api/pages/search`, `GET /api/graph`, and the `--verbose` / `--limit` flags on `tacit page list`.
 - **CLI workstream write commands and routes**: removes `tacit ws new`, `tacit ws update`, `POST /api/workstreams`, and `PUT /api/workstreams/{name}` in favor of editing `workstreams/<name>.md` directly.
+- **Redundant `raw` CLI flags**: removes `tacit raw list --month` (and `GET /api/raw`'s `month` query param in favor of local-timezone `--since` / `--until`) and CLI `tacit raw show --from` / `--to` / `--limit` (favoring `#L<from>[-<to>]` and `--tail`, while `GET /api/raw/lines` retains pagination query parameters).
 
 ### Fixed
+- **Long-chunk `raw search` excerpt anchoring**: switches 320-character `Match:` previews to a multi-term densest-window scorer and restricts `[N tools]` placeholder fallback strictly to tool-matched results, preventing previews from drifting onto isolated early words or tool placeholders.
 - **`omp` capture plugin action coverage and noise filtering**: records `eval` tool call summaries and drops punctuation-only or single-character placeholder assistant text paired with tool calls.
 
 ## 2.5.2 - 2026-12-28

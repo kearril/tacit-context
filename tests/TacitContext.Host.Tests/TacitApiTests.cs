@@ -358,19 +358,18 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Equal(["box/omp/2026-11/s3", "box/omp/2026-11/s2"], boxSessions.Select(item => item!["id"]!.GetValue<string>()));
         Assert.Equal("why so slow?", boxSessions[1]!["title"]!.GetValue<string>());
 
-        // Limit caps the returned sessions, reports the pre-limit total, and filters by month/date range.
+        // Limit caps the returned sessions, reports the pre-limit total, and filters by local date range.
         var limitedBox = await GetAsync("/api/raw?machine=box&limit=1");
         Assert.Single(limitedBox["sessions"]!.AsArray());
         Assert.Equal(2, limitedBox["total"]!.GetValue<int>());
-        var limitedMonth = await GetAsync("/api/raw?machine=box&month=2026-11&limit=1");
-        Assert.Single(limitedMonth["sessions"]!.AsArray());
-        Assert.Equal(2, limitedMonth["total"]!.GetValue<int>());
+        var fullMonth = await GetAsync("/api/raw?machine=box&since=2026-11-01&until=2026-11-30&limit=1");
+        Assert.Single(fullMonth["sessions"]!.AsArray());
+        Assert.Equal(2, fullMonth["total"]!.GetValue<int>());
         var singleDay = await GetAsync("/api/raw?machine=box&since=2026-11-02&until=2026-11-02");
         Assert.Equal(["box/omp/2026-11/s2"], singleDay["sessions"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()));
         Assert.Equal(1, singleDay["total"]!.GetValue<int>());
         Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?since=2026-11-10&until=2026-11-09"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?limit=0"))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _local.GetAsync(Url("/api/raw?month=2026-13"))).StatusCode);
 
         var first = await GetAsync("/api/raw/lines?id=workstation/claude/2026-10/s1&limit=10");
         Assert.Equal(10, first["lines"]!.AsArray().Count);
@@ -402,12 +401,14 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     {
         var (rawStatus, rawAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
         Assert.Equal(HttpStatusCode.OK, rawStatus);
+        Assert.False(rawAnswer.AsObject().ContainsKey("session"));
         var rawItem = rawAnswer["items"]![0]!.AsObject();
         Assert.Equal("workstation/claude/2026-10/s1", rawItem["source"]!.GetValue<string>());
         Assert.False(rawItem.ContainsKey("secondaryRange"));
 
         var (findStatus, findAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = "RECENT" });
         Assert.Equal(HttpStatusCode.OK, findStatus);
+        Assert.False(findAnswer.AsObject().ContainsKey("session"));
         Assert.Equal("workstation/claude/2026-10/s1", findAnswer["items"]![0]!["source"]!.GetValue<string>());
         Assert.Null(findAnswer["items"]![0]!["probability"]);
         Assert.Empty(findAnswer["notes"]!.AsArray());
@@ -774,11 +775,88 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     [InlineData("a/b/c/..")]
     [InlineData("a\\..\\../b/c/d")]
     [InlineData("C:\\Users/u/.claude/s")]
-    public async Task Transcript_ids_cannot_leave_raw(string id)
+    [InlineData("foo")]
+    [InlineData("abc12")]
+    public async Task Transcript_ids_cannot_leave_raw_and_return_bad_request_uniformly(string id)
     {
-        using var response = await _local.GetAsync(Url("/api/raw/lines?id=" + Uri.EscapeDataString(id)));
+        var escaped = Uri.EscapeDataString(id);
+        using var linesRes = await _local.GetAsync(Url("/api/raw/lines?id=" + escaped));
+        using var outlineRes = await _local.GetAsync(Url("/api/raw/outline?id=" + escaped));
+        var (locateStatus, locateBody) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id, query = "line" });
+        var (clearStatus, clearBody) = await SendAsync(HttpMethod.Post, "/api/raw/clear", new { id });
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, linesRes.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, outlineRes.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, locateStatus);
+        Assert.Equal(HttpStatusCode.BadRequest, clearStatus);
+        Assert.Equal("RequestInvalid", locateBody["error"]!.GetValue<string>());
+        Assert.Equal("RequestInvalid", clearBody["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Raw_endpoints_consistently_handle_whitespace_disallowed_line_ranges_missing_and_unknown_json_fields()
+    {
+        const string validId = "workstation/claude/2026-10/s1";
+        var withSpaces = $"  raw:{validId}  ";
+
+        // Trimmed ids succeed across lines, outline, and locate.
+        var trimmedLines = await GetAsync("/api/raw/lines?id=" + Uri.EscapeDataString(withSpaces) + "&limit=2");
+        Assert.Equal(validId, trimmedLines["id"]!.GetValue<string>());
+        var trimmedOutline = await GetAsync("/api/raw/outline?id=" + Uri.EscapeDataString(withSpaces));
+        Assert.Equal(validId, trimmedOutline["id"]!.GetValue<string>());
+        var (trimmedLocateStatus, trimmedLocate) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = withSpaces, query = "line 40" });
+        Assert.Equal(HttpStatusCode.OK, trimmedLocateStatus);
+        Assert.Equal(validId, trimmedLocate["session"]!["source"]!.GetValue<string>());
+
+        // Disallowed #L fragments return 400 with explicit #L rejection across outline, locate, and clear.
+        var hashId = $"raw:{validId}#L1-5";
+        using var hashOutlineRes = await _local.GetAsync(Url("/api/raw/outline?id=" + Uri.EscapeDataString(hashId)));
+        Assert.Equal(HttpStatusCode.BadRequest, hashOutlineRes.StatusCode);
+        Assert.Contains("#L", await hashOutlineRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        var (hashLocateStatus, hashLocateBody) = await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = hashId, query = "line" });
+        Assert.Equal(HttpStatusCode.BadRequest, hashLocateStatus);
+        Assert.Contains("#L", hashLocateBody["message"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        var (hashClearStatus, hashClearBody) = await SendAsync(HttpMethod.Post, "/api/raw/clear", new { id = hashId });
+        Assert.Equal(HttpStatusCode.BadRequest, hashClearStatus);
+        Assert.Contains("#L", hashClearBody["message"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // Well-formed but nonexistent ids return 404 across all 4 endpoints.
+        foreach (var missingId in new[] { "workstation/claude/2026-10/nope", "deadbeef" })
+        {
+            var esc = Uri.EscapeDataString(missingId);
+            Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/raw/lines?id=" + esc))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await _local.GetAsync(Url("/api/raw/outline?id=" + esc))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Post, "/api/raw/locate", new { id = missingId, query = "line" })).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Post, "/api/raw/clear", new { id = missingId })).Status);
+        }
+
+        // Unknown JSON fields are rejected with 400 and zero side effects across all top-level JSON request DTOs.
+        var (badSearch, _) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40", sinceDate = "7d" });
+        Assert.Equal(HttpStatusCode.BadRequest, badSearch);
+
+        var (badScan, _) = await SendAsync(HttpMethod.Post, "/api/raw/scan", new { dry_run = true });
+        Assert.Equal(HttpStatusCode.BadRequest, badScan);
+
+        var (badClear, _) = await SendAsync(HttpMethod.Post, "/api/raw/clear", new { session = validId });
+        Assert.Equal(HttpStatusCode.BadRequest, badClear);
+        // Verify rejected clear did not wipe existing transcripts.
+        Assert.Equal(HttpStatusCode.OK, (await _local.GetAsync(Url("/api/raw/lines?id=" + Uri.EscapeDataString(validId) + "&limit=1"))).StatusCode);
+
+        var (badSync, _) = await SendAsync(HttpMethod.Post, "/api/sync", new { target = "context" });
+        Assert.Equal(HttpStatusCode.BadRequest, badSync);
+
+        var currentSettings = await GetAsync("/api/settings");
+        var (badSettings, _) = await SendAsync(HttpMethod.Put, "/api/settings", new { hash = currentSettings["hash"]!.GetValue<string>(), changes = new { }, extra = true });
+        Assert.Equal(HttpStatusCode.BadRequest, badSettings);
+
+        // Probe regression guard: unknown field returns 400 while empty-body probe remains accepted.
+        var (badProbe, _) = await SendAsync(HttpMethod.Post, "/api/probe", new { role = "embedding", extra = true });
+        Assert.Equal(HttpStatusCode.BadRequest, badProbe);
+        using var emptyProbeReq = new HttpRequestMessage(HttpMethod.Post, Url("/api/probe")) { Content = new StringContent("", System.Text.Encoding.UTF8, "application/json") };
+        using var emptyProbeRes = await _local.SendAsync(emptyProbeReq);
+        Assert.Equal(HttpStatusCode.OK, emptyProbeRes.StatusCode);
     }
 
     [Fact]

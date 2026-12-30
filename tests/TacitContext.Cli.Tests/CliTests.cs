@@ -417,13 +417,13 @@ public sealed class CliTests : IAsyncLifetime
             ("workstation/claude/2026-10/short50.jsonl", shortTranscript));
         await _cli.StartServiceAsync();
 
-        var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--limit", "5")).Stdout;
+        var folded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1#L1-5")).Stdout;
         Assert.Contains("(workstation/claude/2026-10/s1)  lines 1-5 of 55  (my-app)  Fix sqlite lock", folded, StringComparison.Ordinal);
         Assert.Contains("L2 [09:00] user:\nLine one\nwith real newline.", folded, StringComparison.Ordinal);
         Assert.Contains("[L3-L4: 2 tools (Edit: src/db.cs · Bash: dotnet test) — pass --tools to expand]", folded, StringComparison.Ordinal);
         Assert.Contains("L5 [09:01] assistant:\nFixed with WAL.", folded, StringComparison.Ordinal);
 
-        var expanded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1", "--from", "2", "--to", "5", "--tools")).Stdout;
+        var expanded = (await _cli.RunAsync("raw", "show", "raw:workstation/claude/2026-10/s1#L2-5", "--tools")).Stdout;
         Assert.Contains("L3 [09:00] tool: Edit: src/db.cs", expanded, StringComparison.Ordinal);
         Assert.Contains("L4 [09:00] tool: Bash: dotnet test", expanded, StringComparison.Ordinal);
 
@@ -443,6 +443,11 @@ public sealed class CliTests : IAsyncLifetime
         var s1Short = TacitContext.Core.Configuration.ContentHash.Of("workstation/claude/2026-10/s1")[..8];
         Assert.EndsWith($"[3 more lines after L52 (total 55) — pass #L53-55 or --tail 3, or run 'tacit raw outline raw:{s1Short}']", defaultTruncated.Stdout.TrimEnd(), StringComparison.Ordinal);
 
+        // Unbounded --full disables character/message truncation without lifting the default 50 non-tool line window.
+        var unboundedFull = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--full");
+        Assert.Equal(0, unboundedFull.ExitCode);
+        Assert.Contains("[3 more lines after L52 (total 55)", unboundedFull.Stdout, StringComparison.Ordinal);
+
         var shortDefault = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/short50");
         Assert.Equal(0, shortDefault.ExitCode);
         Assert.DoesNotContain("more line", shortDefault.Stdout, StringComparison.Ordinal);
@@ -458,7 +463,7 @@ public sealed class CliTests : IAsyncLifetime
             ["cwd", "from", "id", "lines", "shortId", "title", "to", "total"],
             jsonObj.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal));
 
-        var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1", "--from", "100")).Stdout;
+        var pastEnd = (await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/s1#L100")).Stdout;
         Assert.Contains("no lines at L100 (total 55)", pastEnd, StringComparison.Ordinal);
 
         var missing = await _cli.RunAsync("raw", "show", "workstation/claude/2026-10/none");

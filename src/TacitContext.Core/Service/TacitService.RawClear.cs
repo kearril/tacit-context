@@ -23,7 +23,10 @@ internal sealed partial class TacitService
 
         if (hasId)
         {
-            var resolution = Index.ResolveRawId(id!, _time.LocalTimeZone);
+            if (!RawIndex.TryParseRawTarget(id, allowLineRange: false, out var target, out var idError, "Clearing a transcript"))
+                throw new TacitException(TacitError.RequestInvalid, idError);
+
+            var resolution = Index.ResolveRawId(target.BareId, _time.LocalTimeZone);
             var bare = resolution.Kind switch
             {
                 RawIdResolutionKind.Found => resolution.CanonicalId!,

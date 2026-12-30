@@ -144,6 +144,91 @@ public sealed class ContextSearchTests : IDisposable
     }
 
     [Fact]
+    public void Match_excerpt_uses_densest_window_for_natural_queries_and_respects_boundaries()
+    {
+        var filler = new string('a', 420);
+
+        // Isolated background word "capture" appears early, while dense answer terms appear late.
+        var englishChunk = $"We mentioned capture briefly at the beginning. {filler} Root cause: sqlite lock fail happened when WAL writer contended.";
+        var englishExcerpt = RawSearch.MatchExcerpt(englishChunk, "why did sqlite lock fail during capture");
+        Assert.Contains("sqlite lock fail", englishExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("mentioned capture briefly", englishExcerpt, StringComparison.Ordinal);
+
+        // Early Chinese filler bigram ("什么") must not outrank dense Chinese answer phrase ("启动失败").
+        var chineseChunk = $"前面随便聊了点什么无关紧要的背景内容。{filler} 排查结果：上次升级后服务启动失败是因为端口被旧进程占用。";
+        var chineseExcerpt = RawSearch.MatchExcerpt(chineseChunk, "为什么上次升级后服务启动失败");
+        Assert.Contains("服务启动失败", chineseExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("无关紧要的背景内容", chineseExcerpt, StringComparison.Ordinal);
+
+        // ASCII short terms and phrases must respect word boundaries: "set timeout" must not match inside "offset timeout".
+        var boundaryChunk = $"Compute the byte offset timeout before reading headers. {filler} Explicitly set timeout to 5000ms for retries.";
+        var boundaryExcerpt = RawSearch.MatchExcerpt(boundaryChunk, "set timeout");
+        Assert.Contains("Explicitly set timeout", boundaryExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("byte offset", boundaryExcerpt, StringComparison.Ordinal);
+
+        // Mixed English stopwords + Chinese query keeps Chinese term without falling back to English stopwords.
+        var mixedChunk = $"how to do unrelated setup how to check logs. {filler} 生产环境部署流程需要先跑构建验证。";
+        var mixedExcerpt = RawSearch.MatchExcerpt(mixedChunk, "how to 部署");
+        Assert.Contains("生产环境部署流程", mixedExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("unrelated setup", mixedExcerpt, StringComparison.Ordinal);
+
+        // Single-char CJK segment ("锁") is retained in natural excerpt windowing.
+        var singleCjkChunk = $"SQLite background discussion without lock details. {filler} SQLite 锁 失败时必须等待写入队列释放。";
+        var singleCjkExcerpt = RawSearch.MatchExcerpt(singleCjkChunk, "SQLite 锁 失败");
+        Assert.Contains("SQLite 锁 失败", singleCjkExcerpt, StringComparison.Ordinal);
+
+        // All-stopword query safely falls back instead of throwing.
+        var stopOnlyChunk = $"Opening intro paragraph. {filler} Here is why it happened later.";
+        var stopOnlyExcerpt = RawSearch.MatchExcerpt(stopOnlyChunk, "why is it");
+        Assert.Contains("why it", stopOnlyExcerpt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Match_excerpt_anchors_tool_placeholder_only_when_tool_matched()
+    {
+        var filler = new string('x', 420);
+        var chunkWithTools = $"Opening dialogue paragraph. {filler}\n[3 tools]\nClosing summary.";
+
+        // Pure semantic hit with no lexical overlap stays at chunk start rather than jumping to [3 tools].
+        var semantic = RawSearch.MatchExcerpt(chunkWithTools, "completely unrelated terms");
+        Assert.StartsWith("Opening dialogue paragraph.", semantic, StringComparison.Ordinal);
+        Assert.DoesNotContain("[3 tools]", semantic, StringComparison.Ordinal);
+
+        // Lexical header-only hit (allowToolPlaceholder: false) stays at chunk start and never falls back to natural windowing.
+        var headerOnlyClauses = IndexText.ForFind("titlekeyword")!.Clauses;
+        var headerOnly = RawSearch.MatchExcerpt(chunkWithTools, "titlekeyword", findClauses: headerOnlyClauses, allowToolPlaceholder: false);
+        Assert.StartsWith("Opening dialogue paragraph.", headerOnly, StringComparison.Ordinal);
+        Assert.DoesNotContain("[3 tools]", headerOnly, StringComparison.Ordinal);
+
+        // Lexical tool-matched hit (allowToolPlaceholder: true) anchors onto [3 tools].
+        var toolMatched = RawSearch.MatchExcerpt(chunkWithTools, "titlekeyword", findClauses: headerOnlyClauses, allowToolPlaceholder: true);
+        Assert.Contains("[3 tools]", toolMatched, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Raw_find_header_only_hit_stays_at_chunk_start_without_tool_line()
+    {
+        var filler = new string('x', 420);
+        var path = Path.Combine(Raw, "workstation/claude/2026-10/header-only.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, string.Join('\n', new[]
+        {
+            """{"role":"meta","title":"HeaderOnlyNeedle session","cwd":"/work/my-app"}""",
+            $$"""{"ts":"2026-10-15T09:00:00Z","role":"user","text":"Opening dialogue paragraph. {{filler}}"}""",
+            """{"ts":"2026-10-15T09:00:05Z","role":"tool","summary":"Bash: ls -la"}""",
+            """{"ts":"2026-10-15T09:00:10Z","role":"assistant","text":"Closing reply without keyword."}""",
+        }) + "\n");
+        _index.Sync();
+
+        var answer = Search.FindRaw("HeaderOnlyNeedle");
+        var hit = Assert.Single(answer.Items);
+        Assert.Null(hit.MatchedTool);
+        Assert.StartsWith("user: Opening dialogue paragraph.", hit.Match, StringComparison.Ordinal);
+        Assert.DoesNotContain("[1 tool]", hit.Match, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tool:", answer.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task No_hits_skip_the_decision_model()
     {
         Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));

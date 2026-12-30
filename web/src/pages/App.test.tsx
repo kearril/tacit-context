@@ -380,6 +380,9 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "GET" && pathname === "/api/raw/outline") {
       const id = url.searchParams.get("id") ?? "";
+      if (id === "invalid-id") {
+        return jsonResponse({ error: "requestInvalid", message: `"${id}" is not a valid transcript id.` }, 400);
+      }
       const all = backend.rawLines[id];
       if (!all) {
         return jsonResponse({ error: "not_found", message: `There is no transcript ${id}.` }, 404);
@@ -415,6 +418,9 @@ function installFetchMock(backend: MockBackend) {
     }
     if (method === "GET" && pathname === "/api/raw/lines") {
       const id = url.searchParams.get("id") ?? "";
+      if (id === "invalid-id") {
+        return jsonResponse({ error: "requestInvalid", message: `"${id}" is not a valid transcript id.` }, 400);
+      }
       const from = Number.parseInt(url.searchParams.get("from") ?? "1", 10);
       const limit = Number.parseInt(url.searchParams.get("limit") ?? "80", 10);
       const all = backend.rawLines[id];
@@ -1426,5 +1432,24 @@ describe("TacitContext Web UI", () => {
     const mathNodes = container.querySelectorAll(".prose-math-inline");
     expect(mathNodes).toHaveLength(1);
     expect(mathNodes[0]?.textContent).not.toContain("10 to");
+  });
+
+  it("treats 400 invalid transcript id as missing without retrying or keeping stale content", async () => {
+    renderAt("/raw/invalid-id");
+
+    expect(await screen.findByText(/未找到|不存在/)).toBeTruthy();
+
+    const invalidLineCalls = fetchSpy.mock.calls.filter(([input]) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(rawUrl, "http://localhost");
+      return url.pathname === "/api/raw/lines" && url.searchParams.get("id") === "invalid-id";
+    });
+    const invalidOutlineCalls = fetchSpy.mock.calls.filter(([input]) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(rawUrl, "http://localhost");
+      return url.pathname === "/api/raw/outline" && url.searchParams.get("id") === "invalid-id";
+    });
+    expect(invalidLineCalls).toHaveLength(1);
+    expect(invalidOutlineCalls).toHaveLength(1);
   });
 });

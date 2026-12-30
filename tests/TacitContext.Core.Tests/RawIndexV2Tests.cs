@@ -302,11 +302,11 @@ public sealed class RawIndexV2Tests : IDisposable
         var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, clock);
 
         // Active Nov 10..Nov 12 intersects --until 2026-11-10 and --since 2026-11-11 --until 2026-11-11.
-        Assert.Single(reads.RawSessions(null, null, null, until: "2026-11-10").Sessions);
-        Assert.Single(reads.RawSessions(null, null, null, since: "2026-11-11", until: "2026-11-11").Sessions);
+        Assert.Single(reads.RawSessions(null, null, until: "2026-11-10").Sessions);
+        Assert.Single(reads.RawSessions(null, null, since: "2026-11-11", until: "2026-11-11").Sessions);
         // Does not intersect --until 2026-11-09 or --since 2026-11-13.
-        Assert.Empty(reads.RawSessions(null, null, null, until: "2026-11-09").Sessions);
-        Assert.Empty(reads.RawSessions(null, null, null, since: "2026-11-13").Sessions);
+        Assert.Empty(reads.RawSessions(null, null, until: "2026-11-09").Sessions);
+        Assert.Empty(reads.RawSessions(null, null, since: "2026-11-13").Sessions);
     }
 
     [Fact]

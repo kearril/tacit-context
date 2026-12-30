@@ -375,7 +375,7 @@ internal static class IndexText
 
     private static string Phrase(string term) => $"\"{term.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
-    private static IEnumerable<string> Bigrams(string run)
+    internal static IEnumerable<string> Bigrams(string run)
     {
         if (run.Length == 1)
         {
@@ -387,7 +387,7 @@ internal static class IndexText
             yield return run.Substring(i, 2);
     }
 
-    private static List<(string Text, bool IsCjk)> Runs(string text)
+    internal static List<(string Text, bool IsCjk)> Runs(string text)
     {
         var runs = new List<(string, bool)>();
         var current = new StringBuilder();

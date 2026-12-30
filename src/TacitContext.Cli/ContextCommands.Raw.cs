@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using ConsoleAppFramework;
 using TacitContext.Core.Search;
 using TacitContext.Core.Service;
@@ -89,7 +88,7 @@ internal sealed partial class ContextCommands
         {
             if (sort is not null && !Core.Search.RawSearch.TryParseLocateSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: lines, relevance.");
-            if (!Core.Search.RawSearch.TryNormalizeSessionId(id, out _, out var idError))
+            if (!RawIndex.TryParseRawTarget(id, allowLineRange: false, out _, out var idError, "Transcript locate"))
                 throw new UsageException(idError);
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/locate", new RawLocateBody(id, query, limit, any, sort), cancellationToken),
@@ -109,33 +108,41 @@ internal sealed partial class ContextCommands
         }
         else
         {
+            if (reply.Session is { } session)
+            {
+                var handle = Core.Search.RawSearch.FormatSessionHandle(session.Source, session.ShortId);
+                var headerParts = Core.Search.RawSearch.BuildSessionHeaderContext(session);
+                var headerContext = headerParts.Count > 0 ? $"  ({string.Join(style.Dot, headerParts)})" : "";
+                text.Append(style.Accent(handle)).Append(style.Dim(headerContext));
+                if (session.Title is { Length: > 0 } sessionTitle)
+                    text.Append("  ").Append(style.Bold(sessionTitle));
+                text.Append("\n\n");
+            }
+
             for (var i = 0; i < reply.Items.Count; i++)
             {
                 if (i > 0)
                     text.Append('\n');
                 var item = reply.Items[i];
-                var handle = item.ShortId is { Length: > 0 } shortId ? shortId : item.Source;
-                var location = item.LineFrom is { } from && item.LineTo is { } to
-                    ? $"raw:{handle}#L{from}-{to}"
-                    : $"raw:{handle}";
-                var contextParts = new List<string>(5);
-                if (Core.Search.RawSearch.FormatConfidencePercent(item.Probability) is { } confidence)
-                    contextParts.Add(confidence);
-                if (item.Date is { Length: > 0 } date)
-                    contextParts.Add(date);
-                var sourceParts = item.Source.Split('/');
-                if (sourceParts.Length >= 2 && sourceParts[0].Length > 0 && sourceParts[1].Length > 0)
-                    contextParts.Add($"{sourceParts[0]}/{sourceParts[1]}");
-                if (item.Project is { Length: > 0 } project)
-                    contextParts.Add(project);
-                if (item.SessionHits is > 1)
-                    contextParts.Add(string.Create(CultureInfo.InvariantCulture, $"+{item.SessionHits.Value - 1} more in session"));
-                var context = contextParts.Count > 0 ? $"  ({string.Join(style.Dot, contextParts)})" : "";
+                var location = Core.Search.RawSearch.FormatLocation(item.Source, item.ShortId, item.LineFrom, item.LineTo);
                 text.Append(style.Dim(string.Create(CultureInfo.InvariantCulture, $"{i + 1}."))).Append(' ')
-                    .Append(style.Accent(location))
-                    .Append(style.Dim(context));
-                if (item.Title is { Length: > 0 } title)
-                    text.Append("  ").Append(style.Bold(title));
+                    .Append(style.Accent(location));
+
+                if (reply.Session is { } activeSession)
+                {
+                    if (Core.Search.RawSearch.FormatSingleSessionItemDate(item.Date, activeSession.Date) is { } itemDate)
+                        text.Append(style.Dim($"  ({itemDate})"));
+                }
+                else
+                {
+                    var contextParts = Core.Search.RawSearch.BuildCrossSessionContext(
+                        item.Source, item.Probability, item.Date, item.Project, item.SessionHits);
+                    if (contextParts.Count > 0)
+                        text.Append(style.Dim($"  ({string.Join(style.Dot, contextParts)})"));
+                    if (item.Title is { Length: > 0 } title)
+                        text.Append("  ").Append(style.Bold(title));
+                }
+
                 text.Append('\n');
                 text.Append("   ").Append(style.Dim("Match:")).Append(' ').Append(item.Match).Append('\n');
                 if (item.MatchedTool is { Length: > 0 } matchedTool)
@@ -154,7 +161,6 @@ internal sealed partial class ContextCommands
     /// <summary>List captured sessions: id, local active time, line count, project and title.</summary>
     /// <param name="machine">Only this machine's.</param>
     /// <param name="client">Only this client's.</param>
-    /// <param name="month">Only this active month's, as YYYY-MM.</param>
     /// <param name="cwd">Only sessions whose working directory contains this text (case-insensitive).</param>
     /// <param name="since">Only sessions active since YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
     /// <param name="until">Only sessions active up to YYYY-MM-DD or &lt;n&gt;h/&lt;n&gt;d/&lt;n&gt;w.</param>
@@ -164,7 +170,6 @@ internal sealed partial class ContextCommands
     public Task<int> RawList(
         string? machine = null,
         string? client = null,
-        string? month = null,
         string? cwd = null,
         string? since = null,
         string? until = null,
@@ -175,7 +180,6 @@ internal sealed partial class ContextCommands
             await api.GetAsync("raw" + Query(
                 ("machine", machine),
                 ("client", client),
-                ("month", month),
                 ("cwd", cwd),
                 ("since", since),
                 ("until", until),
@@ -253,8 +257,8 @@ internal sealed partial class ContextCommands
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
-            if (id.Contains('#', StringComparison.Ordinal))
-                throw new UsageException("Transcript outline does not accept a #L line range.");
+            if (!RawIndex.TryParseRawTarget(id, allowLineRange: false, out _, out var idError, "Transcript outline"))
+                throw new UsageException(idError);
             return run.Print<RawOutline>(
                 await api.GetAsync("raw/outline" + Query(("id", id)), cancellationToken),
                 json,
@@ -263,20 +267,14 @@ internal sealed partial class ContextCommands
 
     /// <summary>Print a transcript as readable dialogue.</summary>
     /// <param name="id">Transcript short id (raw:&lt;hash8&gt;) or canonical id, optional #Lfrom-to.</param>
-    /// <param name="from">First line to read (1-based).</param>
-    /// <param name="to">Last line to read, inclusive (1-based).</param>
-    /// <param name="limit">Maximum number of lines to read.</param>
     /// <param name="tail">Read the last N lines of the session.</param>
     /// <param name="around">Expand the target line range by N logical turns before and after.</param>
     /// <param name="tools">Expand tool summary lines instead of folding consecutive tool runs.</param>
-    /// <param name="full">Disable default character budget and single-message truncation.</param>
+    /// <param name="full">Disable default character budget and single-message truncation (does not lift the default 50-line window).</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw show")]
     public Task<int> RawShow(
         [Argument] string id,
-        int? from = null,
-        int? to = null,
-        int? limit = null,
         int? tail = null,
         int? around = null,
         bool tools = false,
@@ -285,27 +283,15 @@ internal sealed partial class ContextCommands
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
-            var hasHash = id.Contains('#', StringComparison.Ordinal);
-            if (around.HasValue)
-            {
-                if (around.Value <= 0)
-                    throw new UsageException("--around must be at least 1.");
-                if (tail.HasValue)
-                    throw new UsageException("Cannot combine --around with --tail.");
-                if (!hasHash && !from.HasValue && !to.HasValue)
-                    throw new UsageException("--around requires a target line range (#L<from>[-<to>], --from, or --to).");
-            }
+            if (!ContextReads.ValidateRawShowArgs(id, from: null, to: null, limit: null, tail, around, out var parsed, out var showError, cliFlags: true))
+                throw new UsageException(showError);
 
-            var isExplicitSingleLine = !around.HasValue && !tail.HasValue
-                && (IsSingleLineFragment(id) || (from.HasValue && to.HasValue && from.Value == to.Value));
-            var foldTools = !json && !tools && !hasHash && !to.HasValue && !limit.HasValue && !tail.HasValue && !around.HasValue;
+            var isExplicitSingleLine = !around.HasValue && !tail.HasValue && parsed.IsSingleLine;
+            var foldTools = !json && !tools && !parsed.HasLineRange && !tail.HasValue && !around.HasValue;
 
             return run.Print<RawLines>(
                 await api.GetAsync("raw/lines" + Query(
                     ("id", id),
-                    ("from", Number(from)),
-                    ("to", Number(to)),
-                    ("limit", Number(limit)),
                     ("tail", Number(tail)),
                     ("around", Number(around)),
                     ("foldTools", foldTools ? "true" : null)), cancellationToken),
@@ -313,22 +299,8 @@ internal sealed partial class ContextCommands
                 lines => FormatRawShow(lines, tools, run.Options.Time.LocalTimeZone, run.Console.OutStyle, full, isExplicitSingleLine));
         });
 
-    private static bool IsSingleLineFragment(string id)
-    {
-        var hash = id.IndexOf('#');
-        if (hash < 0)
-            return false;
-        var match = SingleLineRangeFragment().Match(id[hash..]);
-        if (!match.Success)
-            return false;
-        return !match.Groups[2].Success || string.Equals(match.Groups[1].Value, match.Groups[2].Value, StringComparison.Ordinal);
-    }
-
     private static string FormatLocalListTime(string? iso, TimeZoneInfo zone) =>
         iso is not null && DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
             ? TimeZoneInfo.ConvertTime(parsed, zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             : "-";
-
-    [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
-    private static partial Regex SingleLineRangeFragment();
 }

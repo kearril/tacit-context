@@ -19,12 +19,16 @@
 - **派生索引专职服务 `raw/`（Schema v3）**：`cache/index.db` 与 `tacit reindex` / `POST /api/reindex` 仅索引与汇报原始会话，升级启动时自动无损重建且不影响 `state/capture.db` 水位线；修改 `pages/` 仅提交同步，不再触发 Embedding 调用或客户端托管区块刷新。
 - **Web 控制台 Pages、Workstreams 与概览升级**：Pages 列表改为单行展示并附带多主线标签与主线/独立页筛选，详情页分区展示可点击的出链与反链；Workstreams 详情页支持识别并一键修复缺失状态；概览页向量覆盖圆环在零会话时显示空态占位。
 - **原生编辑写入指南（`tacit docs how-to-write`）**：统一以直接编辑文件维护 `persona.md`、`workstreams/` 与 `pages/`，并补充主线模板与日志追加约定。
+- **`raw locate` 单会话紧凑输出与 `raw outline` / `raw show` 精简**：`raw locate` 改为顶部输出单行会话头、条目仅保留完整 `#L` 句柄与跨日差异日期并在空结果提示填入真实短句柄；移除 `raw outline` 末尾静态提示行与 `raw show` 单条截断提示里的多余 `--full`。
+- **统一 `raw` 会话 ID 校验与请求体字段护栏**：`raw show` / `outline` / `locate` / `clear` 统一对非法 ID、路径穿越与不支持的 `#L` 范围返回 HTTP `400` 与 CLI 退出码 `2`（`raw clear` 先校验 ID 再检查 `--yes`），并为其余顶层 HTTP JSON 请求体全部启用未知字段拒收。
 
 ### 移除
 - **Pages 语义检索与旧图谱接口**：移除 `tacit page search`、`POST /api/pages/search`、`GET /api/graph` 及 `tacit page list` 的 `--verbose` / `--limit` 选项。
 - **CLI 主线写入命令与对应接口**：移除 `tacit ws new`、`tacit ws update`、`POST /api/workstreams` 与 `PUT /api/workstreams/{name}`，统一改由直接编辑 `workstreams/<name>.md` 维护。
+- **冗余 `raw` CLI 参数**：移除 `tacit raw list --month`（及 `GET /api/raw` 的 `month` 参数，统一使用本地时区 `--since` / `--until`）与 CLI `tacit raw show` 的 `--from` / `--to` / `--limit`（统一使用 `#L<from>[-<to>]` 与 `--tail`，HTTP `GET /api/raw/lines` 保留分页参数）。
 
 ### 修复
+- **`raw search` 长块摘录锚点偏移**：长会话块的 320 字 `Match:` 预览改用自然语言多词最密滑窗，并仅在命中工具摘要时锚向 `[N tools]` 占位符，避免被前半段孤立词或工具占位符拉偏。
 - **`omp` 采集插件动作记录与噪声过滤**：补充采集 `eval` 工具调用摘要，并过滤助手回复中的纯标点或伴随工具调用的单字符占位文本。
 
 ## 2.5.2 - 2026-12-28

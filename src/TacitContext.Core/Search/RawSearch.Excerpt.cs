@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using TacitContext.Core.Index;
 
@@ -9,18 +8,32 @@ internal sealed partial class RawSearch
 {
     private readonly record struct ExcerptAnchor(int Start, int MustKeepStart, int MustKeepEnd);
 
+    private readonly record struct ExcerptTerm(string Text, bool RequireAsciiWordBounds);
+
+    private static readonly HashSet<string> NaturalExcerptStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
+        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
+        "me", "my", "no", "not", "of", "on", "or", "our", "she", "should", "so", "that",
+        "the", "their", "them", "then", "there", "these", "they", "this", "to", "us",
+        "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
+        "with", "would", "you", "your",
+    };
+
     internal static string MatchExcerpt(
         string chunkText,
         string query,
         int maxLength = RawMatchLength,
         int lead = RawMatchLead,
-        IReadOnlyList<FindClause>? findClauses = null)
+        IReadOnlyList<FindClause>? findClauses = null,
+        bool allowToolPlaceholder = false)
     {
         var folded = IndexText.CollapseWhitespace(chunkText);
         if (folded.Length <= maxLength)
             return folded;
 
-        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses);
+        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses, allowToolPlaceholder);
         int start;
         int end;
         if (anchor is { } hit)
@@ -51,22 +64,33 @@ internal sealed partial class RawSearch
         string query,
         int maxLength,
         int lead,
-        IReadOnlyList<FindClause>? findClauses)
+        IReadOnlyList<FindClause>? findClauses,
+        bool allowToolPlaceholder)
     {
         if (findClauses is { Count: >= 1 })
         {
             if (FindMultiClauseWindow(folded, findClauses, maxLength, lead) is { } multi)
                 return multi;
+
+            // Lexical queries never fall back to natural-language tokenization; only anchor to `[N tools]`
+            // when a tool summary line actually matched.
+            if (allowToolPlaceholder)
+            {
+                var toolPlaceholder = ToolPlaceholder().Match(folded);
+                if (toolPlaceholder.Success)
+                    return new ExcerptAnchor(toolPlaceholder.Index - lead, toolPlaceholder.Index, toolPlaceholder.Index + toolPlaceholder.Length);
+            }
+
+            return null;
         }
 
-        var hit = FindQueryHit(folded, query);
-        if (hit >= 0)
-            return new ExcerptAnchor(hit - lead, hit, hit + 1);
+        var trimmed = IndexText.CollapseWhitespace(query);
+        if (trimmed.Length >= 2 && !IsPureAsciiWord(trimmed) && FindDirectMatch(folded, trimmed) is { } direct)
+            return new ExcerptAnchor(direct - lead, direct, Math.Min(folded.Length, direct + trimmed.Length));
 
-        // When a transcript chunk matched only via folded tool summaries, anchor to the first `[N tools]` placeholder.
-        var toolPlaceholder = ToolPlaceholder().Match(folded);
-        if (toolPlaceholder.Success)
-            return new ExcerptAnchor(toolPlaceholder.Index - lead, toolPlaceholder.Index, toolPlaceholder.Index + toolPlaceholder.Length);
+        var terms = ExtractNaturalExcerptTerms(trimmed);
+        if (terms.Count > 0 && FindNaturalTermWindow(folded, terms, maxLength, lead) is { } natural)
+            return natural;
 
         return null;
     }
@@ -79,7 +103,7 @@ internal sealed partial class RawSearch
     {
         // Collect occurrences per clause (preferring its highest-specificity matching term), then pick the window
         // covering the most distinct clauses with the tightest span.
-        var events = new List<(int Pos, int End, int ClauseIndex)>();
+        var events = new List<(int Pos, int End, int GroupIndex)>();
         for (var c = 0; c < clauses.Count; c++)
         {
             var foundAny = false;
@@ -100,12 +124,87 @@ internal sealed partial class RawSearch
             }
         }
 
+        return SelectDensestWindow(folded.Length, events, clauses.Count, maxLength, lead);
+    }
+
+    private static List<ExcerptTerm> ExtractNaturalExcerptTerms(string query)
+    {
+        var kept = new List<ExcerptTerm>();
+        var keptSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = new List<ExcerptTerm>();
+        var allSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static void AddTerm(List<ExcerptTerm> list, HashSet<string> seen, string text, bool requireAsciiBounds)
+        {
+            if (text.Length > 0 && seen.Add(text))
+                list.Add(new ExcerptTerm(text, requireAsciiBounds));
+        }
+
+        foreach (var (run, isCjk) in IndexText.Runs(query))
+        {
+            if (isCjk)
+            {
+                foreach (var item in IndexText.Bigrams(run))
+                {
+                    AddTerm(kept, keptSeen, item, requireAsciiBounds: false);
+                    AddTerm(all, allSeen, item, requireAsciiBounds: false);
+                }
+                continue;
+            }
+
+            foreach (var token in IndexText.ExtractUnicode61Tokens(run))
+            {
+                var asciiWord = IsPureAsciiWord(token);
+                AddTerm(all, allSeen, token, asciiWord);
+                if (asciiWord && (token.Length == 1 || NaturalExcerptStopWords.Contains(token)))
+                    continue;
+                AddTerm(kept, keptSeen, token, asciiWord);
+            }
+        }
+
+        return kept.Count > 0 ? kept : all;
+    }
+
+    private static ExcerptAnchor? FindNaturalTermWindow(
+        string folded,
+        IReadOnlyList<ExcerptTerm> terms,
+        int maxLength,
+        int lead)
+    {
+        var events = new List<(int Pos, int End, int GroupIndex)>();
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var term = terms[i];
+            var pos = 0;
+            var count = 0;
+            while (count < 32 && (pos = folded.IndexOf(term.Text, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                var end = pos + term.Text.Length;
+                if (!term.RequireAsciiWordBounds || HasAsciiWordBoundaries(folded, pos, end))
+                {
+                    events.Add((pos, end, i));
+                    count++;
+                }
+                pos += Math.Max(1, term.Text.Length);
+            }
+        }
+
+        return SelectDensestWindow(folded.Length, events, terms.Count, maxLength, lead);
+    }
+
+    private static ExcerptAnchor? SelectDensestWindow(
+        int textLength,
+        List<(int Pos, int End, int GroupIndex)> events,
+        int groupCount,
+        int maxLength,
+        int lead)
+    {
         if (events.Count == 0)
             return null;
 
-        events.Sort((a, b) => a.Pos != b.Pos ? a.Pos.CompareTo(b.Pos) : a.ClauseIndex.CompareTo(b.ClauseIndex));
+        events.Sort((a, b) => a.Pos != b.Pos ? a.Pos.CompareTo(b.Pos) : a.GroupIndex.CompareTo(b.GroupIndex));
 
-        var counts = new int[clauses.Count];
+        var counts = new int[groupCount];
         var distinct = 0;
         var bestDistinct = 0;
         var bestSpan = int.MaxValue;
@@ -115,20 +214,20 @@ internal sealed partial class RawSearch
         var left = 0;
         for (var right = 0; right < events.Count; right++)
         {
-            if (counts[events[right].ClauseIndex]++ == 0)
+            if (counts[events[right].GroupIndex]++ == 0)
                 distinct++;
 
             while (left < right && events[right].End - events[left].Pos > maxLength)
             {
-                if (--counts[events[left].ClauseIndex] == 0)
+                if (--counts[events[left].GroupIndex] == 0)
                     distinct--;
                 left++;
             }
 
-            // Trim redundant duplicate clause hits from the left to tighten the span inside the window.
-            while (left < right && counts[events[left].ClauseIndex] > 1)
+            // Trim redundant duplicate hits from the left to tighten the span inside the window.
+            while (left < right && counts[events[left].GroupIndex] > 1)
             {
-                counts[events[left].ClauseIndex]--;
+                counts[events[left].GroupIndex]--;
                 left++;
             }
 
@@ -146,98 +245,40 @@ internal sealed partial class RawSearch
         var windowStart = bestDistinct >= 2
             ? bestFirstPos - Math.Min(lead, margin)
             : bestFirstPos - lead;
-        return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(folded.Length, bestLastEnd));
+        return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(textLength, bestLastEnd));
     }
 
-    private static int FindQueryHit(string folded, string query)
+    private static int? FindDirectMatch(string folded, string phrase)
     {
-        var trimmed = IndexText.CollapseWhitespace(query);
-        if (trimmed.Length >= 2)
+        var needStartBound = IsAsciiWord(phrase[0]);
+        var needEndBound = IsAsciiWord(phrase[^1]);
+        var pos = 0;
+        while ((pos = folded.IndexOf(phrase, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
-            var direct = folded.IndexOf(trimmed, StringComparison.OrdinalIgnoreCase);
-            if (direct >= 0)
-                return direct;
+            var end = pos + phrase.Length;
+            var startOk = !needStartBound || pos == 0 || !IsAsciiWord(folded[pos - 1]);
+            var endOk = !needEndBound || end >= folded.Length || !IsAsciiWord(folded[end]);
+            if (startOk && endOk)
+                return pos;
+            pos++;
         }
+        return null;
+    }
 
-        var primary = new List<string>();
-        var secondary = new List<string>();
-        var token = new StringBuilder();
-        var cjkRun = new StringBuilder();
+    private static bool HasAsciiWordBoundaries(string text, int start, int end) =>
+        (start == 0 || !IsAsciiWord(text[start - 1]))
+        && (end >= text.Length || !IsAsciiWord(text[end]));
 
-        void FlushToken()
+    private static bool IsPureAsciiWord(string text)
+    {
+        if (text.Length == 0)
+            return false;
+        foreach (var c in text)
         {
-            if (token.Length >= 2)
-            {
-                var full = token.ToString();
-                primary.Add(full);
-                if (full.IndexOfAny(['-', '_', '.', '/']) >= 0)
-                {
-                    foreach (var sub in IndexText.ExtractUnicode61Tokens(full))
-                        if (sub.Length >= 2)
-                            secondary.Add(sub);
-                }
-            }
-            else if (token.Length == 1)
-            {
-                secondary.Add(token.ToString());
-            }
-            token.Clear();
+            if (!IsAsciiWord(c))
+                return false;
         }
-
-        void FlushCjk()
-        {
-            if (cjkRun.Length == 0)
-                return;
-            var run = cjkRun.ToString();
-            if (run.Length >= 2)
-            {
-                primary.Add(run);
-                for (var i = 0; i + 1 < run.Length; i++)
-                    secondary.Add(run.Substring(i, 2));
-            }
-            else
-            {
-                secondary.Add(run);
-            }
-            cjkRun.Clear();
-        }
-
-        foreach (var c in trimmed)
-        {
-            if (IndexText.IsCjk(c))
-            {
-                FlushToken();
-                cjkRun.Append(c);
-            }
-            else if (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/')
-            {
-                FlushCjk();
-                token.Append(c);
-            }
-            else
-            {
-                FlushToken();
-                FlushCjk();
-            }
-        }
-        FlushToken();
-        FlushCjk();
-
-        foreach (var term in primary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
-        {
-            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0)
-                return index;
-        }
-
-        foreach (var term in secondary.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length))
-        {
-            var index = folded.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0)
-                return index;
-        }
-
-        return -1;
+        return true;
     }
 
     private static int SnapStart(string text, int start, int maxStart)

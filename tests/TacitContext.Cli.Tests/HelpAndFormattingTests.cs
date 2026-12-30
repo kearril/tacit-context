@@ -192,6 +192,29 @@ public sealed class HelpAndFormattingTests : IDisposable
             ["page", "list", "--standalone"],
             ["page", "list", "--ws", "my-app", "--all"],
             ["raw", "search"],
+            ["raw", "list", "--month", "2026-12"],
+            ["raw", "show", "foo"],
+            ["raw", "show", "abc12"],
+            ["raw", "show", "raw:a1b2c3d4#L0-5"],
+            ["raw", "show", "raw:a1b2c3d4#L10-5"],
+            ["raw", "show", "raw:a1b2c3d4#bad"],
+            ["raw", "show", "raw:a1b2c3d4#L1-5", "--tail", "5"],
+            ["raw", "show", "raw:a1b2c3d4", "--tail", "0"],
+            ["raw", "show", "raw:a1b2c3d4", "--around", "0"],
+            ["raw", "show", "raw:a1b2c3d4", "--around", "1"],
+            ["raw", "show", "raw:a1b2c3d4", "--from", "1"],
+            ["raw", "show", "raw:a1b2c3d4", "--to", "10"],
+            ["raw", "show", "raw:a1b2c3d4", "--limit", "10"],
+            ["raw", "outline", "foo"],
+            ["raw", "outline", "abc12"],
+            ["raw", "outline", "raw:a1b2c3d4#L1-5"],
+            ["raw", "locate", "foo", "q"],
+            ["raw", "locate", "abc12", "q"],
+            ["raw", "locate", "raw:a1b2c3d4#L1-5", "q"],
+            ["raw", "clear", "foo"],
+            ["raw", "clear", "foo", "--yes"],
+            ["raw", "clear", "abc12", "--yes"],
+            ["raw", "clear", "raw:a1b2c3d4#L1-5", "--yes"],
             ["persona"],
             ["persona", ""],
             ["persona", "", "--json"],
@@ -204,6 +227,25 @@ public sealed class HelpAndFormattingTests : IDisposable
             var result = await _cli.RunAsync(args);
             Assert.Equal(2, result.ExitCode);
             Assert.NotEmpty(result.Stderr);
+        }
+
+        // Invalid id on raw clear fails before checking --yes so users are not prompted to add --yes for a malformed id.
+        var badClearWithoutYes = await _cli.RunAsync("raw", "clear", "foo");
+        Assert.Equal(2, badClearWithoutYes.ExitCode);
+        Assert.Contains("is not a valid transcript id", badClearWithoutYes.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pass --yes", badClearWithoutYes.Stderr, StringComparison.Ordinal);
+
+        // Disallowed #L on outline, locate, and clear explicitly mention #L rejection.
+        foreach (var hashArgs in new string[][]
+        {
+            ["raw", "outline", "raw:a1b2c3d4#L1-5"],
+            ["raw", "locate", "raw:a1b2c3d4#L1-5", "q"],
+            ["raw", "clear", "raw:a1b2c3d4#L1-5", "--yes"],
+        })
+        {
+            var hashRes = await _cli.RunAsync(hashArgs);
+            Assert.Equal(2, hashRes.ExitCode);
+            Assert.Contains("#L", hashRes.Stderr, StringComparison.Ordinal);
         }
     }
 
@@ -431,7 +473,21 @@ public sealed class HelpAndFormattingTests : IDisposable
                 .Where(p => p.GetCustomAttribute<ArgumentAttribute>() is not null)
                 .Select(p => p.Name));
         Assert.DoesNotContain("--outline", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
+        Assert.DoesNotContain("--from", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
+        Assert.DoesNotContain("--to", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
+        Assert.DoesNotContain("--limit", CliHelp.Commands["raw show"].Options.Select(o => o.Name));
+        Assert.DoesNotContain("--month", CliHelp.Commands["raw list"].Options.Select(o => o.Name));
         Assert.DoesNotContain("--session", CliHelp.Commands["raw find"].Options.Select(o => o.Name));
+        var plainStyle = new TerminalStyle(color: false);
+        Assert.DoesNotContain("--month", CliHelp.RenderRoot(plainStyle), StringComparison.Ordinal);
+        Assert.DoesNotContain("--month", CliHelp.RenderGroup(CliHelp.Groups["raw"], plainStyle), StringComparison.Ordinal);
+        Assert.DoesNotContain("--month", AgentGuide.BuildSearch("/tmp/context"), StringComparison.Ordinal);
+        var showHelp = TacitContext.Core.Index.IndexText.CollapseWhitespace(CliHelp.RenderCommand(CliHelp.Commands["raw show"], plainStyle));
+        Assert.Contains("does not lift the default 50-line window", showHelp, StringComparison.Ordinal);
+        Assert.DoesNotContain("#L42 --full", showHelp, StringComparison.Ordinal);
+        var clearHelp = TacitContext.Core.Index.IndexText.CollapseWhitespace(CliHelp.RenderCommand(CliHelp.Commands["raw clear"], plainStyle));
+        Assert.Contains("raw:<hash8>", clearHelp, StringComparison.Ordinal);
+        Assert.Contains("no #L range", clearHelp, StringComparison.Ordinal);
         Assert.Contains(CliHelp.Commands["raw find"].Notes!, n => n.Contains("tacit raw locate", StringComparison.Ordinal));
         Assert.Contains(CliHelp.Commands["raw show"].Notes!, n => n.Contains("tacit raw outline", StringComparison.Ordinal));
     }
