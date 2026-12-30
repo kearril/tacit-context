@@ -22,7 +22,6 @@ internal sealed record PerfBenchmarkReport(
 
 internal sealed record ScaleBenchmarkResult(
     int TargetChunks,
-    int Pages,
     int Transcripts,
     int Chunks,
     double SyncColdMs,
@@ -38,14 +37,12 @@ internal sealed record ScaleBenchmarkResult(
     long EndToEndAllocBytes);
 
 /// <summary>
-/// Index and search latency of the v2 index over a synthetic corpus of pages and transcripts. The models are
+/// Index and search latency of <see cref="RawIndex"/> over a synthetic corpus of raw transcripts. The models are
 /// in-process stand-ins that answer at once, so the numbers are the index's and the search pipeline's own.
 /// </summary>
 internal static class PerfRunner
 {
     private const string StubEmbeddingModel = "perf-stub";
-
-    private static readonly string[] Projects = ["my-app", "ops-infra", "data-pipeline", "desktop-tool"];
 
     private static readonly string[] Topics =
     [
@@ -105,11 +102,10 @@ internal static class PerfRunner
     private static async Task<ScaleBenchmarkResult> RunScaleAsync(int targetChunks, PerfRunOptions options, CancellationToken cancellationToken)
     {
         var root = Path.Combine(Path.GetTempPath(), "tacit-bench-perf-" + Guid.NewGuid().ToString("N")[..8]);
-        var context = Path.Combine(root, "context");
         var raw = Path.Combine(root, "raw");
         try
         {
-            var (pages, transcripts) = GenerateSyntheticCorpus(context, raw, targetChunks);
+            var transcripts = GenerateSyntheticCorpus(raw, targetChunks);
             var embedded = 0;
             Embed embed = (texts, _) =>
             {
@@ -121,29 +117,28 @@ internal static class PerfRunner
                 choices.Keys.ToDictionary(key => key, key => key == "none" ? 0.05 : key == choices.Keys.First() ? 0.9 : 0.05 / choices.Count));
             var queryVectors = SampleQueries.Select(query => TextVector(query, options.Dimension)).ToArray();
 
-            using var index = new SearchIndex(Path.Combine(root, "cache", "index.db"), context, raw, StubEmbeddingModel);
+            using var index = new RawIndex(Path.Combine(root, "cache", "index.db"), raw, StubEmbeddingModel);
             var sw = Stopwatch.StartNew();
-            index.SyncAll();
+            index.Sync();
             var syncColdMs = sw.Elapsed.TotalMilliseconds;
             sw.Restart();
-            index.SyncAll();
+            index.Sync();
             var syncIncrementalMs = sw.Elapsed.TotalMilliseconds;
 
             await index.FillVectorsAsync((texts, ct) => embed(texts, ct), cancellationToken, batch: 512);
             var chunks = embedded;
 
             var fts = MeasureSync(options.Warmup, options.Iterations,
-                i => index.SearchPages(SampleQueries[i % SampleQueries.Length], null));
+                i => index.SearchRaw(SampleQueries[i % SampleQueries.Length], null, new RawFilter()));
             var hybrid = MeasureSync(options.Warmup, options.Iterations,
-                i => index.SearchPages(SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length]));
+                i => index.SearchRaw(SampleQueries[i % SampleQueries.Length], queryVectors[i % queryVectors.Length], new RawFilter()));
 
-            var search = new ContextSearch(index, embed, decide);
+            var search = new RawSearch(index, embed, decide);
             var endToEnd = await MeasureAsync(options.Warmup, options.Iterations,
-                i => search.SearchPagesAsync(SampleQueries[i % SampleQueries.Length], 5, cancellationToken));
+                i => search.SearchRawAsync(SampleQueries[i % SampleQueries.Length], 5, cancellationToken));
 
             return new ScaleBenchmarkResult(
                 TargetChunks: targetChunks,
-                Pages: pages,
                 Transcripts: transcripts,
                 Chunks: chunks,
                 SyncColdMs: syncColdMs,
@@ -215,42 +210,15 @@ internal static class PerfRunner
     }
 
     /// <summary>
-    /// Writes about half the target as short pages (one chunk each) and half as transcripts of six turns (two chunks
-    /// each). The index decides the real chunk count, which the report gives.
+    /// Writes synthetic raw transcripts of six turns each (about two chunks per transcript). The index decides the
+    /// real chunk count, which the report gives.
     /// </summary>
-    private static (int Pages, int Transcripts) GenerateSyntheticCorpus(string context, string raw, int targetChunks)
+    private static int GenerateSyntheticCorpus(string raw, int targetChunks)
     {
         var utf8NoBom = new UTF8Encoding(false);
-        var pagesDir = Path.Combine(context, "pages");
-        Directory.CreateDirectory(pagesDir);
-        var pageCount = Math.Max(1, targetChunks / 2);
-        for (var i = 0; i < pageCount; i++)
-        {
-            var topic = Topics[i % Topics.Length];
-            var code = CodeTerms[i % CodeTerms.Length];
-            var day = new DateOnly(2026, 8, 1).AddDays(i % 90);
-            var content = $$"""
-                ---
-                title: {{topic}}处理记录 #{{i}}
-                summary: {{Projects[i % Projects.Length]}} 中 {{topic}} 与 {{code}} 参数调优总结
-                updated: {{day:yyyy-MM-dd}}
-                ---
-
-                ## 背景
-                在 {{Projects[i % Projects.Length]}} 运行期间观测到 {{topic}}，涉及组件 {{code}} 与批处理任务 #{{i}}。参见 [[item-{{(i + 1) % pageCount:D5}}]]。
-
-                ## 排查过程
-                通过核对慢查询与服务指标定位到 {{code}} 参数配置偏保守，调整并发上限并复测通过。
-
-                ## 结论
-                在 dev-box 与 workstation 统一落地新参数，并保留回滚检查清单（编号 {{i}}）。
-                """;
-            File.WriteAllText(Path.Combine(pagesDir, $"item-{i:D5}.md"), content.ReplaceLineEndings("\n") + "\n", utf8NoBom);
-        }
-
         var month = Path.Combine(raw, "workstation", "claude", "2026-10");
         Directory.CreateDirectory(month);
-        var transcriptCount = Math.Max(1, targetChunks / 4);
+        var transcriptCount = Math.Max(1, targetChunks / 2);
         for (var i = 0; i < transcriptCount; i++)
         {
             var topic = Topics[i % Topics.Length];
@@ -265,7 +233,7 @@ internal static class PerfRunner
             File.WriteAllText(Path.Combine(month, $"s{i:D5}.jsonl"), lines.ToString(), utf8NoBom);
         }
 
-        return (pageCount, transcriptCount);
+        return transcriptCount;
     }
 
     /// <summary>A unit vector seeded by the text, so the same text always embeds the same way.</summary>

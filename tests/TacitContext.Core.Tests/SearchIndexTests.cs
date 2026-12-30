@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using TacitContext.Core.Search;
 
 namespace TacitContext.Core.Tests;
@@ -5,7 +6,7 @@ namespace TacitContext.Core.Tests;
 public sealed class SearchIndexTests : IDisposable
 {
     private readonly TestHome _home = new();
-    private readonly List<SearchIndex> _indexes = [];
+    private readonly List<RawIndex> _indexes = [];
 
     public void Dispose()
     {
@@ -14,21 +15,14 @@ public sealed class SearchIndexTests : IDisposable
         _home.Dispose();
     }
 
-    private string Context => _home.PathFor("context");
     private string Raw => _home.PathFor("raw");
     private string Database => _home.PathFor("cache/index.db");
 
-    private SearchIndex Open(string model = "stub-embed")
+    private RawIndex Open(string model = "stub-embed")
     {
-        var index = new SearchIndex(Database, Context, Raw, model);
+        var index = new RawIndex(Database, Raw, model);
         _indexes.Add(index);
         return index;
-    }
-
-    private void Page(string slug, string text)
-    {
-        Directory.CreateDirectory(Path.Combine(Context, "pages"));
-        File.WriteAllText(Path.Combine(Context, "pages", slug + ".md"), text);
     }
 
     private void Transcript(string id, params (string Role, string Text)[] turns)
@@ -52,51 +46,6 @@ public sealed class SearchIndexTests : IDisposable
 
     private static float[] Embed(string text) => StubEmbed([text], CancellationToken.None).Result![0];
 
-    private static string Header(string title, string summary = "Short summary", string? updated = "2026-11-01") =>
-        updated is null
-            ? $"---\ntitle: {title}\nsummary: {summary}\n---\n"
-            : $"---\ntitle: {title}\nsummary: {summary}\nupdated: {updated}\n---\n";
-
-    [Fact]
-    public void Short_page_is_one_chunk_and_a_long_one_is_cut_at_sections_with_exact_file_line_ranges()
-    {
-        var longSection = string.Join("\n\n", Enumerable.Range(1, 30).Select(n => $"Paragraph {n} about cache eviction and memory limits, word{n}."));
-        Page("short", Header("Short page") + "\n## Decision\nUse Valkey.\n");
-        Page("long", Header("Long page") + "\nIntro line.\n\n## Background\n" + new string('b', 800) + "\n\n## Details\n" + longSection + "\n\n## Tail\nTail marker line.\n");
-        var index = Open();
-
-        index.SyncAll();
-
-        var shortHit = Assert.Single(index.SearchPages("Valkey", null));
-        Assert.Equal("## Decision\nUse Valkey.", shortHit.Text);
-        // Lines: 1 ---, 2 title, 3 summary, 4 updated, 5 ---, 6 blank, 7 ## Decision, 8 Use Valkey.
-        Assert.Equal((7, 8), (shortHit.LineFrom, shortHit.LineTo));
-
-        var chunks = Enumerable.Range(1, 30).Select(n => index.SearchPages($"word{n}", null).Single()).ToList();
-        Assert.All(chunks, hit => Assert.True(hit.Text.Length <= 1500, $"{hit.Text.Length} chars"));
-        Assert.True(chunks.Select(hit => hit.Ordinal).Distinct().Count() > 1);
-        var intro = index.SearchPages("Intro", null).Single();
-        Assert.StartsWith("Intro line.", intro.Text, StringComparison.Ordinal);
-        Assert.Equal((7, 7), (intro.LineFrom, intro.LineTo));
-        var tail = index.SearchPages("Tail marker", null).Single();
-        Assert.StartsWith("## Tail", tail.Text, StringComparison.Ordinal);
-        Assert.True(tail.LineFrom > 60, $"Expected tail LineFrom > 60, got {tail.LineFrom}");
-        Assert.Equal(tail.LineFrom + 1, tail.LineTo);
-    }
-
-    [Fact]
-    public async Task Page_summary_is_indexed_for_both_full_text_and_vector_search()
-    {
-        Page("tls", Header("Reverse Proxy TLS", summary: "Automatic ACME wildcard certificate renewal") + "\nConfigured on the gateway.\n");
-        var index = Open();
-        index.SyncAll();
-        await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
-
-        Assert.Equal("tls", Assert.Single(index.SearchPages("ACME wildcard", null)).Source);
-        var byVector = index.SearchPages("zzz", Embed("Reverse Proxy TLS\nAutomatic ACME wildcard certificate renewal\nConfigured on the gateway."));
-        Assert.Equal("tls", Assert.Single(byVector).Source);
-    }
-
     [Fact]
     public void Transcript_is_cut_into_turn_windows_with_folded_tools_and_dialogue_only_overlap()
     {
@@ -105,14 +54,12 @@ public sealed class SearchIndexTests : IDisposable
         Transcript("workstation/claude/2026-10/s1", [.. turns]);
         var index = Open();
 
-        index.SyncAll();
+        index.Sync();
 
         var first = index.SearchRaw("turn2", null, new RawFilter()).Single();
         Assert.Equal("workstation/claude/2026-10/s1", first.Source);
-        // Exchange-aware packing keeps complete exchanges intact (turns 1-4 in chunk 0; turn 5 + tool + turn 6 in chunk 1).
         Assert.Equal((1, 4), (first.LineFrom, first.LineTo));
         Assert.StartsWith("user: turn1 ", first.Text, StringComparison.Ordinal);
-        // Tool summary is searchable via FTS5 even though chunks.text folds it to [1 tool].
         var toolHits = index.SearchRaw("make build", null, new RawFilter());
         Assert.Single(toolHits);
         Assert.Equal((5, 9), (toolHits[0].LineFrom, toolHits[0].LineTo));
@@ -139,21 +86,18 @@ public sealed class SearchIndexTests : IDisposable
         File.WriteAllText(path, string.Join('\n', lines) + "\n");
 
         var index = Open();
-        index.SyncAll();
+        index.Sync();
 
-        // raw_sessions stores normalized fixed-width UTC ISO and exact entries count.
         var session = index.RawSessionsById(["workstation/claude/2026-11/tools-heavy"])["workstation/claude/2026-11/tools-heavy"];
         Assert.Equal(("workstation", "claude", "~/projects/my-app", "Fix sqlite lock"), (session.Machine, session.Client, session.Cwd, session.Title));
         Assert.Equal(("2026-11-12T10:00:00.000Z", "2026-11-12T10:01:05.000Z", lines.Count), (session.Started, session.Ended, session.Entries));
 
-        // Leading and trailing tools attach to the single dialogue chunk (lines 2..15), folding the 10 middle tools to [10 tools].
         var hits = index.SearchRaw("leading-tool-cmd", null, new RawFilter());
         var hit = Assert.Single(hits);
         Assert.Equal((2, lines.Count), (hit.LineFrom, hit.LineTo));
         Assert.Contains("[10 tools]", hit.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("tweak-file-1.cs", hit.Text, StringComparison.Ordinal);
 
-        // Embedding text has title (project) + pure dialogue, with zero tool placeholders or tool summaries.
         var embed = Assert.Single(index.PendingEmbeds(10)).Text;
         Assert.StartsWith("Fix sqlite lock (my-app)\nuser: Why does sqlite lock", embed, StringComparison.Ordinal);
         Assert.DoesNotContain("[10 tools]", embed, StringComparison.Ordinal);
@@ -161,11 +105,9 @@ public sealed class SearchIndexTests : IDisposable
         Assert.DoesNotContain("leading-tool-cmd", embed, StringComparison.Ordinal);
         Assert.DoesNotContain("tweak-file-1.cs", embed, StringComparison.Ordinal);
 
-        // Tool summaries within the 250-char FTS cap are recallable via FTS5.
         Assert.Single(index.SearchRaw("tweak-file-1", null, new RawFilter()));
-        // A pure-tool file produces zero chunks.
         Transcript("workstation/claude/2026-11/only-tools", ("tool", "Bash: echo hi"), ("tool", "Edit: foo.cs"));
-        index.SyncAll();
+        index.Sync();
         Assert.Empty(index.SearchRaw("echo", null, new RawFilter()));
     }
 
@@ -176,12 +118,11 @@ public sealed class SearchIndexTests : IDisposable
         Transcript("workstation/omp/2026-10/s2", ("assistant", words));
         var index = Open();
 
-        index.SyncAll();
+        index.Sync();
 
         var hits = index.SearchRaw("w1 w300 w600", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
         Assert.True(hits.Count >= 2);
         Assert.All(hits, hit => Assert.Equal((1, 1), (hit.LineFrom, hit.LineTo)));
-        // Every continuation piece preserves the "assistant: " role prefix and drops no words.
         Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
         var restored = string.Join(' ', hits.Select(hit => hit.Text["assistant: ".Length..]));
         Assert.Equal(words.Split(' '), restored.Split(' '));
@@ -190,12 +131,11 @@ public sealed class SearchIndexTests : IDisposable
     [Fact]
     public void Long_unspaced_turn_is_cut_into_even_pieces_without_splitting_a_surrogate_pair()
     {
-        // >1600 characters: oversized exchange is split into even pieces; the emoji sits across the halfway point.
         var turn = new string('中', 849) + "😀" + new string('文', 850);
         Transcript("workstation/claude/2026-10/s3", ("assistant", turn));
         var index = Open();
 
-        index.SyncAll();
+        index.Sync();
 
         var hits = index.SearchRaw("中中 文文", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
         Assert.Equal(2, hits.Count);
@@ -211,150 +151,121 @@ public sealed class SearchIndexTests : IDisposable
         Transcript("workstation/claude/2026-10/s4", ("user", "short " + new string('a', 288)), ("assistant", "long " + new string('b', 1184)));
         var index = Open();
 
-        index.SyncAll();
+        index.Sync();
 
         var hit = Assert.Single(index.SearchRaw("short long", null, new RawFilter()));
         Assert.True(hit.Text.Length <= 1600, $"{hit.Text.Length} chars");
     }
 
     [Fact]
-    public void Search_keeps_layers_apart()
-    {
-        Page("valkey", Header("Valkey 替代 Redis") + "缓存改用 Valkey。\n");
-        Page("lesson", Header("Cache lesson") + "缓存预热要分批。\n");
-        Transcript("workstation/claude/2026-10/s1", ("user", "缓存为什么失效"));
-        var index = Open();
-        index.SyncAll();
-
-        Assert.Equal(["lesson", "valkey"], index.SearchPages("缓存", null).Select(hit => hit.Source).Order());
-        Assert.Equal(["workstation/claude/2026-10/s1"], index.SearchRaw("缓存", null, new RawFilter()).Select(hit => hit.Source));
-    }
-
-    [Fact]
     public async Task Vectors_join_full_text_by_reciprocal_rank()
     {
-        Page("eviction", Header("Eviction policy", "Session eviction") + "Use allkeys-lru for the session cache.\n");
-        Page("backup", Header("Backups", "Nightly backups") + "Nightly snapshot of the primary.\n");
+        Transcript("workstation/claude/2026-10/eviction", ("user", "Use allkeys-lru for the session cache."));
+        Transcript("workstation/claude/2026-10/backup", ("user", "Nightly snapshot of the primary."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
 
-        Assert.Empty(index.SearchPages("zzz", Embed("snapshot primary")));
+        Assert.Empty(index.SearchRaw("zzz", Embed("snapshot primary"), new RawFilter()));
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         Assert.Empty(index.PendingEmbeds(10));
 
-        var embedText = "Backups\nNightly backups\nNightly snapshot of the primary.";
-        var hits = index.SearchPages("zzz", Embed(embedText));
-        Assert.Equal("backup", hits[0].Source);
-        Assert.Equal(1.0 / 61, hits[0].Rrf, 9);
-        var both = index.SearchPages("snapshot", Embed(embedText));
-        Assert.Equal(2.0 / 61, both[0].Rrf, 9);
+        var embedText = "Nightly snapshot of the primary.\nuser: Nightly snapshot of the primary.";
+        var hits = index.SearchRaw("zzz", Embed(embedText), new RawFilter());
+        Assert.Equal("workstation/claude/2026-10/backup", hits[0].Source);
+        Assert.Equal(1.0 / 16, hits[0].Rrf, 9);
+        var both = index.SearchRaw("snapshot", Embed(embedText), new RawFilter());
+        Assert.Equal(2.0 / 16, both[0].Rrf, 9);
     }
 
     [Fact]
     public async Task Rebuilt_index_gives_the_same_chunks_and_candidates()
     {
-        Page("valkey", Header("Valkey") + "## Decision\nUse Valkey for the session cache.\n");
-        Page("lesson", Header("Cache warmup") + "Warm the cache in batches.\n");
         Transcript("workstation/claude/2026-10/s1", ("user", "Why is the session cache cold?"), ("assistant", "It was flushed by the deploy."));
+        Transcript("workstation/claude/2026-10/s2", ("user", "Warm the session cache in batches."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         var query = Embed("session cache");
-        var before = (index.SearchPages("session cache", query), index.SearchRaw("session cache", query, new RawFilter()));
+        var before = index.SearchRaw("session cache", query, new RawFilter());
         index.Dispose();
         _indexes.Remove(index);
         File.Delete(Database);
 
         var rebuilt = Open();
-        rebuilt.SyncAll();
+        rebuilt.Sync();
         await rebuilt.FillVectorsAsync(StubEmbed, CancellationToken.None);
-        var after = (rebuilt.SearchPages("session cache", query), rebuilt.SearchRaw("session cache", query, new RawFilter()));
+        var after = rebuilt.SearchRaw("session cache", query, new RawFilter());
 
-        Assert.Equal(before.Item1, after.Item1);
-        Assert.Equal(before.Item2, after.Item2);
+        Assert.Equal(before, after);
     }
 
     [Fact]
     public async Task Rebuild_after_incremental_updates_keeps_the_order_of_tied_hits()
     {
-        Page("alpha", Header("Same") + "Identical body about cache eviction.\n");
-        Page("zeta", Header("Same") + "Identical body about cache eviction.\n");
+        Transcript("workstation/claude/2026-10/alpha", ("user", "Identical body about cache eviction."));
+        Transcript("workstation/claude/2026-10/zeta", ("user", "Identical body about cache eviction."));
         var index = Open();
-        index.SyncAll();
-        Page("zeta", Header("Same") + "Changed for a moment.\n");
-        index.SyncPage("zeta");
-        Page("zeta", Header("Same") + "Identical body about cache eviction.\n");
-        index.SyncPage("zeta");
+        index.Sync();
+        Transcript("workstation/claude/2026-10/zeta", ("user", "Changed for a moment."));
+        index.SyncTranscript("workstation/claude/2026-10/zeta.jsonl");
+        Transcript("workstation/claude/2026-10/zeta", ("user", "Identical body about cache eviction."));
+        index.SyncTranscript("workstation/claude/2026-10/zeta.jsonl");
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         var query = Embed("cache eviction");
-        var before = index.SearchPages("cache eviction", query);
+        var before = index.SearchRaw("cache eviction", query, new RawFilter());
         index.Dispose();
         _indexes.Remove(index);
         File.Delete(Database);
 
         var rebuilt = Open();
-        rebuilt.SyncAll();
+        rebuilt.Sync();
         await rebuilt.FillVectorsAsync(StubEmbed, CancellationToken.None);
 
-        Assert.Equal(["alpha", "zeta"], before.Select(hit => hit.Source));
-        Assert.Equal(before, rebuilt.SearchPages("cache eviction", query));
+        Assert.Equal(["workstation/claude/2026-10/alpha", "workstation/claude/2026-10/zeta"], before.Select(hit => hit.Source));
+        Assert.Equal(before, rebuilt.SearchRaw("cache eviction", query, new RawFilter()));
     }
 
     [Fact]
     public async Task Vectors_of_another_length_replace_the_stored_ones()
     {
-        Page("valkey", Header("Valkey") + "Use Valkey.\n");
-        Page("backup", Header("Backups") + "Nightly snapshot.\n");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey."));
+        Transcript("workstation/claude/2026-10/s2", ("user", "Nightly snapshot."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
 
-        Page("lesson", Header("Lesson") + "Warm the cache.\n");
-        index.SyncPage("lesson");
+        Transcript("workstation/claude/2026-10/s3", ("user", "Warm the cache."));
+        index.Sync();
         await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray()), CancellationToken.None);
 
-        // Every page now has a 3-dimension vector; none of the old 64-dimension ones is compared with the query.
         Assert.Empty(index.PendingEmbeds(10));
-        Assert.Empty(index.SearchPages("zzz", Embed("snapshot")));
-        Assert.Equal(3, index.SearchPages("zzz", [1, 0, 0]).Count);
+        Assert.Empty(index.SearchRaw("zzz", Embed("snapshot"), new RawFilter()));
+        Assert.Equal(3, index.SearchRaw("zzz", [1, 0, 0], new RawFilter()).Count);
     }
 
     [Fact]
-    public void Changed_and_removed_files_are_reindexed()
+    public void Changed_and_removed_transcripts_are_reindexed()
     {
-        Page("valkey", Header("Valkey") + "Use Valkey.\n");
         Transcript("workstation/claude/2026-10/s1", ("user", "flush the cache"));
+        Transcript("workstation/claude/2026-10/s2", ("user", "keep Valkey running"));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
 
-        Page("valkey", Header("Valkey") + "Use Dragonfly instead.\n");
-        Assert.Equal("valkey", index.SyncPage("valkey"));
+        Transcript("workstation/claude/2026-10/s2", ("user", "switch to Dragonfly"));
         File.Delete(Path.Combine(Raw, "workstation/claude/2026-10/s1.jsonl"));
-        index.SyncAll();
+        index.Sync();
 
-        Assert.DoesNotContain(index.SearchPages("Use Valkey", null), hit => hit.Text.Contains("Use Valkey", StringComparison.Ordinal));
-        Assert.Single(index.SearchPages("Dragonfly", null));
         Assert.Empty(index.SearchRaw("flush", null, new RawFilter()));
-    }
-
-    [Fact]
-    public void Wikilinks_are_stored_as_outgoing_links()
-    {
-        Page("valkey", Header("Valkey") + "See [[incident-a]] and [[guide-b|guide]].\n");
-        var index = Open();
-        index.SyncAll();
-
-        Assert.Equal(
-            [new PageLink("valkey", "incident-a"), new PageLink("valkey", "guide-b")],
-            index.Links(["valkey"]));
+        Assert.Empty(index.SearchRaw("Valkey", null, new RawFilter()));
+        Assert.Single(index.SearchRaw("Dragonfly", null, new RawFilter()));
     }
 
     [Fact]
     public async Task Another_embedding_model_drops_stored_vectors()
     {
-        Page("valkey", Header("Valkey") + "Use Valkey.\n");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         index.Dispose();
         _indexes.Remove(index);
@@ -367,57 +278,89 @@ public sealed class SearchIndexTests : IDisposable
     [Fact]
     public void Corrupt_database_page_is_rebuilt_automatically()
     {
-        Page("valkey", Header("Valkey") + "Use Valkey for cache.\n");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for cache."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         index.Dispose();
         _indexes.Remove(index);
 
         var bytes = File.ReadAllBytes(Database);
-        // Corrupt data pages beyond the SQLite header/schema page.
         for (var i = Math.Min(bytes.Length - 1, 8192); i < bytes.Length; i++)
             bytes[i] = 0xFF;
         File.WriteAllBytes(Database, bytes);
 
         var recovered = Open();
-        recovered.SyncAll();
+        recovered.Sync();
 
-        Assert.Single(recovered.SearchPages("Valkey", null));
+        Assert.Single(recovered.SearchRaw("Valkey", null, new RawFilter()));
+    }
+
+    [Fact]
+    public void Schema_v2_database_is_rebuilt_to_v3_without_legacy_page_tables()
+    {
+        Transcript("workstation/claude/2026-10/s1", ("user", "Upgrade schema to v3 cleanly."));
+        Directory.CreateDirectory(Path.GetDirectoryName(Database)!);
+        using (var legacy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString()))
+        {
+            legacy.Open();
+            using var cmd = legacy.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE VIRTUAL TABLE pages_fts USING fts5 (header, body);
+                CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL);
+                INSERT INTO meta (key, value) VALUES ('schema', '2');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var upgraded = Open();
+        upgraded.Sync();
+        Assert.Single(upgraded.SearchRaw("schema", null, new RawFilter()));
+        upgraded.Dispose();
+        _indexes.Remove(upgraded);
+
+        using var check = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        check.Open();
+        using var schemaCmd = check.CreateCommand();
+        schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
+        Assert.Equal("3", (string?)schemaCmd.ExecuteScalar());
+        using var tablesCmd = check.CreateCommand();
+        tablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources')";
+        Assert.Equal(0L, (long)tablesCmd.ExecuteScalar()!);
     }
 
     [Fact]
     public async Task Rebuild_clears_vectors_for_changed_embedding_dimensions()
     {
-        Page("valkey", Header("Valkey") + "Use Valkey.\n");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         Assert.Equal(64, index.Dimensions);
 
-        var (pages, _) = index.Rebuild();
+        var transcripts = index.Rebuild();
 
-        Assert.Equal(1, pages);
+        Assert.Equal(1, transcripts);
         Assert.Null(index.Dimensions);
         Assert.Single(index.PendingEmbeds(10));
         await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray()), CancellationToken.None);
         Assert.Equal(3, index.Dimensions);
-        Assert.Single(index.SearchPages("zzz", [1, 0, 0]));
+        Assert.Single(index.SearchRaw("zzz", [1, 0, 0], new RawFilter()));
     }
 
     [Fact]
     public async Task ChunkStats_excludes_orphan_vectors_left_after_deletes_and_edits()
     {
-        Page("alpha", Header("Alpha") + "First page content.\n");
-        Page("beta", Header("Beta") + "Second page content.\n");
+        Transcript("workstation/claude/2026-10/alpha", ("user", "First transcript content."));
+        Transcript("workstation/claude/2026-10/beta", ("user", "Second transcript content."));
         var index = Open();
-        index.SyncAll();
+        index.Sync();
         await index.FillVectorsAsync(StubEmbed, CancellationToken.None);
         Assert.Equal((2, 2), index.ChunkStats());
 
-        // Delete alpha and edit beta without re-embedding: both old hashes stay in vectors as orphans.
-        File.Delete(_home.PathFor("context/pages/alpha.md"));
-        Page("beta", Header("Beta") + "Updated content not embedded yet.\n");
-        index.SyncAll();
+        File.Delete(_home.PathFor("raw/workstation/claude/2026-10/alpha.jsonl"));
+        Transcript("workstation/claude/2026-10/beta", ("user", "Updated content not embedded yet."));
+        index.Sync();
 
         var (embedded, total) = index.ChunkStats();
         Assert.Equal(1, total);

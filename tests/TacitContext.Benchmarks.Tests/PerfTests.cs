@@ -32,11 +32,12 @@ public sealed class PerfTests : IDisposable
         var scales = doc.RootElement.GetProperty("scales");
         Assert.Equal(1, scales.GetArrayLength());
         var first = scales[0];
-        Assert.True(first.GetProperty("pages").GetInt32() > 0);
+        Assert.False(first.TryGetProperty("pages", out _));
         Assert.True(first.GetProperty("transcripts").GetInt32() > 0);
         Assert.True(first.GetProperty("chunks").GetInt32() > 0);
         Assert.True(first.GetProperty("hybridAllocBytes").GetInt64() > 0);
         Assert.True(first.GetProperty("endToEndAllocBytes").GetInt64() > 0);
+        Assert.DoesNotContain("Pages", stdout.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

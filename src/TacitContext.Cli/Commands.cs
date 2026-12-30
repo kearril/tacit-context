@@ -322,11 +322,11 @@ internal sealed partial class Commands(CommandRunner run)
             result => Console.OutStyle.Ok($"Cleared {result.Removed} transcript{(result.Removed == 1 ? "" : "s")} ({result.Scope})."));
     });
 
-    /// <summary>Rebuild this machine's index, cache/index.db, from context/ and raw/.</summary>
+    /// <summary>Rebuild this machine's raw transcript index, cache/index.db, from raw/.</summary>
     /// <param name="json">Print the service's JSON.</param>
     [Command("reindex")]
     public Task<int> Reindex(bool json = false, CancellationToken cancellationToken = default) => run.WithService(async api =>
         run.Print<ReindexReply>(
             await run.SpinAsync("Rebuilding index...", json, () => api.PostAsync("reindex", cancellationToken)), json,
-            counts => Console.OutStyle.Ok($"Indexed {counts.Pages} pages and {counts.Transcripts} transcripts; vectors follow in the background.")));
+            counts => Console.OutStyle.Ok($"Indexed {counts.Transcripts} transcript{(counts.Transcripts == 1 ? "" : "s")}; vectors follow in the background.")));
 }

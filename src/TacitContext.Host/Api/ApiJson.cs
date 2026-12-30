@@ -3,7 +3,6 @@ using TacitContext.Core;
 using TacitContext.Core.Service;
 using TacitContext.Core.Settings;
 using TacitContext.Core.Transcripts;
-using TacitContext.Core.Writing;
 
 namespace TacitContext.Host.Api;
 
@@ -27,8 +26,6 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(SettingsSaved))]
 [JsonSerializable(typeof(RestartReply))]
 [JsonSerializable(typeof(ShutdownReply))]
-[JsonSerializable(typeof(PageSearchBody))]
-[JsonSerializable(typeof(PageSearchReply))]
 [JsonSerializable(typeof(RawSearchBody))]
 [JsonSerializable(typeof(RawFindBody))]
 [JsonSerializable(typeof(RawLocateBody))]
@@ -36,16 +33,15 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(PersonaReply))]
 [JsonSerializable(typeof(DomainRules))]
 [JsonSerializable(typeof(WorkstreamsReply))]
+[JsonSerializable(typeof(WorkstreamItem))]
 [JsonSerializable(typeof(WorkstreamDocument))]
-[JsonSerializable(typeof(WorkstreamBody))]
+[JsonSerializable(typeof(WorkstreamStatusBody))]
 [JsonSerializable(typeof(PagesReply))]
 [JsonSerializable(typeof(PageDocument))]
 [JsonSerializable(typeof(RawSessionsReply))]
 [JsonSerializable(typeof(RawLines))]
 [JsonSerializable(typeof(RawOutline))]
 [JsonSerializable(typeof(RawOutlineTurn))]
-[JsonSerializable(typeof(WriteResult))]
-[JsonSerializable(typeof(ContextGraph))]
 // Query parameters: the OpenAPI document reads their schemas from this context too, and a trimmed release has no other.
 [JsonSerializable(typeof(bool?))]
 [JsonSerializable(typeof(int?))]

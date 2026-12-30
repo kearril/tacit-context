@@ -217,7 +217,7 @@ export function WorkstreamsPage() {
   const setStatusMutation = useMutation({
     mutationFn: ({ targetName, nextStatus }: { readonly targetName: string; readonly nextStatus: WorkstreamStatus }) =>
       call(
-        api.PUT("/api/workstreams/{name}", {
+        api.PUT("/api/workstreams/{name}/status", {
           params: { path: { name: targetName } },
           body: { status: nextStatus },
         }),
@@ -228,8 +228,9 @@ export function WorkstreamsPage() {
       }
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
       void qc.invalidateQueries({ queryKey: queryKeys.workstream(targetName) });
+      void qc.invalidateQueries({ queryKey: queryKeys.pages });
+      void qc.invalidateQueries({ queryKey: queryKeys.pagePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 

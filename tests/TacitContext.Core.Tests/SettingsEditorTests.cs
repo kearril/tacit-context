@@ -63,7 +63,7 @@ public sealed class SettingsEditorTests : IDisposable
 
             """.ReplaceLineEndings("\n"), Text);
 
-        Save(new SettingsChanges(TopK: SettingsLoader.DefaultTopK, AbstainThreshold: Search.ContextSearch.DefaultAbstain));
+        Save(new SettingsChanges(TopK: SettingsLoader.DefaultTopK, AbstainThreshold: Search.RawSearch.DefaultAbstain));
 
         Assert.DoesNotContain("retrieval", Text, StringComparison.Ordinal);
         Assert.DoesNotContain("#", Text, StringComparison.Ordinal);

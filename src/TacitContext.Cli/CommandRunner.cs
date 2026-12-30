@@ -1,6 +1,5 @@
 using TacitContext.Core;
 using TacitContext.Core.Settings;
-using TacitContext.Core.Writing;
 
 namespace TacitContext.Cli;
 
@@ -49,19 +48,6 @@ internal sealed class CommandRunner(TacitOptions options, CliConsole console)
     {
         await using var spinner = TerminalSpinner.Start(console, label, enabled: !json);
         return await action();
-    }
-
-    /// <summary>A write's result: the message on stdout when written, else Error: on stderr.</summary>
-    public int Written(ServiceReply reply, bool json)
-    {
-        var result = reply.Read<WriteResult>();
-        if (json)
-            console.Out.WriteLine(reply.Json);
-        else if (result.Status == WriteStatus.Written)
-            console.Out.WriteLine(console.OutStyle.Ok(result.Message));
-        else
-            return Error(result.Message);
-        return result.Status == WriteStatus.Written ? 0 : 1;
     }
 
     /// <summary>Writes a failure or refusal message to stderr with a consistent Error: prefix and returns exit code 1.</summary>

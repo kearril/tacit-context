@@ -180,66 +180,129 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         using var refusedHost = await _local.SendAsync(host);
         Assert.Equal(HttpStatusCode.Forbidden, refusedHost.StatusCode);
 
-        using var text = await _local.PostAsync(Url("/api/workstreams"), new StringContent("{}", Encoding.UTF8, "text/plain"));
+        using var text = await _local.PostAsync(Url("/api/sync"), new StringContent("{}", Encoding.UTF8, "text/plain"));
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, text.StatusCode);
     }
 
     [Fact]
-    public async Task Pages_are_listed_and_read_from_disk()
+    public async Task Pages_list_supports_workstream_and_standalone_filters_and_page_detail_returns_links_and_backlinks()
     {
         var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
+        var wsDir = Path.Combine(_home.TacitHome, "context", "workstreams");
         Directory.CreateDirectory(pagesDir);
+        Directory.CreateDirectory(wsDir);
+
         File.WriteAllText(Path.Combine(pagesDir, "older.md"), "---\ntitle: Older note\nsummary: Older summary\nupdated: 2026-01-01\n---\n\nLine one.\nLine two.\n");
-        File.WriteAllText(Path.Combine(pagesDir, "newer.md"), "---\ntitle: Newer note\nsummary: Newer summary\nupdated: 2026-10-15\n---\n\nBody.\n");
-        File.WriteAllText(Path.Combine(pagesDir, "undated.md"), "---\ntitle: Undated note\nsummary: No date\n---\n\nBody.\n");
+        File.WriteAllText(Path.Combine(pagesDir, "newer.md"), "---\ntitle: Newer note\nsummary: Newer summary\nupdated: 2026-10-15\n---\n\nSee [[older]], [[newer]], [[missing]] and [[older]].\n");
+        File.WriteAllText(Path.Combine(pagesDir, "undated.md"), "---\ntitle: Undated note\nsummary: No date\n---\n\nStandalone body.\n");
+        File.WriteAllBytes(Path.Combine(pagesDir, "broken-utf8.md"), [0xFF, 0xFE, 0x00]);
+
+        File.WriteAllText(Path.Combine(wsDir, "done-ws.md"), "---\nstatus: done\nsummary: Done one\n---\n\n## References\n- [[older]]\n");
+        File.WriteAllText(Path.Combine(wsDir, "active-ws.md"), "---\nstatus: active\nsummary: Active one\n---\n\n## State\nUsing [[older]] and [[newer]].\n");
+        File.WriteAllText(Path.Combine(wsDir, "empty-ws.md"), "---\nstatus: paused\nsummary: Empty one\n---\n\n## State\nNo links.\n");
 
         var list = (await GetAsync("/api/pages"))["pages"]!.AsArray();
         Assert.Equal(["newer", "older", "undated"], list.Select(item => item!["slug"]!.GetValue<string>()));
         Assert.Equal("pages/older.md", list[1]!["path"]!.GetValue<string>());
         Assert.Equal("Older summary", list[1]!["summary"]!.GetValue<string>());
         Assert.Equal(8, list[1]!["lines"]!.GetValue<int>());
+        Assert.Equal(["active-ws", "done-ws"], list[1]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
+        Assert.Equal(["active", "done"], list[1]!["workstreams"]!.AsArray().Select(w => w!["status"]!.GetValue<string>()));
         Assert.Null(list[2]!["updated"]);
+        Assert.Empty(list[2]!["workstreams"]!.AsArray());
 
-        var limited = (await GetAsync("/api/pages?limit=2"))["pages"]!.AsArray();
-        Assert.Equal(["newer", "older"], limited.Select(item => item!["slug"]!.GetValue<string>()));
+        var byWs = (await GetAsync("/api/pages?ws=active-ws"))["pages"]!.AsArray();
+        Assert.Equal(["newer", "older"], byWs.Select(item => item!["slug"]!.GetValue<string>()));
 
-        using var badLimit = await _local.GetAsync(Url("/api/pages?limit=0"));
-        Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+        var emptyWs = (await GetAsync("/api/pages?ws=empty-ws"))["pages"]!.AsArray();
+        Assert.Empty(emptyWs);
 
-        var page = (await GetAsync("/api/pages/older"))["text"]!.GetValue<string>();
-        Assert.Contains("Line one.", page, StringComparison.Ordinal);
+        var standalone = (await GetAsync("/api/pages?standalone=true"))["pages"]!.AsArray();
+        Assert.Equal(["undated"], standalone.Select(item => item!["slug"]!.GetValue<string>()));
+
+        using var conflict = await _local.GetAsync(Url("/api/pages?ws=active-ws&standalone=true"));
+        Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);
+
+        using var missingWs = await _local.GetAsync(Url("/api/pages?ws=no-such-ws"));
+        Assert.Equal(HttpStatusCode.NotFound, missingWs.StatusCode);
+
+        var newer = await GetAsync("/api/pages/newer");
+        Assert.Equal("Newer note", newer["title"]!.GetValue<string>());
+        Assert.Equal("Newer summary", newer["summary"]!.GetValue<string>());
+        Assert.Equal("2026-10-15", newer["updated"]!.GetValue<string>());
+        var newerLink = Assert.Single(newer["links"]!.AsArray())!;
+        Assert.Equal("older", newerLink["slug"]!.GetValue<string>());
+        Assert.Equal("Older note", newerLink["title"]!.GetValue<string>());
+
+        var older = await GetAsync("/api/pages/older");
+        Assert.Contains("Line one.", older["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Empty(older["links"]!.AsArray());
+        Assert.Equal(["active-ws", "done-ws"], older["referencedBy"]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
+        var backlinkPage = Assert.Single(older["referencedBy"]!["pages"]!.AsArray())!;
+        Assert.Equal("newer", backlinkPage["slug"]!.GetValue<string>());
 
         using var missing = await _local.GetAsync(Url("/api/pages/missing"));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [Fact]
-    public async Task Workstreams_are_created_updated_listed_and_refused_when_invalid()
+    public async Task Workstreams_read_and_status_endpoint_validates_repairs_and_is_idempotent()
     {
-        var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
+        var contextDir = Path.Combine(_home.TacitHome, "context");
+        var pagesDir = Path.Combine(contextDir, "pages");
+        var wsDir = Path.Combine(contextDir, "workstreams");
         Directory.CreateDirectory(pagesDir);
+        Directory.CreateDirectory(wsDir);
         File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n");
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "done-ws", summary = "Done one" })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/done-ws", new { status = "done", log = "Finished." })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "paused-ws", summary = "Paused one" })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/paused-ws", new { status = "paused" })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "active-ws", summary = "Active one", state = "See [[cache|Cache]] and [[missing]]." })).Status);
+        File.WriteAllText(Path.Combine(wsDir, "done-ws.md"), "---\nstatus: done\nsummary: Done one\n---\n\n## Log\n- 2026-10-15 (workstation): Finished.\n");
+        File.WriteAllText(Path.Combine(wsDir, "paused-ws.md"), "---\nstatus: paused\nsummary: Paused one\n---\n\n## State\nWaiting.\n");
+        File.WriteAllText(Path.Combine(wsDir, "active-ws.md"), "---\nstatus: active\nsummary: Active one\n---\n\n## State\nSee [[cache|Cache]] and [[missing]].\n");
+        File.WriteAllText(Path.Combine(wsDir, "broken-status.md"), "---\nstatus: bogus\nsummary: Keep this summary\n---\n\n## State\nExact body line.\n");
+        File.WriteAllText(Path.Combine(wsDir, "extra-key.md"), "---\nstatus: active\nextra: nope\n---\n\n## State\nMalformed.\n");
+        File.WriteAllBytes(Path.Combine(wsDir, "bad-utf8.md"), [0xFF, 0xFE]);
 
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "active-ws", summary = "Dup" })).Status);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/missing", new { log = "Hi" })).Status);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { })).Status);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { status = "bogus" })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "legacy-ws", summary = "x", confirmNoSecret = true })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { log = "x", confirmNoSecret = true })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws", new { log = "DB_PASSWORD=hunter22" })).Status);
+        var list = (await GetAsync("/api/workstreams"))["workstreams"]!.AsArray();
+        Assert.Equal(["active-ws", "extra-key", "paused-ws", "done-ws", "broken-status"], list.Select(item => item!["name"]!.GetValue<string>()));
 
-        Assert.Contains("(workstation): Finished.", (await GetAsync("/api/workstreams/done-ws"))["text"]!.GetValue<string>(), StringComparison.Ordinal);
         var active = await GetAsync("/api/workstreams/active-ws");
+        Assert.Equal("active", active["status"]!.GetValue<string>());
+        Assert.Equal("Active one", active["summary"]!.GetValue<string>());
         var referenced = Assert.Single(active["referencedPages"]!.AsArray())!;
         Assert.Equal(("cache", "pages/cache.md", "Cache Guide", "Valkey setup"),
             (referenced["slug"]!.GetValue<string>(), referenced["path"]!.GetValue<string>(), referenced["title"]!.GetValue<string>(), referenced["summary"]!.GetValue<string>()));
-        var list = (await GetAsync("/api/workstreams"))["workstreams"]!.AsArray();
-        Assert.Equal(["active-ws", "paused-ws", "done-ws"], list.Select(item => item!["name"]!.GetValue<string>()));
+
+        var (okStatus, okBody) = await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "paused" });
+        Assert.Equal(HttpStatusCode.OK, okStatus);
+        Assert.Equal("paused", okBody["status"]!.GetValue<string>());
+        Assert.Equal("Active one", okBody["summary"]!.GetValue<string>());
+        Assert.DoesNotContain("active-ws:", File.ReadAllText(Path.Combine(_home.UserHome, "CLAUDE.md")), StringComparison.Ordinal);
+
+        var commitsBefore = TestHome.Git(contextDir, "rev-list", "--count", "HEAD").Trim();
+        var (idempotentStatus, _) = await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "paused" });
+        Assert.Equal(HttpStatusCode.OK, idempotentStatus);
+        Assert.Equal(commitsBefore, TestHome.Git(contextDir, "rev-list", "--count", "HEAD").Trim());
+
+        var (repairStatus, repairBody) = await SendAsync(HttpMethod.Put, "/api/workstreams/broken-status/status", new { status = "active" });
+        Assert.Equal(HttpStatusCode.OK, repairStatus);
+        Assert.Equal("active", repairBody["status"]!.GetValue<string>());
+        var repairedText = File.ReadAllText(Path.Combine(wsDir, "broken-status.md"));
+        Assert.Contains("status: active\nsummary: Keep this summary\n", repairedText, StringComparison.Ordinal);
+        Assert.Contains("Exact body line.", repairedText, StringComparison.Ordinal);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "bogus" })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "active", extra = true })).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Put, "/api/workstreams/missing/status", new { status = "active" })).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/extra-key/status", new { status = "done" })).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/bad-utf8/status", new { status = "done" })).Status);
+
+        using var deletedSearch = await _local.PostAsync(Url("/api/pages/search"), Json(new { query = "cache" }));
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, deletedSearch.StatusCode);
+        using var deletedGraph = await _local.GetAsync(Url("/api/graph"));
+        Assert.Equal(HttpStatusCode.NotFound, deletedGraph.StatusCode);
+        using var deletedWsPost = await _local.PostAsync(Url("/api/workstreams"), Json(new { name = "x", summary = "y" }));
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, deletedWsPost.StatusCode);
+        using var deletedWsPut = await _local.PutAsync(Url("/api/workstreams/active-ws"), Json(new { status = "done" }));
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, deletedWsPut.StatusCode);
     }
 
     [Fact]
@@ -318,20 +381,8 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     }
 
     [Fact]
-    public async Task Page_and_raw_search_and_find_answer_separately_and_validate_inputs()
+    public async Task Raw_search_and_find_answer_and_validate_inputs()
     {
-        var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
-        Directory.CreateDirectory(pagesDir);
-        File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache\nsummary: Valkey cache decision\nupdated: 2026-10-15\n---\n\nUse Valkey for the cache.\n");
-        _service.Index.SyncPage("cache");
-
-        var (pageStatus, pageAnswer) = await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey cache" });
-        Assert.Equal(HttpStatusCode.OK, pageStatus);
-        Assert.Equal("cache", pageAnswer["items"]![0]!["slug"]!.GetValue<string>());
-        Assert.Equal("pages/cache.md", pageAnswer["items"]![0]!["path"]!.GetValue<string>());
-        Assert.Equal(1, pageAnswer["totalMatches"]!.GetValue<int>());
-        Assert.Contains("pages/cache.md#L7-7", pageAnswer["text"]!.GetValue<string>(), StringComparison.Ordinal);
-
         var (rawStatus, rawAnswer) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
         Assert.Equal(HttpStatusCode.OK, rawStatus);
         var rawItem = rawAnswer["items"]![0]!.AsObject();
@@ -347,7 +398,6 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         var (nullSortStatus, _) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40", sort = (string?)null });
         Assert.Equal(HttpStatusCode.OK, nullSortStatus);
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = " " })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = " " })).Status);
         var (badFindStatus, badFindBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line", sort = "foo" });
         Assert.Equal(HttpStatusCode.BadRequest, badFindStatus);
@@ -632,12 +682,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     [Fact]
     public async Task A_configured_model_that_does_not_answer_notes_degraded_searches()
     {
-        var pagesDir = Path.Combine(_home.TacitHome, "context", "pages");
-        Directory.CreateDirectory(pagesDir);
-        File.WriteAllText(Path.Combine(pagesDir, "cache.md"), "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-10-15\n---\n\nUse Valkey for the cache.\n");
-        _service.Index.SyncPage("cache");
-
-        var search = await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "Valkey cache" });
+        var search = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
 
         Assert.Equal(HttpStatusCode.OK, search.Status);
         var notes = search.Body["notes"]!.AsArray().Select(note => note!.GetValue<string>()).ToList();
@@ -653,6 +698,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/raw/scan", new { dryRun = true })).Status);
         var reindex = await SendAsync(HttpMethod.Post, "/api/reindex", new { });
         Assert.Equal(1, reindex.Body["transcripts"]!.GetValue<int>());
+        Assert.False(reindex.Body.AsObject().ContainsKey("pages"));
     }
 
     [Fact]
@@ -693,9 +739,9 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
     [Fact]
     public async Task A_body_without_a_required_field_is_a_bad_request()
     {
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/pages/search", new { })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, "/api/raw/search", new { })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/settings", new { })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/app/status", new { })).Status);
     }
 
     [Fact]
@@ -781,7 +827,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
             """{"ts":"2026-12-20T09:01:10Z","role":"assistant","text":"Turn 2 answer"}""",
         };
         File.WriteAllText(sessionPath, string.Join('\n', rawLines) + "\n");
-        _service.Index.SyncLayer(TacitContext.Core.Search.Layers.Raw);
+        _service.Index.Sync();
 
         // GET /api/raw/lines returns lossless raw JSONL lines (zero truncation at HTTP layer).
         var linesReply = await GetAsync($"/api/raw/lines?id={Uri.EscapeDataString(sessionId)}");
@@ -861,7 +907,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
             {"ts":"2026-12-12T09:00:00Z","role":"meta","title":"Second candidate","cwd":"/work/my-app"}
             {"ts":"2026-12-12T09:00:00Z","role":"user","text":"Beta topic"}
             """);
-        _service.Index.SyncLayer(TacitContext.Core.Search.Layers.Raw);
+        _service.Index.Sync();
 
         // Force both sessions to share an 8-char hash prefix in cache/index.db to exercise 409 Conflict over HTTP.
         var hash1 = TacitContext.Core.Configuration.ContentHash.Of(s1);
@@ -910,28 +956,19 @@ public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : Tacit
         """;
 
     [Fact]
-    public async Task Searches_fall_back_to_full_text_while_reads_and_workstream_writes_still_answer()
+    public async Task Searches_fall_back_to_full_text_while_reads_and_workstream_status_still_answer()
     {
-        var pagePath = Path.Combine(_home.TacitHome, "context", "pages", "cache.md");
-        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
-        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Cache notes\nupdated: 2026-10-30\n---\n\nDetails on line 40.\n");
-        _service.Index.SyncPage("cache");
+        var wsPath = Path.Combine(_home.TacitHome, "context", "workstreams", "app.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(wsPath)!);
+        File.WriteAllText(wsPath, "---\nstatus: active\nsummary: Shipped.\n---\n\n## State\nReady.\n");
 
-        var fallbacks = new[]
-        {
-            await SendAsync(HttpMethod.Post, "/api/pages/search", new { query = "line 40" }),
-            await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" }),
-        };
-
-        foreach (var (status, body) in fallbacks)
-        {
-            Assert.Equal(HttpStatusCode.OK, status);
-            Assert.True(body["items"]!.AsArray().Count >= 1);
-            Assert.Null(body["items"]![0]!["probability"]);
-            var notes = body["notes"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
-            Assert.Contains("Note: full-text only (embedding model not configured).", notes);
-            Assert.Contains("Note: unranked (decision model not configured).", notes);
-        }
+        var (status, body) = await SendAsync(HttpMethod.Post, "/api/raw/search", new { query = "line 40" });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(body["items"]!.AsArray().Count >= 1);
+        Assert.Null(body["items"]![0]!["probability"]);
+        var notes = body["notes"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Contains("Note: full-text only (embedding model not configured).", notes);
+        Assert.Contains("Note: unranked (decision model not configured).", notes);
 
         var (findStatus, findBody) = await SendAsync(HttpMethod.Post, "/api/raw/find", new { query = "line 40" });
         Assert.Equal(HttpStatusCode.OK, findStatus);
@@ -946,19 +983,13 @@ public sealed class UnconfiguredModelsTests(SeededRepoTemplate template) : Tacit
         Assert.Empty(locateBody["notes"]!.AsArray());
         Assert.Null(locateBody["items"]![0]!["probability"]);
 
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/workstreams", new { name = "app", summary = "Shipped." })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/app", new { log = "Done." })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, "/api/workstreams/app/status", new { status = "paused" })).Status);
 
         var service = await GetAsync("/api/status");
         Assert.Null(service["embedding"]);
         Assert.Null(service["decision"]);
         Assert.NotNull(service["context"]);
         Assert.Equal(0, service["generation"]!.GetValue<int>());
-        var graph = await GetAsync("/api/graph");
-        var graphNodes = graph["nodes"]!.AsArray();
-        Assert.Contains(graphNodes, node => node!["id"]!.GetValue<string>() == "ws:app");
-        Assert.Contains(graphNodes, node => node!["kind"]!.GetValue<string>() == "raw");
-        Assert.Empty(graph["edges"]!.AsArray());
         await GetAsync("/api/persona");
         await GetAsync("/api/settings");
     }

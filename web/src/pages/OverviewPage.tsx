@@ -94,7 +94,7 @@ export function OverviewPage() {
 
   function handleReindex() {
     reindexMutation.mutate(undefined, {
-      onSuccess: (result) => toast.success(copy.about.reindexDone(result.pages, result.transcripts)),
+      onSuccess: (result) => toast.success(copy.about.reindexDone(result.transcripts)),
       onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
     });
   }

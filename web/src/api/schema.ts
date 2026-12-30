@@ -1093,75 +1093,7 @@ export interface paths {
             };
         };
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["WorkstreamBody"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["WriteResult"];
-                    };
-                };
-                /** @description Bad Request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Unsupported Media Type */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Unprocessable Entity */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["WriteResult"];
-                    };
-                };
-                /** @description Internal Server Error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-            };
-        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1224,6 +1156,22 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workstreams/{name}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
         put: {
             parameters: {
                 query?: never;
@@ -1235,7 +1183,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["WorkstreamBody"];
+                    "application/json": components["schemas"]["WorkstreamStatusBody"];
                 };
             };
             responses: {
@@ -1245,7 +1193,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["WriteResult"];
+                        "application/json": components["schemas"]["WorkstreamItem"];
                     };
                 };
                 /** @description Bad Request */
@@ -1259,6 +1207,15 @@ export interface paths {
                 };
                 /** @description Forbidden */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1281,7 +1238,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["WriteResult"];
+                        "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
                 /** @description Internal Server Error */
@@ -1312,7 +1269,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    limit?: number;
+                    ws?: string;
+                    standalone?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -1347,6 +1305,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiFailure"];
                     };
                 };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiFailure"];
+                    };
+                };
                 /** @description Internal Server Error */
                 500: {
                     headers: {
@@ -1360,81 +1327,6 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/pages/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["PageSearchBody"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["PageSearchReply"];
-                    };
-                };
-                /** @description Bad Request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Unsupported Media Type */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Internal Server Error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-            };
-        };
         delete?: never;
         options?: never;
         head?: never;
@@ -1988,59 +1880,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/graph": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ContextGraph"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-                /** @description Internal Server Error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ApiFailure"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2094,10 +1933,6 @@ export interface components {
             captured: boolean;
             capture?: null | components["schemas"]["CaptureRunStatus"];
         };
-        ContextGraph: {
-            nodes: components["schemas"]["GraphNode"][];
-            edges: components["schemas"]["GraphEdge"][];
-        };
         ContextStatus: {
             /** Format: int32 */
             pages: number;
@@ -2116,23 +1951,6 @@ export interface components {
             domain: string;
             trigger: null | string;
             sections: components["schemas"]["RuleGroup"][];
-        };
-        GraphEdge: {
-            source: string;
-            target: string;
-        };
-        GraphNode: {
-            id: string;
-            kind: string;
-            slug: string;
-            title: string;
-            summary: string;
-            status: null | string;
-            /** Format: date */
-            updated: null | string;
-            client?: null | string;
-            /** Format: int32 */
-            entries?: null | number;
         };
         LatestRelease: {
             latestVersion: string;
@@ -2179,9 +1997,19 @@ export interface components {
             model: string;
             key: null | components["schemas"]["SecretSource"];
         };
+        PageBacklinks: {
+            workstreams: components["schemas"]["PageWorkstreamBacklink"][];
+            pages: components["schemas"]["PageLinkRef"][];
+        };
         PageDocument: {
             slug: string;
             text: string;
+            title: string;
+            summary: string;
+            /** Format: date */
+            updated: null | string;
+            links: components["schemas"]["PageLinkRef"][];
+            referencedBy: components["schemas"]["PageBacklinks"];
         };
         PageItem: {
             slug: string;
@@ -2192,37 +2020,24 @@ export interface components {
             updated: null | string;
             /** Format: int32 */
             lines: number;
+            workstreams: components["schemas"]["PageWorkstreamRef"][];
         };
-        PageSearchBody: {
-            query: string;
-            /** Format: int32 */
-            limit?: null | number;
-        };
-        PageSearchHit: {
+        PageLinkRef: {
             slug: string;
-            path: string;
-            /** Format: int32 */
-            lineFrom: null | number;
-            /** Format: int32 */
-            lineTo: null | number;
             title: string;
             summary: string;
-            /** Format: date */
-            updated: null | string;
-            match: string;
-            links: string[];
-            /** Format: double */
-            probability: null | number;
-        };
-        PageSearchReply: {
-            items: components["schemas"]["PageSearchHit"][];
-            /** Format: int32 */
-            totalMatches: number;
-            notes: string[];
-            text: string;
         };
         PagesReply: {
             pages: components["schemas"]["PageItem"][];
+        };
+        PageWorkstreamBacklink: {
+            name: string;
+            status: string;
+            summary: string;
+        };
+        PageWorkstreamRef: {
+            name: string;
+            status: string;
         };
         PersonaReply: {
             text: string;
@@ -2378,8 +2193,6 @@ export interface components {
         };
         ReindexReply: {
             /** Format: int32 */
-            pages: number;
-            /** Format: int32 */
             transcripts: number;
         };
         /** @enum {unknown} */
@@ -2529,7 +2342,7 @@ export interface components {
          */
         SyncTarget: "all" | "context" | "raw";
         /** @enum {unknown} */
-        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "RawIdAmbiguous" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
+        TacitError: "ContextDirectoryNotEmpty" | "ConflictsWithConfig" | "NotInitialized" | "ConfigInvalid" | "MarkersBroken" | "FileNotUtf8" | "GitFailed" | "RequestInvalid" | "FileSystemFailed" | "InternalFailure" | "ConfigChanged" | "LogDateNotFound" | "ContextNotFound" | "ContextInvalid" | "RawIdAmbiguous" | "ApiOriginRefused" | "ApiHostRefused" | "ApiContentTypeRefused" | "ApiSourceRefused" | "SettingNotEditable" | "UpdateCheckUnreachable" | "UpdateCheckRefused" | "UpdateCheckUnrecognized";
         TacitFiles: {
             home: string;
             config: string;
@@ -2571,17 +2384,10 @@ export interface components {
             redactions: number;
             clients: components["schemas"]["ClientScanResult"][];
         };
-        WorkstreamBody: {
-            name?: null | string;
-            status?: null | string;
-            summary?: null | string;
-            background?: null | string;
-            conventions?: null | string;
-            state?: null | string;
-            log?: null | string;
-        };
         WorkstreamDocument: {
             name: string;
+            status: string;
+            summary: string;
             text: string;
             referencedPages: components["schemas"]["ReferencedPage"][];
         };
@@ -2593,12 +2399,9 @@ export interface components {
         WorkstreamsReply: {
             workstreams: components["schemas"]["WorkstreamItem"][];
         };
-        WriteResult: {
-            status: components["schemas"]["WriteStatus"];
-            message: string;
+        WorkstreamStatusBody: {
+            status: string;
         };
-        /** @enum {unknown} */
-        WriteStatus: "written" | "refused";
     };
     responses: never;
     parameters: never;

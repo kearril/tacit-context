@@ -28,6 +28,8 @@ internal enum TacitError
 
     ContextNotFound,
 
+    ContextInvalid,
+
     RawIdAmbiguous,
 
     ApiOriginRefused,

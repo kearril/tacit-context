@@ -106,7 +106,7 @@ internal sealed class ConfigFile
         Add(sections, "models", Section(("embedding", ModelNode(Embedding)), ("decision", ModelNode(Decision))));
         Add(sections, "retrieval", Section(
             ("topK", Number(TopK, SettingsLoader.DefaultTopK)),
-            ("abstainThreshold", Fraction(AbstainThreshold, Search.ContextSearch.DefaultAbstain))));
+            ("abstainThreshold", Fraction(AbstainThreshold, Search.RawSearch.DefaultAbstain))));
         if (sections.Count == 0)
             return "";
 

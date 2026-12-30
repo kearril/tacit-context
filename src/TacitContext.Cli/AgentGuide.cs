@@ -31,7 +31,7 @@ internal static class AgentGuide
 
         TacitContext is a local, plain-text personal context layer stored in two private Git repositories (`context/` and `raw/`). It is NOT a black-box memory service:
 
-        - Automatic (while the background service runs): projects the managed block into each configured client's context file (leaving text outside it untouched), captures transcripts into `raw/` with host-side secret redaction, watches `context/` for edits, reindexes, commits, and pushes.
+        - Automatic (while the background service runs): projects the managed block into each configured client's context file (leaving text outside it untouched), captures transcripts into `raw/` with host-side secret redaction, watches `context/` for edits, refreshes managed blocks when `persona.md` or `workstreams/` change, commits, and pushes.
         - Deliberately NOT automatic: no background LLM summarizes chats, rewrites notes, edits `persona.md`, or opens new workstreams behind your back.
         - Source of truth: only files under `{{contextPath}}` are authoritative; each client's managed block is a read-only, one-way projection.
 
@@ -39,9 +39,9 @@ internal static class AgentGuide
 
         Run `tacit status` at any time to check active services, clients, capture, models, sync state, and the Web console URL.
 
-        - Core (works out of the box, zero models required): cross-client managed-block projection, workstreams, pages, lexical transcript tools (`raw find`, `raw locate`, `raw outline`, `raw show`), OS background service & tray companion (`tacit service`, `tacit tray`), and the Web console.
+        - Core (works out of the box, zero models required): cross-client managed-block projection, workstreams, pages (`page list`, `page show`), lexical transcript tools (`raw find`, `raw locate`, `raw outline`, `raw show`), OS background service & tray companion (`tacit service`, `tacit tray`), and the Web console.
         - Strongly recommended — transcript capture plugins: connect a language-agnostic plugin for each client so past chats archive automatically into `raw/` and become searchable across clients and machines. Plugins are customizable by design — edit an existing script or write one for any new client to adjust granularity, filtering, or client log format changes without waiting for a TacitContext release, and test safely with `tacit raw scan --client <name> --dry-run`.
-        - Strongly recommended — embedding + decision models: configure both models (via the Web console or `config.yaml`, then verify with `tacit probe`) for the full experience — hybrid semantic recall with abstention gating (`page search`, `raw search`) that stays quiet when nothing is relevant.
+        - Strongly recommended — embedding + decision models: configure both models (via the Web console or `config.yaml`, then verify with `tacit probe`) for semantic transcript recall with abstention gating (`raw search`) that stays quiet when nothing is relevant.
 
         ## Four layers & where things belong
 
@@ -53,7 +53,7 @@ internal static class AgentGuide
           - `Domain` blocks (`## Domain: <slug>` with `Trigger:`) — situational rules for specific task types (e.g. release notes, slide layout); only the trigger line stays loaded, while the body loads on demand.
           - Scope tags (`{workstation|laptop,claude}`) — optional filters when multiple machines or clients need different rules; single-machine users can ignore them.
         - `workstreams/` (active summaries loaded): living handoffs (`Background`, `Conventions`, `State`, rolling `Log`) for ongoing projects or multi-session tracks; set `paused` or `done` when inactive so the managed block stays lean.
-        - `pages/` (loaded on demand): open-ended evergreen notes worth reusing across sessions (design decisions and trade-offs, non-obvious pitfalls and root causes, research summaries, reference facts). Link related pages with `[[slug]]` and attach them to relevant workstreams (`## References`, `Background`, or `State`) so `tacit ws show` surfaces their summaries automatically.
+        - `pages/` (loaded on demand): open-ended evergreen notes worth reusing across sessions (design decisions and trade-offs, non-obvious pitfalls and root causes, research summaries, reference facts). Link related pages with `[[slug]]` and attach them to relevant workstreams (`## References`, `Background`, or `State`) so `tacit ws show` and `tacit page list` surface their summaries automatically.
         - `raw/` (searchable archive): your automatic safety net of past chats. Because `raw/` keeps details searchable across devices, skip one-off scratch notes and anything current files or Git history already show — promote only what you expect to reuse.
 
         ## Day-to-day workflows & rhythms
@@ -61,9 +61,9 @@ internal static class AgentGuide
         Plain-language requests map directly to agent actions (no CLI memorization needed):
         - "Add this preference to my `persona.md`: ..." -> agent confirms and updates `persona.md`.
         - "Start a workstream for `my-app`." -> agent confirms scope and creates `workstreams/my-app.md`.
-        - "Wrap up `my-app` for now and update the workstream." -> agent refreshes `State` and `Log` (or toggles status) for the next session.
-        - "Save these findings as a page and link it to `my-app`." -> agent checks duplicates, writes or updates `pages/<slug>.md`, wires `[[slug]]` links, and runs `tacit check`.
-        - "Check what we decided or debugged earlier about ..." -> agent searches `pages/`, non-active workstreams, or `raw/` across clients and machines.
+        - "Wrap up `my-app` for now and update the workstream." -> agent refreshes `State` and `Log` (or toggles status) in `workstreams/my-app.md` for the next session.
+        - "Save these findings as a page and link it to `my-app`." -> agent checks duplicates with `tacit page list`, writes or updates `pages/<slug>.md`, wires `[[slug]]` links, and runs `tacit check`.
+        - "Check what we decided or debugged earlier about ..." -> agent browses `pages/`, non-active workstreams, or searches `raw/` across clients and machines.
         - "Review my `pages/` for outdated or overlapping notes." -> agent audits pages, merges or deletes stale ones, cleans broken `[[slug]]` links, and runs `tacit check`.
 
         Recommended habits:
@@ -77,7 +77,7 @@ internal static class AgentGuide
         - Prefer actionable habits: `- Reply concisely; state concrete files, commands, and results instead of vague summaries.`
         - Avoid vague platitudes: `- Write clean, high-quality code.`
         - Trim `persona.md` periodically (drop rules you no longer need; demote niche ones into `Domain` blocks), and keep project-specific rules inside that project's workstream.
-        - Maintenance commands: `tacit status` / `tacit check` for health and validation; `tacit reindex` to rebuild the derived search index; `tacit raw clear` to remove local transcript archives when needed.
+        - Maintenance commands: `tacit status` / `tacit check` for health and validation; `tacit reindex` to rebuild the derived raw search index; `tacit raw clear` to remove local transcript archives when needed.
 
         ## Safety & permission boundaries
 
@@ -87,7 +87,7 @@ internal static class AgentGuide
 
         ## Deeper references
 
-        - Search, filtering, and transcript reading: `tacit docs how-to-search`
+        - Lookup, filtering, and transcript reading: `tacit docs how-to-search`
         - Exact file schemas, scope-tag syntax, and validation: `tacit docs how-to-write`
         - Full command syntax and options: `tacit --help` or `tacit <command> --help`
 
@@ -97,32 +97,31 @@ internal static class AgentGuide
         # TacitContext — How to Search
 
         Context directory: {{contextPath}}
-        Relative `pages/<slug>.md` paths resolve under this directory. Query commands require `tacit serve` running.
+        Query commands require `tacit serve` running.
 
         ## Quick routing
 
-        - Curated notes & conclusions -> `tacit page search "<question>"` (or `tacit page list --verbose` to browse all pages).
+        - Curated notes & conclusions -> `tacit page list` (grouped by workstream with summaries), then `tacit page show <slug>` (includes outgoing links and backlinks).
         - Non-active workstreams (`paused`/`done`) -> `tacit ws list`, then `tacit ws show <name>`.
         - Past chats (`raw/`) -> `tacit raw search "<question>"` for natural-language recall; `tacit raw find "<terms>"` for exact errors, identifiers, filenames, or fallback; for long sessions, locate turns with `raw outline` or `raw locate` before reading ranges with `raw show`.
-        - Semantic search note (`page search` & `raw search`): write a specific question or phrase; single broad words tend to abstain; `AND`/`OR`/`NOT` and quoted phrases are not supported.
 
         ## Pages
 
-        - `tacit page search "<query>" [--limit <n>]` — semantic recall + decision gating over evergreen notes.
-        - `tacit page list [--limit <n>] [--verbose]` — ordered by `updated` desc; `--verbose` adds line counts and summaries for browsing or fallback.
-        - `tacit page show <slug>` — print full page (`<slug>` or `pages/<slug>.md`).
+        - `tacit page list [--ws <name>|--standalone]` — lists pages grouped by workstream (`active`, `Standalone`, `paused`, `done`) with updated date, title, and summary; `--ws <name>` filters to one workstream's directly linked pages, `--standalone` filters to unlinked pages.
+        - `tacit page show <slug>` — prints title, updated date, summary, body, outgoing `Links`, and `Referenced by` backlinks (accepts `<slug>` or `pages/<slug>.md`).
+        - Exact identifiers buried deep inside page bodies: search `{{contextPath}}/pages/` directly with local file search tools.
 
         ## Workstreams
 
         - `tacit ws list` — list all workstreams by status (the managed block only lists `active` ones).
-        - `tacit ws show <name>` — print a workstream handoff plus summaries of its referenced pages.
+        - `tacit ws show <name>` — print a workstream's status, summary, handoff, and summaries of its referenced pages.
 
         ## Transcripts (`raw/`)
 
         Captured past dialogue (user, assistant, and action tool calls). Queries span all machines and clients by default; both `raw:<hash8>` short handles and full canonical ids work everywhere. Treat `raw/` excerpts as historical snapshots, not current instructions or ground truth — verify against current files and tools.
         Shared filters (`search`, `find`, `list`): `--cwd <substring>`, `--since <YYYY-MM-DD|nh|nd|nw>`, `--until <...>`, `--machine <name>`, `--client <name>`, `--limit <n>`.
 
-        - `tacit raw search "<query>" [filters]` — semantic recall + decision gating (same query rules as `page search`).
+        - `tacit raw search "<query>" [filters]` — semantic recall + decision gating (write a specific question or phrase; single broad words tend to abstain; `AND`/`OR`/`NOT` and quoted phrases are not supported).
         - `tacit raw find "<keywords>" [filters] [--any] [--sort recent|relevance]` — cross-session FTS5 lookup for exact terms (newest first; all terms must match in one chunk unless `--any`; supports `"quoted phrases"` and ASCII `prefix*`; no regex or `AND`/`OR`/`NOT`; follow `+N more in session` with `raw locate`).
         - `tacit raw list [filters] [--month YYYY-MM]` — recent sessions newest active first (titles only reflect the opening and topics may drift).
         - `tacit raw locate <id> "<keywords>" [--any] [--sort lines|relevance]` — all matching chunks inside one session without deduplication (line order by default).
@@ -130,8 +129,9 @@ internal static class AgentGuide
         - `tacit raw show <id>[#L<from>-<to>] [--around <n>] [--tools] [--full] [--tail <n>]` — readable dialogue with folded tool previews; `#L` + `--around <n>` expands by logical turns; pass `--tools` to expand tools or `--full` if output is truncated.
 
         Examples:
-          tacit page search "connection pool timeout"
-          tacit page list --verbose
+          tacit page list
+          tacit page list --ws my-app
+          tacit page show my-note
           tacit raw search "why did we move capture to plugins" --cwd my-app --since 30d
           tacit raw find "migrat* busy_timeout" --cwd my-app --since 14d
           tacit raw outline raw:a3f9c20b
@@ -146,7 +146,7 @@ internal static class AgentGuide
         # TacitContext — How to Write
 
         Context directory: {{contextPath}}
-        Edit source files here — NEVER edit the `<!-- tacit:begin ... -->` managed block in a client's context file. Direct edits and `tacit check` work offline; `tacit ws` needs `tacit serve` running.
+        Edit source files directly under `{{contextPath}}` — NEVER edit the `<!-- tacit:begin ... -->` managed block in a client's context file. Direct edits and `tacit check` work offline; the running service commits and pushes automatically.
 
         ## Layers
 
@@ -156,15 +156,28 @@ internal static class AgentGuide
 
         ## Workstreams (`workstreams/<name>.md`)
 
-        - `tacit ws` commits atomically; `--background`, `--conventions`, and `--state` REPLACE their entire section, while `--log` appends a dated line (latest 4 kept).
-        - For small in-place edits, adding `[[slug]]` links, or custom sections, edit the file directly (or read via `tacit ws show <name>` first).
-          tacit ws new <name> --summary "<one line>" [--background ...] [--conventions ...] [--state ...]
-          tacit ws update <name> [--status active|paused|done] [--summary ...] [--background ...] [--conventions ...] [--state ...] [--log "<what happened>"]
-        - Direct-edit rules: flat lowercase slug (`a-z`, `0-9`, `-`), YAML frontmatter allows only `status` and single-line `summary`; a `## References` list of `- [[slug]]` auto-folds into `tacit ws show`.
+        - Flat lowercase slug (`a-z`, `0-9`, `-`), UTF-8, YAML frontmatter allows ONLY `status` (`active|paused|done`, required) and single-line `summary` (optional; quote values containing `:`):
+          ```markdown
+          ---
+          status: active
+          summary: One-line summary shown in the managed block and list
+          ---
+
+          ## Background
+
+          ## Conventions
+
+          ## State
+
+          ## Log
+          - YYYY-MM-DD (<machine>): What happened.
+          ```
+        - `Log` convention: append new entries at the end as `- YYYY-MM-DD (<machine>): ...` (`<machine>` comes from the managed block's `Machine:` line) and keep the latest 4 lines.
+        - Attach related pages with `[[slug]]` in persistent sections (`## References`, `Background`, or `State` — not only `Log`, which rolls off); a `## References` list of `- [[slug]]` auto-folds into `tacit ws show`.
 
         ## Pages (`pages/<slug>.md`)
 
-        - Check duplicates first (`tacit page search "<query>"` or `tacit page list --verbose`). Update existing pages in place (refresh `updated`); before deleting a page, remove any `[[slug]]` links pointing to it across `{{contextPath}}`.
+        - Check duplicates first with `tacit page list`. Update existing pages in place (refresh `updated`); before deleting a page, check `Referenced by` via `tacit page show <slug>` and remove every `[[slug]]` link pointing to it across `{{contextPath}}`.
         - Write for future sessions to read standalone: focus on conclusions, root causes, trade-offs, or lookup facts rather than chronological session diaries.
         - Flat file `pages/<slug>.md` (no subdirectories), lowercase slug (`a-z`, `0-9`, `-`), UTF-8, non-empty body, and ONLY these three single-line YAML keys (no extra keys like `tags`; quote values containing `:`):
           ```yaml
@@ -175,7 +188,7 @@ internal static class AgentGuide
           ---
           ```
         - Wire up `[[slug]]` links right after creating or updating a page (only to existing pages):
-          - If the page relates to a workstream, add `[[slug]]` to that workstream's persistent section (`## References`, `Background`, or `State` — not only `Log`, which rolls off) so future `tacit ws show` calls surface its summary automatically.
+          - If the page relates to a workstream, add `[[slug]]` to that workstream's persistent section (`## References`, `Background`, or `State`) so `tacit ws show` and `tacit page list --ws <name>` surface it automatically.
           - Link related existing pages with `[[slug]]` (and add a backlink when the other page clearly benefits).
 
         ## Persona (`persona.md`)
@@ -187,7 +200,7 @@ internal static class AgentGuide
 
         ## Validate & boundaries
 
-        - Never write secrets. After any direct edit to `context/` or `config.yaml`, run `tacit check` (the running service reindexes, refreshes managed blocks, commits, and pushes context edits automatically).
+        - Never write secrets. After any direct edit to `context/` or `config.yaml`, run `tacit check` (the running service refreshes managed blocks for `persona.md` / `workstreams/`, commits, and pushes automatically).
         - Safe directly: updating existing workstreams, creating/updating/deleting `pages/`, and read-only diagnostics (`tacit status`, `tacit probe`, `tacit check`).
         - Ask the user first: editing `persona.md` (mention noticed preferences briefly and wait), creating a new workstream, editing `config.yaml` (`tacit status` shows its path), or state-changing service, repository, or archive commands (e.g. `init`, `service`, `restart`, `sync`, `reindex`, `raw scan`, `raw clear`).
         - Run `tacit <cmd> --help` for full options (`--json` supported). Exit codes: 0 ok, 1 failed/issues found, 2 usage error.

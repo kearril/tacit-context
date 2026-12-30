@@ -23,7 +23,6 @@ interface MockBackend {
   pageDocs: Record<string, components["schemas"]["PageDocument"]>;
   rawSessions: components["schemas"]["RawItem"][];
   rawLines: Record<string, string[]>;
-  graph: components["schemas"]["ContextGraph"];
   logDays: Record<string, components["schemas"]["ServiceLogDay"]>;
   conflictOnce: boolean;
   markersBrokenOnce: boolean;
@@ -151,6 +150,8 @@ function createMockBackend(): MockBackend {
     workstreamDocs: {
       "my-app": {
         name: "my-app",
+        status: "active",
+        summary: "Ship clean web UI",
         text: [
           "---",
           "status: active",
@@ -177,6 +178,8 @@ function createMockBackend(): MockBackend {
       },
       "db-migration": {
         name: "db-migration",
+        status: "paused",
+        summary: "Hold until weekend window",
         text: "---\nstatus: paused\nsummary: Hold until weekend window\n---\n\n## State\nWaiting.\n",
         referencedPages: [],
       },
@@ -189,6 +192,7 @@ function createMockBackend(): MockBackend {
         updated: "2026-11-05",
         lines: 28,
         path: "pages/cache-choice.md",
+        workstreams: [{ name: "my-app", status: "active" }],
       },
       {
         slug: "deploy-notes",
@@ -197,16 +201,33 @@ function createMockBackend(): MockBackend {
         updated: "2026-11-02",
         lines: 42,
         path: "pages/deploy-notes.md",
+        workstreams: [],
       },
     ],
     pageDocs: {
       "cache-choice": {
         slug: "cache-choice",
+        title: "Cache Choice",
+        summary: "Use SQLite for local derived index",
+        updated: "2026-11-05",
         text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] for packaging.\n",
+        links: [{ slug: "deploy-notes", title: "Deploy Notes", summary: "Release archive packaging checklist" }],
+        referencedBy: {
+          workstreams: [{ name: "my-app", status: "active", summary: "Ship clean web UI" }],
+          pages: [],
+        },
       },
       "deploy-notes": {
         slug: "deploy-notes",
+        title: "Deploy Notes",
+        summary: "Release archive packaging checklist",
+        updated: "2026-11-02",
         text: "---\ntitle: Deploy Notes\nsummary: Release archive packaging checklist\nupdated: 2026-11-02\n---\n\nRun smoke checks before tagging.\n",
+        links: [],
+        referencedBy: {
+          workstreams: [],
+          pages: [{ slug: "cache-choice", title: "Cache Choice", summary: "Use SQLite for local derived index" }],
+        },
       },
     },
     rawSessions: [
@@ -245,62 +266,6 @@ function createMockBackend(): MockBackend {
         JSON.stringify({ ts: `${yesterday}T14:00:00Z`, role: "user", text: "Check proxy logs" }),
         JSON.stringify({ ts: `${yesterday}T14:01:00Z`, role: "tool", summary: "bash: tail -n 20 proxy.log" }),
         JSON.stringify({ ts: `${yesterday}T14:01:12Z`, role: "tool", summary: "read: config/proxy.yaml" }),
-      ],
-    },
-    graph: {
-      nodes: [
-        {
-          id: "ws:my-app",
-          kind: "workstream",
-          slug: "my-app",
-          title: "my-app",
-          summary: "Ship clean web UI",
-          status: "active",
-          updated: "2026-11-05",
-        },
-        {
-          id: "ws:db-migration",
-          kind: "workstream",
-          slug: "db-migration",
-          title: "db-migration",
-          summary: "Hold until weekend window",
-          status: "paused",
-          updated: null,
-        },
-        {
-          id: "page:cache-choice",
-          kind: "page",
-          slug: "cache-choice",
-          title: "Cache Choice",
-          summary: "Use SQLite for local derived index",
-          status: null,
-          updated: "2026-11-05",
-        },
-        {
-          id: "page:deploy-notes",
-          kind: "page",
-          slug: "deploy-notes",
-          title: "Deploy Notes",
-          summary: "Release archive packaging checklist",
-          status: null,
-          updated: "2026-11-02",
-        },
-        {
-          id: "raw:workstation/claude/2026-11/s1",
-          kind: "raw",
-          slug: "workstation/claude/2026-11/s1",
-          title: "Build new web interface",
-          summary: "~/projects/my-app",
-          status: null,
-          updated: today,
-          client: "claude",
-          entries: 100,
-        },
-      ],
-      edges: [
-        { source: "ws:my-app", target: "page:cache-choice" },
-        { source: "ws:my-app", target: "raw:workstation/claude/2026-11/s1" },
-        { source: "page:cache-choice", target: "page:deploy-notes" },
       ],
     },
     logDays: {
@@ -377,22 +342,27 @@ function installFetchMock(backend: MockBackend) {
       const doc = backend.workstreamDocs[name];
       return doc ? jsonResponse(doc) : jsonResponse({ error: "not_found", message: "missing" }, 404);
     }
-    if (method === "PUT" && pathname.startsWith("/api/workstreams/")) {
-      const name = decodeURIComponent(pathname.slice("/api/workstreams/".length));
+    if (method === "PUT" && pathname.startsWith("/api/workstreams/") && pathname.endsWith("/status")) {
+      const name = decodeURIComponent(pathname.slice("/api/workstreams/".length, -"/status".length));
       const rawBody =
         typeof init?.body === "string" ? init.body : input instanceof Request ? await input.clone().text() : "{}";
       const parsed = JSON.parse(rawBody) as { status?: string };
+      let updatedItem = backend.workstreams.find((w) => w.name === name);
       if (parsed.status) {
         backend.lastPutWorkstream = { name, status: parsed.status };
         backend.workstreams = backend.workstreams.map((w) => (w.name === name ? { ...w, status: parsed.status! } : w));
+        updatedItem = backend.workstreams.find((w) => w.name === name);
         if (backend.workstreamDocs[name]) {
           backend.workstreamDocs[name] = {
             ...backend.workstreamDocs[name],
+            status: parsed.status,
             text: backend.workstreamDocs[name].text.replace(/status:\s*\w+/, `status: ${parsed.status}`),
           };
         }
       }
-      return jsonResponse({ status: "written", message: "Updated." });
+      return updatedItem
+        ? jsonResponse(updatedItem)
+        : jsonResponse({ error: "ContextNotFound", message: `There is no workstream ${name}.` }, 404);
     }
     if (method === "GET" && pathname === "/api/pages") {
       return jsonResponse({ pages: backend.pages });
@@ -476,13 +446,10 @@ function installFetchMock(backend: MockBackend) {
       return jsonResponse({ removed: 12, scope: "local" });
     }
     if (method === "POST" && pathname === "/api/reindex") {
-      return jsonResponse({ pages: 7, transcripts: 12 });
+      return jsonResponse({ transcripts: 12 });
     }
     if (method === "POST" && pathname === "/api/sync") {
       return jsonResponse({ repos: backend.status.repos });
-    }
-    if (method === "GET" && pathname === "/api/graph") {
-      return jsonResponse(backend.graph);
     }
     if (method === "GET" && pathname === "/api/logs") {
       backend.logsGetCount += 1;
@@ -745,13 +712,13 @@ describe("TacitContext Web UI", () => {
     expect(nextPausedRadio.disabled).toBe(false);
   });
 
-  it("filters and sorts pages locally, shows related workstream/page pills, sanitizes links, and handles missing pages", async () => {
+  it("filters pages by workstream and standalone, shows directional links and backlinks, sanitizes links, and handles missing pages", async () => {
     backend.pageDocs["cache-choice"] = {
-      slug: "cache-choice",
+      ...backend.pageDocs["cache-choice"],
       text: "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\n\nSee [[deploy-notes|Deploy Guide]] and [bad](javascript:alert(1)) and [broken](tacit-page://%E0%A4%A).\n",
     };
     backend.pageDocs["deploy-notes"] = {
-      slug: "deploy-notes",
+      ...backend.pageDocs["deploy-notes"],
       text: "---\ntitle: Deploy Notes\nsummary: Release archive packaging checklist\nupdated: 2026-11-02\n---\n\nRun smoke checks before tagging. See [[no-such-page|Missing Doc]].\n",
     };
     const user = userEvent.setup();
@@ -761,11 +728,28 @@ describe("TacitContext Web UI", () => {
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("broken")).toBeTruthy();
 
-    // Header shows both Copy Path and Copy Markdown buttons plus related Workstream/Page pills from graph
+    // Header shows Copy Path, Copy Markdown, outgoing links section, and backlinks section
     expect(screen.getByRole("button", { name: "复制路径" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "复制原文" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "my-app" })).toBeTruthy();
+    expect(screen.getByText("出链")).toBeTruthy();
+    expect(screen.getByText("被引用")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "my-app" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Deploy Notes" })).toBeTruthy();
+
+    // Scope filter pills filter by workstream and standalone without duplicating multi-referenced rows
+    const scopeGroup = screen.getByRole("group", { name: "主线筛选" });
+    const pageList = screen.getByRole("list", { name: "Pages 列表" });
+    await user.click(within(scopeGroup).getByRole("button", { name: "my-app" }));
+    expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+
+    await user.click(within(scopeGroup).getByRole("button", { name: "独立页" }));
+    expect(within(pageList).queryByRole("link", { name: /Cache Choice/ })).toBeNull();
+    expect(within(pageList).getByRole("link", { name: /Deploy Notes/ })).toBeTruthy();
+
+    await user.click(within(scopeGroup).getByRole("button", { name: "全部" }));
+    expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(within(pageList).getByRole("link", { name: /Deploy Notes/ })).toBeTruthy();
 
     // Sort segmented control supports keyboard navigation
     const sortGroup = screen.getByRole("radiogroup", { name: "排序方式" });
@@ -777,13 +761,13 @@ describe("TacitContext Web UI", () => {
     await user.keyboard("{ArrowRight}");
     expect(titleRadio.getAttribute("aria-checked")).toBe("true");
 
-    // Navigate via wikilink in body
+    // Navigate via wikilink in body and verify incoming page backlink renders
     await user.click(screen.getByRole("link", { name: "Deploy Guide" }));
     expect(await screen.findByText(/Run smoke checks before tagging/)).toBeTruthy();
+    expect(screen.getAllByText("被引用").length).toBeGreaterThan(0);
 
     // Filter pages locally, clear via search clear button, and return focus to search input
     const searchInput = screen.getByLabelText("过滤标题、slug 或摘要…");
-    const pageList = screen.getByRole("list", { name: "Pages 列表" });
     await user.type(searchInput, "SQLite");
     expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
     expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
@@ -795,6 +779,23 @@ describe("TacitContext Web UI", () => {
     // Navigating from a loaded page to a broken wikilink settles immediately into the missing-page state
     await user.click(screen.getByRole("link", { name: "Missing Doc" }));
     expect(await screen.findByText("未找到页面 [[no-such-page]]")).toBeTruthy();
+  });
+
+  it("shows empty placeholder instead of 0% on vector coverage ring when embedding is configured with zero raw chunks", async () => {
+    backend.status = {
+      ...backend.status,
+      context: {
+        ...backend.status.context,
+        totalTranscripts: 0,
+        embeddedChunks: 0,
+        totalChunks: 0,
+      },
+    };
+    renderAt("/");
+
+    const devicePanel = await screen.findByLabelText("概览");
+    expect(await within(devicePanel).findByText("暂无会话")).toBeTruthy();
+    expect(within(devicePanel).queryByText("0%")).toBeNull();
   });
 
   it("filters raw sessions with multi-select pills, collapses tool groups, loads more lines, and deletes local sessions", async () => {
@@ -1187,10 +1188,13 @@ describe("TacitContext Web UI", () => {
     expect(await screen.findByRole("radiogroup", { name: "日志级别过滤" })).toBeTruthy();
   });
 
-  it("collapses excess related links into a popover and renders a TOC popover on long Pages", async () => {
+  it("renders multiple directional links and backlinks alongside a TOC popover on long Pages", async () => {
     const user = userEvent.setup();
     backend.pageDocs["cache-choice"] = {
       slug: "cache-choice",
+      title: "Cache Choice",
+      summary: "Long reference page",
+      updated: "2026-11-05",
       text: [
         "---",
         "title: Cache Choice",
@@ -1207,30 +1211,23 @@ describe("TacitContext Web UI", () => {
         "## Trade-offs",
         "Fast reads.",
       ].join("\n"),
-    };
-    backend.graph = {
-      nodes: [
-        ...backend.graph.nodes,
-        { id: "page:p3", kind: "page", slug: "p3", title: "Page Three", summary: "", status: null, updated: null },
-        { id: "page:p4", kind: "page", slug: "p4", title: "Page Four", summary: "", status: null, updated: null },
-        { id: "page:p5", kind: "page", slug: "p5", title: "Page Five", summary: "", status: null, updated: null },
+      links: [
+        { slug: "deploy-notes", title: "Deploy Notes", summary: "Release checklist" },
+        { slug: "p3", title: "Page Three", summary: "" },
+        { slug: "p4", title: "Page Four", summary: "" },
+        { slug: "p5", title: "Page Five", summary: "" },
       ],
-      edges: [
-        ...backend.graph.edges,
-        { source: "page:cache-choice", target: "page:p3" },
-        { source: "page:cache-choice", target: "page:p4" },
-        { source: "page:cache-choice", target: "page:p5" },
-      ],
+      referencedBy: {
+        workstreams: [{ name: "my-app", status: "active", summary: "Ship clean web UI" }],
+        pages: [{ slug: "p6", title: "Page Six", summary: "Caller note" }],
+      },
     };
 
     renderAt("/pages/cache-choice");
 
-    // Excess related pills (> 4) collapse into a +N popover trigger showing the full list.
-    const moreRelatedBtn = await screen.findByRole("button", { name: "+2 个关联" });
-    await user.click(moreRelatedBtn);
-    const relatedDialog = await screen.findByRole("dialog");
-    expect(within(relatedDialog).getByText("全部关联（5）")).toBeTruthy();
-    expect(within(relatedDialog).getByRole("link", { name: "Page Five" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Page Five" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "my-app" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Page Six" })).toBeTruthy();
 
     // Long page with >= 3 h2/h3 headings shows TOC popover with deterministic heading anchors.
     const tocBtn = screen.getByRole("button", { name: "目录" });

@@ -26,14 +26,6 @@ public sealed class RawIndexV2Tests : IDisposable
         File.WriteAllText(path, string.Join('\n', lines) + "\n");
     }
 
-    private void WritePage(string slug, string title, string summary, string body)
-    {
-        var dir = Path.Combine(ContextDir, "pages");
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, slug + ".md"),
-            $"---\ntitle: {title}\nsummary: {summary}\nupdated: 2026-12-01\n---\n\n{body}\n");
-    }
-
     [Fact]
     public void Short_id_is_deterministic_extends_on_8_char_collision_and_resolves_dual_track_with_409_candidates()
     {
@@ -50,8 +42,8 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-12-12T10:01:00Z","role":"assistant","text":"Done beta."}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         var expectedHash1 = ContentHash.Of(id1);
         var short1 = index.ShortIdOf(id1);
@@ -94,7 +86,7 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.Contains(ambiguous.Candidates, c => c.CanonicalId == id1 && c.ShortId == expectedHash1[..9] && c.Title == "Alpha lock fix" && c.Date == "2026-12-10");
         Assert.Contains(ambiguous.Candidates, c => c.CanonicalId == id2 && c.ShortId == collidingHash[..9] && c.Title == "Beta cache fix" && c.Date == "2026-12-12");
 
-        var msg = SearchIndex.FormatAmbiguousIdMessage(expectedHash1[..6], ambiguous.Candidates);
+        var msg = RawIndex.FormatAmbiguousIdMessage(expectedHash1[..6], ambiguous.Candidates);
         Assert.Contains(expectedHash1[..9], msg, StringComparison.Ordinal);
         Assert.Contains(collidingHash[..9], msg, StringComparison.Ordinal);
         Assert.Contains("Alpha lock fix", msg, StringComparison.Ordinal);
@@ -136,8 +128,8 @@ public sealed class RawIndexV2Tests : IDisposable
             $$"""{"ts":"2026-11-12T15:05:00Z","role":"assistant","text":"Day three release artifact verified with cosign attestations {{new string('e', 400)}}"}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         // Inspect persisted chunks directly to verify schema v2 chunk invariants.
         using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString());
@@ -183,7 +175,7 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.StartsWith("2026-11-11", day2Chunk.TsTo, StringComparison.Ordinal);
 
         // 4. Day 3 chunk carries accurate chunk-level timestamp and DescribeRaw displays "2026-11-12" (not "2026-11-10..2026-11-12").
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: new FixedTime(new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc));
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: new FixedTime(new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc));
         var day3Hit = Assert.Single(search.FindRaw("cosign attestations").Items);
         Assert.Equal("2026-11-12", day3Hit.Date);
 
@@ -192,10 +184,8 @@ public sealed class RawIndexV2Tests : IDisposable
     }
 
     [Fact]
-    public void Dual_fts_tables_exist_15_tool_session_recalls_tool_10_inline_and_dialogue_outranks_title_and_tool()
+    public void Raw_fts_recalls_tool_10_inline_and_dialogue_outranks_title_and_tool()
     {
-        WritePage("cache-page", "Cache Guide", "Valkey setup", "Use Valkey for local caching.");
-
         const string toolSessionId = "workstation/claude/2026-12/tools15";
         var toolLines = new List<string>
         {
@@ -225,21 +215,21 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-12-10T10:01:00Z","role":"assistant","text":"ZephyrToken is loaded from the local config."}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
-        // Verify pages_fts and raw_fts exist independently and legacy chunks_fts is gone.
+        // Verify raw_fts and raw_exchanges exist and legacy chunks_fts / pages_fts are gone.
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
             var tables = conn.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToHashSet(StringComparer.Ordinal);
-            Assert.Contains("pages_fts", tables);
             Assert.Contains("raw_fts", tables);
             Assert.Contains("raw_exchanges", tables);
+            Assert.DoesNotContain("pages_fts", tables);
             Assert.DoesNotContain("chunks_fts", tables);
         }
 
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
 
         // 10th tool in a 15-tool burst is recalled via raw find and surfaced inline as "Tool: ...".
         var toolFind = search.FindRaw("patch-target-10");
@@ -257,15 +247,14 @@ public sealed class RawIndexV2Tests : IDisposable
     }
 
     [Fact]
-    public void Schema_v1_database_auto_upgrades_to_v2_without_touching_capture_db()
+    public void Schema_v1_database_auto_upgrades_to_v3_without_touching_capture_db()
     {
-        WritePage("upgrade-note", "Upgrade Note", "V2 check", "Schema upgrade preserves everything.");
         WriteTranscript("workstation/claude/2026-12/u1", [
             """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"Upgrading index schema"}""",
             """{"ts":"2026-12-10T09:01:00Z","role":"assistant","text":"Rebuilt cleanly."}""",
         ]);
 
-        // Seed a sentinel state/capture.db that must never be touched by SearchIndex.
+        // Seed a sentinel state/capture.db that must never be touched by RawIndex.
         var stateDir = _home.PathFor("state");
         Directory.CreateDirectory(stateDir);
         var marks = new CaptureMarks(stateDir);
@@ -284,15 +273,14 @@ public sealed class RawIndexV2Tests : IDisposable
                 """);
         }
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
-            Assert.Equal("2", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
-            Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM sources WHERE layer = 'page'"));
-            Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM sources WHERE layer = 'raw'"));
+            Assert.Equal("3", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions"));
         }
 
         Assert.Equal(captureBytesBefore, File.ReadAllBytes(marks.DatabasePath));
@@ -308,8 +296,8 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-11-12T18:00:00Z","role":"assistant","text":"Finish on Nov 12"}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
         var clock = new FixedTime(new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
         var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, clock);
 
@@ -334,8 +322,8 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-12-10T09:01:10Z","role":"assistant","text":"Turn two answer"}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
         var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, _home.Clock);
 
         // Indexed outline comes from raw_exchanges.
@@ -406,7 +394,7 @@ public sealed class RawIndexV2Tests : IDisposable
             $$"""{"ts":"2026-12-10T09:00:30Z","role":"assistant","text":"{{assistant}}"}""",
         };
 
-        var result = Chunker.TranscriptWithExchanges(lines);
+        var result = TranscriptChunker.TranscriptWithExchanges(lines);
         Assert.True(result.Chunks.Count >= 2);
         // Chunk 0 keeps the user turn intact (single "user: " prefix, never split and re-merged into two user lines).
         var userLineCount = result.Chunks[0].Text.Split('\n').Count(l => l.StartsWith("user: ", StringComparison.Ordinal));
@@ -433,19 +421,19 @@ public sealed class RawIndexV2Tests : IDisposable
         lines.Add("""{"ts":"2026-12-10T09:01:00Z","role":"assistant","text":"Verified port binding and id routing with foobar fallback."}""");
         WriteTranscript(id, lines);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         // tool_text must respect the 1,500-char cap while preserving the Edit tool via type round-robin.
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
             var toolText = conn.ExecuteScalar<string>("SELECT tool_text FROM chunks WHERE source = @s", new { s = id })!;
-            Assert.InRange(toolText.Length, 100, Chunker.MaxToolFtsLength);
+            Assert.InRange(toolText.Length, 100, TranscriptChunker.MaxToolFtsLength);
             Assert.Contains("sentinel_router_xyz.cs", toolText, StringComparison.Ordinal);
         }
 
-        var search = new ContextSearch(
+        var search = new RawSearch(
             index,
             (_, _) => Task.FromResult<float[][]?>(null),
             (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
@@ -484,7 +472,7 @@ public sealed class RawIndexV2Tests : IDisposable
         }
 
         // Unindexed canonical ID still reads directly from disk without SearchIndex rows.
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
+        using var index = new RawIndex(IndexDb, RawDir, null);
         var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, _home.Clock);
         var direct = reads.Raw(ids[0] + "#L3-4", around: 1);
         Assert.NotNull(direct);
@@ -492,7 +480,7 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.Equal(6, direct.To);
 
         // Index all 20 sessions; raw_exchanges skips the unknown "system" role identically to TranscriptScanner.
-        index.SyncAll();
+        index.Sync();
         var cachedOutline = reads.RawOutline(ids[0]);
         Assert.NotNull(cachedOutline);
         Assert.Equal(2, cachedOutline!.TotalTurns);
@@ -541,8 +529,8 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-12-10T17:00:04+08:00","role":"assistant","text":"  alpha beta explained  "}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
         var reads = new ContextReads(ContextDir, RawDir, "workstation", ["claude"], index, _home.Clock);
 
         // Compare indexed raw_exchanges path with direct TranscriptScanner fallback on identical bytes.
@@ -556,7 +544,7 @@ public sealed class RawIndexV2Tests : IDisposable
         Assert.Equal("alpha beta explained".Length, cached.Turns[0].AssistantChars);
 
         // Nonexistent canonical id in LocateRaw must throw ContextNotFound (matching short-id 404).
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var missingEx = Assert.Throws<TacitException>(() =>
             search.LocateRaw("raw:workstation/claude/2026-12/nope", "alpha"));
         Assert.Equal(TacitError.ContextNotFound, missingEx.Error);
@@ -581,7 +569,7 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-12-10T10:01:01Z","role":"tool","summary":"Bash: redis-cli -p 6379 ping"}""",
             """{"ts":"2026-12-10T10:01:02Z","role":"assistant","text":"Firewall allows the port."}""",
         ]);
-        index.SyncAll();
+        index.Sync();
         var laterChunkHit = Assert.Single(search.FindRaw("redis firewall").Items);
         Assert.Equal(multiId, laterChunkHit.Source);
         Assert.Equal("Bash: redis-cli -p 6379 ping", laterChunkHit.MatchedTool);

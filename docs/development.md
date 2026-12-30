@@ -13,7 +13,7 @@ flowchart LR
     Cli -->|HTTP /api| Host
     Cli -->|离线命令| Core["TacitContext.Core"]
     Host --> Core
-    Core --> ContextRepo & RawRepo[("raw/")] & Db[("cache/index.db")]
+    Core --> ContextRepo & RawRepo[("raw/")] & Db[("cache/index.db (raw/)")]
 ```
 
 | 程序集 | 职责与可见性 | 依赖 |
@@ -21,6 +21,8 @@ flowchart LR
 | `TacitContext.Core` | 承载全部业务规则；类型保持 `internal`，经 `InternalsVisibleTo` 仅对 `Host`、`Cli`（`tacit`）、`Benchmarks` 与测试开放 | 无 |
 | `TacitContext.Host` | 薄 HTTP 层（Kestrel、私网与同源护栏、JSON 源生成契约、OpenAPI、`/ui` 静态托管），不含业务规则，仅对 `Cli` 与测试开放 | `Core` |
 | `TacitContext.Cli` | CLI 命令解析、帮助文案、`AgentGuide`、日志初始化、本机服务/托盘管理与 HTTP 客户端；除离线命令（`init`、`check`、`docs how-to-use`/`how-to-search`/`how-to-write`、`probe`、`help`）、`service`、`tray` 与 `serve` 外均经 HTTP 调用服务 | `Core`、`Host` |
+
+- `TacitContext.Core` 检索与读取模块分工：`Search/` 仅包含 `raw/` 索引、切块与检索（`RawIndex`、`RawSearch`、`TranscriptChunker`）；`Service/ContextReads*.cs` 直接读取 `context/` 三层文件（含 `Pages` 主线归属与 `Page` 双向出链/反链聚合）并查询 `raw/` 列表与对话；`Service/TacitService.WorkstreamStatus.cs` 负责 Web 端轻量主线状态切换。
 
 不为这三个内部程序集之间的调用另建公开门面；HTTP 契约改动后须同步刷新 `web/openapi.json` 快照。
 
@@ -56,7 +58,7 @@ flowchart LR
 
 > **平台注意事项**：修改 `build/*.sh` 须兼容 macOS 自带 bash 3.2。
 
-**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`ContextSearch` 中的决策指令（`PageInstructions` / `RawInstructions`）与默认 `abstainThreshold = 0.85` 基于真实决策模型回归标定，改动措辞后须重跑 [`benchmarks.md`](benchmarks.md) 验证召回与弃答。
+**内置英文措辞**：托管区块引导、CLI 帮助、`AgentGuide.cs` 与决策指令统一使用英文。`RawSearch` 中的决策指令（`RawInstructions`）与默认 `abstainThreshold = 0.85` 基于真实决策模型回归标定，改动措辞后须重跑 [`benchmarks.md`](benchmarks.md) 验证召回与弃答。
 
 ## 4. 内部版本与协议契约
 
@@ -64,8 +66,8 @@ flowchart LR
 
 | 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
 | :--- | :--- | :--- | :--- |
-| **派生索引 Schema** | `src/TacitContext.Core/Search/SearchIndex.cs` (`SchemaVersion`) | `"2"` | 变更 `cache/index.db` 表结构、切块/三路索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
+| **派生索引 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`SchemaVersion`) | `"3"` | 变更 `cache/index.db` 表结构、回合切块/三栏索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
 | **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 
-`state/capture.db`（`capture_marks` 与 `capture_runs` 表）、`state/journal-context.json`、`config.yaml` 与仓库正文文件均不设独立版本号。
+`state/capture.db`（`capture_marks` 与 `capture_runs` 表）、`config.yaml` 与仓库正文文件均不设独立版本号。

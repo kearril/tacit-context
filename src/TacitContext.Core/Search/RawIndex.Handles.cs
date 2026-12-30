@@ -23,7 +23,7 @@ internal sealed record RawIdResolution(
     IReadOnlyList<RawIdCandidate>? Candidates = null);
 
 /// <summary>Short-id SHA-256 prefix resolution, disambiguation and raw_exchanges outline/turn-bound caches.</summary>
-internal sealed partial class SearchIndex
+internal sealed partial class RawIndex
 {
     internal const int DefaultShortIdLength = 8;
     internal const int MinShortIdPrefixLength = 6;
@@ -244,8 +244,8 @@ internal sealed partial class SearchIndex
         lock (_gate)
         {
             var indexedHash = _connection.ExecuteScalar<string?>(
-                "SELECT hash FROM sources WHERE id = @id AND layer = @layer",
-                new { id = canonicalId, layer = Layers.Raw });
+                "SELECT hash FROM raw_sessions WHERE id = @id",
+                new { id = canonicalId });
             if (!string.Equals(indexedHash, contentHash, StringComparison.Ordinal))
                 return null;
 
@@ -305,8 +305,8 @@ internal sealed partial class SearchIndex
         lock (_gate)
         {
             var indexedHash = _connection.ExecuteScalar<string?>(
-                "SELECT hash FROM sources WHERE id = @id AND layer = @layer",
-                new { id = canonicalId, layer = Layers.Raw });
+                "SELECT hash FROM raw_sessions WHERE id = @id",
+                new { id = canonicalId });
             if (!string.Equals(indexedHash, contentHash, StringComparison.Ordinal))
                 return null;
 

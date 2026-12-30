@@ -194,7 +194,7 @@ internal static class CommandLine
             {
                 var message = $"'tacit {command.Name}' takes no arguments (unexpected '{args[wordCount]}').";
                 if (string.Equals(command.Name, "docs how-to-search", StringComparison.OrdinalIgnoreCase))
-                    WriteError(console.Error, errStyle, message, "To search context, run 'tacit page search \"<query>\"' or 'tacit raw search \"<query>\"'.");
+                    WriteError(console.Error, errStyle, message, "To look up notes or past chats, run 'tacit page list' or 'tacit raw search \"<query>\"'.");
                 else
                     WriteUsageError(console.Error, errStyle, message, command.Name);
                 exitCode = 2;
@@ -226,7 +226,7 @@ internal static class CommandLine
     private static void WriteDocsSearchError(TextWriter error, TerminalStyle style, HelpGroup group)
     {
         error.WriteLine($"{style.ErrorPrefix} Unknown subcommand 'search' for 'tacit docs'.");
-        error.WriteLine(style.Dim("To search context, run 'tacit page search \"<query>\"' or 'tacit raw search \"<query>\"'; run 'tacit docs how-to-search' for the search guide."));
+        error.WriteLine(style.Dim("To look up notes or past chats, run 'tacit page list' or 'tacit raw search \"<query>\"'; run 'tacit docs how-to-search' for the lookup guide."));
         error.WriteLine();
         error.Write(CliHelp.RenderGroupSummary(group, style));
     }

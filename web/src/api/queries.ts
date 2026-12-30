@@ -8,7 +8,6 @@ export type ServiceLogDay = components["schemas"]["ServiceLogDay"];
 
 export const queryKeys = {
   status: ["status"] as const,
-  graph: ["graph"] as const,
   persona: ["persona"] as const,
   workstreams: ["workstreams"] as const,
   workstreamPrefix: ["workstream"] as const,
@@ -33,14 +32,6 @@ export function useStatus() {
     queryKey: queryKeys.status,
     queryFn: () => call(api.GET("/api/status")),
     staleTime: 10_000,
-  });
-}
-
-export function useGraph() {
-  return useQuery({
-    queryKey: queryKeys.graph,
-    queryFn: () => call(api.GET("/api/graph")),
-    staleTime: 15_000,
   });
 }
 
@@ -71,7 +62,6 @@ export function useSyncMutation() {
     mutationFn: (repo: components["schemas"]["SyncTarget"] = "all") => call(api.POST("/api/sync", { body: { repo } })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
       void qc.invalidateQueries({ queryKey: queryKeys.persona });
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
       void qc.invalidateQueries({ queryKey: queryKeys.workstreamPrefix });
@@ -90,7 +80,6 @@ export function useReindexMutation() {
     mutationFn: () => call(api.POST("/api/reindex")),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 }
@@ -103,7 +92,6 @@ export function useRawScanMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.status });
@@ -134,7 +122,6 @@ export function useClearRawMutation() {
       void qc.invalidateQueries({ queryKey: queryKeys.rawSessions });
       void qc.invalidateQueries({ queryKey: queryKeys.rawTranscriptPrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.rawOutlinePrefix });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 }
@@ -303,7 +290,6 @@ export function useServiceRestart() {
           await Promise.all([
             qc.invalidateQueries({ queryKey: queryKeys.status }),
             qc.invalidateQueries({ queryKey: queryKeys.settings }),
-            qc.invalidateQueries({ queryKey: queryKeys.graph }),
             qc.invalidateQueries({ queryKey: queryKeys.persona }),
             qc.invalidateQueries({ queryKey: queryKeys.workstreams }),
             qc.invalidateQueries({ queryKey: queryKeys.workstreamPrefix }),

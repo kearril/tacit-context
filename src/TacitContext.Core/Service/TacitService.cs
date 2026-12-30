@@ -6,7 +6,6 @@ using TacitContext.Core.Search;
 using TacitContext.Core.Settings;
 using TacitContext.Core.Sync;
 using TacitContext.Core.Transcripts;
-using TacitContext.Core.Writing;
 
 namespace TacitContext.Core.Service;
 
@@ -22,10 +21,10 @@ internal enum SyncTarget
 }
 
 /// <summary>
-/// The v2 service of one machine: the index, the writes and searches of the main session, the managed blocks, the two
-/// repositories and their syncs, and the background work around them. Every change to context/ (a write, a hand edit, a
-/// pull) brings the index and the managed blocks up to date; writes and hand edits are pushed soon after; both
-/// repositories are pulled every pullMinutes and sessions are captured every scanMinutes.
+/// The service of one machine: the raw transcript index and search, context file readers, managed-block projection,
+/// the two repositories and their syncs, and the background work around them. Persona and workstream changes refresh
+/// managed blocks; page changes commit and push without touching managed blocks or the index; both repositories are
+/// pulled every pullMinutes and sessions are captured every scanMinutes.
 /// </summary>
 internal sealed partial class TacitService : IAsyncDisposable
 {
@@ -35,11 +34,10 @@ internal sealed partial class TacitService : IAsyncDisposable
     private readonly TacitSettings _settings;
     private readonly ILogger _logger;
     private readonly bool _managed;
-    private readonly WriteJournal _journal;
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<ITimer> _timers = [];
     private readonly ITimer _handEditTimer;
-    private readonly Background _contextChanged;
+    private readonly Background _blocksRefresh;
     private readonly Background _handEdits;
     private readonly Background _pushContext;
     private readonly Background _pushRaw;
@@ -50,6 +48,7 @@ internal sealed partial class TacitService : IAsyncDisposable
     private readonly ContextInjector _injector;
     private readonly TranscriptCollector _collector;
     private FileSystemWatcher? _watcher;
+    private int _needsBlockRefresh;
     private int _appliedGeneration;
     private volatile RestartSnapshot _restart = new(0, null);
 
@@ -66,13 +65,10 @@ internal sealed partial class TacitService : IAsyncDisposable
         _collector = new TranscriptCollector(settings.RawPath, settings.StatePath, settings.Machine.Name,
             TimeSpan.FromMinutes(settings.IdleMinutes), time, logger);
         // Built last of what holds a resource: an argument refused above leaves no open database behind.
-        Index = new SearchIndex(settings.IndexPath, settings.ContextPath, settings.RawPath, settings.Embedding?.Model);
-        _journal = new WriteJournal(Path.Combine(settings.StatePath, "journal-context.json"), logger);
-        Context = new RepoSync("context", settings.ContextPath, settings.StatePath, logger, _journal, ReplayAsync, OnContextPulled);
+        Index = new RawIndex(settings.IndexPath, settings.RawPath, settings.Embedding?.Model);
+        Context = new RepoSync("context", settings.ContextPath, settings.StatePath, logger, pulled: OnContextPulled);
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
-        Writes = new ContextWrites(settings.ContextPath, settings.Machine.Name, time,
-            new WriteHooks((write, ct) => Context.WriteAsync(write, ct), OnCommitted));
-        Search = new ContextSearch(
+        Search = new RawSearch(
             Index,
             embed,
             decide,
@@ -85,7 +81,7 @@ internal sealed partial class TacitService : IAsyncDisposable
 
         _vectors = new Background("Embedding", logger,
             () => settings.Embedding is null ? Task.CompletedTask : Index.FillVectorsAsync(embed.Invoke, _stopping.Token));
-        _contextChanged = new Background("Refreshing after a change to context/", logger, OnContextChangedAsync);
+        _blocksRefresh = new Background("Refreshing managed blocks", logger, RefreshBlocksAsync);
         _pushContext = new Background("Syncing context/", logger, () => Context.SyncAsync(manual: false, _stopping.Token));
         _pushRaw = new Background("Syncing raw/", logger, () => Raw.SyncAsync(manual: false, _stopping.Token));
         _handEdits = new Background("Committing hand edits", logger, CommitHandEditsAsync);
@@ -94,11 +90,9 @@ internal sealed partial class TacitService : IAsyncDisposable
         _handEditTimer = time.CreateTimer(_ => _handEdits.Request(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
-    public SearchIndex Index { get; }
+    public RawIndex Index { get; }
 
-    public ContextWrites Writes { get; }
-
-    public ContextSearch Search { get; }
+    public RawSearch Search { get; }
 
     public RepoSync Context { get; }
 
@@ -131,17 +125,17 @@ internal sealed partial class TacitService : IAsyncDisposable
     /// <summary>How many results a search returns when it does not say.</summary>
     public int TopK => _settings.TopK;
 
-    /// <summary>Indexes everything again from the files, then fills missing vectors in the background.</summary>
-    public (int Pages, int Transcripts) Reindex()
+    /// <summary>Indexes all raw transcripts again from disk, then fills missing vectors in the background.</summary>
+    public int Reindex()
     {
-        var counts = Index.Rebuild();
+        var transcripts = Index.Rebuild();
         _vectors.Request();
-        return counts;
+        return transcripts;
     }
 
     /// <summary>
     /// The models of the settings, called through the shared client with its short retries. Unconfigured models return
-    /// null and <see cref="ContextSearch"/> falls back with explicit not-configured notes without calling them.
+    /// null and <see cref="RawSearch"/> falls back with explicit not-configured notes without calling them.
     /// </summary>
     public static (Embed Embed, Decide Decide) Models(TacitSettings settings, HttpClient http, TimeProvider time, ILogger logger)
     {
@@ -154,8 +148,8 @@ internal sealed partial class TacitService : IAsyncDisposable
     }
 
     /// <summary>
-    /// Brings the index and the managed blocks up to date, then starts watching context/ and the timers. Both repositories
-    /// must be git repositories (`tacit init` makes them).
+    /// Brings the raw index and the managed blocks up to date, then starts watching context/ and the timers. Both
+    /// repositories must be git repositories (`tacit init` makes them).
     /// </summary>
     public void Start() => Start(watch: true);
 
@@ -166,7 +160,7 @@ internal sealed partial class TacitService : IAsyncDisposable
             if (!new GitCli(path).IsRepositoryRoot())
                 throw new TacitException(TacitError.NotInitialized, $"{path} is not a git repository. Run `tacit init` first.");
 
-        Index.SyncAll();
+        Index.Sync();
         Refresh();
         _vectors.Request();
         if (watch)
@@ -222,7 +216,7 @@ internal sealed partial class TacitService : IAsyncDisposable
         var scan = await Raw.WriteAsync(() => _collector.ScanAsync(sources, dryRun: false, cancellationToken, force, rescan), cancellationToken);
         if (scan.Added + scan.Updated > 0)
         {
-            Index.SyncLayer(Layers.Raw);
+            Index.Sync();
             _vectors.Request();
             _pushRaw.Request();
         }
@@ -250,23 +244,19 @@ internal sealed partial class TacitService : IAsyncDisposable
             await Task.WhenAll(running);
     }
 
-    private Background[] AllWork => [_handEdits, _contextChanged, _pushContext, _pushRaw, _pull, _scan, _vectors];
+    private Background[] AllWork => [_handEdits, _blocksRefresh, _pushContext, _pushRaw, _pull, _scan, _vectors];
 
-    private Task<(WriteResult Result, string? Commit)> ReplayAsync(WriteOp op, CancellationToken cancellationToken) =>
-        Writes.ReplayAsync(op, cancellationToken);
-
-    private Task OnContextChangedAsync()
+    private Task RefreshBlocksAsync()
     {
-        Index.SyncLayer(Layers.Page);
         Refresh();
-        _vectors.Request();
         return Task.CompletedTask;
     }
 
     private async Task CommitHandEditsAsync()
     {
-        // The index and blocks follow the files on disk; they need not wait for git, nor for git to succeed.
-        _contextChanged.Request();
+        // Managed blocks follow persona.md and workstreams/ on disk; page-only edits skip block refresh.
+        if (Interlocked.Exchange(ref _needsBlockRefresh, 0) != 0)
+            _blocksRefresh.Request();
         if (await Context.CommitHandEditsAsync(_stopping.Token))
             _pushContext.Request();
     }
@@ -277,25 +267,12 @@ internal sealed partial class TacitService : IAsyncDisposable
         await Raw.SyncAsync(manual: false, _stopping.Token);
     }
 
-    // Under the sync lock: refresh page index so searches immediately see pulled pages.
-    private void OnContextPulled()
-    {
-        Index.SyncLayer(Layers.Page);
-        _contextChanged.Request();
-    }
+    private void OnContextPulled() => _blocksRefresh.Request();
 
     private void OnRawPulled()
     {
-        Index.SyncLayer(Layers.Raw);
+        Index.Sync();
         _vectors.Request();
-    }
-
-    // Runs under the write lock; the push it asks for waits for that lock, so it follows the write.
-    private void OnCommitted(WriteOp op)
-    {
-        _journal.Add(op);
-        _contextChanged.Request();
-        _pushContext.Request();
     }
 
     private void Refresh()
@@ -338,7 +315,11 @@ internal sealed partial class TacitService : IAsyncDisposable
             watcher.Created += changed;
             watcher.Deleted += changed;
             watcher.Renamed += (_, e) => OnFileChanged(e.FullPath);
-            watcher.Error += (_, _) => DelayHandEdits();
+            watcher.Error += (_, _) =>
+            {
+                Volatile.Write(ref _needsBlockRefresh, 1);
+                DelayHandEdits();
+            };
             watcher.EnableRaisingEvents = true;
             return watcher;
         }
@@ -354,6 +335,8 @@ internal sealed partial class TacitService : IAsyncDisposable
         var relative = Path.GetRelativePath(_settings.ContextPath, fullPath).Replace('\\', '/');
         if (relative == ".git" || relative.StartsWith(".git/", StringComparison.Ordinal))
             return;
+        if (relative != "pages" && !relative.StartsWith("pages/", StringComparison.Ordinal))
+            Volatile.Write(ref _needsBlockRefresh, 1);
         DelayHandEdits();
     }
 

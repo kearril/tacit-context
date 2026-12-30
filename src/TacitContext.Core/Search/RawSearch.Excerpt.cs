@@ -4,16 +4,16 @@ using TacitContext.Core.Index;
 
 namespace TacitContext.Core.Search;
 
-/// <summary>Snippet anchoring and word-boundary truncation shared by page and raw search cards.</summary>
-internal sealed partial class ContextSearch
+/// <summary>Snippet anchoring and word-boundary truncation for raw search cards.</summary>
+internal sealed partial class RawSearch
 {
     private readonly record struct ExcerptAnchor(int Start, int MustKeepStart, int MustKeepEnd);
 
     internal static string MatchExcerpt(
         string chunkText,
         string query,
-        int maxLength = PageMatchLength,
-        int lead = PageMatchLead,
+        int maxLength = RawMatchLength,
+        int lead = RawMatchLead,
         IReadOnlyList<FindClause>? findClauses = null)
     {
         var folded = IndexText.CollapseWhitespace(chunkText);

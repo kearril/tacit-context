@@ -7,7 +7,6 @@ using TacitContext.Core.Models;
 namespace TacitContext.Core;
 
 // Source-generated JSON contracts for Core so serialization never relies on reflection under trimming.
-[JsonSerializable(typeof(List<Sync.JournalEntry>))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(EmbeddingModel.Request), TypeInfoPropertyName = "EmbeddingRequest")]
 [JsonSerializable(typeof(EmbeddingModel.Response), TypeInfoPropertyName = "EmbeddingResponse")]
