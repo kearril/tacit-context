@@ -6,7 +6,7 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
-## Unreleased
+## 2.6.0 - 2026-12-31
 
 Makes the `context/` layer read-only in the CLI with direct file editing, dedicates derived indexing and dual-model search exclusively to `raw/` transcripts, and upgrades Pages and Workstreams directory grouping, bidirectional navigation, and Web console views.
 
@@ -18,7 +18,7 @@ Makes the `context/` layer read-only in the CLI with direct file editing, dedica
 - **Structured Page and Workstream reader cards (`tacit page show` / `tacit ws show`)**: `page show` prints title, updated date, and summary above the body with outgoing links and backlinks below; `ws show` restores status and summary headers and lists referenced pages by bare `<slug>`.
 - **Derived index dedicated to `raw/` transcripts (Schema v3)**: `cache/index.db` and `tacit reindex` / `POST /api/reindex` index and report transcripts only, rebuilding automatically on upgrade without touching `state/capture.db` cursors, while editing `pages/` commits and syncs without triggering embedding calls or client managed-block refreshes.
 - **Upgraded Pages, Workstreams, and Overview views in the Web console**: Pages render as single rows with workstream badges, workstream/standalone scope filters, and clickable outgoing links and backlinks; Workstreams surface and repair missing frontmatter status in one click; the Overview vector coverage ring displays an empty placeholder when zero sessions are indexed.
-- **Direct-editing guide (`tacit docs how-to-write`)**: unifies maintenance of `persona.md`, `workstreams/`, and `pages/` around native file edits and documents the minimal workstream template and log format.
+- **Aligned managed blocks and built-in offline guides (`tacit docs`)**: unifies maintenance of `persona.md`, `workstreams/`, and `pages/` around native file edits, adds periodic `pages/` and workstream hygiene to `how-to-use`, and aligns `how-to-search`, `how-to-write`, and managed-block wording with current command contracts and reload boundaries.
 - **Compact single-session `raw locate` output and trimmed `raw outline` / `raw show` hints**: `raw locate` now prints a single session header once above compact `#L` hit entries with per-hit dates only on multi-day mismatches and real short handles in empty hints; removes the static footer from `raw outline` and redundant `--full` from single-message truncation markers.
 - **Consistent `raw` transcript ID validation and strict JSON request bodies**: `raw show`, `outline`, `locate`, and `clear` uniformly reject malformed IDs, path traversal, and disallowed `#L` ranges with HTTP `400` and CLI exit code `2` (`raw clear` validates ID before checking `--yes`), and all remaining top-level HTTP JSON request bodies now disallow unknown fields.
 

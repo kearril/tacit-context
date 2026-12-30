@@ -6,7 +6,7 @@
 
 每个正式版本使用 `## <版本号> - <日期>` 标题，待发布内容记在 `## 未发布` 下。主版本与次版本开头附一句导语，破坏性变更与升级步骤置于顶部 `> [!IMPORTANT]` 提示块，条目按 `新增`、`变更`、`弃用`、`移除`、`修复`、`安全` 分组。
 
-## 未发布
+## 2.6.0 - 2026-12-31
 
 将 `context/` 层统一为 CLI 纯只读与原生文件编辑，把检索索引与双模型能力专用于 `raw/` 历史会话，并升级 Pages 与 Workstreams 的分组目录、双向导航与 Web 控制台视图。
 
@@ -18,7 +18,7 @@
 - **页面与主线阅读卡片升级（`tacit page show` / `tacit ws show`）**：`page show` 顶部固定展示标题、更新日期与摘要，底部按需附带有效出链与反链；`ws show` 补回状态与摘要头部，并将关联页面统一为裸 `<slug>` 列表。
 - **派生索引专职服务 `raw/`（Schema v3）**：`cache/index.db` 与 `tacit reindex` / `POST /api/reindex` 仅索引与汇报原始会话，升级启动时自动无损重建且不影响 `state/capture.db` 水位线；修改 `pages/` 仅提交同步，不再触发 Embedding 调用或客户端托管区块刷新。
 - **Web 控制台 Pages、Workstreams 与概览升级**：Pages 列表改为单行展示并附带多主线标签与主线/独立页筛选，详情页分区展示可点击的出链与反链；Workstreams 详情页支持识别并一键修复缺失状态；概览页向量覆盖圆环在零会话时显示空态占位。
-- **原生编辑写入指南（`tacit docs how-to-write`）**：统一以直接编辑文件维护 `persona.md`、`workstreams/` 与 `pages/`，并补充主线模板与日志追加约定。
+- **托管区块与内置离线指南对齐（`tacit docs`）**：统一以直接编辑文件维护 `persona.md`、`workstreams/` 与 `pages/`，在 `how-to-use` 补充定期整理 `pages/` 与主线状态的维护节奏，并对齐 `how-to-search`、`how-to-write` 与常驻托管区块中的命令签名与重载边界。
 - **`raw locate` 单会话紧凑输出与 `raw outline` / `raw show` 精简**：`raw locate` 改为顶部输出单行会话头、条目仅保留完整 `#L` 句柄与跨日差异日期并在空结果提示填入真实短句柄；移除 `raw outline` 末尾静态提示行与 `raw show` 单条截断提示里的多余 `--full`。
 - **统一 `raw` 会话 ID 校验与请求体字段护栏**：`raw show` / `outline` / `locate` / `clear` 统一对非法 ID、路径穿越与不支持的 `#L` 范围返回 HTTP `400` 与 CLI 退出码 `2`（`raw clear` 先校验 ID 再检查 `--yes`），并为其余顶层 HTTP JSON 请求体全部启用未知字段拒收。
 
