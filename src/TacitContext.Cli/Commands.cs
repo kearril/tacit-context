@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ConsoleAppFramework;
 using TacitContext.Core.Documents;
+using TacitContext.Core.Search;
 using TacitContext.Core.Service;
 using TacitContext.Core.Settings;
 using TacitContext.Core.Sync;
@@ -298,7 +299,7 @@ internal sealed partial class Commands(CommandRunner run)
     }
 
     /// <summary>Clear captured transcripts on this machine: one session by id, one client, or all of this machine's archives. Requires --yes.</summary>
-    /// <param name="id">Single transcript id (&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;, with or without raw:).</param>
+    /// <param name="id">Single transcript short id (raw:&lt;hash8&gt;) or canonical id (no #L range).</param>
     /// <param name="client">Clear all transcripts and watermarks for this client on this machine.</param>
     /// <param name="yes">Confirm destructive deletion on this machine.</param>
     /// <param name="json">Print the service's JSON.</param>
@@ -311,6 +312,8 @@ internal sealed partial class Commands(CommandRunner run)
             throw new UsageException("--client must not be blank.");
         if (id is not null && client is not null)
             throw new UsageException("Specify either an id or --client, not both.");
+        if (id is not null && !RawIndex.TryParseRawTarget(id, allowLineRange: false, out _, out var idError, "Clearing a transcript"))
+            throw new UsageException(idError);
         if (!yes)
         {
             var target = id is not null ? $"session {id}" : client is not null ? $"all {client} sessions on this machine" : "all sessions on this machine";

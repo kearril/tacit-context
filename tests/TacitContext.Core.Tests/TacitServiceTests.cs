@@ -429,8 +429,8 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var scan = await service.ScanAsync(dryRun: false, CancellationToken.None, rescan: true, client: "claude");
         Assert.Equal(1, scan.Added);
         // Synchronous index refresh: immediately visible without IdleAsync().
-        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s2");
-        Assert.Contains(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s1");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude").Sessions, item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.Contains(service.Reads.RawSessions("box-a", "claude").Sessions, item => item.Id == "box-a/claude/2026-10/s1");
 
         // Clear rejects other machine, invalid client, blank id/client, and conflicting id+client.
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
@@ -450,12 +450,12 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
             service.ClearRawAsync("box-a/claude/2026-10/s2", "claude", CancellationToken.None))).Error);
         // Rejected blank clear calls must leave existing transcripts intact.
-        Assert.Equal(2, service.Reads.RawSessions("box-a", "claude", null).Sessions.Count);
+        Assert.Equal(2, service.Reads.RawSessions("box-a", "claude").Sessions.Count);
 
         // Clear single session s2 keeps cursor in capture.db so normal scan does NOT resurrect it.
         var clearedOne = await service.ClearRawAsync("raw:box-a/claude/2026-10/s2", null, CancellationToken.None);
         Assert.Equal(new RawClearResult(1, "session"), clearedOne);
-        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude", null).Sessions, item => item.Id == "box-a/claude/2026-10/s2");
+        Assert.DoesNotContain(service.Reads.RawSessions("box-a", "claude").Sessions, item => item.Id == "box-a/claude/2026-10/s2");
 
         var afterClearScan = await service.ScanAsync(dryRun: false, CancellationToken.None);
         Assert.Equal(0, afterClearScan.Added);
@@ -468,7 +468,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var clearedClient = await service.ClearRawAsync(null, "claude", CancellationToken.None);
         Assert.Equal(2, clearedClient.Removed);
         Assert.Equal("client", clearedClient.Scope);
-        Assert.Empty(service.Reads.RawSessions("box-a", null, null).Sessions);
+        Assert.Empty(service.Reads.RawSessions("box-a", null).Sessions);
         Assert.True(File.Exists(otherFile));
 
         // Clearing an already-empty machine succeeds with 0 removed and no git error.
@@ -541,7 +541,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
                 .Order()
                 .ToArray()
             : [];
-        var indexedIds = service.Reads.RawSessions(null, null, null).Sessions
+        var indexedIds = service.Reads.RawSessions(null, null).Sessions
             .Select(item => item.Id)
             .Order()
             .ToArray();

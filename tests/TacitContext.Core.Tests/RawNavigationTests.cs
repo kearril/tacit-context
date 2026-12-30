@@ -178,32 +178,64 @@ public sealed class RawNavigationTests : IDisposable
         Assert.Contains("+2 more in session", crossFind.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("%", crossFind.Render(), StringComparison.Ordinal);
 
-        // Single-session locate returns all 3 chunks in ascending line order by default.
+        // Single-session locate returns all 3 chunks in ascending line order with one compact session header.
         var inSession = search.LocateRaw("raw:" + sessionId, "busy_timeout");
         Assert.Equal(3, inSession.Items.Count);
         Assert.Equal(3, inSession.TotalMatches);
+        Assert.NotNull(inSession.Session);
+        Assert.Equal(sessionId, inSession.Session.Source);
         Assert.All(inSession.Items, item => Assert.Null(item.SessionHits));
         Assert.True(inSession.Items[0].LineFrom < inSession.Items[1].LineFrom);
         Assert.True(inSession.Items[1].LineFrom < inSession.Items[2].LineFrom);
-        Assert.DoesNotContain("more in session", inSession.Render(), StringComparison.Ordinal);
+        var locateRendered = inSession.Render();
+        Assert.DoesNotContain("more in session", locateRendered, StringComparison.Ordinal);
+        Assert.StartsWith($"raw:{index.ShortIdOf(sessionId)}  (2026-12-20 · workstation/claude · my-app)  SQLite lock diagnosis\n\n1. raw:{index.ShortIdOf(sessionId)}#L", locateRendered, StringComparison.Ordinal);
+        // Session title and origin appear only once in the header, not repeated on every hit line.
+        Assert.Equal(1, locateRendered.Split("SQLite lock diagnosis", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, locateRendered.Split("workstation/claude", StringSplitOptions.None).Length - 1);
 
         // Single-session locate with sort=relevance ranks the highest-density chunk first.
         var inSessionRel = search.LocateRaw(sessionId, "busy_timeout", sort: "relevance");
         Assert.Equal(3, inSessionRel.Items.Count);
         Assert.Contains("repeated!", inSessionRel.Items[0].ChunkText, StringComparison.Ordinal);
 
-        // Zero-match locate returns single-session message and hint (not cross-session messaging).
+        // Zero-match locate omits the session header and embeds the actual short handle in all 3 empty hints.
+        var shortHandle = "raw:" + index.ShortIdOf(sessionId);
         var locateEmpty = search.LocateRaw(sessionId, "nonexistent_token_xyz");
         Assert.Empty(locateEmpty.Items);
+        Assert.NotNull(locateEmpty.Session);
         Assert.Equal(RawSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
+        Assert.StartsWith(RawSearch.NoMatchingChunks + "\n", locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SQLite lock diagnosis", locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain(RawSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
-        Assert.Contains(RawSearch.LocateZeroMatchesAndHint, locateEmpty.Notes);
+        Assert.DoesNotContain("<id>", locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.Contains(RawSearch.FormatLocateZeroMatchesAndHint(shortHandle), locateEmpty.Notes);
 
         var locateEmptyAny = search.LocateRaw(sessionId, "nonexistent_token_xyz", any: true);
-        Assert.Contains(RawSearch.LocateZeroMatchesAnyHint, locateEmptyAny.Notes);
+        Assert.Contains(RawSearch.FormatLocateZeroMatchesAnyHint(shortHandle), locateEmptyAny.Notes);
 
         var locateStar = search.LocateRaw(sessionId, "*");
-        Assert.Contains(RawSearch.LocateNoIndexableTermsHint, locateStar.Notes);
+        Assert.Contains(RawSearch.FormatLocateNoIndexableTermsHint(shortHandle), locateStar.Notes);
+
+        // Multi-day session locate renders full session date range in header and per-chunk date only when it differs.
+        const string multiDayId = "workstation/claude/2026-12/span-locate";
+        var multiFiller = new string('m', 500);
+        File.WriteAllText(Path.Combine(rawDir, multiDayId + ".jsonl"), string.Join('\n', new[]
+        {
+            """{"ts":"2026-12-20T09:00:00Z","role":"meta","title":"Multi-day rollout","cwd":"/work/my-app"}""",
+            $$"""{"ts":"2026-12-20T09:00:00Z","role":"user","text":"Day one span_marker check. {{multiFiller}}"}""",
+            $$"""{"ts":"2026-12-20T09:01:00Z","role":"assistant","text":"Day one done. {{multiFiller}}"}""",
+            $$"""{"ts":"2026-12-22T15:00:00Z","role":"user","text":"Day three span_marker span_marker denser hit. {{multiFiller}}"}""",
+            $$"""{"ts":"2026-12-22T15:01:00Z","role":"assistant","text":"Day three finished. {{multiFiller}}"}""",
+        }) + "\n");
+        index.Sync();
+        var multiShort = index.ShortIdOf(multiDayId);
+        var multiLocate = search.LocateRaw(multiShort, "span_marker", sort: "relevance");
+        Assert.Equal("2026-12-20..2026-12-22", multiLocate.Session!.Date);
+        var multiText = multiLocate.Render();
+        Assert.StartsWith($"raw:{multiShort}  (2026-12-20..2026-12-22 · workstation/claude · my-app)  Multi-day rollout\n\n", multiText, StringComparison.Ordinal);
+        Assert.Contains("  (2026-12-22)\n", multiText, StringComparison.Ordinal);
+        Assert.Contains("  (2026-12-20)\n", multiText, StringComparison.Ordinal);
 
         // Invalid sort for LocateRaw ("recent") or FindRaw ("lines") throws RequestInvalid.
         Assert.Equal(TacitError.RequestInvalid, Assert.Throws<TacitException>(() =>

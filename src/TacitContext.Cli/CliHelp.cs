@@ -56,10 +56,10 @@ internal static class CliHelp
         ("Transcripts (raw/)", [
             ("raw search <query> [filters...]", "Semantic recall + gating"),
             ("raw find <query> [filters...] [--any]", "Cross-session FTS5 lookup"),
-            ("raw list [filters...] [--month]", "List recent sessions"),
+            ("raw list [filters...]", "List recent sessions"),
             ("raw outline <id> [--full]", "Turn-by-turn session map"),
             ("raw locate <id> <query> [--any] [--sort]", "In-session FTS5 lookup"),
-            ("raw show <id>[#Lfrom-to] [--around] [...]", "Print transcript dialogue"),
+            ("raw show <id>[#Lfrom-to] [--tail] [--around]", "Print transcript dialogue"),
             ("raw scan [--client] [--force] [...]", "Scan and capture sessions"),
             ("raw clear [<id>|--client] --yes", "Clear local transcripts"),
         ]),
@@ -250,7 +250,6 @@ internal static class CliHelp
             [
                 new("--machine", "<name>", "Filter by machine name"),
                 new("--client", "<name>", "Filter by client name"),
-                new("--month", "<YYYY-MM>", "Filter by active month"),
                 new("--cwd", "<text>", "Filter by working directory substring (case-insensitive)"),
                 new("--since", "<time>", "Only sessions active since YYYY-MM-DD or <n>h/<n>d/<n>w"),
                 new("--until", "<time>", "Only sessions active up to YYYY-MM-DD or <n>h/<n>d/<n>w"),
@@ -259,8 +258,7 @@ internal static class CliHelp
             ],
             [
                 "tacit raw list --cwd my-app --since 14d",
-                "tacit raw list --since 2026-12-01 --until 2026-12-07 --limit 50",
-                "tacit raw list --machine workstation --client claude --month 2026-12",
+                "tacit raw list --since 2026-12-01 --until 2026-12-31 --limit 50",
             ]),
 
         new(
@@ -316,19 +314,16 @@ internal static class CliHelp
             "tacit raw show <id> [options]",
             [new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (raw:machine/client/YYYY-MM/session), optional #Lfrom-to")],
             [
-                new("--from", "<line>", "First line to read (1-based)"),
-                new("--to", "<line>", "Last line to read, inclusive (1-based)"),
-                new("--limit", "<n>", "Maximum number of lines to read"),
                 new("--tail", "<n>", "Read the last N lines of the session"),
-                new("--around", "<n>", "Expand the target line range by N logical turns before and after"),
+                new("--around", "<n>", "Expand the target #L range by N logical turns before and after"),
                 new("--tools", null, "Expand tool summary lines instead of folding consecutive tools"),
-                new("--full", null, "Disable character budget and per-message truncation"),
+                new("--full", null, "Disable character budget and per-message truncation (does not lift the default 50-line window)"),
                 JsonOption,
             ],
             [
                 "tacit raw show raw:a3f9c20b#L40-52 --around 1",
                 "tacit raw show workstation/claude/2026-12/s1 --tail 30 --tools",
-                "tacit raw show raw:a3f9c20b#L42 --full",
+                "tacit raw show raw:a3f9c20b#L40-52 --full",
             ],
             Notes:
             [
@@ -360,14 +355,14 @@ internal static class CliHelp
             "Clear captured transcripts on this machine",
             "Delete captured transcripts belonging strictly to this machine (one session by id, one client, or all of this machine's archives), commit deletions to git, and update state/capture.db and the search index.",
             "tacit raw clear [<id>] [options]",
-            [new("[<id>]", "Optional single transcript id to clear (mutually exclusive with --client)")],
+            [new("[<id>]", "Optional single transcript short id (raw:<hash8>) or full canonical id (no #L range; mutually exclusive with --client)")],
             [
                 new("--client", "<name>", "Clear all transcripts and watermarks for this client on this machine"),
                 new("--yes", null, "Confirm destructive deletion on this machine", Required: true),
                 JsonOption,
             ],
             [
-                "tacit raw clear raw:workstation/claude/2026-12/s1 --yes",
+                "tacit raw clear raw:a3f9c20b --yes",
                 "tacit raw clear --client claude --yes",
                 "tacit raw clear --yes",
             ]),

@@ -31,16 +31,6 @@ internal static partial class RawTimeRange
             UntilExclusiveUtc: untilExclusiveAt is null ? null : TranscriptCollector.Iso(untilExclusiveAt.Value));
     }
 
-    public static string? ValidateMonth(string? month)
-    {
-        if (string.IsNullOrWhiteSpace(month))
-            return null;
-        var trimmed = month.Trim();
-        if (!MonthRegex().IsMatch(trimmed))
-            throw new TacitException(TacitError.RequestInvalid, $"\"{month}\" is not a month (YYYY-MM).");
-        return trimmed;
-    }
-
     public static DateTimeOffset ParseBound(string text, bool isUntil, TimeProvider time)
     {
         if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
@@ -118,7 +108,4 @@ internal static partial class RawTimeRange
 
     [GeneratedRegex(@"^(\d+)([hHdDwW])$")]
     private static partial Regex RelativeRegex();
-
-    [GeneratedRegex(@"^\d{4}-(0[1-9]|1[0-2])$")]
-    private static partial Regex MonthRegex();
 }

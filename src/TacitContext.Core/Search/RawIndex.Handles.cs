@@ -1,11 +1,20 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Dapper;
 using TacitContext.Core.Configuration;
 using TacitContext.Core.Service;
 using TacitContext.Core.Transcripts;
 
 namespace TacitContext.Core.Search;
+
+internal readonly record struct ParsedRawTarget(string BareId, int? LineFrom, int? LineTo)
+{
+    public bool HasLineRange => LineFrom.HasValue;
+
+    public bool IsSingleLine => LineFrom.HasValue && LineTo.HasValue && LineFrom.Value == LineTo.Value;
+}
 
 internal sealed record RawIdCandidate(string CanonicalId, string ShortId, string? Date, string? Title);
 
@@ -40,6 +49,78 @@ internal sealed partial class RawIndex
         }
         return true;
     }
+
+    /// <summary>
+    /// Validates and parses a raw transcript target ([raw:]machine/client/YYYY-MM/session or 6+ hex prefix),
+    /// with optional <c>#L&lt;from&gt;[-&lt;to&gt;]</c> line range when <paramref name="allowLineRange"/> is true.
+    /// </summary>
+    public static bool TryParseRawTarget(
+        string? input,
+        bool allowLineRange,
+        out ParsedRawTarget target,
+        [NotNullWhen(false)] out string? error,
+        string? lineRangeSubject = null)
+    {
+        target = default;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            error = "The transcript id is empty.";
+            return false;
+        }
+
+        var bare = input.Trim();
+        if (bare.StartsWith("raw:", StringComparison.Ordinal))
+            bare = bare[4..];
+
+        int? lineFrom = null;
+        int? lineTo = null;
+        var hash = bare.IndexOf('#');
+        if (hash >= 0)
+        {
+            if (!allowLineRange)
+            {
+                error = $"{lineRangeSubject ?? "This command"} does not accept a #L line range.";
+                return false;
+            }
+
+            var fragment = bare[hash..];
+            bare = bare[..hash];
+            var match = LineRangeFragment().Match(fragment);
+            if (!match.Success
+                || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var start)
+                || start < 1)
+            {
+                error = $"\"{fragment}\" is not a valid line range (use #L<from> or #L<from>-<to>).";
+                return false;
+            }
+
+            var end = start;
+            if (match.Groups[2].Success)
+            {
+                if (!int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start)
+                {
+                    error = $"\"{fragment}\" is not a valid line range (end must be >= start).";
+                    return false;
+                }
+            }
+
+            lineFrom = start;
+            lineTo = end;
+        }
+
+        if (bare.Length == 0 || (!ContextReads.IsSafeRawId(bare) && !IsShortHexPrefix(bare)))
+        {
+            error = $"\"{input}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
+            return false;
+        }
+
+        target = new ParsedRawTarget(bare, lineFrom, lineTo);
+        error = null;
+        return true;
+    }
+
+    [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
+    private static partial Regex LineRangeFragment();
 
     /// <summary>
     /// Resolves a raw transcript identifier: 4-segment canonical paths pass through without consulting the index,

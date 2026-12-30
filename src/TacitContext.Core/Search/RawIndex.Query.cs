@@ -384,20 +384,17 @@ internal sealed partial class RawIndex
         }
     }
 
-    /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters and optional active month, along with the pre-limit total.</summary>
-    public (IReadOnlyList<RawSessionRow> Sessions, int Total) ListRawSessions(RawFilter filter, string? month, int? limit)
+    /// <summary>Lists indexed raw sessions ordered by ended DESC, id ASC, applying SQL pre-filters, along with the pre-limit total.</summary>
+    public (IReadOnlyList<RawSessionRow> Sessions, int Total) ListRawSessions(RawFilter filter, int? limit)
     {
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
-            var sql = new StringBuilder("SELECT id, id_hash, machine, client, cwd, title, started, ended, entries");
-            if (month is null)
-                sql.Append(", COUNT(*) OVER () AS total_matches");
-            sql.Append(" FROM raw_sessions r");
+            var sql = new StringBuilder("SELECT id, id_hash, machine, client, cwd, title, started, ended, entries, COUNT(*) OVER () AS total_matches FROM raw_sessions r");
             if (where.Length > 0)
                 sql.Append(" WHERE ").Append(where);
             sql.Append(" ORDER BY r.ended DESC, r.id ASC");
-            if (month is null && limit is > 0)
+            if (limit is > 0)
             {
                 sql.Append(" LIMIT @limit");
                 args.Add("limit", limit.Value);
@@ -409,29 +406,14 @@ internal sealed partial class RawIndex
             {
                 while (reader.Read())
                 {
-                    if (month is null && list.Count == 0)
+                    if (list.Count == 0)
                         total = reader.GetInt32(9);
                     list.Add(ReadRawSessionRow(reader));
                 }
             }
 
-            if (month is null)
-                return (list, total);
-
-            var filtered = list.Where(row => ActiveMonth(row) == month).ToList();
-            var shown = limit is > 0 ? filtered.Take(limit.Value).ToList() : filtered;
-            return (shown, filtered.Count);
+            return (list, total);
         }
-    }
-
-    private static string ActiveMonth(RawSessionRow row)
-    {
-        if (row.Ended.Length >= 7)
-            return row.Ended[..7];
-        if (row.Started.Length >= 7)
-            return row.Started[..7];
-        var parts = row.Id.Split('/');
-        return parts.Length >= 3 ? parts[2] : "";
     }
 
     /// <summary>Raw session metadata for the given transcript ids.</summary>

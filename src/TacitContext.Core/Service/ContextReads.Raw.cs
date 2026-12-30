@@ -1,6 +1,5 @@
-using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using TacitContext.Core.Configuration;
 using TacitContext.Core.Injection;
 using TacitContext.Core.Search;
@@ -13,16 +12,14 @@ internal sealed partial class ContextReads
     public (IReadOnlyList<RawItem> Sessions, int Total) RawSessions(
         string? machineName,
         string? client,
-        string? month,
         int? limit = null,
         string? cwd = null,
         string? since = null,
         string? until = null)
     {
-        var validatedMonth = RawTimeRange.ValidateMonth(month);
         var filter = RawTimeRange.BuildFilter(machineName, client, cwd, since, until, _time);
 
-        var (rows, total) = index.ListRawSessions(filter, validatedMonth, limit);
+        var (rows, total) = index.ListRawSessions(filter, limit);
         var shortIds = index.ShortIds(rows.Select(row => row.Id).ToList());
         var items = rows
             .Select(row =>
@@ -50,10 +47,9 @@ internal sealed partial class ContextReads
     /// </summary>
     public RawOutline? RawOutline(string id)
     {
-        var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
-        if (bare.Contains('#', StringComparison.Ordinal))
-            throw new TacitException(TacitError.RequestInvalid, "Transcript outline does not accept a #L line range.");
-        var canonical = ResolveForRead(bare, id);
+        if (!RawIndex.TryParseRawTarget(id, allowLineRange: false, out var parsed, out var error, "Transcript outline"))
+            throw new TacitException(TacitError.RequestInvalid, error);
+        var canonical = ResolveForRead(parsed.BareId, id);
         if (canonical is null)
             return null;
         if (ReadRawBytes(canonical) is not { } bytes)
@@ -66,8 +62,89 @@ internal sealed partial class ContextReads
     }
 
     /// <summary>
-    /// Lines of a transcript, 1-based. Supports #L&lt;from&gt;[-&lt;to&gt;], --from, --to, --limit, --tail, turn-aware
-    /// --around and non-diluting folded-tool pagination. Throws <see cref="TacitException"/> with
+    /// Validates a transcript id/line-range target and range/pagination arguments for both CLI local validation
+    /// and HTTP <c>GET /api/raw/lines</c>.
+    /// </summary>
+    public static bool ValidateRawShowArgs(
+        string? id,
+        int? from,
+        int? to,
+        int? limit,
+        int? tail,
+        int? around,
+        out ParsedRawTarget parsed,
+        [NotNullWhen(false)] out string? error,
+        bool cliFlags = false)
+    {
+        if (!RawIndex.TryParseRawTarget(id, allowLineRange: true, out parsed, out error))
+            return false;
+
+        if (parsed.HasLineRange && (tail.HasValue || from.HasValue || to.HasValue))
+        {
+            error = cliFlags
+                ? "Cannot combine a #L line range with --tail."
+                : "Cannot combine a #L line range with from, to or tail.";
+            return false;
+        }
+
+        var effectiveFrom = parsed.HasLineRange ? parsed.LineFrom : from;
+        var effectiveTo = parsed.HasLineRange ? parsed.LineTo : to;
+
+        if (tail.HasValue && (effectiveFrom.HasValue || effectiveTo.HasValue))
+        {
+            error = "Cannot combine tail with from or to.";
+            return false;
+        }
+        if (around.HasValue && tail.HasValue)
+        {
+            error = cliFlags ? "Cannot combine --around with --tail." : "Cannot combine around with tail.";
+            return false;
+        }
+        if (around.HasValue && !effectiveFrom.HasValue && !effectiveTo.HasValue)
+        {
+            error = cliFlags
+                ? "--around requires a target #L<from>[-<to>] line range."
+                : "around requires a target line range (#L<from>[-<to>], from, or to).";
+            return false;
+        }
+        if (effectiveFrom is <= 0)
+        {
+            error = "from must be at least 1.";
+            return false;
+        }
+        if (effectiveTo is <= 0)
+        {
+            error = "to must be at least 1.";
+            return false;
+        }
+        if (limit is <= 0)
+        {
+            error = "limit must be at least 1.";
+            return false;
+        }
+        if (tail is <= 0)
+        {
+            error = cliFlags ? "--tail must be at least 1." : "tail must be at least 1.";
+            return false;
+        }
+        if (around is <= 0)
+        {
+            error = cliFlags ? "--around must be at least 1." : "around must be at least 1.";
+            return false;
+        }
+        if (effectiveFrom.HasValue && effectiveTo.HasValue && effectiveTo.Value < effectiveFrom.Value)
+        {
+            error = "to must be greater than or equal to from.";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Lines of a transcript, 1-based. Supports #L&lt;from&gt;[-&lt;to&gt;], from, to, limit, tail, turn-aware
+    /// around and non-diluting folded-tool pagination. Throws <see cref="TacitException"/> with
     /// <see cref="TacitError.RequestInvalid"/> on invalid or conflicting ranges, and returns null when the transcript
     /// does not exist.
     /// </summary>
@@ -80,50 +157,16 @@ internal sealed partial class ContextReads
         int? around = null,
         bool foldTools = false)
     {
-        var bare = id.StartsWith("raw:", StringComparison.Ordinal) ? id[4..] : id;
-        var hash = bare.IndexOf('#');
-        if (hash >= 0)
-        {
-            if (tail.HasValue || from.HasValue || to.HasValue)
-                throw new TacitException(TacitError.RequestInvalid, "Cannot combine a #L line range with from, to or tail.");
-            var fragment = bare[hash..];
-            bare = bare[..hash];
-            var match = LineRangeFragment().Match(fragment);
-            if (!match.Success
-                || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var start)
-                || start < 1)
-                throw new TacitException(TacitError.RequestInvalid, $"\"{fragment}\" is not a valid line range (use #L<from> or #L<from>-<to>).");
-            var end = start;
-            if (match.Groups[2].Success)
-            {
-                if (!int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start)
-                    throw new TacitException(TacitError.RequestInvalid, $"\"{fragment}\" is not a valid line range (end must be >= start).");
-            }
+        if (!ValidateRawShowArgs(id, from, to, limit, tail, around, out var parsed, out var error))
+            throw new TacitException(TacitError.RequestInvalid, error);
 
-            from = start;
-            to = end;
+        if (parsed.HasLineRange)
+        {
+            from = parsed.LineFrom;
+            to = parsed.LineTo;
         }
 
-        if (tail.HasValue && (from.HasValue || to.HasValue))
-            throw new TacitException(TacitError.RequestInvalid, "Cannot combine tail with from or to.");
-        if (around.HasValue && tail.HasValue)
-            throw new TacitException(TacitError.RequestInvalid, "Cannot combine around with tail.");
-        if (around.HasValue && !from.HasValue && !to.HasValue)
-            throw new TacitException(TacitError.RequestInvalid, "around requires a target line range (#L<from>[-<to>], from, or to).");
-        if (from is <= 0)
-            throw new TacitException(TacitError.RequestInvalid, "from must be at least 1.");
-        if (to is <= 0)
-            throw new TacitException(TacitError.RequestInvalid, "to must be at least 1.");
-        if (limit is <= 0)
-            throw new TacitException(TacitError.RequestInvalid, "limit must be at least 1.");
-        if (tail is <= 0)
-            throw new TacitException(TacitError.RequestInvalid, "tail must be at least 1.");
-        if (around is <= 0)
-            throw new TacitException(TacitError.RequestInvalid, "around must be at least 1.");
-        if (from.HasValue && to.HasValue && to.Value < from.Value)
-            throw new TacitException(TacitError.RequestInvalid, "to must be greater than or equal to from.");
-
-        var canonical = ResolveForRead(bare, id);
+        var canonical = ResolveForRead(parsed.BareId, id);
         if (canonical is null)
             return null;
         if (ReadRawBytes(canonical) is not { } bytes)
@@ -305,7 +348,4 @@ internal sealed partial class ContextReads
         var path = Path.Combine(rawPath, id + ".jsonl");
         return File.Exists(path) ? TextFile.ReadSharedBytes(path) : null;
     }
-
-    [GeneratedRegex(@"^#L(\d+)(?:-(\d+))?$")]
-    private static partial Regex LineRangeFragment();
 }

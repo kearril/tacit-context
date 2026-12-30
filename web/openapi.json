@@ -1281,13 +1281,6 @@
             }
           },
           {
-            "name": "month",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "cwd",
             "in": "query",
             "schema": {
@@ -1883,7 +1876,8 @@
               "string"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ClientEntry": {
         "required": [
@@ -2877,7 +2871,8 @@
               "string"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "RawSearchHit": {
         "required": [
@@ -2995,6 +2990,63 @@
           },
           "text": {
             "type": "string"
+          },
+          "session": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RawSessionHeader"
+              }
+            ]
+          }
+        }
+      },
+      "RawSessionHeader": {
+        "required": [
+          "source",
+          "shortId",
+          "date",
+          "machine",
+          "client",
+          "project",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "shortId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "machine": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string"
+          },
+          "project": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3145,7 +3197,8 @@
               "string"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SecretSource": {
         "enum": [
@@ -3394,7 +3447,8 @@
           "changes": {
             "$ref": "#/components/schemas/SettingsChanges"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SettingsChanges": {
         "type": "object",
@@ -3597,7 +3651,8 @@
           "repo": {
             "$ref": "#/components/schemas/SyncTarget"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SyncReply": {
         "required": [

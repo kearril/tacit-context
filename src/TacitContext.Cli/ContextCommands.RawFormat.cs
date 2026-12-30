@@ -292,9 +292,6 @@ internal sealed partial class ContextCommands
                 AppendTurn(i);
         }
 
-        var footer = $"[Read a range with 'tacit raw show raw:{handle}#L<from>-<to>' — add --around 1 for neighboring turns]";
-        lines.Add(styled ? style!.Dim(footer) : footer);
-
         var output = new StringBuilder();
         output.Append(header).Append("\n\n");
         output.Append(string.Join('\n', lines));
@@ -365,7 +362,7 @@ internal sealed partial class ContextCommands
         var head = content[..headLen];
         var tail = content[tailStart..];
         var marker = string.Create(CultureInfo.InvariantCulture,
-            $"[... {omitted} chars omitted — pass raw:{id}#L{lineNumber} --full to read full message ...]");
+            $"[... {omitted} chars omitted — pass raw:{id}#L{lineNumber} to read full message ...]");
         var renderedMarker = styled ? style!.Dim(marker) : marker;
         return ($"{head}\n{renderedMarker}\n{tail}", head.Length + 1 + marker.Length + 1 + tail.Length);
     }

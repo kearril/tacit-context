@@ -1399,7 +1399,6 @@ export interface paths {
                 query?: {
                     machine?: string;
                     client?: string;
-                    month?: string;
                     cwd?: string;
                     since?: string;
                     until?: string;
@@ -2165,6 +2164,16 @@ export interface components {
             totalMatches: number;
             notes: string[];
             text: string;
+            session?: null | components["schemas"]["RawSessionHeader"];
+        };
+        RawSessionHeader: {
+            source: string;
+            shortId: null | string;
+            date: null | string;
+            machine: string;
+            client: string;
+            project: null | string;
+            title: null | string;
         };
         RawSessionsReply: {
             sessions: components["schemas"]["RawItem"][];

@@ -202,7 +202,8 @@ export function RawPage() {
     },
     enabled: activeId !== null,
     placeholderData: keepPreviousData,
-    retry: (failureCount, error) => !(error instanceof ApiError && error.status === 404) && failureCount < 1,
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 400)) && failureCount < 1,
     staleTime: 30_000,
   });
 
@@ -231,8 +232,9 @@ export function RawPage() {
     getNextPageParam: (lastPage) => (lastPage.to < lastPage.total ? lastPage.to + 1 : undefined),
     enabled: activeId !== null,
     placeholderData: keepPreviousData,
-    // Skip retry on 404 so removed or missing sessions settle immediately instead of lingering on placeholder data.
-    retry: (failureCount, error) => !(error instanceof ApiError && error.status === 404) && failureCount < 1,
+    // Skip retry on 400/404 so invalid, removed or missing sessions settle immediately instead of lingering on placeholder data.
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 400)) && failureCount < 1,
     staleTime: 30_000,
   });
 
@@ -381,7 +383,9 @@ export function RawPage() {
   const detailTitle = firstPage?.title || detailSession?.title || loadedId || "";
   const detailCwd = firstPage?.cwd || detailSession?.cwd || null;
   const isMissingSession =
-    linesQuery.isError && linesQuery.error instanceof ApiError && linesQuery.error.status === 404;
+    linesQuery.isError &&
+    linesQuery.error instanceof ApiError &&
+    (linesQuery.error.status === 404 || linesQuery.error.status === 400);
 
   const isDeleteDialogOpen = !isStaleSession && loadedId !== null && deleteDialogSessionId === loadedId;
 

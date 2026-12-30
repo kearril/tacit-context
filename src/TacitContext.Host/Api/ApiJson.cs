@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using TacitContext.Core;
+using TacitContext.Core.Search;
 using TacitContext.Core.Service;
 using TacitContext.Core.Settings;
 using TacitContext.Core.Transcripts;
@@ -29,6 +30,7 @@ namespace TacitContext.Host.Api;
 [JsonSerializable(typeof(RawSearchBody))]
 [JsonSerializable(typeof(RawFindBody))]
 [JsonSerializable(typeof(RawLocateBody))]
+[JsonSerializable(typeof(RawSessionHeader))]
 [JsonSerializable(typeof(RawSearchReply))]
 [JsonSerializable(typeof(PersonaReply))]
 [JsonSerializable(typeof(DomainRules))]

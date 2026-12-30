@@ -20,6 +20,7 @@ using TacitContext.Core.Updates;
 
 namespace TacitContext.Host.Api;
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record RawSearchBody(
     string Query,
     int? Limit = null,
@@ -63,17 +64,26 @@ internal sealed record RawSearchHit(
     string? MatchedTool = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RawLineRange? SecondaryRange = null);
 
-internal sealed record RawSearchReply(IReadOnlyList<RawSearchHit> Items, int TotalMatches, IReadOnlyList<string> Notes, string Text);
+internal sealed record RawSearchReply(
+    IReadOnlyList<RawSearchHit> Items,
+    int TotalMatches,
+    IReadOnlyList<string> Notes,
+    string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RawSessionHeader? Session = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record WorkstreamStatusBody(string Status);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record SyncBody(SyncTarget Repo = SyncTarget.All);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ScanBody(bool DryRun = false, bool Force = false, bool Rescan = false, string? Client = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ClearRawBody(string? Id = null, string? Client = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record SettingsBody(string Hash, SettingsChanges Changes);
 
 internal sealed record RestartReply(string Message);
@@ -298,11 +308,11 @@ internal static class TacitApi
         api.MapGet("/pages/{slug}", (string slug) => Reply(reads.Page(slug) ?? throw NotFound($"There is no page {slug}.")))
             .Produces<PageDocument>().Errors(StatusCodes.Status404NotFound);
 
-        api.MapGet("/raw", (string? machine, string? client, string? month, string? cwd, string? since, string? until, int? limit) =>
+        api.MapGet("/raw", (string? machine, string? client, string? cwd, string? since, string? until, int? limit) =>
         {
             if (limit is <= 0)
                 throw new TacitException(TacitError.RequestInvalid, "The limit must be at least 1.");
-            var (sessions, total) = reads.RawSessions(machine, client, month, limit, cwd, since, until);
+            var (sessions, total) = reads.RawSessions(machine, client, limit, cwd, since, until);
             return Reply(new RawSessionsReply(sessions, total));
         }).Produces<RawSessionsReply>().Errors(StatusCodes.Status400BadRequest);
         api.MapPost("/raw/search", async Task<IResult> (HttpContext context) =>
@@ -334,7 +344,7 @@ internal static class TacitApi
             if (RawSearch.ValidateQuery(body.Query, limit) is { } problem)
                 throw new TacitException(TacitError.RequestInvalid, problem);
             var answer = service.Search.LocateRaw(body.Id, body.Query, limit, body.Any, body.Sort);
-            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render()));
+            return Reply(new RawSearchReply(answer.Items.Select(RawHit).ToList(), answer.TotalMatches, answer.Notes, answer.Render(), answer.Session));
         }).Accepts<RawLocateBody>("application/json").Produces<RawSearchReply>()
             .Errors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status415UnsupportedMediaType);
         api.MapGet("/raw/lines", (string id, int? from, int? to, int? limit, int? tail, int? around, bool? foldTools) =>
