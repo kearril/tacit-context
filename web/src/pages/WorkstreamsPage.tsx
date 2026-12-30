@@ -217,7 +217,7 @@ export function WorkstreamsPage() {
   const setStatusMutation = useMutation({
     mutationFn: ({ targetName, nextStatus }: { readonly targetName: string; readonly nextStatus: WorkstreamStatus }) =>
       call(
-        api.PUT("/api/workstreams/{name}", {
+        api.PUT("/api/workstreams/{name}/status", {
           params: { path: { name: targetName } },
           body: { status: nextStatus },
         }),
@@ -228,8 +228,9 @@ export function WorkstreamsPage() {
       }
       void qc.invalidateQueries({ queryKey: queryKeys.workstreams });
       void qc.invalidateQueries({ queryKey: queryKeys.workstream(targetName) });
+      void qc.invalidateQueries({ queryKey: queryKeys.pages });
+      void qc.invalidateQueries({ queryKey: queryKeys.pagePrefix });
       void qc.invalidateQueries({ queryKey: queryKeys.status });
-      void qc.invalidateQueries({ queryKey: queryKeys.graph });
     },
   });
 
@@ -256,7 +257,7 @@ export function WorkstreamsPage() {
     [detailQuery.data],
   );
 
-  const currentStatus = parsed?.frontMatter.status || activeListItem?.status || "active";
+  const rawStatus = parsed ? (parsed.frontMatter.status ?? "").trim() : (activeListItem?.status ?? "");
   const displaySummary = parsed?.frontMatter.summary || activeListItem?.summary || "";
 
   function clearFilters() {
@@ -264,7 +265,7 @@ export function WorkstreamsPage() {
   }
 
   function changeStatus(nextStatus: WorkstreamStatus) {
-    if (nextStatus === currentStatus || !activeName || setStatusMutation.isPending || isStaleDetail) {
+    if (nextStatus === rawStatus || !activeName || setStatusMutation.isPending || isStaleDetail) {
       return;
     }
     // Pin the viewed workstream in the URL so changing its status under an active filter does not jump away.
@@ -296,7 +297,7 @@ export function WorkstreamsPage() {
     }
   }
 
-  const activeStatusIndex = isWorkstreamStatus(currentStatus) ? WORKSTREAM_STATUSES.indexOf(currentStatus) : 0;
+  const activeStatusIndex = isWorkstreamStatus(rawStatus) ? WORKSTREAM_STATUSES.indexOf(rawStatus) : 0;
 
   const list = (
     <div className="flex flex-col gap-3.5 p-3.5">
@@ -456,19 +457,19 @@ export function WorkstreamsPage() {
         <header className="flex flex-col gap-3 border-b border-border/55 pb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
-              <WorkstreamStatusIcon status={currentStatus} className="size-4.5" />
+              <WorkstreamStatusIcon status={rawStatus} className="size-4.5" />
               <h1 className="truncate font-mono text-lg font-semibold tracking-[-0.02em] text-foreground">
                 {detailQuery.data.name}
               </h1>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!isWorkstreamStatus(currentStatus) && (
+              {!isWorkstreamStatus(rawStatus) && (
                 <span
                   title={t.unknownStatusHint}
                   className="inline-flex h-7 items-center rounded-full border border-status-warn/40 bg-status-warn/10 px-2.5 font-mono text-xs text-status-warn"
                 >
-                  {t.unknownStatus(currentStatus)}
+                  {t.unknownStatus(rawStatus)}
                 </span>
               )}
               <div
@@ -477,7 +478,7 @@ export function WorkstreamsPage() {
                 className="inline-flex items-center rounded-full border border-border/60 bg-surface/65 p-0.5"
               >
                 {WORKSTREAM_STATUSES.map((st, idx) => {
-                  const active = currentStatus === st;
+                  const active = rawStatus === st;
                   return (
                     <button
                       key={st}

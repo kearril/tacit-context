@@ -8,7 +8,7 @@ namespace TacitContext.Core.Search;
 /// Raw transcript search helpers: reserve-then-expand multi-chunk pool selection, session-level probability merging,
 /// compact tool digests for decision options, and lexical tool-line hit matching.
 /// </summary>
-internal sealed partial class ContextSearch
+internal sealed partial class RawSearch
 {
     internal const int RawPoolSize = 24;
     internal const int RawReserveSessions = 16;

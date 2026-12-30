@@ -4,23 +4,13 @@ using System.Runtime.InteropServices;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using TacitContext.Core.Configuration;
-using TacitContext.Core.Documents;
 using TacitContext.Core.Index;
 using TacitContext.Core.Injection;
 
 namespace TacitContext.Core.Search;
 
-internal static class Layers
-{
-    public const string Page = "page";
-    public const string Raw = "raw";
-}
-
-/// <summary>What the index knows of a page without reading it.</summary>
-internal sealed record PageSummary(string Slug, string Title, string Summary, DateOnly? Updated);
-
 /// <summary>
-/// A chunk found by a search. <see cref="Source"/> is a page slug or a transcript id
+/// A chunk found by a raw transcript search. <see cref="Source"/> is a transcript id
 /// (&lt;machine&gt;/&lt;client&gt;/&lt;YYYY-MM&gt;/&lt;session&gt;).
 /// </summary>
 internal sealed record ChunkHit(
@@ -35,32 +25,25 @@ internal sealed record ChunkHit(
     string? TsFrom = null,
     string? TsTo = null);
 
-internal sealed record PageLink(string From, string To);
-
 /// <summary>
-/// The derived index of pages and transcripts at cache/index.db: chunks with independent layer FTS5 tables
-/// (pages_fts and raw_fts with column-weighted BM25 and CJK bigrams), vectors cached by the hash of the contextual
-/// text they embed, outgoing page wikilinks, raw_sessions metadata with deterministic SHA-256 short-id hashes, and
-/// raw_exchanges turn metadata. It can be deleted at any time and is rebuilt from context/ and raw/.
-/// Raw queries live in <c>SearchIndex.Raw.cs</c>; short-id resolution and outline caches live in <c>SearchIndex.Handles.cs</c>.
+/// The derived index of raw transcripts at cache/index.db: chunks with column-weighted raw_fts (CJK bigrams), vectors
+/// cached by the hash of the contextual text they embed, raw_sessions metadata with deterministic SHA-256 short-id
+/// hashes, and raw_exchanges turn metadata. It can be deleted at any time and is rebuilt from raw/.
+/// Query methods live in <c>RawIndex.Query.cs</c>; short-id resolution and outline caches live in <c>RawIndex.Handles.cs</c>.
 /// </summary>
-internal sealed partial class SearchIndex : IDisposable
+internal sealed partial class RawIndex : IDisposable
 {
-    internal const string SchemaVersion = "2";
-    private const int RrfK = 60;
-    private const string PagesBm25 = "bm25(pages_fts, 2.0, 1.0)";
+    internal const string SchemaVersion = "3";
 
-    private readonly string _contextPath;
     private readonly string _rawPath;
     private readonly string _databasePath;
     private readonly string? _embeddingModel;
     private readonly Lock _gate = new();
     private SqliteConnection _connection;
 
-    public SearchIndex(string databasePath, string contextPath, string rawPath, string? embeddingModel)
+    public RawIndex(string databasePath, string rawPath, string? embeddingModel)
     {
         _databasePath = databasePath;
-        _contextPath = contextPath;
         _rawPath = rawPath;
         _embeddingModel = embeddingModel;
         Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
@@ -87,158 +70,132 @@ internal sealed partial class SearchIndex : IDisposable
             _connection.Dispose();
     }
 
-    /// <summary>Brings every page and transcript up to date and drops what is gone from disk. Rebuilds on corruption.</summary>
-    public void SyncAll()
+    /// <summary>Brings every transcript up to date and drops those gone from disk. Rebuilds on corruption.</summary>
+    public void Sync()
     {
         try
         {
-            SyncLayer(Layers.Page);
-            SyncLayer(Layers.Raw);
+            SyncAllRaw();
         }
         catch (SqliteException e) when (IsCorrupt(e))
         {
             lock (_gate)
                 ResetDatabaseLocked();
-            SyncLayer(Layers.Page);
-            SyncLayer(Layers.Raw);
+            SyncAllRaw();
         }
     }
 
     /// <summary>
-    /// Deletes and recreates cache/index.db from context/ and raw/, clearing stored vectors so both corruption and an
-    /// embedding dimension change recover cleanly. Returns how many pages and transcripts are indexed.
+    /// Deletes and recreates cache/index.db from raw/, clearing stored vectors so both corruption and an embedding
+    /// dimension change recover cleanly. Returns how many transcripts are indexed.
     /// </summary>
-    public (int Pages, int Transcripts) Rebuild()
+    public int Rebuild()
     {
         lock (_gate)
             ResetDatabaseLocked();
-        SyncAll();
+        Sync();
         lock (_gate)
-            return (
-                _connection.ExecuteScalar<int>("SELECT count(*) FROM sources WHERE layer = @layer", new { layer = Layers.Page }),
-                _connection.ExecuteScalar<int>("SELECT count(*) FROM sources WHERE layer = @layer", new { layer = Layers.Raw }));
+            return _connection.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions");
     }
 
-    /// <summary>Brings one layer (<see cref="Layers"/>) up to date and drops its sources that are gone from disk.</summary>
-    public void SyncLayer(string layer)
+    private void SyncAllRaw()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var pages = Path.Combine(_contextPath, "pages");
-        if (layer == Layers.Page && Directory.Exists(pages))
-            foreach (var file in Directory.EnumerateFiles(pages, "*.md"))
-                if (SyncPage(Path.GetFileNameWithoutExtension(file)) is { } id)
-                    seen.Add(id);
-        if (layer == Layers.Raw && Directory.Exists(_rawPath))
+        if (Directory.Exists(_rawPath))
+        {
             foreach (var file in Directory.EnumerateFiles(_rawPath, "*.jsonl", SearchOption.AllDirectories))
                 if (SyncTranscript(Path.GetRelativePath(_rawPath, file)) is { } id)
                     seen.Add(id);
+        }
 
         lock (_gate)
         {
-            // A source written while this scan ran is not in seen but is on disk: keep it.
-            foreach (var id in _connection.Query<string>("SELECT id FROM sources WHERE layer = @layer", new { layer }).Where(id => !seen.Contains(id)).ToList())
-                if (!File.Exists(PathOf(id, layer)))
-                    Remove(id, layer, null);
+            // A transcript written while this scan ran is not in seen but is on disk: keep it.
+            foreach (var id in _connection.Query<string>("SELECT id FROM raw_sessions").Where(id => !seen.Contains(id)).ToList())
+                if (!File.Exists(PathOf(id)))
+                    Remove(id, null);
         }
     }
 
-    /// <summary>Indexes pages/&lt;slug&gt;.md again if it changed, or drops it when it is gone. Returns the id when indexed.</summary>
-    public string? SyncPage(string slug)
-    {
-        if (!Markdown.IsSlug(slug))
-            return null;
-        return Sync(slug, Layers.Page, text =>
-        {
-            var page = PageText.Parse(text);
-            var title = page.Title ?? slug;
-            var summary = page.Summary ?? "";
-            var header = summary.Length > 0 ? $"{title}\n{summary}" : title;
-            return (
-                new SourceFields(title, summary, page.Updated?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), header, header, null),
-                Chunker.Page(text),
-                page.Links.Select(target => new PageLink(slug, target)).ToList(),
-                []);
-        });
-    }
+    private string PathOf(string id) => Path.Combine(_rawPath, id + ".jsonl");
 
-    private string PathOf(string id, string layer) =>
-        layer == Layers.Page ? Path.Combine(_contextPath, "pages", id + ".md") : Path.Combine(_rawPath, id + ".jsonl");
-
-    private sealed record SourceFields(
-        string Title,
-        string Summary,
-        string? Updated,
+    private sealed record TranscriptIndexData(
+        RawSessionRow Session,
         string? FirstChunkPrefix,
         string? LaterChunkPrefix,
-        RawSessionRow? RawSession);
+        List<Chunk> Chunks,
+        List<RawExchange> Exchanges);
 
-    private string? Sync(
-        string id,
-        string layer,
-        Func<string, (SourceFields Source, List<Chunk> Chunks, List<PageLink> Links, List<RawExchange> Exchanges)> read)
+    private string? SyncSession(string id, Func<string, TranscriptIndexData> read)
     {
-        var path = PathOf(id, layer);
+        var path = PathOf(id);
         lock (_gate)
         {
             if (!File.Exists(path))
             {
-                Remove(id, layer, null);
+                Remove(id, null);
                 return null;
             }
 
             var bytes = TextFile.ReadSharedBytes(path);
             var hash = ContentHash.Of(bytes);
-            if (_connection.ExecuteScalar<string?>("SELECT hash FROM sources WHERE id = @id", new { id }) == hash)
+            if (_connection.ExecuteScalar<string?>("SELECT hash FROM raw_sessions WHERE id = @id", new { id }) == hash)
                 return id;
             if (TextFile.Decode(bytes) is not { } decoded)
             {
-                Remove(id, layer, null);
+                Remove(id, null);
                 return null;
             }
 
-            var (source, chunks, links, exchanges) = read(decoded.Text);
+            var data = read(decoded.Text);
             using var transaction = _connection.BeginTransaction();
-            Remove(id, layer, transaction);
+            Remove(id, transaction);
             _connection.Execute(
-                "INSERT INTO sources (id, layer, hash, title, summary, updated) VALUES (@id, @layer, @hash, @Title, @Summary, @Updated)",
-                new { id, layer, hash, source.Title, source.Summary, source.Updated },
+                """
+                INSERT INTO raw_sessions (id, hash, id_hash, machine, client, cwd, title, started, ended, entries)
+                VALUES (@Id, @Hash, @IdHash, @Machine, @Client, @Cwd, @Title, @Started, @Ended, @Entries)
+                """,
+                new
+                {
+                    data.Session.Id,
+                    Hash = hash,
+                    data.Session.IdHash,
+                    data.Session.Machine,
+                    data.Session.Client,
+                    data.Session.Cwd,
+                    data.Session.Title,
+                    data.Session.Started,
+                    data.Session.Ended,
+                    data.Session.Entries,
+                },
                 transaction);
-            if (source.RawSession is { } rawSession)
+
+            foreach (var exchange in data.Exchanges)
             {
                 _connection.Execute(
                     """
-                    INSERT INTO raw_sessions (id, id_hash, machine, client, cwd, title, started, ended, entries)
-                    VALUES (@Id, @IdHash, @Machine, @Client, @Cwd, @Title, @Started, @Ended, @Entries)
+                    INSERT INTO raw_exchanges (source, turn, line_from, line_to, ts, user_preview, assistant_preview, assistant_chars, tool_count)
+                    VALUES (@source, @Turn, @LineFrom, @LineTo, @Ts, @UserPreview, @AssistantPreview, @AssistantChars, @ToolCount)
                     """,
-                    rawSession,
+                    new
+                    {
+                        source = id,
+                        exchange.Turn,
+                        exchange.LineFrom,
+                        exchange.LineTo,
+                        exchange.Ts,
+                        exchange.UserPreview,
+                        exchange.AssistantPreview,
+                        exchange.AssistantChars,
+                        exchange.ToolCount,
+                    },
                     transaction);
-                foreach (var exchange in exchanges)
-                {
-                    _connection.Execute(
-                        """
-                        INSERT INTO raw_exchanges (source, turn, line_from, line_to, ts, user_preview, assistant_preview, assistant_chars, tool_count)
-                        VALUES (@source, @Turn, @LineFrom, @LineTo, @Ts, @UserPreview, @AssistantPreview, @AssistantChars, @ToolCount)
-                        """,
-                        new
-                        {
-                            source = id,
-                            exchange.Turn,
-                            exchange.LineFrom,
-                            exchange.LineTo,
-                            exchange.Ts,
-                            exchange.UserPreview,
-                            exchange.AssistantPreview,
-                            exchange.AssistantChars,
-                            exchange.ToolCount,
-                        },
-                        transaction);
-                }
             }
 
-            for (var i = 0; i < chunks.Count; i++)
+            for (var i = 0; i < data.Chunks.Count; i++)
             {
-                var chunk = chunks[i];
-                var chunkHeader = i == 0 ? source.FirstChunkPrefix : source.LaterChunkPrefix;
+                var chunk = data.Chunks[i];
+                var chunkHeader = i == 0 ? data.FirstChunkPrefix : data.LaterChunkPrefix;
                 var embedBody = chunk.EmbedText ?? chunk.Text;
                 var embed = chunkHeader is { Length: > 0 } prefix ? prefix + "\n" + embedBody : embedBody;
                 var chunkId = _connection.ExecuteScalar<long>(
@@ -261,56 +218,29 @@ internal sealed partial class SearchIndex : IDisposable
                         tsTo = chunk.TsTo,
                     },
                     transaction);
-                if (layer == Layers.Page)
-                {
-                    _connection.Execute(
-                        "INSERT INTO pages_fts (rowid, header, body) VALUES (@chunkId, @header, @body)",
-                        new
-                        {
-                            chunkId,
-                            header = IndexText.ForIndex(chunkHeader ?? ""),
-                            body = IndexText.ForIndex(chunk.Text),
-                        },
-                        transaction);
-                }
-                else
-                {
-                    _connection.Execute(
-                        "INSERT INTO raw_fts (rowid, header, dialogue, tools) VALUES (@chunkId, @header, @dialogue, @tools)",
-                        new
-                        {
-                            chunkId,
-                            header = IndexText.ForIndex(chunkHeader ?? ""),
-                            dialogue = IndexText.ForIndex(embedBody),
-                            tools = IndexText.ForIndex(chunk.ToolText ?? ""),
-                        },
-                        transaction);
-                }
+                _connection.Execute(
+                    "INSERT INTO raw_fts (rowid, header, dialogue, tools) VALUES (@chunkId, @header, @dialogue, @tools)",
+                    new
+                    {
+                        chunkId,
+                        header = IndexText.ForIndex(chunkHeader ?? ""),
+                        dialogue = IndexText.ForIndex(embedBody),
+                        tools = IndexText.ForIndex(chunk.ToolText ?? ""),
+                    },
+                    transaction);
             }
 
-            foreach (var link in links.Distinct())
-                _connection.Execute("INSERT OR IGNORE INTO links (source, target) VALUES (@From, @To)", link, transaction);
             transaction.Commit();
             return id;
         }
     }
 
-    private void Remove(string id, string layer, SqliteTransaction? transaction)
+    private void Remove(string id, SqliteTransaction? transaction)
     {
-        if (layer == Layers.Page)
-        {
-            _connection.Execute("DELETE FROM pages_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
-            _connection.Execute("DELETE FROM links WHERE source = @id", new { id }, transaction);
-        }
-        else
-        {
-            _connection.Execute("DELETE FROM raw_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
-            _connection.Execute("DELETE FROM raw_exchanges WHERE source = @id", new { id }, transaction);
-            _connection.Execute("DELETE FROM raw_sessions WHERE id = @id", new { id }, transaction);
-        }
-
+        _connection.Execute("DELETE FROM raw_fts WHERE rowid IN (SELECT id FROM chunks WHERE source = @id)", new { id }, transaction);
+        _connection.Execute("DELETE FROM raw_exchanges WHERE source = @id", new { id }, transaction);
         _connection.Execute("DELETE FROM chunks WHERE source = @id", new { id }, transaction);
-        _connection.Execute("DELETE FROM sources WHERE id = @id", new { id }, transaction);
+        _connection.Execute("DELETE FROM raw_sessions WHERE id = @id", new { id }, transaction);
     }
 
     /// <summary>Texts still waiting for a vector, by the hash they are stored under.</summary>
@@ -363,41 +293,6 @@ internal sealed partial class SearchIndex : IDisposable
         }
     }
 
-    /// <summary>
-    /// Full-text and vector search over pages, fused by reciprocal rank (k = 60): each side gives its top
-    /// <paramref name="candidates"/>. With no query vector, full-text order alone.
-    /// </summary>
-    public IReadOnlyList<ChunkHit> SearchPages(string query, float[]? vector, int candidates = 30)
-    {
-        lock (_gate)
-        {
-            var fused = new Dictionary<long, double>();
-            if (IndexText.ForQuery(query) is { } match)
-            {
-                var sql = $"""
-                    SELECT c.id
-                    FROM pages_fts f
-                    JOIN chunks c ON c.id = f.rowid
-                    WHERE pages_fts MATCH @match
-                    ORDER BY {PagesBm25}, c.source, c.ordinal
-                    LIMIT @candidates
-                    """;
-                var rank = 0;
-                foreach (var id in _connection.Query<long>(sql, new { match, candidates }))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
-            }
-
-            if (vector is not null)
-            {
-                var rank = 0;
-                foreach (var id in NearestPages(vector, candidates))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RrfK + ++rank);
-            }
-
-            return LoadRankedChunksLocked(fused);
-        }
-    }
-
     private IReadOnlyList<ChunkHit> LoadRankedChunksLocked(Dictionary<long, double> fused)
     {
         if (fused.Count == 0)
@@ -428,11 +323,6 @@ internal sealed partial class SearchIndex : IDisposable
             .ThenBy(hit => hit.Ordinal)
             .ToList();
     }
-
-    private IEnumerable<long> NearestPages(float[] query, int count) =>
-        ReadNearestLocked(
-            "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN sources s ON s.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE s.layer = @layer",
-            new { layer = Layers.Page }, query, count);
 
     private IEnumerable<long> ReadNearestLocked(string sql, object args, float[] query, int count, int? maxPerSession = null)
     {
@@ -498,7 +388,7 @@ internal sealed partial class SearchIndex : IDisposable
         return denominator > 0 ? d / denominator : 0;
     }
 
-    /// <summary>Live chunk counts and how many of them have a stored vector (excluding orphan vectors).</summary>
+    /// <summary>Live raw chunk counts and how many of them have a stored vector (excluding orphan vectors).</summary>
     public (int EmbeddedChunks, int TotalChunks) ChunkStats()
     {
         lock (_gate)
@@ -517,47 +407,6 @@ internal sealed partial class SearchIndex : IDisposable
         {
             lock (_gate)
                 return Meta("embedding_dimensions") is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
-        }
-    }
-
-    /// <summary>The indexed pages among <paramref name="slugs"/>, in no particular order.</summary>
-    public IReadOnlyList<PageSummary> Pages(IReadOnlyCollection<string> slugs)
-    {
-        if (slugs.Count == 0)
-            return [];
-        lock (_gate)
-        {
-            var list = new List<PageSummary>();
-            using var reader = _connection.ExecuteReader(
-                "SELECT id, title, summary, updated FROM sources WHERE layer = @layer AND id IN @slugs",
-                new { layer = Layers.Page, slugs = slugs.ToArray() });
-            while (reader.Read())
-            {
-                list.Add(new PageSummary(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.IsDBNull(3) ? null : DateOnly.ParseExact(reader.GetString(3), "yyyy-MM-dd", CultureInfo.InvariantCulture)));
-            }
-
-            return list;
-        }
-    }
-
-    /// <summary>Outgoing wikilinks of the given pages, in appearance order.</summary>
-    public IReadOnlyList<PageLink> Links(IReadOnlyCollection<string> pages)
-    {
-        if (pages.Count == 0)
-            return [];
-        lock (_gate)
-        {
-            var list = new List<PageLink>();
-            using var reader = _connection.ExecuteReader(
-                "SELECT source, target FROM links WHERE source IN @pages ORDER BY rowid",
-                new { pages = pages.ToArray() });
-            while (reader.Read())
-                list.Add(new PageLink(reader.GetString(0), reader.GetString(1)));
-            return list;
         }
     }
 
@@ -611,8 +460,7 @@ internal sealed partial class SearchIndex : IDisposable
         {
             fresh.Execute($"""
                 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE sources (id TEXT PRIMARY KEY, layer TEXT NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, updated TEXT);
-                CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, id_hash TEXT NOT NULL, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
+                CREATE TABLE raw_sessions (id TEXT PRIMARY KEY, hash TEXT NOT NULL, id_hash TEXT NOT NULL, machine TEXT NOT NULL, client TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, entries INTEGER NOT NULL);
                 CREATE INDEX raw_sessions_id_hash ON raw_sessions (id_hash);
                 CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
                 CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
@@ -620,10 +468,8 @@ internal sealed partial class SearchIndex : IDisposable
                 CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER, tool_text TEXT, ts_from TEXT, ts_to TEXT);
                 CREATE INDEX chunks_source ON chunks (source);
                 CREATE INDEX chunks_embed ON chunks (embed_hash);
-                CREATE VIRTUAL TABLE pages_fts USING fts5 (header, body, tokenize = 'unicode61');
                 CREATE VIRTUAL TABLE raw_fts USING fts5 (header, dialogue, tools, tokenize = 'unicode61');
                 CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
-                CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (source, target));
                 INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
                 """);
             return fresh;

@@ -28,7 +28,7 @@ internal sealed partial class TacitService
             {
                 RawIdResolutionKind.Found => resolution.CanonicalId!,
                 RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"No transcript {id}."),
-                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(id!, resolution.Candidates!)),
+                RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, RawIndex.FormatAmbiguousIdMessage(id!, resolution.Candidates!)),
                 _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters)."),
             };
             var parts = bare.Split('/');
@@ -50,7 +50,7 @@ internal sealed partial class TacitService
                 finally
                 {
                     _collector.Marks.ClearOutput(relPath);
-                    Index.SyncLayer(Layers.Raw);
+                    Index.Sync();
                 }
                 return 0;
             }, cancellationToken);
@@ -75,7 +75,7 @@ internal sealed partial class TacitService
                 finally
                 {
                     _collector.Marks.DeleteClient(trimmedClient);
-                    Index.SyncLayer(Layers.Raw);
+                    Index.Sync();
                 }
                 return count;
             }, cancellationToken);
@@ -94,7 +94,7 @@ internal sealed partial class TacitService
             finally
             {
                 _collector.Marks.ClearAll();
-                Index.SyncLayer(Layers.Raw);
+                Index.Sync();
             }
             return count;
         }, cancellationToken);

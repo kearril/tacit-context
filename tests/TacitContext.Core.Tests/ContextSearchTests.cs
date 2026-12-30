@@ -6,12 +6,12 @@ namespace TacitContext.Core.Tests;
 public sealed class ContextSearchTests : IDisposable
 {
     private readonly TestHome _home = new();
-    private readonly SearchIndex _index;
+    private readonly RawIndex _index;
     private readonly List<IReadOnlyDictionary<string, string>> _asked = [];
     private Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, double>?> _answer = _ => null;
     private bool _embedDown;
 
-    public ContextSearchTests() => _index = new SearchIndex(_home.PathFor("cache/index.db"), Context, Raw, "stub-embed");
+    public ContextSearchTests() => _index = new RawIndex(_home.PathFor("cache/index.db"), Raw, "stub-embed");
 
     public void Dispose()
     {
@@ -19,10 +19,9 @@ public sealed class ContextSearchTests : IDisposable
         _home.Dispose();
     }
 
-    private string Context => _home.PathFor("context");
     private string Raw => _home.PathFor("raw");
 
-    private ContextSearch Search => new(_index, EmbedAsync, DecideAsync);
+    private RawSearch Search => new(_index, EmbedAsync, DecideAsync);
 
     private Task<float[][]?> EmbedAsync(IReadOnlyList<string> texts, CancellationToken _) =>
         Task.FromResult<float[][]?>(_embedDown ? null : texts.Select(text =>
@@ -50,15 +49,6 @@ public sealed class ContextSearchTests : IDisposable
             return result;
         };
 
-    private void Page(string slug, string title, string summary, string body, string? updated = "2026-11-01")
-    {
-        Directory.CreateDirectory(Path.Combine(Context, "pages"));
-        var header = updated is null
-            ? $"---\ntitle: {title}\nsummary: {summary}\n---\n\n"
-            : $"---\ntitle: {title}\nsummary: {summary}\nupdated: {updated}\n---\n\n";
-        File.WriteAllText(Path.Combine(Context, "pages", slug + ".md"), header + body + "\n");
-    }
-
     private void Transcript(string id, params (string Role, string Text)[] turns)
     {
         var path = Path.Combine(Raw, id + ".jsonl");
@@ -69,12 +59,9 @@ public sealed class ContextSearchTests : IDisposable
 
     private async Task Index()
     {
-        _index.SyncAll();
+        _index.Sync();
         await _index.FillVectorsAsync((texts, ct) => EmbedAsync(texts, ct), CancellationToken.None);
     }
-
-    private Task<PageSearchAnswer> SearchPages(string query, int limit = 5) =>
-        Search.SearchPagesAsync(query, limit, CancellationToken.None);
 
     private Task<RawSearchAnswer> SearchRaw(string query, int limit = 5) =>
         Search.SearchRawAsync(query, limit, CancellationToken.None);
@@ -82,11 +69,11 @@ public sealed class ContextSearchTests : IDisposable
     [Fact]
     public async Task Likely_none_returns_no_context()
     {
-        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
         await Index();
         _answer = Answer(0.88, ("Valkey", 0.12));
 
-        var answer = await SearchPages("session cache");
+        var answer = await SearchRaw("session cache");
 
         Assert.Empty(answer.Items);
         Assert.Equal(0, answer.TotalMatches);
@@ -97,51 +84,25 @@ public sealed class ContextSearchTests : IDisposable
     [Fact]
     public async Task No_option_reaching_one_percent_returns_no_context()
     {
-        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
-        Page("backup", "Backups", "Nightly cache snapshot", "Snapshot the session cache nightly.");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
+        Transcript("workstation/claude/2026-10/s2", ("user", "Snapshot the session cache nightly."));
         await Index();
         _answer = Answer(0.40, ("Valkey", 0.005), ("Snapshot", 0.009));
 
-        Assert.Empty((await SearchPages("session cache")).Items);
-    }
-
-    [Fact]
-    public async Task Kept_pages_render_compact_cards_in_probability_order_without_truncation_notice()
-    {
-        Page("valkey", "Valkey", "Session cache engine", "Use Valkey for the session cache.");
-        Page("backup", "Backups", "Nightly cache snapshot", "Snapshot the session cache nightly.");
-        Page("eviction", "Eviction", "Eviction policy", "The session cache evicts with allkeys-lru.");
-        await Index();
-        _answer = Answer(0.02, ("Snapshot", 0.94), ("Valkey", 0.03));
-
-        var answer = await SearchPages("session cache");
-
-        Assert.Equal(["backup", "valkey"], answer.Items.Select(item => item.Slug));
-        Assert.Equal(2, answer.TotalMatches);
-        Assert.Equal([0.94, 0.03], answer.Items.Select(item => item.Probability!.Value));
-        Assert.Equal(
-            "1. pages/backup.md#L7-7  (2026-11-01)  Backups\n"
-            + "   Summary: Nightly cache snapshot\n"
-            + "   Match: Snapshot the session cache nightly.\n\n"
-            + "2. pages/valkey.md#L7-7  (2026-11-01)  Valkey\n"
-            + "   Summary: Session cache engine\n"
-            + "   Match: Use Valkey for the session cache.\n",
-            answer.Render());
-        // Decision options keep the [page <slug>] prefix and include title, summary, and chunk text.
-        Assert.Contains(_asked.Single().Values, opt => opt.StartsWith("[page backup] Backups\nNightly cache snapshot\nSnapshot the session cache nightly.", StringComparison.Ordinal));
+        Assert.Empty((await SearchRaw("session cache")).Items);
     }
 
     [Fact]
     public async Task Truncation_notice_appears_when_relevant_matches_exceed_limit()
     {
         for (var i = 1; i <= 7; i++)
-            Page($"cache-{i}", $"Cache Note {i}", $"Summary {i}", $"Session cache detail number {i}.");
+            Transcript($"workstation/claude/2026-10/s{i}", ("user", $"Session cache detail number {i}."));
         await Index();
         _answer = Answer(0.01,
             ("number 1.", 0.25), ("number 2.", 0.20), ("number 3.", 0.15),
             ("number 4.", 0.12), ("number 5.", 0.10), ("number 6.", 0.09), ("number 7.", 0.08));
 
-        var answer = await SearchPages("session cache", limit: 5);
+        var answer = await SearchRaw("session cache", limit: 5);
 
         Assert.Equal(5, answer.Items.Count);
         Assert.Equal(7, answer.TotalMatches);
@@ -152,15 +113,15 @@ public sealed class ContextSearchTests : IDisposable
     public async Task Footer_orders_showing_then_full_text_only_then_unranked()
     {
         for (var i = 1; i <= 7; i++)
-            Page($"cache-{i}", $"Cache Note {i}", $"Summary {i}", $"Session cache detail number {i}.");
+            Transcript($"workstation/claude/2026-10/s{i}", ("user", $"Session cache detail number {i}."));
         await Index();
         _embedDown = true;
 
-        var answer = await SearchPages("session cache", limit: 5);
+        var answer = await SearchRaw("session cache", limit: 5);
 
         Assert.Equal(5, answer.Items.Count);
         Assert.Equal(7, answer.TotalMatches);
-        Assert.Equal([ContextSearch.FullTextOnly, ContextSearch.Unranked], answer.Notes);
+        Assert.Equal([RawSearch.FullTextOnly, RawSearch.Unranked], answer.Notes);
         Assert.EndsWith(
             "\nShowing 5 of 7 matches (use --limit to see more).\n"
             + "Note: full-text only (embedding model unavailable).\n"
@@ -170,89 +131,26 @@ public sealed class ContextSearchTests : IDisposable
     }
 
     [Fact]
-    public async Task Wikilinks_do_not_expand_candidate_pool_and_render_valid_relative_paths()
-    {
-        Page("incident-a", "Incident A", "Gateway outage", "Outage caused by renewal. See [[incident-a]], [[missing-page]] and [[cert-runbook]].");
-        Page("cert-runbook", "Cert runbook", "TLS renewal", "Run certbot renew on the gateway.");
-        await Index();
-        _embedDown = true;
-        _answer = Answer(0.05, ("Outage", 0.95));
-
-        var answer = await SearchPages("outage");
-
-        // Only incident-a matched the query; cert-runbook was NOT injected into the decision options via graph expansion.
-        Assert.DoesNotContain(_asked.Single().Values, opt => opt.StartsWith("[page cert-runbook]", StringComparison.Ordinal));
-        var hit = Assert.Single(answer.Items);
-        Assert.Equal(["pages/cert-runbook.md"], hit.Links);
-        Assert.Contains("   Links: pages/cert-runbook.md\n", answer.Render(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Long_page_chunk_reports_real_line_range_and_match_window()
-    {
-        var filler = string.Join('\n', Enumerable.Range(1, 35).Select(n => $"Filler paragraph line {n} with extra text about general configuration topics."));
-        var targetSection = "## Recovery\n" + new string('a', 300) + " dead-letter queue replay command " + new string('b', 300);
-        Page("long-guide", "Long Guide", "Operations handbook", "## Intro\n" + filler + "\n\n" + targetSection);
-        await Index();
-        _answer = Answer(0.05, ("dead-letter", 0.95));
-
-        var answer = await SearchPages("dead-letter queue");
-
-        var hit = Assert.Single(answer.Items);
-        Assert.True(hit.LineFrom > 40, $"Expected LineFrom > 40, got {hit.LineFrom}");
-        Assert.Contains("dead-letter queue replay command", hit.Match, StringComparison.Ordinal);
-        Assert.DoesNotContain('\n', hit.Match);
-        Assert.StartsWith("...", hit.Match, StringComparison.Ordinal);
-        Assert.EndsWith("...", hit.Match, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Match_excerpt_falls_back_to_chunk_start_on_pure_semantic_hit_and_keeps_short_chunks_whole()
     {
         var longChunk = "Opening sentence about connection pooling.\n\n" + new string('x', 400);
-        var semantic = ContextSearch.MatchExcerpt(longChunk, "completely unrelated terms");
+        var semantic = RawSearch.MatchExcerpt(longChunk, "completely unrelated terms");
         Assert.StartsWith("Opening sentence about connection pooling.", semantic, StringComparison.Ordinal);
         Assert.EndsWith("...", semantic, StringComparison.Ordinal);
         Assert.DoesNotContain('\n', semantic);
 
         var shortChunk = "Short line one.\n\nShort line two.";
-        Assert.Equal("Short line one. Short line two.", ContextSearch.MatchExcerpt(shortChunk, "unrelated"));
-    }
-
-    [Fact]
-    public async Task Pages_and_raw_pipelines_are_strictly_isolated()
-    {
-        Page("only-page", "Page Only", "Page summary", "AlphaKeyword lives strictly in pages.");
-        Transcript("workstation/claude/2026-10/s1", ("user", "BetaKeyword lives strictly in raw transcripts."));
-        await Index();
-        _embedDown = true;
-        _answer = Answer(0.05);
-
-        Assert.Empty((await SearchPages("BetaKeyword")).Items);
-        Assert.Empty((await SearchRaw("AlphaKeyword")).Items);
-    }
-
-    [Fact]
-    public async Task Undated_page_is_searchable_and_renders_without_date_parentheses()
-    {
-        Page("bare", "Bare Page", "Minimal note", "Outage notes.", updated: null);
-        await Index();
-        _answer = Answer(0.1, ("Outage", 0.9));
-
-        var rendered = (await SearchPages("outage")).Render();
-
-        Assert.StartsWith("1. pages/bare.md#L6-6  Bare Page\n", rendered, StringComparison.Ordinal);
-        Assert.DoesNotContain("()", rendered, StringComparison.Ordinal);
+        Assert.Equal("Short line one. Short line two.", RawSearch.MatchExcerpt(shortChunk, "unrelated"));
     }
 
     [Fact]
     public async Task No_hits_skip_the_decision_model()
     {
-        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
-        _index.SyncAll();
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
+        _index.Sync();
         _embedDown = true;
 
-        var answer = await SearchPages("kubernetes");
+        var answer = await SearchRaw("kubernetes");
 
         Assert.Empty(answer.Items);
         Assert.Empty(_asked);
@@ -262,15 +160,15 @@ public sealed class ContextSearchTests : IDisposable
     [Fact]
     public async Task Embedding_model_down_searches_full_text_and_still_ranks()
     {
-        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
+        Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
         await Index();
         _embedDown = true;
         _answer = Answer(0.1, ("Valkey", 0.9));
 
-        var answer = await SearchPages("session cache");
+        var answer = await SearchRaw("session cache");
 
-        Assert.Equal("valkey", Assert.Single(answer.Items).Slug);
-        Assert.Equal([ContextSearch.FullTextOnly], answer.Notes);
+        Assert.Equal("workstation/claude/2026-10/s1", Assert.Single(answer.Items).Source);
+        Assert.Equal([RawSearch.FullTextOnly], answer.Notes);
         Assert.EndsWith("Note: full-text only (embedding model unavailable).\n", answer.Render(), StringComparison.Ordinal);
     }
 
@@ -280,13 +178,12 @@ public sealed class ContextSearchTests : IDisposable
     [InlineData(false, true)]
     public async Task Unconfigured_models_report_not_configured_notes_and_skip_unconfigured_calls(bool hasEmbedding, bool hasDecision)
     {
-        Page("valkey", "Valkey", "Session cache", "Use Valkey for the session cache.");
         Transcript("workstation/claude/2026-10/s1", ("user", "Use Valkey for the session cache."));
         await Index();
 
         var embedCalls = 0;
         var decideCalls = 0;
-        var search = new ContextSearch(
+        var search = new RawSearch(
             _index,
             (texts, ct) =>
             {
@@ -304,36 +201,27 @@ public sealed class ContextSearchTests : IDisposable
             hasEmbedding: hasEmbedding,
             hasDecision: hasDecision);
 
-        var pages = await search.SearchPagesAsync("session cache", 5, CancellationToken.None);
         var raw = await search.SearchRawAsync("session cache", 5, CancellationToken.None);
 
-        Assert.Single(pages.Items);
         Assert.Single(raw.Items);
-        Assert.Equal(hasEmbedding ? 2 : 0, embedCalls);
-        Assert.Equal(hasDecision ? 2 : 0, decideCalls);
+        Assert.Equal(hasEmbedding ? 1 : 0, embedCalls);
+        Assert.Equal(hasDecision ? 1 : 0, decideCalls);
 
         var expectedNotes = new List<string>();
         if (!hasEmbedding)
-            expectedNotes.Add(ContextSearch.FullTextOnlyNotConfigured);
+            expectedNotes.Add(RawSearch.FullTextOnlyNotConfigured);
         if (!hasDecision)
-            expectedNotes.Add(ContextSearch.UnrankedNotConfigured);
-        Assert.Equal(expectedNotes, pages.Notes);
+            expectedNotes.Add(RawSearch.UnrankedNotConfigured);
         Assert.Equal(expectedNotes, raw.Notes);
-        Assert.Equal(hasDecision, pages.Items[0].Probability.HasValue);
         Assert.Equal(hasDecision, raw.Items[0].Probability.HasValue);
 
         if (hasEmbedding)
         {
-            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
-            var vectorPages = await search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
             var vectorRaw = await search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
 
-            Assert.Equal("valkey", Assert.Single(vectorPages.Items).Slug);
             Assert.Single(vectorRaw.Items);
-            Assert.Equal(4, embedCalls);
-            Assert.Equal(expectedNotes, vectorPages.Notes);
+            Assert.Equal(2, embedCalls);
             Assert.Equal(expectedNotes, vectorRaw.Notes);
-            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
             Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
         }
     }
@@ -365,7 +253,6 @@ public sealed class ContextSearchTests : IDisposable
     [InlineData("cache", -1)]
     public async Task Invalid_query_is_refused_before_any_model_call(string query, int limit)
     {
-        await Assert.ThrowsAsync<ArgumentException>(() => SearchPages(query, limit));
         await Assert.ThrowsAsync<ArgumentException>(() => SearchRaw(query, limit));
         Assert.Empty(_asked);
     }
@@ -406,7 +293,7 @@ public sealed class ContextSearchTests : IDisposable
         var embedCalls = 0;
         var decideCalls = 0;
         string? lastInstructions = null;
-        var search = new ContextSearch(
+        var search = new RawSearch(
             _index,
             (texts, ct) => { embedCalls++; return EmbedAsync(texts, ct); },
             (state, instructions, options, ct) =>
@@ -461,8 +348,8 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Equal(2, byCwd.TotalMatches);
         var noWildcard = search.FindRaw("cache_key", 5, new RawFindOptions(Cwd: "myXapp"));
         Assert.Empty(noWildcard.Items);
-        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], noWildcard.Notes);
-        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", noWildcard.Render());
+        Assert.Equal([RawSearch.FindZeroMatchesAndHint], noWildcard.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAndHint}\n", noWildcard.Render());
 
         // Full pipeline sends cross-day date range and Raw-specific temporal instructions to Decision model.
         _answer = Answer(0.05, ("deterministic", 0.92));
@@ -491,7 +378,7 @@ public sealed class ContextSearchTests : IDisposable
         Transcript("workstation/claude/2026-11/big", bigTurns);
         for (var i = 1; i <= 11; i++)
             Transcript($"workstation/claude/2026-11/s{i:D2}", ("user", $"unique_find_token small session {i}"));
-        _index.SyncAll();
+        _index.Sync();
 
         var defaultLimit = Search.FindRaw("unique_find_token");
         Assert.Equal(10, defaultLimit.Items.Count);
@@ -539,7 +426,7 @@ public sealed class ContextSearchTests : IDisposable
         WriteRaw("workstation/claude/2026-11/beta-heavy", """
             {"ts":"2026-11-01T09:00:00Z","role":"user","text":"alpha beta beta beta beta beta."}
             """ + "\n");
-        _index.SyncAll();
+        _index.Sync();
 
         // Default AND matches chunks containing both terms (including title + tool summary).
         var andHits = Search.FindRaw("alpha beta");
@@ -582,7 +469,7 @@ public sealed class ContextSearchTests : IDisposable
         Transcript("workstation/claude/2026-11/only-proxy", ("user", "配置本地 proxy 端口，测试 中 文 空格，以及 a 锁定了。"));
         Transcript("workstation/claude/2026-11/only-wen", ("user", "这里只有 文 没有前面的字。"));
         Transcript("workstation/claude/2026-11/non-bmp", ("user", "测试扩展汉字 𠮷 检索。"));
-        _index.SyncAll();
+        _index.Sync();
 
         // 3+ char CJK matches as adjacent bigram phrase, rejecting separated occurrences.
         Assert.Equal(["workstation/claude/2026-11/cjk-exact"], Search.FindRaw("封掉了").Items.Select(i => i.Source));
@@ -621,11 +508,11 @@ public sealed class ContextSearchTests : IDisposable
         var emptyIndex = Search.FindRaw("anything");
         Assert.Empty(emptyIndex.Items);
         Assert.Equal(0, emptyIndex.TotalMatches);
-        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], emptyIndex.Notes);
-        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", emptyIndex.Render());
+        Assert.Equal([RawSearch.FindZeroMatchesAndHint], emptyIndex.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAndHint}\n", emptyIndex.Render());
 
         Transcript("workstation/claude/2026-11/s1", ("user", "omlx daemon running cleanly."));
-        _index.SyncAll();
+        _index.Sync();
 
         // Control chars (including NUL) match cleanly with no zero-hit hint.
         var withNul = Search.FindRaw("omlx\u0000");
@@ -638,8 +525,8 @@ public sealed class ContextSearchTests : IDisposable
             var answer = Search.FindRaw(nonIndexable);
             Assert.Empty(answer.Items);
             Assert.Equal(0, answer.TotalMatches);
-            Assert.Equal([ContextSearch.FindNoIndexableTermsHint], answer.Notes);
-            Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindNoIndexableTermsHint}\n", answer.Render());
+            Assert.Equal([RawSearch.FindNoIndexableTermsHint], answer.Notes);
+            Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindNoIndexableTermsHint}\n", answer.Render());
         }
 
         // Unmatched terms, FTS5 reserved keywords and quote/wildcard mixes never throw and carry the AND hint.
@@ -648,30 +535,30 @@ public sealed class ContextSearchTests : IDisposable
             var answer = Search.FindRaw(tricky);
             Assert.Empty(answer.Items);
             Assert.Equal(0, answer.TotalMatches);
-            Assert.Equal([ContextSearch.FindZeroMatchesAndHint], answer.Notes);
-            Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", answer.Render());
+            Assert.Equal([RawSearch.FindZeroMatchesAndHint], answer.Notes);
+            Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAndHint}\n", answer.Render());
         }
 
         // --any zero match omits the redundant --any suggestion.
         var anyZero = Search.FindRaw("unmatchedterm another", options: new RawFindOptions(Any: true));
         Assert.Empty(anyZero.Items);
         Assert.Equal(0, anyZero.TotalMatches);
-        Assert.Equal([ContextSearch.FindZeroMatchesAnyHint], anyZero.Notes);
+        Assert.Equal([RawSearch.FindZeroMatchesAnyHint], anyZero.Notes);
         Assert.DoesNotContain("--any", anyZero.Notes[0], StringComparison.Ordinal);
-        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAnyHint}\n", anyZero.Render());
+        Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAnyHint}\n", anyZero.Render());
 
         // Prefilter zero match also includes the zero-match hint.
         var prefilterZero = Search.FindRaw("omlx", options: new RawFindOptions(Machine: "nonexistent"));
         Assert.Empty(prefilterZero.Items);
-        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], prefilterZero.Notes);
-        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", prefilterZero.Render());
+        Assert.Equal([RawSearch.FindZeroMatchesAndHint], prefilterZero.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAndHint}\n", prefilterZero.Render());
 
         // Huge single-clause phrase (>1000 distinct terms) stays within SQLite's expression depth limit.
         var hugePhrase = "\"" + string.Join(' ', Enumerable.Range(0, 1100).Select(i => $"tok{i}")) + "\"";
         var hugeAnswer = Search.FindRaw(hugePhrase);
         Assert.Empty(hugeAnswer.Items);
-        Assert.Equal([ContextSearch.FindZeroMatchesAndHint], hugeAnswer.Notes);
-        Assert.Equal($"No matching transcripts.\n\n{ContextSearch.FindZeroMatchesAndHint}\n", hugeAnswer.Render());
+        Assert.Equal([RawSearch.FindZeroMatchesAndHint], hugeAnswer.Notes);
+        Assert.Equal($"No matching transcripts.\n\n{RawSearch.FindZeroMatchesAndHint}\n", hugeAnswer.Render());
     }
 
     [Fact]
@@ -710,7 +597,7 @@ public sealed class ContextSearchTests : IDisposable
             {"ts":"2026-11-12T10:00:00Z","role":"user","text":"tieprobe first {{pad}}"}
             {"ts":"2026-11-12T10:05:00Z","role":"user","text":"tieprobe later {{pad}}"}
             """ + "\n");
-        _index.SyncAll();
+        _index.Sync();
 
         var bodyFirst = Search.FindRaw("oMLX 显存");
         var chosen = Assert.Single(bodyFirst.Items);
@@ -785,7 +672,7 @@ public sealed class ContextSearchTests : IDisposable
             {"ts":"2026-11-15T10:00:03Z","role":"tool","summary":"bash: journalctl -u app"}
             {"ts":"2026-11-15T10:00:04Z","role":"assistant","text":"Checked service status."}
             """ + "\n");
-        _index.SyncAll();
+        _index.Sync();
 
         var multiHit = Assert.Single(Search.FindRaw("alpha beta").Items);
         Assert.Contains("alpha meets beta", multiHit.Match, StringComparison.Ordinal);
@@ -809,13 +696,12 @@ public sealed class ContextSearchTests : IDisposable
     [Fact]
     public async Task Query_prefix_applies_only_to_search_query_embeddings()
     {
-        Page("guide", "Deploy Guide", "Summary", "Deployment uses blue-green rollout.");
         Transcript("workstation/claude/2026-12/s1",
             ("user", "How does blue-green rollout work?"),
             ("assistant", "Traffic shifts after health checks pass."));
 
         var indexedTexts = new List<string>();
-        _index.SyncAll();
+        _index.Sync();
         await _index.FillVectorsAsync((texts, ct) =>
         {
             indexedTexts.AddRange(texts);
@@ -825,7 +711,7 @@ public sealed class ContextSearchTests : IDisposable
         const string prefix = "Instruct: Retrieve passages\nQuery: ";
         var embeddedQueries = new List<string>();
         var decisionStates = new List<string>();
-        var search = new ContextSearch(
+        var search = new RawSearch(
             _index,
             (texts, ct) =>
             {
@@ -840,11 +726,10 @@ public sealed class ContextSearchTests : IDisposable
             queryPrefix: prefix);
 
         _answer = Answer(0.05, ("blue-green", 0.95));
-        await search.SearchPagesAsync("blue-green rollout", 5, CancellationToken.None);
         await search.SearchRawAsync("blue-green rollout", 5, CancellationToken.None);
 
         Assert.All(indexedTexts, text => Assert.DoesNotContain(prefix, text, StringComparison.Ordinal));
-        Assert.Equal([prefix + "blue-green rollout", prefix + "blue-green rollout"], embeddedQueries);
-        Assert.Equal(["blue-green rollout", "blue-green rollout"], decisionStates);
+        Assert.Equal([prefix + "blue-green rollout"], embeddedQueries);
+        Assert.Equal(["blue-green rollout"], decisionStates);
     }
 }

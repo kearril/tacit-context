@@ -10,7 +10,7 @@ namespace TacitContext.Core.Search;
 /// into exchange-aware windows (1,200 target / 1,600 hard cap), attaches bounded user anchors and role labels on
 /// continuation pieces of oversized exchanges, and builds bounded deduplicated tool summaries for FTS5.
 /// </summary>
-internal static partial class Chunker
+internal static partial class TranscriptChunker
 {
     private const int TranscriptWindow = 1200;
     private const int MaxTranscriptChunk = 1600;

@@ -17,7 +17,8 @@ export function VectorCoverageRing({
 }) {
   const radius = 38;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(100, Math.max(0, percent ?? 0));
+  const hasChunks = configured && total > 0 && percent !== null;
+  const clamped = hasChunks ? Math.min(100, Math.max(0, percent)) : 0;
   const offset = circumference * (1 - clamped / 100);
 
   return (
@@ -30,12 +31,12 @@ export function VectorCoverageRing({
             r={radius}
             fill="none"
             stroke="var(--border)"
-            strokeWidth={configured ? "5.2" : "3.5"}
-            strokeLinecap={configured ? undefined : "round"}
-            strokeDasharray={configured ? undefined : "3 5"}
-            opacity={configured ? 0.65 : 1}
+            strokeWidth={hasChunks ? "5.2" : "3.5"}
+            strokeLinecap={hasChunks ? undefined : "round"}
+            strokeDasharray={hasChunks ? undefined : "3 5"}
+            opacity={hasChunks ? 0.65 : 1}
           />
-          {configured && (
+          {hasChunks && (
             <circle
               cx="46"
               cy="46"
@@ -51,22 +52,24 @@ export function VectorCoverageRing({
           )}
         </svg>
         <span className="absolute font-mono text-[18px] font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-          {configured ? `${clamped}%` : "—"}
+          {hasChunks ? `${clamped}%` : "—"}
         </span>
       </div>
       <div className="min-w-0">
         <span className="block text-[12px] font-medium text-muted-foreground">{d.vectorsLabel}</span>
-        {configured ? (
-          <span className="mt-0.5 block truncate font-mono text-[11.5px] font-medium text-foreground/85 tabular-nums">
-            {d.vectorsChunks(embedded, total)}
-          </span>
-        ) : (
+        {!configured ? (
           <Link
             to={`${paths.settings}#models`}
             className="mt-0.5 inline-block text-[12px] font-medium text-muted-foreground no-underline transition-colors hover:text-primary"
           >
             {d.vectorsUnconfigured}
           </Link>
+        ) : total === 0 ? (
+          <span className="mt-0.5 block truncate text-[12px] font-medium text-muted-foreground">{d.vectorsEmpty}</span>
+        ) : (
+          <span className="mt-0.5 block truncate font-mono text-[11.5px] font-medium text-foreground/85 tabular-nums">
+            {d.vectorsChunks(embedded, total)}
+          </span>
         )}
       </div>
     </div>

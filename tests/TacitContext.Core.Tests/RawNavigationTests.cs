@@ -50,13 +50,13 @@ public sealed class RawNavigationTests : IDisposable
     [Fact]
     public void FormatConfidencePercent_rounds_clamps_and_omits_null()
     {
-        Assert.Equal("88%", ContextSearch.FormatConfidencePercent(0.88));
-        Assert.Equal("2%", ContextSearch.FormatConfidencePercent(0.015));
-        Assert.Equal("1%", ContextSearch.FormatConfidencePercent(0.004));
-        Assert.Equal("1%", ContextSearch.FormatConfidencePercent(0.0001));
-        Assert.Equal("100%", ContextSearch.FormatConfidencePercent(1.0));
-        Assert.Null(ContextSearch.FormatConfidencePercent(null));
-        Assert.Null(ContextSearch.FormatConfidencePercent(double.NaN));
+        Assert.Equal("88%", RawSearch.FormatConfidencePercent(0.88));
+        Assert.Equal("2%", RawSearch.FormatConfidencePercent(0.015));
+        Assert.Equal("1%", RawSearch.FormatConfidencePercent(0.004));
+        Assert.Equal("1%", RawSearch.FormatConfidencePercent(0.0001));
+        Assert.Equal("100%", RawSearch.FormatConfidencePercent(1.0));
+        Assert.Null(RawSearch.FormatConfidencePercent(null));
+        Assert.Null(RawSearch.FormatConfidencePercent(double.NaN));
     }
 
     [Fact]
@@ -156,10 +156,10 @@ public sealed class RawNavigationTests : IDisposable
             {"ts":"2026-12-21T10:00:10Z","role":"assistant","text":"Confirmed fallback."}
             """);
 
-        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), rawDir, null);
+        index.Sync();
 
-        var search = new ContextSearch(
+        var search = new RawSearch(
             index,
             (_, _) => Task.FromResult<float[][]?>(null),
             (_, _, options, _) =>
@@ -195,15 +195,15 @@ public sealed class RawNavigationTests : IDisposable
         // Zero-match locate returns single-session message and hint (not cross-session messaging).
         var locateEmpty = search.LocateRaw(sessionId, "nonexistent_token_xyz");
         Assert.Empty(locateEmpty.Items);
-        Assert.Equal(ContextSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
-        Assert.DoesNotContain(ContextSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
-        Assert.Contains(ContextSearch.LocateZeroMatchesAndHint, locateEmpty.Notes);
+        Assert.Equal(RawSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
+        Assert.DoesNotContain(RawSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.Contains(RawSearch.LocateZeroMatchesAndHint, locateEmpty.Notes);
 
         var locateEmptyAny = search.LocateRaw(sessionId, "nonexistent_token_xyz", any: true);
-        Assert.Contains(ContextSearch.LocateZeroMatchesAnyHint, locateEmptyAny.Notes);
+        Assert.Contains(RawSearch.LocateZeroMatchesAnyHint, locateEmptyAny.Notes);
 
         var locateStar = search.LocateRaw(sessionId, "*");
-        Assert.Contains(ContextSearch.LocateNoIndexableTermsHint, locateStar.Notes);
+        Assert.Contains(RawSearch.LocateNoIndexableTermsHint, locateStar.Notes);
 
         // Invalid sort for LocateRaw ("recent") or FindRaw ("lines") throws RequestInvalid.
         Assert.Equal(TacitError.RequestInvalid, Assert.Throws<TacitException>(() =>
@@ -219,7 +219,7 @@ public sealed class RawNavigationTests : IDisposable
         // Bare '*' returns hint cleanly.
         var bareStar = search.FindRaw("*");
         Assert.Empty(bareStar.Items);
-        Assert.Contains(ContextSearch.FindNoIndexableTermsHint, bareStar.Notes);
+        Assert.Contains(RawSearch.FindNoIndexableTermsHint, bareStar.Notes);
 
         // Raw search renders confidence percentages 88% and 2%.
         var semantic = await search.SearchRawAsync("busy_timeout", limit: 5, CancellationToken.None);
@@ -229,7 +229,7 @@ public sealed class RawNavigationTests : IDisposable
         Assert.Contains("(2% · ", rendered, StringComparison.Ordinal);
 
         // Degraded decision model omits percentages.
-        var degradedSearch = new ContextSearch(
+        var degradedSearch = new RawSearch(
             index,
             (_, _) => Task.FromResult<float[][]?>(null),
             (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
@@ -279,7 +279,7 @@ public sealed class RawNavigationTests : IDisposable
         var heavyId = "workstation/claude/2026-12/heavy45";
         File.WriteAllText(Path.Combine(rawDir, heavyId + ".jsonl"), string.Join('\n', heavyLines) + "\n");
 
-        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
+        using var index = new RawIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), rawDir, null);
         var reads = new ContextReads(contextDir, rawDir, "workstation", ["claude"], index, _home.Clock);
 
         var expanded = reads.Raw(sessionId + "#L30-32", around: 1);
@@ -341,7 +341,7 @@ public sealed class RawNavigationTests : IDisposable
                 "{\"ts\":\"2026-12-20T10:01:00Z\",\"role\":\"user\",\"text\":\"Second\"}",
                 "{\"ts\":\"2026-12-20T10:01:01Z\",\"role\":\"assistant\",\"text\":\"Reply 2\"}") + "\n");
 
-        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
+        using var index = new RawIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), rawDir, null);
         var reads = new ContextReads(contextDir, rawDir, "workstation", ["claude"], index, _home.Clock);
 
         var emptyOutline = reads.RawOutline(metaOnlyId);
@@ -377,7 +377,7 @@ public sealed class RawNavigationTests : IDisposable
         Assert.Empty(pastEof.Lines);
 
         // Empty or whitespace id in LocateRaw is rejected.
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         Assert.Throws<TacitException>(() => search.LocateRaw("", "busy_timeout"));
         Assert.Throws<TacitException>(() => search.LocateRaw("   ", "busy_timeout"));
     }
@@ -411,8 +411,8 @@ public sealed class RawNavigationTests : IDisposable
                 "{\"ts\":\"2026-12-10T09:00:01Z\",\"role\":\"user\",\"text\":\"Needle line 3\"}",
                 "{\"ts\":\"2026-12-10T09:00:02Z\",\"role\":\"assistant\",\"text\":\"Reply line 4\"}") + "\n");
 
-        using var index = new SearchIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), contextDir, rawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(Path.Combine(_home.TacitHome, "cache", "index.db"), rawDir, null);
+        index.Sync();
         var reads = new ContextReads(contextDir, rawDir, "workstation", ["claude"], index, _home.Clock);
 
         Assert.Null(reads.RawOutline(badId));
@@ -446,7 +446,7 @@ public sealed class RawNavigationTests : IDisposable
         Assert.Equal(4, liveTotalLines);
         Assert.Equal(new TurnSpan(3, 4), Assert.Single(liveTurns));
 
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var hit = Assert.Single(search.LocateRaw(blankId, "Needle").Items);
         Assert.Equal(3, hit.LineFrom);
         Assert.Equal(4, hit.LineTo);

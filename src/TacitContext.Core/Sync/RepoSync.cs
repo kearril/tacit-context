@@ -1,8 +1,5 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using TacitContext.Core.Git;
-using TacitContext.Core.Injection;
-using TacitContext.Core.Writing;
 
 namespace TacitContext.Core.Sync;
 
@@ -23,69 +20,11 @@ internal enum RepoState
 
 internal sealed record RepoStatus(string Repo, string Path, RepoState State, int Ahead, string? Message, bool Pulled = false);
 
-/// <summary>A written op waiting to be pushed, keyed by its commit trailer id.</summary>
-internal sealed record JournalEntry(string OpId, WriteOp Op);
-
-/// <summary>
-/// The writes of this machine not pushed yet, kept in state/ so a conflicting pull can drop their commits and do the
-/// writes again on top of the remote.
-/// </summary>
-internal sealed class WriteJournal(string path, ILogger? logger = null)
-{
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, TypeInfoResolver = CoreJson.Default };
-    private readonly Lock _gate = new();
-
-    public IReadOnlyList<JournalEntry> Entries
-    {
-        get
-        {
-            lock (_gate)
-                return Load();
-        }
-    }
-
-    public void Add(WriteOp op)
-    {
-        if (op.Id is { Length: > 0 } id)
-            Change(entries => entries.Add(new JournalEntry(id, op)));
-    }
-
-    public void Remove(string opId) =>
-        Change(entries => entries.RemoveAll(entry => entry.OpId == opId));
-
-    public void Clear() => Change(entries => entries.Clear());
-
-    private void Change(Action<List<JournalEntry>> change)
-    {
-        lock (_gate)
-        {
-            var entries = Load();
-            change(entries);
-            TextFile.Write(path, JsonSerializer.Serialize(entries, Json.For<List<JournalEntry>>()), hasBom: false);
-        }
-    }
-
-    private List<JournalEntry> Load()
-    {
-        try
-        {
-            return File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), Json.For<List<JournalEntry>>()) ?? [] : [];
-        }
-        catch (JsonException exception)
-        {
-            // Without the journal a conflict pauses instead of replaying; nothing is lost.
-            logger?.LogWarning(exception, "The write journal {Path} is unreadable and was ignored.", path);
-            return [];
-        }
-    }
-}
-
 /// <summary>
 /// Keeps one repository in step with its git origin: commits hand edits, fetches and rebases, pushes. When a rebase
-/// conflicts and every local commit is a recorded service write, the commits are dropped and the writes replayed on top
-/// of the remote; otherwise the repository is paused until the user resolves it with git and runs `tacit sync`.
+/// conflicts, the repository is paused until the user resolves it with git and runs `tacit sync`.
 /// A failed fetch or push never fails a write: the commits wait for the next sync. Syncs, hand-edit commits and the
-/// writes given to <see cref="WriteAsync{T}"/> share one lock, so a replay never runs beside a write.
+/// writes given to <see cref="WriteAsync{T}"/> share one lock.
 /// <c>pulled</c> is told, under the lock, whenever a sync brought in commits, whichever sync it was.
 /// </summary>
 internal sealed class RepoSync(
@@ -93,19 +32,13 @@ internal sealed class RepoSync(
     string repoPath,
     string stateDirectory,
     ILogger logger,
-    WriteJournal? journal = null,
-    Func<WriteOp, CancellationToken, Task<(WriteResult Result, string? Commit)>>? replay = null,
     Action? pulled = null)
 {
-    /// <summary>Where the commits dropped for a replay stay reachable, so a write that cannot be redone is not lost.</summary>
-    public const string ReplayedRef = "refs/tacit/replayed";
-
     private const int Attempts = 3;
     private static readonly string[] Operations = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
     private readonly GitCli _git = new(repoPath);
     private readonly SemaphoreSlim _lock = new(1, 1);
     private RepoStatus? _last;
-    private string? _replayNote;
 
     public string Name => name;
 
@@ -148,6 +81,19 @@ internal sealed class RepoSync(
             return await write();
         }, cancellationToken);
 
+    /// <summary>
+    /// Returns a reason why git writes must not run right now (an active index.lock or unfinished rebase/merge), or
+    /// null when the working tree is ready for a commit. Call under <see cref="WriteAsync{T}"/>.
+    /// </summary>
+    public async Task<string?> WriteBlockerAsync()
+    {
+        if (await IndexLockExistsAsync())
+            return $"A git index.lock file is present in {repoPath}: wait for git to finish or remove the stale lock, then retry.";
+        if (await OperationInProgressAsync())
+            return $"A git rebase or merge is in progress in {repoPath}: finish or abort it with git, then retry.";
+        return null;
+    }
+
     private async Task<T> LockedAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
     {
         await _lock.WaitAsync(cancellationToken);
@@ -163,7 +109,6 @@ internal sealed class RepoSync(
 
     private async Task<RepoStatus> CycleAsync(bool push, bool manual, CancellationToken cancellationToken)
     {
-        _replayNote = null;
         try
         {
             _last = await AttemptAsync(push, manual, cancellationToken);
@@ -176,8 +121,6 @@ internal sealed class RepoSync(
             _last = new RepoStatus(name, repoPath, RepoState.Offline, _last?.Ahead ?? 0, exception.Message);
         }
 
-        if (_replayNote is not null)
-            _last = _last with { Message = _last.Message is null ? _replayNote : _last.Message + " " + _replayNote };
         if (_last.Pulled)
             pulled?.Invoke();
         return _last;
@@ -205,11 +148,7 @@ internal sealed class RepoSync(
             return Paused($"{repoPath} is not on a branch: check one out with git, then run `tacit sync`.");
         await CommitHandEditsLockedAsync();
         if ((await _git.TryRunAsync(CancellationToken.None, "remote", "get-url", "origin")).ExitCode != 0)
-        {
-            journal?.Clear();
             return new RepoStatus(name, repoPath, RepoState.Local, 0, null);
-        }
-        await ReplayDroppedAsync();
 
         var pulled = false;
         var tracking = $"refs/remotes/origin/{branch}";
@@ -233,8 +172,6 @@ internal sealed class RepoSync(
             }
 
             var ahead = await AheadAsync(tracking);
-            if (ahead == 0)
-                await ForgetPushedAsync(tracking);
             if (!push || ahead == 0)
                 return new RepoStatus(name, repoPath, RepoState.Synced, ahead, null, pulled);
 
@@ -254,7 +191,6 @@ internal sealed class RepoSync(
             }
 
             await _git.TryRunAsync(CancellationToken.None, "fetch", "--quiet", "origin", $"refs/heads/{branch}:{tracking}");
-            await ForgetPushedAsync("HEAD");
             return new RepoStatus(name, repoPath, RepoState.Synced, 0, null, pulled);
         }
 
@@ -269,8 +205,7 @@ internal sealed class RepoSync(
     // Null when the local commits now sit on the remote; a paused status when the user has to resolve a conflict.
     private async Task<RepoStatus?> RebaseOntoAsync(string tracking)
     {
-        var local = await LocalCommitsAsync($"{tracking}..HEAD");
-        if (local.Count == 0)
+        if (await CountAsync($"{tracking}..HEAD") == 0)
         {
             await _git.RunAsync(CancellationToken.None, "merge", "--ff-only", "--quiet", tracking);
             return null;
@@ -283,74 +218,8 @@ internal sealed class RepoSync(
         if (!await OperationInProgressAsync())
             throw new TacitException(TacitError.GitFailed, $"git rebase failed: {error.Trim()}");
         await _git.RunAsync(CancellationToken.None, "rebase", "--abort");
-        var conflict = $"Pulling {name} conflicts with edits made by hand in {repoPath}. Resolve it with git (pull --rebase), then run `tacit sync`.";
-        if (replay is null)
-            return Paused(conflict);
-
-        // A file saved since the hand edits were committed would be lost by the reset: leave it for the next sync.
-        if ((await _git.RunAsync(CancellationToken.None, "status", "--porcelain", "--untracked-files=no")).Trim().Length > 0)
-            throw new TacitException(TacitError.GitFailed, $"Files in {repoPath} changed during the sync; it is tried again at the next one.");
-
-        // Hand edits go on top of the remote first, as git would; only when one of them conflicts does the user decide.
-        // Service writes (marked by their Tacit-Op trailer) are then done again rather than rebased.
-        var recorded = (journal?.Entries ?? []).Select(entry => entry.OpId).ToHashSet(StringComparer.Ordinal);
-        var manual = local.Where(commit => commit.OpId is null || !recorded.Contains(commit.OpId)).ToList();
-        await _git.RunAsync(CancellationToken.None, "update-ref", ReplayedRef, "HEAD");
-        await _git.RunAsync(CancellationToken.None, "reset", "--hard", "--quiet", tracking);
-        foreach (var commit in manual)
-        {
-            if ((await _git.TryRunAsync(CancellationToken.None, "cherry-pick", "--keep-redundant-commits", commit.Id)).ExitCode == 0)
-                continue;
-            await _git.TryRunAsync(CancellationToken.None, "cherry-pick", "--abort");
-            await _git.RunAsync(CancellationToken.None, "reset", "--hard", "--quiet", ReplayedRef);
-            return Paused(conflict);
-        }
-
-        await ReplayDroppedAsync();
-        return null;
+        return Paused($"Pulling {name} conflicts with local commits in {repoPath}. Resolve it with git (pull --rebase), then run `tacit sync`.");
     }
-
-    /// <summary>
-    /// Does again each journal write whose Tacit-Op trailer is not in HEAD: those a conflict dropped, including any a
-    /// stop interrupted. Rebased or amended commits keep their trailer and are never replayed twice.
-    /// </summary>
-    private async Task ReplayDroppedAsync()
-    {
-        if (journal is null || replay is null)
-            return;
-        var failed = new List<string>();
-        foreach (var entry in journal.Entries)
-        {
-            if (await HasOpAsync(entry.OpId, "HEAD"))
-                continue;
-            var (result, commit) = await replay(entry.Op, CancellationToken.None);
-            if (result.Status != WriteStatus.Written)
-            {
-                journal.Remove(entry.OpId);
-                logger.LogWarning("A {Kind} write was not replayed after a conflict: {Message}", entry.Op.Kind, result.Message);
-                failed.Add($"{entry.Op.Kind} ({result.Message})");
-            }
-            else if (commit is null)
-            {
-                journal.Remove(entry.OpId);
-            }
-        }
-
-        if (failed.Count > 0)
-            _replayNote = $"Not redone on top of the remote: {string.Join("; ", failed)}. The original commits are kept at {ReplayedRef}.";
-    }
-
-    private async Task ForgetPushedAsync(string pushed)
-    {
-        if (journal is null)
-            return;
-        foreach (var entry in journal.Entries)
-            if (await HasOpAsync(entry.OpId, pushed))
-                journal.Remove(entry.OpId);
-    }
-
-    private async Task<bool> HasOpAsync(string opId, string rev) =>
-        (await _git.TryRunAsync(CancellationToken.None, "log", "-n", "1", "--fixed-strings", $"--grep={WriteOp.Trailer}: {opId}", "--format=%H", rev)).Output.Trim().Length > 0;
 
     private async Task<bool> CommitHandEditsLockedAsync()
     {
@@ -426,29 +295,6 @@ internal sealed class RepoSync(
     {
         var (code, output, _) = await _git.TryRunAsync(CancellationToken.None, "symbolic-ref", "--quiet", "--short", "HEAD");
         return code == 0 ? output.Trim() : null;
-    }
-
-    private sealed record LocalCommit(string Id, string? OpId);
-
-    private async Task<List<LocalCommit>> LocalCommitsAsync(string range)
-    {
-        const string prefix = WriteOp.Trailer + ": ";
-        var raw = await _git.RunAsync(CancellationToken.None, "log", "--reverse", "--format=%H%x1f%B%x1e", range);
-        var commits = new List<LocalCommit>();
-        foreach (var record in raw.Split('\x1e', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var sep = record.IndexOf('\x1f');
-            if (sep <= 0)
-                continue;
-            var id = record[..sep].Trim();
-            var opId = record[(sep + 1)..]
-                .Split('\n', StringSplitOptions.TrimEntries)
-                .LastOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal)) is { } trailer
-                ? trailer[prefix.Length..].Trim()
-                : null;
-            commits.Add(new LocalCommit(id, string.IsNullOrEmpty(opId) ? null : opId));
-        }
-        return commits;
     }
 
     private async Task<bool> HasRefAsync(string reference) =>

@@ -94,8 +94,8 @@ public sealed class HelpAndFormattingTests : IDisposable
         }
 
         // Case-insensitive lookup and short flag.
-        var mixed = await _cli.RunAsync("PAGE", "SEARCH", "-h");
-        var canonical = await _cli.RunAsync("page", "search", "--help");
+        var mixed = await _cli.RunAsync("PAGE", "LIST", "-h");
+        var canonical = await _cli.RunAsync("page", "list", "--help");
         Assert.Equal(0, mixed.ExitCode);
         Assert.Equal(canonical.Stdout, mixed.Stdout);
     }
@@ -122,8 +122,7 @@ public sealed class HelpAndFormattingTests : IDisposable
     }
 
     [Theory]
-    [InlineData("ws", "new", "my-app")]
-    [InlineData("ws", "update", "my-app")]
+    [InlineData("page", "list", "--ws", "my-app", "--standalone")]
     [InlineData("sync", "--repo", "bogus")]
     [InlineData("probe", "invalid")]
     [InlineData("-v", "extra")]
@@ -160,7 +159,7 @@ public sealed class HelpAndFormattingTests : IDisposable
         var docsSearch = await _cli.RunAsync("docs", "search");
         Assert.Equal(2, docsSearch.ExitCode);
         Assert.Empty(docsSearch.Stdout);
-        Assert.Contains("tacit page search", docsSearch.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", docsSearch.Stderr, StringComparison.Ordinal);
         Assert.Contains("tacit raw search", docsSearch.Stderr, StringComparison.Ordinal);
         Assert.Contains("tacit docs how-to-search", docsSearch.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("# TacitContext — How to Search", docsSearch.Stderr, StringComparison.Ordinal);
@@ -168,7 +167,7 @@ public sealed class HelpAndFormattingTests : IDisposable
         var docsSearchHelp = await _cli.RunAsync("docs", "search", "--help");
         Assert.Equal(2, docsSearchHelp.ExitCode);
         Assert.Empty(docsSearchHelp.Stdout);
-        Assert.Contains("tacit page search", docsSearchHelp.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", docsSearchHelp.Stderr, StringComparison.Ordinal);
         Assert.Contains("tacit docs how-to-search", docsSearchHelp.Stderr, StringComparison.Ordinal);
 
         var oldGuide = await _cli.RunAsync("guide", "search");
@@ -182,12 +181,15 @@ public sealed class HelpAndFormattingTests : IDisposable
     {
         string[][] cases =
         [
-            ["ws", "new", "my-app", "--summary", "   "],
-            ["ws", "update", "", "--log", "hi"],
+            ["ws", "new", "my-app", "--summary", "hi"],
+            ["ws", "update", "my-app", "--log", "hi"],
             ["ws", "list", "--status", "active"],
-            ["ws", "new"],
+            ["ws", "show"],
             ["page", "show"],
-            ["page", "search"],
+            ["page", "search", "q"],
+            ["page", "list", "--verbose"],
+            ["page", "list", "--limit", "5"],
+            ["page", "list", "--ws", "my-app", "--standalone"],
             ["raw", "search"],
             ["persona"],
             ["persona", ""],
@@ -259,7 +261,7 @@ public sealed class HelpAndFormattingTests : IDisposable
         Assert.Equal(2, docsSearchArg.ExitCode);
         Assert.Empty(docsSearchArg.Stdout);
         Assert.StartsWith("Error: 'tacit docs how-to-search' takes no arguments (unexpected 'query').", docsSearchArg.Stderr, StringComparison.Ordinal);
-        Assert.Contains("tacit page search", docsSearchArg.Stderr, StringComparison.Ordinal);
+        Assert.Contains("tacit page list", docsSearchArg.Stderr, StringComparison.Ordinal);
         Assert.Contains("tacit raw search", docsSearchArg.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("# TacitContext — How to Search", docsSearchArg.Stderr, StringComparison.Ordinal);
 
@@ -315,7 +317,7 @@ public sealed class HelpAndFormattingTests : IDisposable
         var commands = new string[][]
         {
             ["--help"],
-            ["page", "search", "--help"],
+            ["page", "list", "--help"],
             ["docs", "how-to-use"],
             ["docs", "how-to-search"],
             ["docs", "how-to-write"],

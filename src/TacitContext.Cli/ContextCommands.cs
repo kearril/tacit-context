@@ -3,7 +3,7 @@ using System.Text;
 
 namespace TacitContext.Cli;
 
-/// <summary>Reading and writing context through the running service: pages, workstreams, persona and transcripts.</summary>
+/// <summary>Reading context and transcripts through the running service: pages, workstreams, persona and transcripts.</summary>
 internal sealed partial class ContextCommands(CommandRunner run)
 {
     private static void AppendSearchFooter(StringBuilder text, int shown, int totalMatches, IReadOnlyList<string> notes, TerminalStyle style)
@@ -35,13 +35,6 @@ internal sealed partial class ContextCommands(CommandRunner run)
         for (var i = from; i < to; i++)
             kept.Add(lines[i]);
         return string.Join('\n', kept);
-    }
-
-    private static void Require(params (string Option, string? Value)[] options)
-    {
-        var missing = options.Where(option => string.IsNullOrWhiteSpace(option.Value)).Select(option => option.Option).ToList();
-        if (missing.Count > 0)
-            throw new UsageException($"Missing {string.Join(", ", missing)}.");
     }
 
     // Blank segments, "." and ".." would resolve to the parent collection endpoint (e.g. GET /api/persona).

@@ -983,83 +983,6 @@
             }
           }
         }
-      },
-      "post": {
-        "tags": [
-          "tacit"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkstreamBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WriteResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WriteResult"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/workstreams/{name}": {
@@ -1119,7 +1042,9 @@
             }
           }
         }
-      },
+      }
+    },
+    "/api/workstreams/{name}/status": {
       "put": {
         "tags": [
           "tacit"
@@ -1138,7 +1063,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorkstreamBody"
+                "$ref": "#/components/schemas/WorkstreamStatusBody"
               }
             }
           },
@@ -1150,7 +1075,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WriteResult"
+                  "$ref": "#/components/schemas/WorkstreamItem"
                 }
               }
             }
@@ -1175,6 +1100,16 @@
               }
             }
           },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Unsupported Media Type",
             "content": {
@@ -1190,7 +1125,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WriteResult"
+                  "$ref": "#/components/schemas/ApiFailure"
                 }
               }
             }
@@ -1215,11 +1150,17 @@
         ],
         "parameters": [
           {
-            "name": "limit",
+            "name": "ws",
             "in": "query",
             "schema": {
-              "type": "integer",
-              "format": "int32"
+              "type": "string"
+            }
+          },
+          {
+            "name": "standalone",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1254,67 +1195,8 @@
               }
             }
           },
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/pages/search": {
-      "post": {
-        "tags": [
-          "tacit"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PageSearchBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageSearchReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1927,45 +1809,6 @@
           }
         }
       }
-    },
-    "/api/graph": {
-      "get": {
-        "tags": [
-          "tacit"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ContextGraph"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiFailure"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -2178,27 +2021,6 @@
           }
         }
       },
-      "ContextGraph": {
-        "required": [
-          "nodes",
-          "edges"
-        ],
-        "type": "object",
-        "properties": {
-          "nodes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GraphNode"
-            }
-          },
-          "edges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GraphEdge"
-            }
-          }
-        }
-      },
       "ContextStatus": {
         "required": [
           "pages",
@@ -2258,76 +2080,6 @@
             "items": {
               "$ref": "#/components/schemas/RuleGroup"
             }
-          }
-        }
-      },
-      "GraphEdge": {
-        "required": [
-          "source",
-          "target"
-        ],
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string"
-          }
-        }
-      },
-      "GraphNode": {
-        "required": [
-          "id",
-          "kind",
-          "slug",
-          "title",
-          "summary",
-          "status",
-          "updated"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "status": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "updated": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date"
-          },
-          "client": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "entries": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
           }
         }
       },
@@ -2506,10 +2258,36 @@
           }
         }
       },
+      "PageBacklinks": {
+        "required": [
+          "workstreams",
+          "pages"
+        ],
+        "type": "object",
+        "properties": {
+          "workstreams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageWorkstreamBacklink"
+            }
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageLinkRef"
+            }
+          }
+        }
+      },
       "PageDocument": {
         "required": [
           "slug",
-          "text"
+          "text",
+          "title",
+          "summary",
+          "updated",
+          "links",
+          "referencedBy"
         ],
         "type": "object",
         "properties": {
@@ -2518,6 +2296,28 @@
           },
           "text": {
             "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "updated": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageLinkRef"
+            }
+          },
+          "referencedBy": {
+            "$ref": "#/components/schemas/PageBacklinks"
           }
         }
       },
@@ -2528,7 +2328,8 @@
           "title",
           "summary",
           "updated",
-          "lines"
+          "lines",
+          "workstreams"
         ],
         "type": "object",
         "properties": {
@@ -2554,119 +2355,30 @@
           "lines": {
             "type": "integer",
             "format": "int32"
-          }
-        }
-      },
-      "PageSearchBody": {
-        "required": [
-          "query"
-        ],
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string"
           },
-          "limit": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
+          "workstreams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageWorkstreamRef"
+            }
           }
         }
       },
-      "PageSearchHit": {
+      "PageLinkRef": {
         "required": [
           "slug",
-          "path",
-          "lineFrom",
-          "lineTo",
           "title",
-          "summary",
-          "updated",
-          "match",
-          "links",
-          "probability"
+          "summary"
         ],
         "type": "object",
         "properties": {
           "slug": {
             "type": "string"
           },
-          "path": {
-            "type": "string"
-          },
-          "lineFrom": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
-          },
-          "lineTo": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
-          },
           "title": {
             "type": "string"
           },
           "summary": {
-            "type": "string"
-          },
-          "updated": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date"
-          },
-          "match": {
-            "type": "string"
-          },
-          "links": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "probability": {
-            "type": [
-              "null",
-              "number"
-            ],
-            "format": "double"
-          }
-        }
-      },
-      "PageSearchReply": {
-        "required": [
-          "items",
-          "totalMatches",
-          "notes",
-          "text"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PageSearchHit"
-            }
-          },
-          "totalMatches": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "notes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "text": {
             "type": "string"
           }
         }
@@ -2682,6 +2394,40 @@
             "items": {
               "$ref": "#/components/schemas/PageItem"
             }
+          }
+        }
+      },
+      "PageWorkstreamBacklink": {
+        "required": [
+          "name",
+          "status",
+          "summary"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "PageWorkstreamRef": {
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -3328,15 +3074,10 @@
       },
       "ReindexReply": {
         "required": [
-          "pages",
           "transcripts"
         ],
         "type": "object",
         "properties": {
-          "pages": {
-            "type": "integer",
-            "format": "int32"
-          },
           "transcripts": {
             "type": "integer",
             "format": "int32"
@@ -3927,6 +3668,7 @@
           "ConfigChanged",
           "LogDateNotFound",
           "ContextNotFound",
+          "ContextInvalid",
           "RawIdAmbiguous",
           "ApiOriginRefused",
           "ApiHostRefused",
@@ -4104,63 +3846,23 @@
           }
         }
       },
-      "WorkstreamBody": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "status": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "summary": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "background": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "conventions": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "state": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "log": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "WorkstreamDocument": {
         "required": [
           "name",
+          "status",
+          "summary",
           "text",
           "referencedPages"
         ],
         "type": "object",
         "properties": {
           "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
             "type": "string"
           },
           "text": {
@@ -4207,26 +3909,17 @@
           }
         }
       },
-      "WriteResult": {
+      "WorkstreamStatusBody": {
         "required": [
-          "status",
-          "message"
+          "status"
         ],
         "type": "object",
         "properties": {
           "status": {
-            "$ref": "#/components/schemas/WriteStatus"
-          },
-          "message": {
             "type": "string"
           }
-        }
-      },
-      "WriteStatus": {
-        "enum": [
-          "written",
-          "refused"
-        ]
+        },
+        "additionalProperties": false
       }
     }
   },

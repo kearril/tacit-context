@@ -115,31 +115,47 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
     }
 
     [Fact]
-    public async Task Start_renders_the_blocks_and_a_write_is_pushed_and_rendered()
+    public async Task Start_renders_the_blocks_and_workstream_status_update_is_pushed_and_rendered()
     {
         var service = Start("box-a");
         Assert.Contains("Answer in English.", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
 
-        await service.Writes.NewWorkstreamAsync(new Writing.WorkstreamInput("my-app", Summary: "Cache move", State: "Moving the cache."), CancellationToken.None);
+        var wsPath = Path.Combine(_home.PathFor("box-a"), "context", "workstreams", "my-app.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(wsPath)!);
+        File.WriteAllText(wsPath, "---\nstatus: active\nsummary: Cache move\n---\n\n## State\nMoving the cache.\n");
+        service.OnFileChanged(wsPath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
         await service.IdleAsync();
 
-        Assert.Equal("ws: new my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.Equal("manual: workstreams/my-app.md", Remote("context", "log", "-1", "--format=%s").Trim());
         Assert.Contains("- my-app: Cache move", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
         Assert.Equal(0, service.Context.Status.Ahead);
 
-        await service.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("my-app", Status: "paused", Summary: "Paused move"), CancellationToken.None);
+        var updated = await service.UpdateWorkstreamStatusAsync("my-app", "paused", CancellationToken.None);
         await service.IdleAsync();
 
-        Assert.Equal("ws: update my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.Equal("paused", updated.Status);
+        Assert.Equal("workstream: my-app status -> paused", Remote("context", "log", "-1", "--format=%s").Trim());
         Assert.DoesNotContain("my-app", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_hand_edit_is_committed_once_after_the_quiet_period_and_rendered()
+    public async Task A_hand_edit_is_committed_once_after_the_quiet_period_and_page_edits_skip_blocks_and_embedding()
     {
-        var service = Start("box-a");
+        var embedCalls = 0;
+        var settings = Settings("box-a");
+        var service = new TacitService(settings, _home.Clock, NullLogger.Instance,
+            (texts, _) =>
+            {
+                Interlocked.Increment(ref embedCalls);
+                return Task.FromResult<float[][]?>(texts.Select(_ => new float[] { 1, 0, 0 }).ToArray());
+            },
+            (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null));
+        _services.Add(service);
+        service.Start(watch: false);
         await service.IdleAsync();
-        var persona = Path.Combine(_home.PathFor("box-a"), "context", "persona.md");
+
+        var persona = Path.Combine(settings.ContextPath, "persona.md");
         File.WriteAllText(persona, "## Must\n- Answer in French.\n");
 
         service.OnFileChanged(persona);
@@ -153,23 +169,30 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         await service.IdleAsync();
 
         Assert.Equal("manual: persona.md", Remote("context", "log", "-1", "--format=%s").Trim());
-        Assert.Contains("Answer in French.", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+        var blockPath = Path.Combine(_home.PathFor("box-a"), "CLAUDE.md");
+        Assert.Contains("Answer in French.", File.ReadAllText(blockPath), StringComparison.Ordinal);
+        var blockStampBefore = File.GetLastWriteTimeUtc(blockPath);
+        var embedBefore = Volatile.Read(ref embedCalls);
 
-        // A service write seen by the watcher adds no manual commit.
-        await service.Writes.NewWorkstreamAsync(new Writing.WorkstreamInput("my-app", Summary: "App"), CancellationToken.None);
-        await service.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("my-app", Log: "done"), CancellationToken.None);
-        service.OnFileChanged(Path.Combine(_home.PathFor("box-a"), "context", "workstreams", "my-app.md"));
-        _home.Clock.Elapse(TimeSpan.FromSeconds(5));
+        // Editing a page commits and pushes, but neither rewrites managed blocks nor calls the embedding model.
+        var pagePath = Path.Combine(settings.ContextPath, "pages", "cache.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey.\n");
+        service.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
         await service.IdleAsync();
-        Assert.Equal("ws: update my-app", Remote("context", "log", "-1", "--format=%s").Trim());
+
+        Assert.Equal("manual: pages/cache.md", Remote("context", "log", "-1", "--format=%s").Trim());
+        Assert.Equal(blockStampBefore, File.GetLastWriteTimeUtc(blockPath));
+        Assert.Equal(embedBefore, Volatile.Read(ref embedCalls));
+        Assert.Equal(1, service.Status().Context.Pages);
     }
 
     [Fact]
-    public async Task The_pull_timer_brings_in_and_indexes_pages_of_another_machine()
+    public async Task The_pull_timer_brings_in_pages_of_another_machine()
     {
         var a = Start("box-a");
         var b = Start("box-b");
-        // Both services pull once on start; let those pulls finish so box-b cannot see the page before it is published.
         await a.IdleAsync();
         await b.IdleAsync();
         var pagePath = Path.Combine(_home.PathFor("box-a"), "context", "pages", "cache.md");
@@ -178,12 +201,12 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         a.OnFileChanged(pagePath);
         _home.Clock.Elapse(TacitService.HandEditDelay);
         await a.IdleAsync();
-        Assert.Empty(b.Index.Pages(["cache"]));
+        Assert.Empty(b.Reads.Pages());
 
         _home.Clock.Elapse(TimeSpan.FromMinutes(30));
         await b.IdleAsync();
 
-        Assert.Single(b.Index.Pages(["cache"]));
+        Assert.Single(b.Reads.Pages());
     }
 
     [Fact]
@@ -282,26 +305,6 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
     }
 
     [Fact]
-    public async Task Pages_pulled_before_a_refused_write_are_indexed()
-    {
-        var a = Start("box-a");
-        var b = Start("box-b");
-        var pagePath = Path.Combine(_home.PathFor("box-a"), "context", "pages", "cache.md");
-        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
-        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey.\n");
-        a.OnFileChanged(pagePath);
-        _home.Clock.Elapse(TacitService.HandEditDelay);
-        await a.IdleAsync();
-        await b.IdleAsync();
-
-        var refused = await b.Writes.UpdateWorkstreamAsync(new Writing.WorkstreamInput("missing", Log: "hi"), CancellationToken.None);
-        await b.IdleAsync();
-
-        Assert.Equal(Writing.WriteStatus.Refused, refused.Status);
-        Assert.Single(b.Index.Pages(["cache"]));
-    }
-
-    [Fact]
     public async Task Editor_leftovers_are_not_committed()
     {
         var service = Start("box-a");
@@ -330,9 +333,6 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             Embedding = hasEmbedding ? baseSettings.Embedding : null,
             Decision = hasDecision ? baseSettings.Decision : null,
         };
-        var pagePath = Path.Combine(settings.ContextPath, "pages", "cache.md");
-        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
-        File.WriteAllText(pagePath, "---\ntitle: Cache\nsummary: Valkey cache\nupdated: 2026-11-01\n---\n\nUse Valkey for cache.\n");
         var rawPath = Path.Combine(settings.RawPath, "box-a", "claude", "2026-11", "s1.jsonl");
         Directory.CreateDirectory(Path.GetDirectoryName(rawPath)!);
         File.WriteAllText(rawPath, """{"ts":"2026-11-01T09:00:00Z","role":"user","text":"Use Valkey for cache."}""" + "\n");
@@ -358,45 +358,31 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
                 probs["o1"] = 0.95;
                 return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
             });
-        service.Index.SyncAll();
+        service.Index.Sync();
         if (hasEmbedding)
             await service.Index.FillVectorsAsync(EmbedStub, CancellationToken.None);
 
-        var pageAnswer = await service.Search.SearchPagesAsync("Valkey", 5, CancellationToken.None);
         var rawAnswer = await service.Search.SearchRawAsync("Valkey", 5, CancellationToken.None);
 
-        Assert.Single(pageAnswer.Items);
         Assert.Single(rawAnswer.Items);
-        Assert.Equal(hasEmbedding ? 2 : 0, embedCalls);
-        Assert.Equal(hasDecision ? 2 : 0, decideCalls);
+        Assert.Equal(hasEmbedding ? 1 : 0, embedCalls);
+        Assert.Equal(hasDecision ? 1 : 0, decideCalls);
 
-        foreach (var notes in new[] { pageAnswer.Notes, rawAnswer.Notes })
-        {
-            Assert.Equal(expectEmbedNote, notes.Contains(ContextSearch.FullTextOnlyNotConfigured));
-            Assert.Equal(expectDecisionNote, notes.Contains(ContextSearch.UnrankedNotConfigured));
-            Assert.DoesNotContain(ContextSearch.FullTextOnly, notes);
-            Assert.DoesNotContain(ContextSearch.Unranked, notes);
-        }
-
-        Assert.Equal(hasDecision, pageAnswer.Items[0].Probability.HasValue);
+        Assert.Equal(expectEmbedNote, rawAnswer.Notes.Contains(RawSearch.FullTextOnlyNotConfigured));
+        Assert.Equal(expectDecisionNote, rawAnswer.Notes.Contains(RawSearch.UnrankedNotConfigured));
+        Assert.DoesNotContain(RawSearch.FullTextOnly, rawAnswer.Notes);
+        Assert.DoesNotContain(RawSearch.Unranked, rawAnswer.Notes);
         Assert.Equal(hasDecision, rawAnswer.Items[0].Probability.HasValue);
 
         if (hasEmbedding)
         {
-            // FTS5 returns zero hits for "semanticprobe"; hits must come from vector recall.
-            var vectorPages = await service.Search.SearchPagesAsync("semanticprobe", 5, CancellationToken.None);
             var vectorRaw = await service.Search.SearchRawAsync("semanticprobe", 5, CancellationToken.None);
 
-            Assert.Equal("cache", Assert.Single(vectorPages.Items).Slug);
             Assert.Single(vectorRaw.Items);
-            Assert.Equal(4, embedCalls);
-            Assert.Equal(expectDecisionNote, vectorPages.Notes.Contains(ContextSearch.UnrankedNotConfigured));
-            Assert.Equal(expectDecisionNote, vectorRaw.Notes.Contains(ContextSearch.UnrankedNotConfigured));
-            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorPages.Notes);
-            Assert.DoesNotContain(ContextSearch.FullTextOnlyNotConfigured, vectorRaw.Notes);
-            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorPages.Notes);
-            Assert.DoesNotContain(ContextSearch.FullTextOnly, vectorRaw.Notes);
-            Assert.Equal(hasDecision, vectorPages.Items[0].Probability.HasValue);
+            Assert.Equal(2, embedCalls);
+            Assert.Equal(expectDecisionNote, vectorRaw.Notes.Contains(RawSearch.UnrankedNotConfigured));
+            Assert.DoesNotContain(RawSearch.FullTextOnlyNotConfigured, vectorRaw.Notes);
+            Assert.DoesNotContain(RawSearch.FullTextOnly, vectorRaw.Notes);
             Assert.Equal(hasDecision, vectorRaw.Items[0].Probability.HasValue);
         }
     }
@@ -411,7 +397,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var captureDb = Path.Combine(_home.PathFor("box-a"), "state", "capture.db");
         Assert.True(File.Exists(captureDb));
 
-        var (_, transcripts) = service.Reindex();
+        var transcripts = service.Reindex();
         Assert.Equal(1, transcripts);
         Assert.True(File.Exists(captureDb));
 
@@ -431,7 +417,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         var otherFile = Path.Combine(_home.PathFor("box-a"), "raw", "other-box", "claude", "2026-10", "foreign.jsonl");
         Directory.CreateDirectory(Path.GetDirectoryName(otherFile)!);
         File.WriteAllText(otherFile, """{"ts":"2026-10-30T09:00:00.000Z","role":"user","text":"Foreign session"}""" + "\n");
-        service.Index.SyncLayer(Layers.Raw);
+        service.Index.Sync();
 
         // Scan --client rejects unknown client; dry-run --rescan leaves disk untouched.
         Assert.Equal(TacitError.RequestInvalid, (await Assert.ThrowsAsync<TacitException>(() =>
@@ -647,5 +633,172 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             Assert.False(claudeRemoved.Captured);
             Assert.Null(claudeRemoved.Capture);
         }
+    }
+
+    [Fact]
+    public async Task UpdateWorkstreamStatusAsync_handles_yaml_variants_preserves_crlf_and_rolls_back_on_git_failure()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var contextPath = Path.Combine(_home.PathFor("box-a"), "context");
+        var wsDir = Path.Combine(contextPath, "workstreams");
+        Directory.CreateDirectory(wsDir);
+
+        // 1. Zero-indent YAML sequence under status
+        var seqPath = Path.Combine(wsDir, "seq-ws.md");
+        File.WriteAllText(seqPath, "---\nstatus:\n- active\nsummary: Sequence status\n---\n\n## State\nBody.\n");
+        var seqUpdated = await service.UpdateWorkstreamStatusAsync("seq-ws", "paused", CancellationToken.None);
+        Assert.Equal("paused", seqUpdated.Status);
+        Assert.Equal("---\nstatus: paused\nsummary: Sequence status\n---\n\n## State\nBody.\n", File.ReadAllText(seqPath));
+
+        // 2. Block scalar with blank lines
+        var blockPath = Path.Combine(wsDir, "block-ws.md");
+        File.WriteAllText(blockPath, "---\nstatus: |\n  active\n\n  note\nsummary: Block status\n---\n\n## State\nBody.\n");
+        var blockUpdated = await service.UpdateWorkstreamStatusAsync("block-ws", "done", CancellationToken.None);
+        Assert.Equal("done", blockUpdated.Status);
+        Assert.Equal("---\nstatus: done\nsummary: Block status\n---\n\n## State\nBody.\n", File.ReadAllText(blockPath));
+
+        // 3. Quoted status key and indented top-level mapping
+        var quotedPath = Path.Combine(wsDir, "quoted-ws.md");
+        File.WriteAllText(quotedPath, "---\n  \"status\": bogus\n  summary: Quoted key\n---\n\n## State\nBody.\n");
+        var quotedUpdated = await service.UpdateWorkstreamStatusAsync("quoted-ws", "active", CancellationToken.None);
+        Assert.Equal("active", quotedUpdated.Status);
+        Assert.Equal("---\n  status: active\n  summary: Quoted key\n---\n\n## State\nBody.\n", File.ReadAllText(quotedPath));
+
+        // 4. CRLF preserved verbatim + missing status inserted
+        var crlfPath = Path.Combine(wsDir, "crlf-ws.md");
+        File.WriteAllText(crlfPath, "---\r\nsummary: Windows newlines\r\n---\r\n\r\n## State\r\nLine.\r\n");
+        var crlfUpdated = await service.UpdateWorkstreamStatusAsync("crlf-ws", "active", CancellationToken.None);
+        Assert.Equal("active", crlfUpdated.Status);
+        Assert.Equal("---\r\nstatus: active\r\nsummary: Windows newlines\r\n---\r\n\r\n## State\r\nLine.\r\n", File.ReadAllText(crlfPath));
+
+        // 5. Flow-style YAML mapping rejected with ContextInvalid without modifying file
+        var flowPath = Path.Combine(wsDir, "flow-ws.md");
+        const string flowOriginal = "---\n{status: bogus, summary: Flow map}\n---\n\n## State\nBody.\n";
+        File.WriteAllText(flowPath, flowOriginal);
+        var flowError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("flow-ws", "active", CancellationToken.None));
+        Assert.Equal(TacitError.ContextInvalid, flowError.Error);
+        Assert.Equal(flowOriginal, File.ReadAllText(flowPath));
+
+        // 6. Active .git/index.lock refuses the write before touching disk
+        var beforeLock = File.ReadAllText(seqPath);
+        var lockPath = Path.Combine(contextPath, ".git", "index.lock");
+        File.WriteAllText(lockPath, "");
+        try
+        {
+            var lockError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("seq-ws", "active", CancellationToken.None));
+            Assert.Equal(TacitError.GitFailed, lockError.Error);
+            Assert.Equal(beforeLock, File.ReadAllText(seqPath));
+        }
+        finally
+        {
+            File.Delete(lockPath);
+        }
+
+        // 7. A failing git commit rolls back the file on disk and keeps managed blocks consistent
+        var hookPath = Path.Combine(contextPath, ".git", "hooks", "pre-commit");
+        Directory.CreateDirectory(Path.GetDirectoryName(hookPath)!);
+        File.WriteAllText(hookPath, "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hookPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            var commitError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("seq-ws", "active", CancellationToken.None));
+            Assert.Equal(TacitError.GitFailed, commitError.Error);
+            Assert.Equal(beforeLock, File.ReadAllText(seqPath));
+            Assert.DoesNotContain("- seq-ws:", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(hookPath);
+        }
+    }
+
+    [Fact]
+    public async Task Start_upgrades_legacy_v2_index_without_touching_capture_database()
+    {
+        var settings = Settings("box-a");
+        Directory.CreateDirectory(Path.Combine(settings.TacitHome, "cache"));
+        Directory.CreateDirectory(Path.Combine(settings.TacitHome, "state"));
+
+        // Seed a legacy schema v2 cache/index.db and a populated state/capture.db before starting TacitService.
+        var indexDb = Path.Combine(settings.TacitHome, "cache", "index.db");
+        using (var legacy = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = indexDb, Pooling = false }.ToString()))
+        {
+            legacy.Open();
+            using var cmd = legacy.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE VIRTUAL TABLE pages_fts USING fts5 (header, body);
+                CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL);
+                CREATE TABLE sources (source TEXT PRIMARY KEY, hash TEXT NOT NULL);
+                INSERT INTO meta (key, value) VALUES ('schema', '2');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var captureDb = Path.Combine(settings.TacitHome, "state", "capture.db");
+        using (var capture = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = captureDb, Pooling = false }.ToString()))
+        {
+            capture.Open();
+            using var cmd = capture.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE marks (client TEXT NOT NULL, source TEXT NOT NULL, output TEXT NOT NULL, cursor TEXT NOT NULL, PRIMARY KEY (client, source));
+                INSERT INTO marks (client, source, output, cursor) VALUES ('claude', '/tmp/s1.jsonl', 'box-a/claude/2026-10/s1.jsonl', 'cursor-42');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var service = Create(settings);
+        service.Start(watch: false);
+        await service.IdleAsync();
+
+        // cache/index.db is now v3 without legacy page/link tables; state/capture.db retains its watermark row untouched.
+        using (var checkIndex = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = indexDb, Pooling = false }.ToString()))
+        {
+            checkIndex.Open();
+            using var schemaCmd = checkIndex.CreateCommand();
+            schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
+            Assert.Equal("3", (string?)schemaCmd.ExecuteScalar());
+            using var legacyTablesCmd = checkIndex.CreateCommand();
+            legacyTablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources')";
+            Assert.Equal(0L, (long)legacyTablesCmd.ExecuteScalar()!);
+        }
+
+        using (var checkCapture = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = captureDb, Pooling = false }.ToString()))
+        {
+            checkCapture.Open();
+            using var markCmd = checkCapture.CreateCommand();
+            markCmd.CommandText = "SELECT cursor FROM marks WHERE client = 'claude' AND source = '/tmp/s1.jsonl'";
+            Assert.Equal("cursor-42", (string?)markCmd.ExecuteScalar());
+        }
+    }
+
+    [Fact]
+    public async Task Moving_workstream_to_pages_refreshes_managed_blocks()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var contextPath = Path.Combine(_home.PathFor("box-a"), "context");
+        var wsPath = Path.Combine(contextPath, "workstreams", "moving-ws.md");
+        var pagePath = Path.Combine(contextPath, "pages", "moving-ws.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(wsPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(wsPath, "---\nstatus: active\nsummary: Moving workstream\n---\n\n## State\nMoving.\n");
+        service.OnFileChanged(wsPath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync();
+
+        var blockPath = Path.Combine(_home.PathFor("box-a"), "CLAUDE.md");
+        Assert.Contains("- moving-ws: Moving workstream", File.ReadAllText(blockPath), StringComparison.Ordinal);
+
+        // Simulate FileSystemWatcher.Renamed delivering OldFullPath (workstreams/) + FullPath (pages/).
+        File.Move(wsPath, pagePath);
+        service.OnFileChanged(wsPath);
+        service.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync();
+
+        Assert.DoesNotContain("moving-ws", File.ReadAllText(blockPath), StringComparison.Ordinal);
     }
 }

@@ -109,7 +109,7 @@ internal static class SettingsEditor
             ModelOf(options, file.Embedding, settings.Embedding, SettingsLoader.EmbeddingKeyVariable),
             ModelOf(options, file.Decision, settings.Decision, SettingsLoader.DecisionKeyVariable),
             Editable(settings.TopK, SettingsLoader.DefaultTopK, file.TopK),
-            new Setting<double>(settings.AbstainThreshold, Search.ContextSearch.DefaultAbstain, SourceOf(file.AbstainThreshold), Editable: true),
+            new Setting<double>(settings.AbstainThreshold, Search.RawSearch.DefaultAbstain, SourceOf(file.AbstainThreshold), Editable: true),
             ClientPresets.For(options.UserHome));
     }
 

@@ -31,7 +31,7 @@ Each ongoing project or track has a file under `context/workstreams/<slug>.md` w
 
 ### 3. Keep hard-won fixes and decisions easy to find again
 
-Debugging notes, research summaries, and configuration facts live in `context/pages/<slug>.md` with `[[slug]]` links. They occupy zero prompt budget by default; when a related problem comes up, agents retrieve summaries and exact line numbers first, then open only the pages they need.
+Debugging notes, research summaries, and configuration facts live in `context/pages/<slug>.md` with `[[slug]]` links. They occupy zero prompt budget by default and need no search index; when needed, agents scan the workstream-grouped catalog with `tacit page list`, then open a page along with its outgoing links and backlinks via `tacit page show <slug>`.
 
 ### 4. Look up past commands and conversations not yet promoted to notes
 
@@ -60,13 +60,15 @@ When the work enters one, run `tacit ws show <name>` first.
 <!-- tacit:end -->
 ```
 
-On-demand retrieval and lookup (returning deterministic 8-character `raw:<hash8>` handles and exact line numbers):
+On-demand browsing and lookup (`raw/` returns deterministic 8-character `raw:<hash8>` handles and exact line numbers):
 
 ```text
-$ tacit page search "PostgreSQL connection pool exhausted"
-1. pages/postgres-slow-query.md#L5-18  (2026-10-06)  PostgreSQL connection pool exhaustion and slow queries
-   Match: Sorted pg_stat_statements by total_exec_time and found 12M rows in event_logs...
-   Links: pages/cloud-snapshot-backup.md, pages/incremental-watermark.md
+$ tacit page list
+query-latency (active, 1)
+  postgres-slow-query  2026-10-06  PostgreSQL connection pool exhaustion and slow queries — Sorted pg_stat_statements on event_logs and added statement_timeout
+
+Standalone (1)
+  cloud-snapshot-backup  2026-10-02  Cloud snapshot backup policy — Daily incremental snapshots with 30-day retention
 
 $ tacit raw search "why did we add statement_timeout to the app role" --since 30d
 1. raw:a1b2c3d4#L28-41  (94% · 2026-10-06 · dev-box/claude · api-service)  Investigate morning pool timeouts
@@ -125,7 +127,7 @@ Or extract the matching release archive from [Releases](https://github.com/kearr
 
 Open the local console `http://127.0.0.1:18888/` from the tray menu (loopback and private networks only), and add each client's dedicated global rule file (such as `~/.claude/CLAUDE.md`) in Settings:
 
-- **Both models recommended**: Configure an OpenAI Embeddings–compatible **embedding model** and a TypeSafe System One or Cloudflare `clef` **decision model**, then probe them to unlock hybrid semantic recall with abstention gating. With only one model configured, `page search` and `raw search` run along the available path and note the reason in `notes`. With no models configured, rule projection, workstreams, page browsing, and `raw find` / `raw outline` / `raw locate` work out of the box.
+- **Both models recommended**: Configure an OpenAI Embeddings–compatible **embedding model** and a TypeSafe System One or Cloudflare `clef` **decision model**, then probe them to unlock semantic transcript recall with abstention gating for `raw/`. With only one model configured, `raw search` runs along the available path and notes the reason in `notes`. With no models configured, rule projection, `workstreams/` / `pages/` browsing (direct file reads across `context/`), and `raw find` / `raw outline` / `raw locate` work out of the box.
 
 ### Enable Automatic Transcript Capture (Recommended)
 
@@ -159,7 +161,7 @@ Run `tacit docs how-to-use` to read the built-in usage guide, and help me get st
 The local console at `http://127.0.0.1:18888/` uses Nord light and dark themes:
 
 - **Overview**: Activity heatmap, vector coverage ring, quick actions, per-client capture status (errors link straight to logs), and breakdown matrix.
-- **Content views**: `Persona`, `Workstreams`, `Pages`, and `Raw` with syntax highlighting, KaTeX math, external link indicators, and floating outline rails.
+- **Content views**: `Persona`, `Workstreams` (with status toggle), `Pages` (workstream tags, filtering, and clickable outgoing links/backlinks), and `Raw` with syntax highlighting, KaTeX math, external link indicators, and floating outline rails.
 - **Settings & mobile**: Grouped client configuration, model probing, log viewer, and a top-bar update pill; bottom navigation and single-pane switching on phones.
 
 The bundled **`tacit-tray`** companion adapts its menu to your OS language (English / Chinese) and offers one-click start/stop, console/folder/log shortcuts, Start at Login, and update checks.
@@ -170,11 +172,10 @@ The bundled **`tacit-tray`** companion adapts its menu to your OS language (Engl
 
 ## Benchmarks & Security Boundaries
 
-Each semantic search runs strictly local embedded retrieval (SQLite FTS5 + in-memory SIMD vectors) followed by a single probability gate (up to 16 candidates for Pages, up to 24 slots for Raw), returning empty when nothing is relevant. Below is the **single-turn, unfiltered** static baseline (`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`, `abstainThreshold = 0.85`):
+Semantic recall over `raw/` runs strictly local embedded retrieval (SQLite FTS5 + in-memory SIMD vectors) followed by a single probability gate (up to 24 slots), returning empty when nothing is relevant. Below is the **single-turn, unfiltered** static baseline (`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`, `abstainThreshold = 0.85`):
 
 | Dataset | Size | Recall@5 | Hit@1 | All@5 | MRR | False Reject |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| Built-in dual-pipeline (`own`) | 92 (73 pos / 19 neg) | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
 | Long coding chats (`coding-raw`) | 28 (23 pos / 5 neg) | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
 | LongMemEval-S (raw only) | 487 (458 pos / 29 neg) | **94.5%** | **95.6%** | **90.0%** | **0.965** | **2.6%** |
 | LoCoMo (raw only, very long) | 1,982 (all pos) | **89.9%** | **81.3%** | **86.3%** | **0.863** | **4.3%** |
@@ -187,7 +188,7 @@ Security boundaries: designed for single-user local or trusted private-network u
 
 ## Documentation & Feedback
 
-- [`docs/design.md`](docs/design.md) — Four-layer model, dual-pipeline search, projection rules, dual-repo sync, and security boundaries (Chinese)
+- [`docs/design.md`](docs/design.md) — Four-layer model, direct file reads, `raw/` retrieval pipeline, projection rules, dual-repo sync, and security boundaries (Chinese)
 - [`docs/operations.md`](docs/operations.md) — Data layout, file formats, `config.yaml` reference, multi-machine sync, background services & tray, troubleshooting, and packaging (Chinese)
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — Capture plugin protocol (v1.1) and Python 3 reference scripts (Chinese)
 - [`docs/development.md`](docs/development.md) — Assembly boundaries, plugin/web conventions, and test seams (Chinese)

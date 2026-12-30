@@ -12,9 +12,8 @@
 ├── logs/                       # 按天滚动服务日志（tacit-YYYYMMDD.log，保留 14 天）
 ├── state/                      # 本机运行状态（不进 Git）
 │   ├── capture.db              # 本机采集水位线与客户端运行状态 SQLite（与 cache/ 隔离）
-│   ├── journal-context.json    # 待推送服务写入日志（冲突自动重放用）
 │   └── sync-*-paused.txt       # 同步冲突暂停标记
-├── cache/index.db              # 可随时删库重建的派生检索索引
+├── cache/index.db              # 专职服务 raw/ 的派生检索索引（可随时删库重建）
 ├── context/                    # 独立私有 Git 仓：长期提炼上下文（Markdown）
 │   ├── persona.md
 │   ├── workstreams/<slug>.md
@@ -28,8 +27,8 @@
 | 文件 | 格式要点 |
 | :--- | :--- |
 | `persona.md` | 四个顶层节（`Must`、`Defaults`、`About me`、`Capabilities`）+ 任意 `## Domain: <slug>`（紧跟 `Trigger: <单行条件>` 与同名三级小节）。列表项行首支持 `{expr}` 适用标签（可混写机器名与客户端名，`,` 为 AND、`|` 为 OR 且 `|` 优先，渲染时自动剥离）。无 CLI 写命令，原生文件编辑后静默 5 秒自动热刷新托管区块并提交。 |
-| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；`tacit ws update --log` 自动加 `YYYY-MM-DD (<machine>): ` 前缀并滚动保留最近 **4 条**；正文代码块外 `[[slug]]` 在 `ws show` 末尾自动展开引用页摘要，已全部解析的纯 wikilink `## References` 小节不重复展示。 |
-| `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动更新索引与提交。 |
+| `workstreams/<slug>.md` | 页头仅允许 `status`（`active \| paused \| done`，必填）与单行 `summary`（可选）。正文宽容解析（默认四节 `Background`/`Conventions`/`State`/`Log`，允许省略或自定义小节）；原生文件编辑后 `FileSystemWatcher` 静默 5 秒自动热刷新托管区块并提交（Web 控制台可经 `PUT /api/workstreams/{name}/status` 直接切换或修复异常 `status`）。`Log` 约定末尾追加 `- YYYY-MM-DD (<machine>): ...` 并维护最近 **4 条**；正文代码块外 `[[slug]]` 在 `tacit ws show` 末尾自动展开引用页摘要（`<slug>: <Title> — <Summary>`），已全部解析的纯 wikilink `## References` 小节自动折叠。 |
+| `pages/<slug>.md` | 扁平常青手册，页头三键：`title`（必填单行）、`summary`（必填单行）、`updated`（`YYYY-MM-DD`，必填），正文须非空。过时页面直接就地修改或删除；原生编辑后跑 `tacit check`，文件监听静默 5 秒自动提交并推送，不触碰托管区块和检索索引。`tacit page list [--ws <name>\|--standalone]` 按 `active` 主线 → `Standalone` → `paused` → `done` 分组输出全量目录（`<slug>`、日期、标题、完整 `summary`）；`tacit page show <slug>` 附头部元信息及 `Links` / `Referenced by` 双向导航。 |
 | `raw/.../<session>.jsonl` | 每行一个 JSON 对象，含可选首行 `meta`（`title`、`cwd`）与 `user` / `assistant`（`text`）、`tool`（`summary`，宿主截断至 160 字），至少 1 条对话；时间统一为定宽 UTC ISO-8601。目录 `<YYYY-MM>` 按首条消息定月，列表排序与归天按末条非 `meta` 记录时间，`--since`/`--until` 按会话区间 `[started, ended]` 与过滤区间相交匹配。宿主落盘前按内置 Gitleaks 规则与随程序集内嵌的补充规则（`secret-rules.toml`）统一脱敏为 `[REDACTED]`，覆盖 PEM 私钥、Authorization、URL 账密、JWT、常见平台 token、Context7 `ctx7sk-` 与赋值型密钥；脱敏失败时该端本轮不落盘且不推进水位线。检索与列表默认展示确定性 8 位 hex 短句柄 `raw:<hash8>#L<from>-<to>`（碰撞时自动延长），同时兼容完整规范路径。 |
 
 ## 2. 环境变量与 `config.yaml`
@@ -96,7 +95,7 @@ retrieval:
 | `retrieval.topK` | `5` | 是 | `1–16`；单次检索最大返回条数 |
 | `retrieval.abstainThreshold` | `0.85` | 是 | `0–1`；决策模型整体弃答阈值 `P(none)`（默认按 `jev-1.14.0` 标定，换用其他模型可参考 [`benchmarks.md`](benchmarks.md)） |
 
-- **模型留空与探测**：模型留空或仅配单侧时服务均可正常启动，主线读写、只读命令与 `tacit raw find` 均可用，`page search` / `raw search` 按已配置模型自动降级并在 `notes` 中标明 `not configured` 原因（缺嵌入走纯 FTS5，缺决策跳过门控与弃答并省略概率）；`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
+- **模型留空与探测**：模型留空或仅配单侧时服务均可正常启动，`context/` 全量读写浏览与 `tacit raw find` / `outline` / `locate` 均可用；`raw search` 按已配置模型自动降级并在 `notes` 中标明 `not configured` 原因（缺嵌入走纯 FTS5，缺决策跳过门控与弃答并省略概率）。`GET /api/settings` 永不回显明文密钥，`POST /api/probe` 支持在网页保存前直测模型，`PUT /api/settings` 携带 `hash` 乐观锁防并发覆盖。常见嵌入参考 `BGE-M3` / `Qwen3-Embedding`，决策参考 TypeSafe `jev-latest` / Cloudflare `clef`。
 
 ## 3. 多机 Git 同步与后台常驻
 
@@ -107,7 +106,7 @@ retrieval:
 
 ### 非交互认证与冲突恢复
 - **认证**：后台同步强制非交互（SSH 启用 `BatchMode=yes`）。SSH 须提前信任主机指纹并在 `~/.ssh/config` 显式写 `IdentityFile`；HTTPS 须先在终端 `git fetch` 缓存凭据；配完执行 `tacit sync` 验证。
-- **冲突恢复**：服务写入冲突会自动按 `WriteJournal` 重放（旧提交留存于 `refs/tacit/replayed`）。仅当手改冲突或存在 `.git/index.lock` / 未完成 rebase 时生成 `state/sync-<repo>-paused.txt` 并暂停该仓同步；进入对应仓库用原生 `git` 解完冲突或清锁后，运行 `tacit sync` 即可恢复。
+- **冲突恢复**：离线时本地提交照常落盘，待恢复在线后自动同步推送；拉取遇 rebase 冲突或存在 `.git/index.lock` / 未完成 rebase 时生成 `state/sync-<repo>-paused.txt` 并暂停该仓同步，进入对应仓库用原生 `git` 解完冲突或清锁后，运行 `tacit sync` 即可恢复。
 
 ### 后台常驻与环境变量
 - `tacit serve` 默认前台运行（缺少 `config.yaml` 时拒绝启动并提示先 `tacit init`）；推荐直接用 `tacit service install` 一键注册当前用户级后台常驻服务（均免管理员提权，缺少 `config.yaml` 且服务管理器可用、端口无冲突时自动执行等效初始化，并自动将 Homebrew / Scoop 路径归一为稳定软链/当前目录）：
@@ -131,7 +130,7 @@ retrieval:
   - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（`<id>` 支持 6 位及以上 hex 短句柄或完整规范路径，仍校验本机归属），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
   - 删除 `state/capture.db` 后，下次扫描会重读源端并依托 SHA-256 与碰撞规则平稳接管已有归档。
 - **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `/api/logs` 或 Web 设置页查看），绝不记录上下文正文、对话原文或密钥；插件 `stderr` 会记入日志便于排障。
-- **索引自愈与重建**：`cache/index.db` 打开时运行 `PRAGMA quick_check`，损坏自动删库重建；更换嵌入模型或维度变化时执行 `tacit reindex` 重建索引并后台补算向量（绝不动 `state/capture.db`）。
+- **索引自愈与重建**：`cache/index.db`（Schema v3，专职索引 `raw/`）打开时运行 `PRAGMA quick_check`，损坏或版本不符时自动删库重建；更换嵌入模型或维度变化时执行 `tacit reindex` 重建索引并后台补算向量（返回 `transcripts` 数量，绝不动 `state/capture.db`）。
 
 ## 5. 排障速查
 

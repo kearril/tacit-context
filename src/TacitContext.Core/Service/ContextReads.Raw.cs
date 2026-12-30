@@ -251,7 +251,7 @@ internal sealed partial class ContextReads
             RawIdResolutionKind.Found => resolution.CanonicalId!,
             RawIdResolutionKind.Ambiguous => throw new TacitException(
                 TacitError.RawIdAmbiguous,
-                SearchIndex.FormatAmbiguousIdMessage(rawInput, resolution.Candidates!)),
+                RawIndex.FormatAmbiguousIdMessage(rawInput, resolution.Candidates!)),
             _ => null,
         };
     }

@@ -18,53 +18,6 @@ internal enum RawLocateSort
     Relevance,
 }
 
-internal sealed record PageSearchItem(
-    string Slug,
-    string Path,
-    int? LineFrom,
-    int? LineTo,
-    string Title,
-    string Summary,
-    DateOnly? Updated,
-    string Match,
-    IReadOnlyList<string> Links,
-    double? Probability,
-    string ChunkText);
-
-internal sealed record PageSearchAnswer(IReadOnlyList<PageSearchItem> Items, int TotalMatches, IReadOnlyList<string> Notes)
-{
-    public string Render()
-    {
-        var text = new StringBuilder();
-        if (Items.Count == 0)
-            text.Append(ContextSearch.NoContext).Append('\n');
-        for (var i = 0; i < Items.Count; i++)
-        {
-            if (i > 0)
-                text.Append('\n');
-            var item = Items[i];
-            var location = item.LineFrom is { } from && item.LineTo is { } to
-                ? $"{item.Path}#L{from}-{to}"
-                : item.Path;
-            var date = item.Updated is { } day ? $"  ({day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})" : "";
-            text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {location}{date}  {item.Title}\n");
-            if (item.Summary.Length > 0)
-                text.Append(CultureInfo.InvariantCulture, $"   Summary: {item.Summary}\n");
-            text.Append(CultureInfo.InvariantCulture, $"   Match: {item.Match}\n");
-            if (item.Links.Count > 0)
-                text.Append(CultureInfo.InvariantCulture, $"   Links: {string.Join(", ", item.Links)}\n");
-        }
-
-        var footer = new List<string>();
-        if (Items.Count > 0 && TotalMatches > Items.Count)
-            footer.Add(string.Format(CultureInfo.InvariantCulture, "Showing {0} of {1} matches (use --limit to see more).", Items.Count, TotalMatches));
-        footer.AddRange(Notes);
-        if (footer.Count > 0)
-            text.Append('\n').Append(string.Join('\n', footer)).Append('\n');
-        return text.ToString();
-    }
-}
-
 /// <summary>Optional metadata pre-filters for semantic raw transcript search.</summary>
 internal sealed record RawSearchOptions(
     string? Machine = null,
@@ -107,7 +60,7 @@ internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
     int TotalMatches,
     IReadOnlyList<string> Notes,
-    string EmptyMessage = ContextSearch.NoContext)
+    string EmptyMessage = RawSearch.NoContext)
 {
     public string Render()
     {
@@ -124,7 +77,7 @@ internal sealed record RawSearchAnswer(
                 ? $"raw:{handle}#L{from}-{to}"
                 : $"raw:{handle}";
             var contextParts = new List<string>(5);
-            if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
+            if (RawSearch.FormatConfidencePercent(item.Probability) is { } confidence)
                 contextParts.Add(confidence);
             if (item.Date is { Length: > 0 } date)
                 contextParts.Add(date);
@@ -141,7 +94,7 @@ internal sealed record RawSearchAnswer(
             if (item.MatchedTool is { Length: > 0 } matchedTool)
                 text.Append(CultureInfo.InvariantCulture, $"   Tool: {matchedTool}\n");
             if (item.SecondaryRange is { } secondary)
-                text.Append(CultureInfo.InvariantCulture, $"   Also: {ContextSearch.FormatLineRange(secondary)}\n");
+                text.Append(CultureInfo.InvariantCulture, $"   Also: {RawSearch.FormatLineRange(secondary)}\n");
         }
 
         var footer = new List<string>();
@@ -155,16 +108,15 @@ internal sealed record RawSearchAnswer(
 }
 
 /// <summary>
-/// Independent search pipelines for pages and raw transcripts. Pages run FTS5 + embedding RRF recall and Decision
-/// reranking. Raw transcripts support SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>),
+/// Search pipeline for raw transcripts: SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>),
 /// zero-model cross-session lexical lookup (<see cref="FindRaw"/>), and single-session chunk lookup (<see cref="LocateRaw"/>).
-/// Raw pool/merge/tool helpers live in <c>ContextSearch.Raw.cs</c>; snippet excerpting lives in <c>ContextSearch.Excerpt.cs</c>.
+/// Pool/merge/tool helpers live in <c>RawSearch.Pool.cs</c>; snippet excerpting lives in <c>RawSearch.Excerpt.cs</c>.
 /// </summary>
-internal sealed partial class ContextSearch(
-    SearchIndex index,
+internal sealed partial class RawSearch(
+    RawIndex index,
     Embed embed,
     Decide decide,
-    double abstainThreshold = ContextSearch.DefaultAbstain,
+    double abstainThreshold = RawSearch.DefaultAbstain,
     TimeProvider? time = null,
     string? queryPrefix = null,
     bool hasEmbedding = true,
@@ -173,10 +125,6 @@ internal sealed partial class ContextSearch(
     public const double DefaultAbstain = 0.85;
     public const int DefaultFindLimit = 10;
     private const double MinOption = 0.01;
-    private const int PoolSize = 16;
-    private const int Candidates = 30;
-    private const int PageMatchLength = 240;
-    private const int PageMatchLead = 80;
     private const int RawMatchLength = 320;
     private const int RawMatchLead = 100;
 
@@ -193,10 +141,6 @@ internal sealed partial class ContextSearch(
     public const string UnrankedNotConfigured = "Note: unranked (decision model not configured).";
     public const string FullTextOnly = "Note: full-text only (embedding model unavailable).";
     public const string FullTextOnlyNotConfigured = "Note: full-text only (embedding model not configured).";
-
-    private const string PageInstructions =
-        "The state is a question to a personal context. Each option is a stored excerpt. Choose the excerpt that best helps "
-        + "answer the question. If no excerpt helps, choose none.";
 
     private const string RawInstructions =
         "The state is a question to a personal context. Each option is a dated excerpt from a past session transcript. "
@@ -262,45 +206,6 @@ internal sealed partial class ContextSearch(
                 error = $"Invalid sort '{value}'. Valid values: lines, relevance.";
                 return false;
         }
-    }
-
-    public async Task<PageSearchAnswer> SearchPagesAsync(string query, int limit, CancellationToken cancellationToken)
-    {
-        if (ValidateQuery(query, limit) is { } problem)
-            throw new ArgumentException(problem, nameof(query));
-
-        var notes = new List<string>();
-        var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = BestPerSource(index.SearchPages(query, vector, Candidates)).Take(PoolSize).ToList();
-        if (pool.Count == 0)
-            return new PageSearchAnswer([], 0, notes);
-
-        var items = DescribePages(pool, query);
-        IReadOnlyDictionary<string, double>? probabilities = null;
-        if (!hasDecision)
-        {
-            notes.Add(UnrankedNotConfigured);
-        }
-        else
-        {
-            var options = BuildOptions(items, PageOption);
-            probabilities = await decide(query, PageInstructions, options, cancellationToken);
-            if (probabilities is null)
-                notes.Add(Unranked);
-        }
-
-        if (probabilities is null)
-            return new PageSearchAnswer(items.Take(limit).ToList(), items.Count, notes);
-
-        if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
-            return new PageSearchAnswer([], 0, notes);
-
-        var matched = items
-            .Select((item, i) => item with { Probability = probabilities.GetValueOrDefault(Key(i)) })
-            .Where(item => item.Probability >= MinOption)
-            .OrderByDescending(item => item.Probability)
-            .ToList();
-        return new PageSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
     }
 
     public Task<RawSearchAnswer> SearchRawAsync(string query, int limit, CancellationToken cancellationToken) =>
@@ -379,7 +284,7 @@ internal sealed partial class ContextSearch(
         var bare = id.Trim();
         if (bare.StartsWith("raw:", StringComparison.Ordinal))
             bare = bare[4..];
-        if (bare.Length == 0 || (!Service.ContextReads.IsSafeRawId(bare) && !SearchIndex.IsShortHexPrefix(bare)))
+        if (bare.Length == 0 || (!Service.ContextReads.IsSafeRawId(bare) && !RawIndex.IsShortHexPrefix(bare)))
         {
             normalized = null;
             error = $"\"{id}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters).";
@@ -429,7 +334,7 @@ internal sealed partial class ContextSearch(
                 ? resolution.CanonicalId!
                 : throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
             RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
-            RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, SearchIndex.FormatAmbiguousIdMessage(id, resolution.Candidates!)),
+            RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, RawIndex.FormatAmbiguousIdMessage(id, resolution.Candidates!)),
             _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id."),
         };
 
@@ -473,53 +378,6 @@ internal sealed partial class ContextSearch(
 
     private static string Key(int i) => "o" + (i + 1).ToString(CultureInfo.InvariantCulture);
 
-    private static string PageOption(PageSearchItem item)
-    {
-        var header = item.Summary.Length > 0
-            ? $"[page {item.Slug}] {item.Title}\n{item.Summary}"
-            : $"[page {item.Slug}] {item.Title}";
-        return $"{header}\n{item.ChunkText}";
-    }
-
-    // Hits come best first; a source keeps its best chunk.
-    private static List<ChunkHit> BestPerSource(IReadOnlyList<ChunkHit> hits)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        return hits.Where(hit => seen.Add(hit.Source)).ToList();
-    }
-
-    private List<PageSearchItem> DescribePages(List<ChunkHit> pool, string query)
-    {
-        var pages = index.Pages(pool.Select(hit => hit.Source).ToList()).ToDictionary(page => page.Slug, StringComparer.Ordinal);
-        var links = index.Links(pages.Keys).Where(link => link.To != link.From).ToList();
-        var existing = index.Pages(links.Select(link => link.To).Distinct(StringComparer.Ordinal).ToList())
-            .Select(page => page.Slug)
-            .ToHashSet(StringComparer.Ordinal);
-
-        return pool.Select(hit =>
-        {
-            var page = pages.GetValueOrDefault(hit.Source);
-            var slug = page?.Slug ?? hit.Source;
-            var linked = links
-                .Where(link => link.From == slug && existing.Contains(link.To))
-                .Select(link => $"pages/{link.To}.md")
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-            return new PageSearchItem(
-                slug,
-                $"pages/{slug}.md",
-                hit.LineFrom,
-                hit.LineTo,
-                page?.Title ?? slug,
-                page?.Summary ?? "",
-                page?.Updated,
-                MatchExcerpt(hit.Text, query, PageMatchLength, PageMatchLead),
-                linked,
-                null,
-                hit.Text);
-        }).ToList();
-    }
-
     private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query, IReadOnlyList<FindClause>? findClauses)
     {
         var sourceIds = pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList();
@@ -538,7 +396,7 @@ internal sealed partial class ContextSearch(
             var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
             var title = row is { Title.Length: > 0 } ? row.Title : null;
             var headerText = hit.Ordinal == 0
-                ? SearchIndex.RawEmbedPrefix(title ?? "", project)
+                ? RawIndex.RawEmbedPrefix(title ?? "", project)
                 : project;
             var matchedTool = findClauses is { Count: > 0 }
                 ? FindMatchedToolLine(hit.ToolText, headerText, hit.Text, findClauses)

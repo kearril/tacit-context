@@ -31,7 +31,7 @@
 
 ### 3. 踩过的坑和定下来的方案，随时翻出原处
 
-排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持 `[[slug]]` 互链。它们平时不占对话窗口，遇到类似问题时 Agent 先搜到摘要与精确行号，再按需打开全文。
+排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持 `[[slug]]` 互链。它们平时不占对话窗口，也不依赖额外的搜索索引；需要时 Agent 通过 `tacit page list` 浏览按主线分组、带一行摘要的全量目录，再用 `tacit page show <slug>` 打开正文及双向出链/反链。
 
 ### 4. 翻旧账：查笔记外聊过、敲过的原话和命令
 
@@ -60,13 +60,15 @@ When the work enters one, run `tacit ws show <name>` first.
 <!-- tacit:end -->
 ```
 
-按需检索与回查（默认返回 8 位短句柄 `raw:<hash8>` 和精确行号）：
+按需浏览与回查（`raw/` 默认返回 8 位短句柄 `raw:<hash8>` 和精确行号）：
 
 ```text
-$ tacit page search "PostgreSQL 连接池耗尽"
-1. pages/postgres-slow-query.md#L5-18  (2026-10-06)  PostgreSQL 连接池耗尽与慢查询积压
-   Match: 开启 pg_stat_statements 按 total_exec_time 倒序排查，发现 event_logs 表已有 1200 万行...
-   Links: pages/cloud-snapshot-backup.md, pages/incremental-watermark.md
+$ tacit page list
+query-latency (active, 1)
+  postgres-slow-query  2026-10-06  PostgreSQL 连接池耗尽与慢查询积压 — 开启 pg_stat_statements 定位 event_logs 慢查询并加 statement_timeout
+
+Standalone (1)
+  cloud-snapshot-backup  2026-10-02  云端快照备份策略 — 每日增量快照与保留 30 天轮转规则
 
 $ tacit raw search "为什么决定给应用账号加 statement_timeout" --since 30d
 1. raw:a1b2c3d4#L28-41  (94% · 2026-10-06 · dev-box/claude · api-service)  排查早高峰连接池超时
@@ -125,7 +127,7 @@ brew install kearril/tap/tacit
 
 从托盘菜单打开本机控制台 `http://127.0.0.1:18888/`（仅放行回环与私网来源），在设置页添加各客户端独立的全局规则文件（如 `~/.claude/CLAUDE.md`）：
 
-- **推荐配齐两个模型**：填入 OpenAI Embeddings 兼容的 **embedding 模型**与 TypeSafe System One 或 Cloudflare `clef` 的 **decision 模型**并探活，解锁完整的语义检索与概率弃答。仅配单侧时 `page search` / `raw search` 自动沿可用路径运行并在 `notes` 标注原因；未配模型也能直接用规则同步、进度读写、笔记浏览及 `raw find` / `raw outline` / `raw locate`。
+- **推荐配齐两个模型**：填入 OpenAI Embeddings 兼容的 **embedding 模型**与 TypeSafe System One 或 Cloudflare `clef` 的 **decision 模型**并探活，解锁 `raw/` 的语义检索与概率弃答。仅配单侧时 `raw search` 自动沿可用路径运行并在 `notes` 标注原因；未配模型也能直接用规则同步、`workstreams/` / `pages/` 浏览（`context/` 三层为纯文件直读）及 `raw find` / `raw outline` / `raw locate`。
 
 ### 启用原始对话自动采集（推荐）
 
@@ -159,7 +161,7 @@ brew install kearril/tap/tacit
 本机 `http://127.0.0.1:18888/` 提供 Nord 浅/深色控制台：
 
 - **概览**：活跃热力图、向量覆盖率、快捷操作、客户端采集状态（报错直达日志）与占比矩阵。
-- **内容浏览**：`Persona`、`Workstreams`、`Pages`、`Raw`，支持代码高亮、KaTeX 公式、外链标识与右侧悬浮导航。
+- **内容浏览**：`Persona`、`Workstreams`（支持切换状态）、`Pages`（主线归属标签/筛选与详情出链反链跳转）、`Raw`，支持代码高亮、KaTeX 公式、外链标识与右侧悬浮导航。
 - **设置与移动端**：分组管理客户端、模型探活与日志，顶栏提示更新；手机竖屏提供底部导航与单栏切换。
 
 随包提供的 **`tacit-tray`** 菜单随系统语言自适应中/英，支持一键启停、打开控制台/目录/日志、切换开机自启与检查更新。
@@ -170,11 +172,10 @@ brew install kearril/tap/tacit
 
 ## 检索表现与安全边界
 
-单次语义检索仅依靠本地嵌入式引擎（SQLite FTS5 + 内存 SIMD 向量）与一次概率筛选（Pages ≤ 16 候选、Raw ≤ 24 槽），搜不到直接返回空结果。以下为**单轮、无元数据过滤**静态裸搜的实测下限（`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`，`abstainThreshold = 0.85`）：
+`raw/` 语义检索依靠本地嵌入式引擎（SQLite FTS5 + 内存 SIMD 向量）与单次概率筛选（≤ 24 槽），搜不到直接返回空结果。以下为**单轮、无元数据过滤**静态裸搜的实测下限（`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`，`abstainThreshold = 0.85`）：
 
 | 数据集 | 规模 | Recall@5 | Hit@1 | All@5 | MRR | 正例误拒 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| 内置双管道语料（`own`） | 92 题（73 正 / 19 负） | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
 | 编码长对话（`coding-raw`） | 28 题（23 正 / 5 负） | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
 | LongMemEval-S（纯 Raw） | 487 题（458 正 / 29 负） | **94.5%** | **95.6%** | **90.0%** | **0.965** | **2.6%** |
 | LoCoMo（纯 Raw 超长对话） | 1,982 题（全正例） | **89.9%** | **81.3%** | **86.3%** | **0.863** | **4.3%** |
@@ -187,7 +188,7 @@ brew install kearril/tap/tacit
 
 ## 文档与反馈
 
-- [`docs/design.md`](docs/design.md) — 四层模型、双管道检索、投影规则、双仓同步与安全边界
+- [`docs/design.md`](docs/design.md) — 四层模型、纯文件直读、`raw/` 检索管道、投影规则、双仓同步与安全边界
 - [`docs/operations.md`](docs/operations.md) — 数据布局、文件格式、`config.yaml` 参数、多机同步、后台服务与托盘、排障与打包
 - [`docs/capture-plugins.md`](docs/capture-plugins.md) — 采集插件协议（v1.1）与 Python 3 参考脚本
 - [`docs/development.md`](docs/development.md) — 程序集边界、插件与前端工程约定、测试接缝

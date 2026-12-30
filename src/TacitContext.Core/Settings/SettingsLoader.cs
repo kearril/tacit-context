@@ -151,7 +151,7 @@ internal static class SettingsLoader
         var retrieval = reader.Mapping(root, "", "retrieval");
         reader.OnlyKnown(retrieval, "retrieval", "topK", "abstainThreshold");
         var topK = reader.Integer(retrieval, "retrieval", "topK", DefaultTopK, 1, 16);
-        var abstain = reader.Probability(retrieval, "retrieval", "abstainThreshold", ContextSearch.DefaultAbstain);
+        var abstain = reader.Probability(retrieval, "retrieval", "abstainThreshold", RawSearch.DefaultAbstain);
 
         var settings = new TacitSettings
         {

@@ -32,8 +32,7 @@ public sealed class RegressionTests : IDisposable
         _models.Choose = (query, options) =>
         {
             var hit = options.FirstOrDefault(option => targets.GetValueOrDefault(query, []).Any(target =>
-                option.Value.StartsWith($"[page {target}]", StringComparison.Ordinal)
-                || (rawMarkers is not null && rawMarkers.TryGetValue(target, out var marker) && option.Value.Contains(marker, StringComparison.Ordinal)))).Key;
+                rawMarkers is not null && rawMarkers.TryGetValue(target, out var marker) && option.Value.Contains(marker, StringComparison.Ordinal))).Key;
             // Without a hit, what "none" leaves is spread over the excerpts.
             return options.Keys.ToDictionary(key => key, key =>
                 hit is not null ? (key == hit ? 0.95 : 0.0) : key == "none" ? none : (1 - none) / (options.Count - 1));
@@ -42,37 +41,13 @@ public sealed class RegressionTests : IDisposable
     private async Task<JsonNode> ReportAsync() => JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(_root, "report.json")))!;
 
     [Fact]
-    public async Task The_built_in_corpus_is_valid_v2_and_an_oracle_finds_most_targets_and_abstains_on_negatives()
+    public void Retired_own_corpus_files_are_removed_while_coding_raw_remains()
     {
-        var corpus = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus");
-        var queries = RegressionRunner.Corpus(corpus, Console.Error)!;
-        var rawMarkers = Directory.EnumerateFiles(Path.Combine(corpus, "raw"), "*.jsonl", SearchOption.AllDirectories)
-            .ToDictionary(
-                path => Path.GetRelativePath(Path.Combine(corpus, "raw"), path).Replace('\\', '/')[..^".jsonl".Length],
-                path =>
-                {
-                    var first = File.ReadLines(path)
-                        .Select(line => JsonDocument.Parse(line).RootElement)
-                        .Where(el => el.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
-                        .Select(el => el.GetProperty("text").GetString()!)
-                        .First(text => text.Length > 0);
-                    return first[..Math.Min(24, first.Length)];
-                },
-                StringComparer.Ordinal);
-        Oracle(queries.ToDictionary(query => query.Query, query => query.Targets), rawMarkers: rawMarkers);
-        var stdout = new StringWriter();
-        var stderr = new StringWriter();
-
-        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "own"), stdout, stderr);
-
-        Assert.Equal("", stderr.ToString());
-        Assert.Equal(0, exit);
-        var overall = (await ReportAsync())["datasets"]![0]!["thresholds"]![0]!["overall"]!;
-        Assert.Equal(queries.Count(query => !query.Negative), overall["positives"]!.GetValue<int>());
-        Assert.True(overall["negatives"]!.GetValue<int>() > 0);
-        Assert.Equal(1.0, overall["abstention"]!.GetValue<double>());
-        Assert.True(overall["recallAt5"]!.GetValue<double>() > 0.5, stdout.ToString());
-        Assert.Contains("=== own ===", stdout.ToString(), StringComparison.Ordinal);
+        var corpusRoot = Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus");
+        Assert.False(Directory.Exists(Path.Combine(corpusRoot, "pages")));
+        Assert.False(Directory.Exists(Path.Combine(corpusRoot, "raw")));
+        Assert.False(File.Exists(Path.Combine(corpusRoot, "queries.yaml")));
+        Assert.True(Directory.Exists(Path.Combine(corpusRoot, RegressionRunner.CodingRaw)));
     }
 
     [Fact]
@@ -201,12 +176,15 @@ public sealed class RegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task A_corpus_that_is_not_v2_is_refused_with_its_problems()
+    public async Task A_coding_raw_corpus_with_pages_scope_tag_or_invalid_targets_is_refused()
     {
         var corpus = Path.Combine(_root, "corpus");
-        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
-        await File.WriteAllTextAsync(Path.Combine(corpus, "pages", "old.md"), "---\ntitle: Old\nsummary: Old summary\ntype: incident\naliases: [a]\n---\nBody\n");
-        await File.WriteAllTextAsync(Path.Combine(corpus, "queries.yaml"), """
+        var sessionDir = Path.Combine(corpus, RegressionRunner.CodingRaw, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(sessionDir, "s01.jsonl"),
+            "{\"ts\":\"2026-10-01T10:00:00.000Z\",\"role\":\"user\",\"text\":\"hello world\"}\n");
+        await File.WriteAllTextAsync(Path.Combine(corpus, RegressionRunner.CodingRaw, "queries.yaml"), """
             queries:
               - id: q1
                 category: c
@@ -217,10 +195,10 @@ public sealed class RegressionTests : IDisposable
                   - page: missing
               - id: q2
                 query: old
-                scope: pages
+                scope: raw
                 negative: false
                 targets:
-                  - [old]
+                  - raw: missing/session/2026-10/s99
               - id: q3
                 query: old
                 scope: raw
@@ -232,15 +210,15 @@ public sealed class RegressionTests : IDisposable
             """);
         var stderr = new StringWriter();
 
-        var exit = await BenchmarkApp.RunAsync(Args("--datasets", "own", "--corpus", corpus), new StringWriter(), stderr);
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", RegressionRunner.CodingRaw, "--corpus", corpus), new StringWriter(), stderr);
 
         Assert.Equal(1, exit);
-        Assert.Contains("old.md", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("aliases", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("target page: missing is not in the corpus", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("q2: each target is one page: <slug> or raw: <id>.", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("q3: tag filters were removed", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("scope is required", stderr.ToString(), StringComparison.Ordinal);
+        var text = stderr.ToString();
+        Assert.Contains("coding-raw queries must use scope: raw (got pages).", text, StringComparison.Ordinal);
+        Assert.Contains("each target must be raw: <id>[#L<from>-<to>].", text, StringComparison.Ordinal);
+        Assert.Contains("target raw: missing/session/2026-10/s99 is not in the corpus.", text, StringComparison.Ordinal);
+        Assert.Contains("q3: tag filters were removed", text, StringComparison.Ordinal);
+        Assert.Contains("scope is required and must be raw.", text, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_root, "report.json")));
     }
 
@@ -249,6 +227,7 @@ public sealed class RegressionTests : IDisposable
     {
         var stderr = new StringWriter();
 
+        Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--datasets", "own"), new StringWriter(), stderr));
         Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--datasets", "t2"), new StringWriter(), stderr));
         Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--abstain", "1.5"), new StringWriter(), stderr));
         Assert.Equal(1, await BenchmarkApp.RunAsync(Args("--abstain", ","), new StringWriter(), stderr));
@@ -256,6 +235,7 @@ public sealed class RegressionTests : IDisposable
         Assert.Equal(1, await BenchmarkApp.RunAsync(["regress", "--decision-url", _models.DecisionUrl.ToString()], new StringWriter(), stderr));
 
         var text = stderr.ToString();
+        Assert.Contains("Unknown dataset: own", text, StringComparison.Ordinal);
         Assert.Contains("Unknown dataset: t2", text, StringComparison.Ordinal);
         Assert.Contains("Invalid abstain threshold: 1.5", text, StringComparison.Ordinal);
         Assert.Contains("Give at least one abstain threshold.", text, StringComparison.Ordinal);
@@ -268,27 +248,32 @@ public sealed class RegressionTests : IDisposable
     public async Task A_failed_model_call_is_reported_and_the_search_goes_on_without_it()
     {
         var corpus = Path.Combine(_root, "mini-corpus");
-        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        var sessionDir = Path.Combine(corpus, RegressionRunner.CodingRaw, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "pages", "cache-choice.md"),
-            "---\ntitle: Cache Choice\nsummary: Use SQLite for local derived index\nupdated: 2026-11-05\n---\nUse SQLite WAL mode for local search.\n");
+            Path.Combine(sessionDir, "cache-choice.jsonl"),
+            """
+            {"ts":"2026-10-05T10:00:00.000Z","role":"meta","title":"Cache Choice","cwd":"/repo/my-app"}
+            {"ts":"2026-10-05T10:00:01.000Z","role":"user","text":"Should we use SQLite WAL mode for local search?"}
+            {"ts":"2026-10-05T10:00:02.000Z","role":"assistant","text":"Yes, use SQLite WAL mode for the local derived index."}
+            """);
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "queries.yaml"),
+            Path.Combine(corpus, RegressionRunner.CodingRaw, "queries.yaml"),
             """
             queries:
               - id: q1
                 category: lookup
                 query: SQLite WAL
-                scope: pages
+                scope: raw
                 negative: false
                 targets:
-                  - page: cache-choice
+                  - raw: workstation/claude/2026-10/cache-choice
             """);
         var stderr = new StringWriter();
 
         // Nothing answers there but a 404, which is not retried.
         var exit = await BenchmarkApp.RunAsync(
-            Args("--datasets", "own", "--corpus", corpus, "--abstain", "0.8,0.8", "--decision-url", new Uri(_models.DecisionUrl, "/missing").ToString()),
+            Args("--datasets", RegressionRunner.CodingRaw, "--corpus", corpus, "--abstain", "0.8,0.8", "--decision-url", new Uri(_models.DecisionUrl, "/missing").ToString()),
             new StringWriter(),
             stderr);
 
@@ -361,21 +346,25 @@ public sealed class RegressionTests : IDisposable
     public async Task Regression_forwards_config_query_prefix_and_cli_override_only_to_queries()
     {
         var corpus = Path.Combine(_root, "prefix-corpus");
-        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        var sessionDir = Path.Combine(corpus, RegressionRunner.CodingRaw, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "pages", "cache-choice.md"),
-            "---\ntitle: Cache Choice\nsummary: Local derived index\nupdated: 2026-11-05\n---\nUse SQLite WAL mode.\n");
+            Path.Combine(sessionDir, "cache-choice.jsonl"),
+            """
+            {"ts":"2026-10-05T10:00:00.000Z","role":"meta","title":"Cache Choice","cwd":"/repo/my-app"}
+            {"ts":"2026-10-05T10:00:01.000Z","role":"user","text":"Use SQLite WAL mode."}
+            """);
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "queries.yaml"),
+            Path.Combine(corpus, RegressionRunner.CodingRaw, "queries.yaml"),
             """
             queries:
               - id: q1
                 category: lookup
                 query: SQLite WAL
-                scope: pages
+                scope: raw
                 negative: false
                 targets:
-                  - page: cache-choice
+                  - raw: workstation/claude/2026-10/cache-choice
             """);
 
         var configPath = Path.Combine(_root, "config.yaml");
@@ -407,7 +396,7 @@ public sealed class RegressionTests : IDisposable
             [
                 "regress",
                 "--from-config", configPath,
-                "--datasets", "own",
+                "--datasets", RegressionRunner.CodingRaw,
                 "--corpus", corpus,
                 "--abstain", "0.85",
                 "--no-cache",
@@ -506,34 +495,30 @@ public sealed class RegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Corpus_validation_rejects_duplicate_targets_and_builtin_bi01_has_unique_targets()
+    public async Task Corpus_validation_rejects_duplicate_targets()
     {
-        var builtin = RegressionRunner.Corpus(Path.Combine(BenchmarkPaths.BenchmarksRoot(), "corpus"), Console.Error);
-        Assert.NotNull(builtin);
-        var bi01 = Assert.Single(builtin, q => q.Id == "bi-01");
-        Assert.Single(bi01.Targets);
-
-        var corpus = Path.Combine(_root, "dup-target-corpus");
-        Directory.CreateDirectory(Path.Combine(corpus, "pages"));
+        var codingRawDir = Path.Combine(_root, "dup-target-corpus");
+        var sessionDir = Path.Combine(codingRawDir, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "pages", "dup-page.md"),
-            "---\ntitle: Dup Page\nsummary: Test duplicate targets\nupdated: 2026-11-05\n---\nBody text.\n");
+            Path.Combine(sessionDir, "dup-session.jsonl"),
+            "{\"ts\":\"2026-10-05T10:00:00.000Z\",\"role\":\"user\",\"text\":\"Body text.\"}\n");
         await File.WriteAllTextAsync(
-            Path.Combine(corpus, "queries.yaml"),
+            Path.Combine(codingRawDir, "queries.yaml"),
             """
             queries:
               - id: dup-01
                 category: lookup
                 query: Body text
-                scope: pages
+                scope: raw
                 negative: false
                 targets:
-                  - page: dup-page
-                  - page: dup-page
+                  - raw: workstation/claude/2026-10/dup-session
+                  - raw: workstation/claude/2026-10/dup-session
             """);
 
         var stderr = new StringWriter();
-        var loaded = RegressionRunner.Corpus(corpus, stderr);
+        var loaded = RegressionRunner.CodingRawCorpus(codingRawDir, stderr);
 
         Assert.Null(loaded);
         Assert.Contains("dup-01", stderr.ToString(), StringComparison.Ordinal);
@@ -731,5 +716,38 @@ public sealed class RegressionTests : IDisposable
         Assert.Contains("role 'unknown'", text, StringComparison.Ordinal);
         Assert.Contains("exceeds file length", text, StringComparison.Ordinal);
         Assert.Contains("invalid line range", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CodingRaw_runs_find_queries_even_when_semantic_queries_are_empty()
+    {
+        var corpusRoot = Path.Combine(_root, "find-only-corpus");
+        var sessionDir = Path.Combine(corpusRoot, RegressionRunner.CodingRaw, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(sessionDir, "s1.jsonl"),
+            "{\"ts\":\"2026-10-01T10:00:00.000Z\",\"role\":\"user\",\"text\":\"ExactSymbolToken_99 failed to bind.\"}\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(corpusRoot, RegressionRunner.CodingRaw, "queries.yaml"),
+            """
+            queries: []
+            find_queries:
+              - id: f1
+                category: literal
+                query: ExactSymbolToken_99
+                limit: 5
+                targets:
+                  - raw: workstation/claude/2026-10/s1#L1-1
+            """);
+
+        var stderr = new StringWriter();
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", RegressionRunner.CodingRaw, "--corpus", corpusRoot), new StringWriter(), stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+        var rawFind = (await ReportAsync())["datasets"]![0]!["rawFind"]!;
+        Assert.NotNull(rawFind);
+        Assert.Equal(1, rawFind["overall"]!["positives"]!.GetValue<int>());
+        Assert.Equal(1.0, rawFind["overall"]!["hitRate"]!.GetValue<double>());
     }
 }

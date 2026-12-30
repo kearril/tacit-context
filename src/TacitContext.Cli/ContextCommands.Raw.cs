@@ -61,7 +61,7 @@ internal sealed partial class ContextCommands
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
-            if (sort is not null && !ContextSearch.TryParseFindSort(sort, out _, out _))
+            if (sort is not null && !Core.Search.RawSearch.TryParseFindSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: recent, relevance.");
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/find", new RawFindBody(query, limit, machine, client, cwd, since, until, any, sort), cancellationToken),
@@ -87,9 +87,9 @@ internal sealed partial class ContextCommands
         CancellationToken cancellationToken = default) =>
         run.WithService(async api =>
         {
-            if (sort is not null && !ContextSearch.TryParseLocateSort(sort, out _, out _))
+            if (sort is not null && !Core.Search.RawSearch.TryParseLocateSort(sort, out _, out _))
                 throw new UsageException($"Invalid --sort '{sort}'. Valid values: lines, relevance.");
-            if (!ContextSearch.TryNormalizeSessionId(id, out _, out var idError))
+            if (!Core.Search.RawSearch.TryNormalizeSessionId(id, out _, out var idError))
                 throw new UsageException(idError);
             return run.Print<RawSearchReply>(
                 await api.SendAsync(HttpMethod.Post, "raw/locate", new RawLocateBody(id, query, limit, any, sort), cancellationToken),
@@ -119,7 +119,7 @@ internal sealed partial class ContextCommands
                     ? $"raw:{handle}#L{from}-{to}"
                     : $"raw:{handle}";
                 var contextParts = new List<string>(5);
-                if (ContextSearch.FormatConfidencePercent(item.Probability) is { } confidence)
+                if (Core.Search.RawSearch.FormatConfidencePercent(item.Probability) is { } confidence)
                     contextParts.Add(confidence);
                 if (item.Date is { Length: > 0 } date)
                     contextParts.Add(date);
@@ -141,7 +141,7 @@ internal sealed partial class ContextCommands
                 if (item.MatchedTool is { Length: > 0 } matchedTool)
                     text.Append("   ").Append(style.Dim("Tool:")).Append(' ').Append(matchedTool).Append('\n');
                 if (item.SecondaryRange is { } secondary)
-                    text.Append("   ").Append(style.Dim("Also:")).Append(' ').Append(style.Accent(ContextSearch.FormatLineRange(secondary))).Append('\n');
+                    text.Append("   ").Append(style.Dim("Also:")).Append(' ').Append(style.Accent(Core.Search.RawSearch.FormatLineRange(secondary))).Append('\n');
             }
         }
 

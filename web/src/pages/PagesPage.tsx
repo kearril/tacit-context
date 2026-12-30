@@ -1,10 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, FileText, RotateCcw, Search, X } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, FileText, RotateCcw, Search, X } from "lucide-react";
 import * as m from "motion/react-m";
 import { useCallback, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, ApiError, call } from "@/api/client";
-import { queryKeys, useGraph } from "@/api/queries";
+import { queryKeys } from "@/api/queries";
 import type { components } from "@/api/schema";
 import { useDocumentTitle } from "@/app/use-document-title";
 import { CopyButton } from "@/components/CopyButton";
@@ -16,8 +16,6 @@ import { WorkstreamStatusIcon } from "@/components/StatusIndicator";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/copy";
 import { extractMarkdownHeadings, stripFrontMatter } from "@/lib/markdown";
@@ -27,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 const t = copy.pages;
 
-type GraphNode = components["schemas"]["GraphNode"];
+type PageWorkstreamRef = components["schemas"]["PageWorkstreamRef"];
 
 const SORT_OPTIONS = ["updated", "title"] as const;
 type SortBy = (typeof SORT_OPTIONS)[number];
@@ -37,16 +35,26 @@ const SORT_LABELS: Record<SortBy, string> = {
   title: t.sortTitle,
 };
 
-const MAX_INLINE_RELATED = 4;
-const COLLAPSED_INLINE_RELATED = 3;
+const SCOPE_ALL = "__all__";
+const SCOPE_STANDALONE = "__standalone__";
+
+const STATUS_ORDER: Record<string, number> = {
+  active: 0,
+  paused: 1,
+  done: 2,
+};
+
+function statusRank(status: string): number {
+  return STATUS_ORDER[status] ?? 3;
+}
 
 export function PagesPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const [filterText, setFilterText] = useState("");
   const deferredFilter = useDeferredValue(filterText);
+  const [scopeFilter, setScopeFilter] = useState<string>(SCOPE_ALL);
   const [sortBy, setSortBy] = useState<SortBy>("updated");
-  const [relatedOpen, setRelatedOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sortRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -56,21 +64,61 @@ export function PagesPage() {
     staleTime: 15_000,
   });
 
-  const graphQuery = useGraph();
-
   const allPages = useMemo(() => listQuery.data?.pages ?? [], [listQuery.data]);
-  const hasFilter = filterText.trim().length > 0;
+
+  const scopeOptions = useMemo(() => {
+    const wsMap = new Map<string, PageWorkstreamRef>();
+    let hasStandalone = false;
+    for (const page of allPages) {
+      if (page.workstreams.length === 0) {
+        hasStandalone = true;
+      } else {
+        for (const ws of page.workstreams) {
+          if (!wsMap.has(ws.name)) {
+            wsMap.set(ws.name, ws);
+          }
+        }
+      }
+    }
+    const workstreams = [...wsMap.values()].sort(
+      (a, b) => statusRank(a.status) - statusRank(b.status) || a.name.localeCompare(b.name),
+    );
+    return { workstreams, hasStandalone };
+  }, [allPages]);
+
+  const effectiveScope = useMemo(() => {
+    if (scopeFilter === SCOPE_ALL) {
+      return SCOPE_ALL;
+    }
+    if (scopeFilter === SCOPE_STANDALONE) {
+      return scopeOptions.hasStandalone ? SCOPE_STANDALONE : SCOPE_ALL;
+    }
+    return scopeOptions.workstreams.some((ws) => ws.name === scopeFilter) ? scopeFilter : SCOPE_ALL;
+  }, [scopeFilter, scopeOptions]);
+
+  const hasFilter = filterText.trim().length > 0 || effectiveScope !== SCOPE_ALL;
 
   const filtered = useMemo(() => {
     const needle = deferredFilter.trim().toLowerCase();
-    const matched = needle
-      ? allPages.filter(
-          (p) =>
-            p.title.toLowerCase().includes(needle) ||
-            p.slug.toLowerCase().includes(needle) ||
-            (p.summary ?? "").toLowerCase().includes(needle),
-        )
-      : [...allPages];
+    const matched = allPages.filter((p) => {
+      if (effectiveScope === SCOPE_STANDALONE) {
+        if (p.workstreams.length > 0) {
+          return false;
+        }
+      } else if (effectiveScope !== SCOPE_ALL) {
+        if (!p.workstreams.some((ws) => ws.name === effectiveScope)) {
+          return false;
+        }
+      }
+      if (!needle) {
+        return true;
+      }
+      return (
+        p.title.toLowerCase().includes(needle) ||
+        p.slug.toLowerCase().includes(needle) ||
+        (p.summary ?? "").toLowerCase().includes(needle)
+      );
+    });
 
     if (sortBy === "title") {
       matched.sort((a, b) => (a.title || a.slug).localeCompare(b.title || b.slug, "zh-CN"));
@@ -78,7 +126,7 @@ export function PagesPage() {
       matched.sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "") || a.slug.localeCompare(b.slug));
     }
     return matched;
-  }, [allPages, deferredFilter, sortBy]);
+  }, [allPages, deferredFilter, effectiveScope, sortBy]);
 
   const activeSlug = slug ?? filtered[0]?.slug ?? null;
   const activeMeta = useMemo(() => allPages.find((p) => p.slug === activeSlug) ?? null, [allPages, activeSlug]);
@@ -107,39 +155,6 @@ export function PagesPage() {
 
   const parsed = useMemo(() => (detailQuery.data ? stripFrontMatter(detailQuery.data.text) : null), [detailQuery.data]);
 
-  const related = useMemo(() => {
-    const graph = graphQuery.data;
-    const currentSlug = detailQuery.data?.slug ?? activeSlug;
-    if (!graph || !currentSlug) {
-      return { workstreams: [] as GraphNode[], pages: [] as GraphNode[] };
-    }
-    const selfId = `page:${currentSlug}`;
-    const neighborIds = new Set<string>();
-    for (const edge of graph.edges) {
-      if (edge.source === selfId && edge.target !== selfId) {
-        neighborIds.add(edge.target);
-      } else if (edge.target === selfId && edge.source !== selfId) {
-        neighborIds.add(edge.source);
-      }
-    }
-    if (neighborIds.size === 0) {
-      return { workstreams: [] as GraphNode[], pages: [] as GraphNode[] };
-    }
-    const workstreams: GraphNode[] = [];
-    const pages: GraphNode[] = [];
-    for (const node of graph.nodes) {
-      if (!neighborIds.has(node.id)) {
-        continue;
-      }
-      if (node.kind === "workstream") {
-        workstreams.push(node);
-      } else if (node.kind === "page") {
-        pages.push(node);
-      }
-    }
-    return { workstreams, pages };
-  }, [graphQuery.data, detailQuery.data?.slug, activeSlug]);
-
   function handleSortRadioKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -166,6 +181,14 @@ export function PagesPage() {
     setFilterText("");
     searchInputRef.current?.focus();
   }
+
+  function clearAllFilters() {
+    setFilterText("");
+    setScopeFilter(SCOPE_ALL);
+    searchInputRef.current?.focus();
+  }
+
+  const showScopeBar = scopeOptions.workstreams.length > 0;
 
   const header = (
     <div className="flex flex-col gap-2.5">
@@ -200,6 +223,59 @@ export function PagesPage() {
           </button>
         )}
       </div>
+
+      {showScopeBar && (
+        <div role="group" aria-label={t.filterScopeLabel} className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={effectiveScope === SCOPE_ALL}
+            onClick={() => setScopeFilter(SCOPE_ALL)}
+            className={cn(
+              "pressable inline-flex h-6.5 items-center rounded-full border px-2.5 text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+              effectiveScope === SCOPE_ALL
+                ? "border-primary/40 bg-primary/12 text-foreground"
+                : "border-border/60 bg-surface/65 text-muted-foreground hover:border-border hover:text-foreground",
+            )}
+          >
+            {t.filterAll}
+          </button>
+          {scopeOptions.workstreams.map((ws) => {
+            const active = effectiveScope === ws.name;
+            return (
+              <button
+                key={ws.name}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setScopeFilter(active ? SCOPE_ALL : ws.name)}
+                className={cn(
+                  "pressable inline-flex h-6.5 max-w-full items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                  active
+                    ? "border-primary/40 bg-primary/12 text-foreground"
+                    : "border-border/60 bg-surface/65 text-muted-foreground hover:border-border hover:text-foreground",
+                )}
+              >
+                <WorkstreamStatusIcon status={ws.status} className="size-3 shrink-0" />
+                <span className="truncate">{ws.name}</span>
+              </button>
+            );
+          })}
+          {scopeOptions.hasStandalone && (
+            <button
+              type="button"
+              aria-pressed={effectiveScope === SCOPE_STANDALONE}
+              onClick={() => setScopeFilter(effectiveScope === SCOPE_STANDALONE ? SCOPE_ALL : SCOPE_STANDALONE)}
+              className={cn(
+                "pressable inline-flex h-6.5 items-center rounded-full border px-2.5 text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                effectiveScope === SCOPE_STANDALONE
+                  ? "border-primary/40 bg-primary/12 text-foreground"
+                  : "border-border/60 bg-surface/65 text-muted-foreground hover:border-border hover:text-foreground",
+              )}
+            >
+              {t.filterStandalone}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-2">
         <div
@@ -270,7 +346,7 @@ export function PagesPage() {
     <div className="flex flex-col items-center gap-2.5 px-4 py-8 text-center">
       <p className="text-xs text-muted-foreground">{allPages.length === 0 ? t.empty : t.emptyFiltered}</p>
       {hasFilter && (
-        <Button type="button" variant="outline" size="sm" onClick={clearSearch}>
+        <Button type="button" variant="outline" size="sm" onClick={clearAllFilters}>
           <RotateCcw data-icon="inline-start" />
           {t.clearFilters}
         </Button>
@@ -310,15 +386,32 @@ export function PagesPage() {
                   {item.summary}
                 </span>
               )}
-              <span className="relative z-10 flex items-center gap-1.5 pt-0.5 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
-                {item.updated && (
-                  <>
-                    <span>{item.updated}</span>
-                    <span>·</span>
-                  </>
+              <div className="relative z-10 flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
+                  {item.updated && (
+                    <>
+                      <span>{item.updated}</span>
+                      <span>·</span>
+                    </>
+                  )}
+                  <span>{t.lines(item.lines)}</span>
+                </span>
+                {item.workstreams.length > 0 ? (
+                  item.workstreams.map((ws) => (
+                    <span
+                      key={ws.name}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/55 bg-surface/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-foreground/80"
+                    >
+                      <WorkstreamStatusIcon status={ws.status} className="size-2.5 shrink-0" />
+                      <span className="truncate">{ws.name}</span>
+                    </span>
+                  ))
+                ) : (
+                  <span className="inline-flex items-center rounded-full border border-border/45 bg-muted/40 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
+                    {t.standaloneBadge}
+                  </span>
                 )}
-                <span>{t.lines(item.lines)}</span>
-              </span>
+              </div>
             </Link>
           </li>
         );
@@ -326,23 +419,18 @@ export function PagesPage() {
     </ul>
   );
 
-  const displayTitle = parsed?.frontMatter.title || detailMeta?.title || detailQuery.data?.slug || "";
-  const displaySummary = parsed?.frontMatter.summary || detailMeta?.summary || "";
-  const displayUpdated = parsed?.frontMatter.updated || detailMeta?.updated || "";
+  const displayTitle =
+    detailQuery.data?.title || parsed?.frontMatter.title || detailMeta?.title || detailQuery.data?.slug || "";
+  const displaySummary = detailQuery.data?.summary || parsed?.frontMatter.summary || detailMeta?.summary || "";
+  const displayUpdated = detailQuery.data?.updated || parsed?.frontMatter.updated || detailMeta?.updated || "";
   const markdownBody = parsed?.body ?? detailQuery.data?.text ?? "";
   const headings = useMemo(() => extractMarkdownHeadings(markdownBody), [markdownBody]);
   const headingIdPrefix = detailQuery.data ? `page-${detailQuery.data.slug}-h` : undefined;
-  const allRelated = useMemo(
-    () => [
-      ...related.workstreams.map((node) => ({ kind: "workstream" as const, node })),
-      ...related.pages.map((node) => ({ kind: "page" as const, node })),
-    ],
-    [related.workstreams, related.pages],
-  );
-  const hasRelated = allRelated.length > 0;
-  const hasCollapsedRelated = allRelated.length > MAX_INLINE_RELATED;
-  const visibleRelated = hasCollapsedRelated ? allRelated.slice(0, COLLAPSED_INLINE_RELATED) : allRelated;
-  const hiddenRelatedCount = Math.max(0, allRelated.length - visibleRelated.length);
+  const outgoingLinks = detailQuery.data?.links ?? [];
+  const backlinkWorkstreams = detailQuery.data?.referencedBy.workstreams ?? [];
+  const backlinkPages = detailQuery.data?.referencedBy.pages ?? [];
+  const hasLinks = outgoingLinks.length > 0;
+  const hasBacklinks = backlinkWorkstreams.length > 0 || backlinkPages.length > 0;
   const isMissingPage =
     detailQuery.isError && detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
 
@@ -453,88 +541,57 @@ export function PagesPage() {
             )}
           </div>
 
-          {hasRelated && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="mr-0.5 text-xs text-muted-foreground">{t.related}</span>
-              {visibleRelated.map((item) =>
-                item.kind === "workstream" ? (
-                  <Link
-                    key={item.node.id}
-                    to={workstreamPath(item.node.slug)}
-                    className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 font-mono text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
-                  >
-                    <WorkstreamStatusIcon status={item.node.status || "active"} className="size-3.5" />
-                    <span className="truncate">{item.node.slug}</span>
-                  </Link>
-                ) : (
-                  <Link
-                    key={item.node.id}
-                    to={pagePath(item.node.slug)}
-                    className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
-                  >
-                    <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate">{item.node.title || item.node.slug}</span>
-                  </Link>
-                ),
+          {(hasLinks || hasBacklinks) && (
+            <div className="flex flex-col gap-2 pt-0.5">
+              {hasLinks && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 pr-0.5 text-xs text-muted-foreground">
+                    <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                    {t.linksSection}
+                  </span>
+                  {outgoingLinks.map((link) => (
+                    <Link
+                      key={`link-${link.slug}`}
+                      to={pagePath(link.slug)}
+                      title={link.summary || link.title}
+                      className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                    >
+                      <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="truncate">{link.title || link.slug}</span>
+                    </Link>
+                  ))}
+                </div>
               )}
-              {hasCollapsedRelated && (
-                <Popover open={relatedOpen} onOpenChange={setRelatedOpen}>
-                  <PopoverTrigger
-                    render={
-                      <button
-                        type="button"
-                        className="pressable inline-flex h-7 items-center rounded-full border border-border/65 bg-muted/45 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
-                      >
-                        {t.relatedMore(hiddenRelatedCount)}
-                      </button>
-                    }
-                  />
-                  <PopoverContent align="start" className="w-84 max-w-[calc(100vw-2rem)] p-3">
-                    <div className="flex items-center justify-between pb-2 text-xs font-medium text-foreground">
-                      <span>{t.relatedAllTitle(allRelated.length)}</span>
-                    </div>
-                    <ScrollArea viewportClassName="max-h-72">
-                      <div className="flex flex-col gap-3 pr-1">
-                        {related.workstreams.length > 0 && (
-                          <div className="flex flex-col gap-1">
-                            <span className="px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
-                              {t.relatedWorkstreams}
-                            </span>
-                            {related.workstreams.map((ws) => (
-                              <Link
-                                key={ws.id}
-                                to={workstreamPath(ws.slug)}
-                                onClick={() => setRelatedOpen(false)}
-                                className="pressable flex items-center gap-2 rounded-lg px-2 py-1.5 font-mono text-xs text-foreground/90 no-underline transition-colors hover:bg-muted/70 hover:text-foreground focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
-                              >
-                                <WorkstreamStatusIcon status={ws.status || "active"} className="size-3.5 shrink-0" />
-                                <span className="truncate">{ws.slug}</span>
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                        {related.pages.length > 0 && (
-                          <div className="flex flex-col gap-1">
-                            <span className="px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
-                              {t.relatedPages}
-                            </span>
-                            {related.pages.map((page) => (
-                              <Link
-                                key={page.id}
-                                to={pagePath(page.slug)}
-                                onClick={() => setRelatedOpen(false)}
-                                className="pressable flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground/90 no-underline transition-colors hover:bg-muted/70 hover:text-foreground focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
-                              >
-                                <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                <span className="truncate">{page.title || page.slug}</span>
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </ScrollArea>
-                  </PopoverContent>
-                </Popover>
+
+              {hasBacklinks && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 pr-0.5 text-xs text-muted-foreground">
+                    <ArrowDownLeft className="size-3.5" aria-hidden="true" />
+                    {t.backlinksSection}
+                  </span>
+                  {backlinkWorkstreams.map((ws) => (
+                    <Link
+                      key={`ws-${ws.name}`}
+                      to={workstreamPath(ws.name)}
+                      title={ws.summary || ws.name}
+                      className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 font-mono text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                    >
+                      <WorkstreamStatusIcon status={ws.status || "active"} className="size-3.5" />
+                      <span className="truncate">{ws.name}</span>
+                    </Link>
+                  ))}
+                  {backlinkPages.map((page) => (
+                    <Link
+                      key={`page-${page.slug}`}
+                      to={pagePath(page.slug)}
+                      title={page.summary || page.title}
+                      className="pressable inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-surface/70 px-2.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground"
+                    >
+                      <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="truncate">{page.title || page.slug}</span>
+                    </Link>
+                  ))}
+                </div>
               )}
             </div>
           )}

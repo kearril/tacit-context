@@ -28,7 +28,7 @@ internal sealed record RawSessionRow(
     int Entries);
 
 /// <summary>Raw transcript indexing, SQL pre-filtering, semantic search, lexical find/locate and session listing.</summary>
-internal sealed partial class SearchIndex
+internal sealed partial class RawIndex
 {
     internal const int DefaultRawChannelCandidates = 80;
     internal const int DefaultRawMaxPerSessionPerChannel = 3;
@@ -44,23 +44,19 @@ internal sealed partial class SearchIndex
             return null;
         var id = relative[..^".jsonl".Length];
         var parts = id.Split('/');
-        return Sync(id, Layers.Raw, text =>
+        return SyncSession(id, text =>
         {
             var lines = TranscriptScanner.SplitPhysicalLines(text);
             var (row, parsedLines) = ParseRawSession(id, parts[0], parts[1], lines);
             var project = TranscriptFiles.ProjectName(row.Cwd.Length > 0 ? row.Cwd : null);
             var firstChunkHeader = RawEmbedPrefix(row.Title, project);
-            var chunked = Chunker.TranscriptWithExchanges(parsedLines);
-            return (
-                new SourceFields(row.Title, "", null, firstChunkHeader, project, row),
-                chunked.Chunks,
-                [],
-                chunked.Exchanges);
+            var chunked = TranscriptChunker.TranscriptWithExchanges(parsedLines);
+            return new TranscriptIndexData(row, firstChunkHeader, project, chunked.Chunks, chunked.Exchanges);
         });
     }
 
     // Parses each transcript line once for both raw_sessions metadata and exchange chunking.
-    private static (RawSessionRow Row, List<Chunker.ParsedTranscriptLine> ParsedLines) ParseRawSession(
+    private static (RawSessionRow Row, List<TranscriptChunker.ParsedTranscriptLine> ParsedLines) ParseRawSession(
         string id, string machine, string client, string[] lines)
     {
         string? started = null;
@@ -69,7 +65,7 @@ internal sealed partial class SearchIndex
         string? firstUser = null;
         string? cwd = null;
         var entries = 0;
-        var parsedLines = new List<Chunker.ParsedTranscriptLine>();
+        var parsedLines = new List<TranscriptChunker.ParsedTranscriptLine>();
 
         foreach (var rawLine in lines)
         {
@@ -99,7 +95,7 @@ internal sealed partial class SearchIndex
                     ended = normalizedTs;
                 if (metaTitle is null && firstUser is null && role == "user" && NonBlank(StringOf(root, "text")) is { } words)
                     firstUser = TranscriptFiles.Cut(words);
-                if (Chunker.ToParsedLine(root, entries, role, normalizedTs) is { } parsedLine)
+                if (TranscriptChunker.ToParsedLine(root, entries, role, normalizedTs) is { } parsedLine)
                     parsedLines.Add(parsedLine);
             }
             catch (Exception exception) when (exception is JsonException or InvalidOperationException)

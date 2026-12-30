@@ -87,9 +87,24 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 echo "tray: $tray_version"
 
-"$tacit" docs how-to-use | grep -q "How to Use" || fail "tacit docs how-to-use did not print the usage guide"
-"$tacit" docs how-to-search | grep -q "tacit page search" || fail "tacit docs how-to-search did not print the search reference"
-"$tacit" docs how-to-write | grep -q "tacit ws update" || fail "tacit docs how-to-write did not print the write reference"
+help_out=$("$tacit" --help)
+case "$help_out" in *"page list"*) ;; *) fail "tacit --help did not list page list" ;; esac
+page_help=$("$tacit" page --help)
+case "$page_help" in *"tacit page list"*) ;; *) fail "tacit page --help did not list page list" ;; esac
+case "$page_help" in *"tacit page show"*) ;; *) fail "tacit page --help did not list page show" ;; esac
+case "$page_help" in *"page search"*) fail "tacit page --help still mentions page search" ;; esac
+ws_help=$("$tacit" ws --help)
+case "$ws_help" in *"tacit ws list"*) ;; *) fail "tacit ws --help did not list ws list" ;; esac
+case "$ws_help" in *"tacit ws show"*) ;; *) fail "tacit ws --help did not list ws show" ;; esac
+case "$ws_help" in *"ws new"*|*"ws update"*) fail "tacit ws --help still mentions ws new/update" ;; esac
+docs_use=$("$tacit" docs how-to-use)
+case "$docs_use" in *"How to Use"*) ;; *) fail "tacit docs how-to-use did not print the usage guide" ;; esac
+docs_search=$("$tacit" docs how-to-search)
+case "$docs_search" in *"tacit page list"*) ;; *) fail "tacit docs how-to-search did not print the search reference" ;; esac
+case "$docs_search" in *"tacit page search"*) fail "tacit docs how-to-search still mentions tacit page search" ;; esac
+docs_write=$("$tacit" docs how-to-write)
+case "$docs_write" in *'workstreams/<name>.md'*) ;; *) fail "tacit docs how-to-write did not print the write reference" ;; esac
+case "$docs_write" in *"tacit ws update"*) fail "tacit docs how-to-write still mentions tacit ws update" ;; esac
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
 for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
@@ -245,10 +260,26 @@ done
 api GET persona > /dev/null
 api GET raw > /dev/null
 api POST raw/scan '{"dryRun": true}' > /dev/null
+expect_removed_route() {
+    local method=$1 path=$2 body=${3:-} code
+    if [ -n "$body" ]; then
+        code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" -H 'Content-Type: application/json' --data "$body" "$base/$path")
+    else
+        code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" "$base/$path")
+    fi
+    case $code in
+        404|405) ;;
+        *) fail "$method /$path answered $code, expected 404 or 405" ;;
+    esac
+}
 for removed in mcp api/session api/backup api/rules api/candidates api/search; do
     code=$(curl -s -o /dev/null -w '%{http_code}' "$base/$removed")
     [ "$code" = 404 ] || fail "/$removed answered $code, not 404"
 done
+expect_removed_route GET api/graph
+expect_removed_route POST api/pages/search '{"query":"smoke"}'
+expect_removed_route POST api/workstreams '{"name":"smoke","summary":"Smoke"}'
+expect_removed_route PUT api/workstreams/smoke '{"status":"done"}'
 echo "API: ok"
 
 if [ "${TACIT_SMOKE_SKIP_WEB:-}" != 1 ]; then
@@ -263,31 +294,112 @@ if [ "${TACIT_SMOKE_SKIP_WEB:-}" != 1 ]; then
 fi
 
 cli() { "$tacit" "$@" || fail "tacit $* exited with $?"; }
-mkdir -p "$tacit_home/context/pages"
-cat > "$tacit_home/context/pages/smoke-check.md" << 'MD'
+expect_exit() {
+    local want=$1
+    shift
+    local got=0
+    "$tacit" "$@" > /dev/null 2>&1 || got=$?
+    [ "$got" = "$want" ] || fail "tacit $* exited with $got, expected $want"
+}
+expect_status() {
+    local want=$1 method=$2 path=$3 body=${4:-} code
+    if [ -n "$body" ]; then
+        code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" -H 'Content-Type: application/json' --data "$body" "$base/api/$path")
+    else
+        code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" "$base/api/$path")
+    fi
+    [ "$code" = "$want" ] || fail "$method /api/$path answered $code, expected $want"
+}
+
+mkdir -p "$tacit_home/context/pages" "$tacit_home/context/workstreams"
+cat > "$tacit_home/context/pages/smoke-primary.md" << 'MD'
 ---
-title: Smoke check
+title: Smoke primary
 summary: Verifies every trimmed CLI and API path on a release build.
 updated: 2026-12-01
 ---
 
-The release package answers every kind of request.
+The release package answers every kind of request. See [[smoke-linked]].
 MD
+cat > "$tacit_home/context/pages/smoke-linked.md" << 'MD'
+---
+title: Smoke linked
+summary: Linked page for bidirectional navigation checks.
+updated: 2026-12-02
+---
+
+Linked from smoke-primary.
+MD
+cat > "$tacit_home/context/workstreams/smoke.md" << 'MD'
+---
+status: active
+summary: Smoke workstream
+---
+
+## State
+Checking [[smoke-primary]].
+
+## References
+- [[smoke-primary]]
+MD
+
 cli check > /dev/null
 cli check --json | jq -e '.ok == true' > /dev/null || fail "tacit check --json did not report ok"
 cli reindex > /dev/null
-cli reindex --json | jq -e '.pages >= 1 and (.transcripts | type == "number")' > /dev/null || fail "tacit reindex --json did not return page and transcript counts"
-api GET pages/smoke-check > /dev/null
-case $(cli page list) in
-    *"pages/smoke-check.md"*) ;;
-    *) fail "tacit page list did not return the page written on disk" ;;
+cli reindex --json | jq -e '(.transcripts | type == "number") and (has("pages") | not)' > /dev/null || fail "tacit reindex --json did not return transcripts without pages"
+
+expect_exit 2 page search "test"
+expect_exit 2 ws new foo --summary "bar"
+expect_exit 2 ws update foo --status paused
+expect_exit 2 page list --ws smoke --standalone
+expect_exit 2 page list --verbose
+expect_exit 2 page list --limit 5
+expect_exit 1 page list --ws nonexistent
+
+api GET pages | jq -e '(.pages | length == 2) and all(.pages[]; has("path") and has("workstreams"))' > /dev/null || fail "GET /api/pages did not return flat unique pages with path and workstreams"
+api GET "pages?ws=smoke" | jq -e '.pages | length == 1 and .[0].slug == "smoke-primary"' > /dev/null || fail "GET /api/pages?ws=smoke did not filter correctly"
+api GET "pages?standalone=true" | jq -e '.pages | length == 1 and .[0].slug == "smoke-linked"' > /dev/null || fail "GET /api/pages?standalone=true did not filter correctly"
+expect_status 400 GET "pages?ws=smoke&standalone=true"
+expect_status 404 GET "pages?ws=nonexistent"
+api GET pages/smoke-primary | jq -e '(.links | length == 1 and .[0].slug == "smoke-linked") and (.referencedBy.workstreams | length == 1 and .[0].name == "smoke")' > /dev/null || fail "GET /api/pages/smoke-primary did not return links and referencedBy"
+
+page_list=$(cli page list)
+case $page_list in
+    *"smoke (active, 1)"*"smoke-primary"*"Standalone (1)"*"smoke-linked"*) ;;
+    *) fail "tacit page list did not group active workstream before Standalone: $page_list" ;;
+esac
+case $page_list in
+    *"pages/smoke-primary.md"*|*"pages/smoke-linked.md"*) fail "tacit page list should output bare slugs without pages/ prefix or .md suffix" ;;
+esac
+case $(cli page list --ws smoke) in
+    *"smoke-primary"*) ;;
+    *) fail "tacit page list --ws smoke did not return smoke-primary" ;;
+esac
+case $(cli page list --ws smoke) in
+    *"smoke-linked"*) fail "tacit page list --ws smoke should not include smoke-linked" ;;
+esac
+case $(cli page list --standalone) in
+    *"smoke-linked"*) ;;
+    *) fail "tacit page list --standalone did not return smoke-linked" ;;
+esac
+case $(cli page list --standalone) in
+    *"smoke-primary"*) fail "tacit page list --standalone should not include smoke-primary" ;;
 esac
 cli page list --json > /dev/null
-case $(cli page search "release package") in
-    *"pages/smoke-check.md"*) ;;
-    *) fail "tacit page search did not return the page written on disk" ;;
+
+page_show=$(cli page show smoke-primary)
+case $page_show in
+    "# Smoke primary"*"Updated: 2026-12-01"*"Summary: Verifies every trimmed CLI and API path on a release build."*"--- Links ---"*"- smoke-linked: Smoke linked — Linked page for bidirectional navigation checks."*"--- Referenced by ---"*"- ws: smoke (active) — Smoke workstream"*) ;;
+    *) fail "tacit page show smoke-primary output unexpected: $page_show" ;;
 esac
-cli page search "release package" --json > /dev/null
+cli page show pages/smoke-primary.md > /dev/null
+page_linked_show=$(cli page show smoke-linked)
+case $page_linked_show in
+    "# Smoke linked"*"Updated: 2026-12-02"*"Summary: Linked page for bidirectional navigation checks."*"--- Referenced by ---"*"- page: smoke-primary: Smoke primary — Verifies every trimmed CLI and API path on a release build."*) ;;
+    *) fail "tacit page show smoke-linked output unexpected: $page_linked_show" ;;
+esac
+cli page show smoke-primary --json | jq -e '(.links | length == 1) and (.referencedBy.workstreams | length == 1)' > /dev/null || fail "tacit page show --json did not return links and referencedBy"
+
 cli raw scan --client smoke-client --rescan > /dev/null
 short_id=$(cli raw list --cwd smoke-app --json | jq_value '.sessions[0].shortId // empty')
 case $short_id in
@@ -323,15 +435,25 @@ case $(cli raw list) in
     *"No transcripts."*) ;;
     *) fail "tacit raw clear did not remove the captured session" ;;
 esac
-cli ws new smoke --summary "Smoke workstream" --state "Checking [[smoke-check]]" > /dev/null
-cli ws update smoke --status done --log "Smoke finished." > /dev/null
-case $(cli ws show smoke) in
-    *"--- Referenced pages ---"*"pages/smoke-check.md"*) ;;
-    *) fail "tacit ws show did not append referenced page summaries" ;;
+
+ws_show=$(cli ws show smoke)
+case $ws_show in
+    "# smoke (active)"*"Summary: Smoke workstream"*"--- Referenced pages ---"*"- smoke-primary: Smoke primary — Verifies every trimmed CLI and API path on a release build."*) ;;
+    *) fail "tacit ws show smoke output unexpected: $ws_show" ;;
 esac
-cli ws show smoke --json | jq -e '.referencedPages | length == 1' > /dev/null || fail "tacit ws show --json did not include referencedPages"
+case $ws_show in
+    *"pages/smoke-primary.md"*) fail "tacit ws show should output bare slugs without pages/ prefix or .md suffix" ;;
+esac
+cli ws show smoke --json | jq -e '.referencedPages | length == 1 and .[0].slug == "smoke-primary"' > /dev/null || fail "tacit ws show --json did not include referencedPages"
 cli ws list > /dev/null
 cli ws list --json | jq -e '.workstreams | length == 1' > /dev/null || fail "tacit ws list --json did not return the workstream"
+
+api PUT workstreams/smoke/status '{"status":"paused"}' | jq -e '.name == "smoke" and .status == "paused" and .summary == "Smoke workstream"' > /dev/null || fail "PUT /api/workstreams/smoke/status did not return paused WorkstreamItem"
+api PUT workstreams/smoke/status '{"status":"paused"}' | jq -e '.name == "smoke" and .status == "paused"' > /dev/null || fail "PUT /api/workstreams/smoke/status was not idempotent"
+expect_status 400 PUT workstreams/smoke/status '{"status":"paused","extra":1}'
+expect_status 400 PUT workstreams/smoke/status '{"status":"bogus"}'
+expect_status 404 PUT workstreams/nonexistent/status '{"status":"done"}'
+api PUT workstreams/smoke/status '{"status":"done"}' | jq -e '.status == "done"' > /dev/null || fail "PUT /api/workstreams/smoke/status did not switch to done"
 cat >> "$tacit_home/context/persona.md" << 'MD'
 
 ## Domain: release

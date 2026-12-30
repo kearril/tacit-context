@@ -127,7 +127,7 @@ public static class BenchmarkApp
         if (thresholds.Count == 0)
             return Fail(error, "Give at least one abstain threshold.");
 
-        var datasets = (flags.GetValueOrDefault("--datasets") ?? $"{RegressionRunner.Own},{RegressionRunner.LongMemEval},{RegressionRunner.Locomo}")
+        var datasets = (flags.GetValueOrDefault("--datasets") ?? $"{RegressionRunner.CodingRaw},{RegressionRunner.LongMemEval},{RegressionRunner.Locomo}")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (datasets.Count == 0)
@@ -358,11 +358,11 @@ public static class BenchmarkApp
     private static void PrintUsage(TextWriter output)
     {
         output.WriteLine("Usage: TacitContext.Benchmarks <perf|regress> [options]");
-        output.WriteLine("  perf     Run scale and latency benchmarks across synthetic corpora");
+        output.WriteLine("  perf     Run scale and latency benchmarks across synthetic raw transcript corpora");
         output.WriteLine("           --scales <500,2000,10000> --iterations <30> --warmup <5> --dimension <1024> --save <json>");
-        output.WriteLine("  regress  Run the v2 search on the built-in corpus, coding-raw, LongMemEval-S and LoCoMo with real models and report recall and abstention");
+        output.WriteLine("  regress  Run raw search on coding-raw, LongMemEval-S and LoCoMo with real models and report recall and abstention");
         output.WriteLine("           --from-config <path> | --embedding-url <url> --embedding-model <name> [--embedding-query-prefix <text>] --decision-url <url> --decision-model <name>");
-        output.WriteLine("           --datasets <own,longmemeval,locomo[,coding-raw]> --abstain <0.8,0.85> --corpus <dir> --datasets-dir <dir> --cache-dir <dir> --no-cache");
+        output.WriteLine("           --datasets <coding-raw,longmemeval,locomo> --abstain <0.8,0.85> --corpus <dir> --datasets-dir <dir> --cache-dir <dir> --no-cache");
         output.WriteLine("           --longmemeval-file <name in the datasets dir, default longmemeval_s_cleaned.json>");
         output.WriteLine("           --baseline <json> --save <json>");
     }

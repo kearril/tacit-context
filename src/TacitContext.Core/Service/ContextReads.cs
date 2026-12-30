@@ -5,30 +5,44 @@ using TacitContext.Core.Settings;
 
 namespace TacitContext.Core.Service;
 
-internal sealed record PageItem(string Slug, string Path, string Title, string Summary, DateOnly? Updated, int Lines);
+internal sealed record PageWorkstreamRef(string Name, string Status);
 
-internal sealed record PageDocument(string Slug, string Text);
+internal sealed record PageItem(
+    string Slug,
+    string Path,
+    string Title,
+    string Summary,
+    DateOnly? Updated,
+    int Lines,
+    IReadOnlyList<PageWorkstreamRef> Workstreams);
+
+internal sealed record PageLinkRef(string Slug, string Title, string Summary);
+
+internal sealed record PageWorkstreamBacklink(string Name, string Status, string Summary);
+
+internal sealed record PageBacklinks(
+    IReadOnlyList<PageWorkstreamBacklink> Workstreams,
+    IReadOnlyList<PageLinkRef> Pages);
+
+internal sealed record PageDocument(
+    string Slug,
+    string Text,
+    string Title,
+    string Summary,
+    DateOnly? Updated,
+    IReadOnlyList<PageLinkRef> Links,
+    PageBacklinks ReferencedBy);
 
 internal sealed record ReferencedPage(string Slug, string Path, string Title, string Summary);
 
 internal sealed record WorkstreamItem(string Name, string Status, string Summary);
 
-internal sealed record WorkstreamDocument(string Name, string Text, IReadOnlyList<ReferencedPage> ReferencedPages);
-
-internal sealed record GraphNode(
-    string Id,
-    string Kind,
-    string Slug,
-    string Title,
+internal sealed record WorkstreamDocument(
+    string Name,
+    string Status,
     string Summary,
-    string? Status,
-    DateOnly? Updated,
-    string? Client = null,
-    int? Entries = null);
-
-internal sealed record GraphEdge(string Source, string Target);
-
-internal sealed record ContextGraph(IReadOnlyList<GraphNode> Nodes, IReadOnlyList<GraphEdge> Edges);
+    string Text,
+    IReadOnlyList<ReferencedPage> ReferencedPages);
 
 internal sealed record RuleGroup(string Section, IReadOnlyList<string> Rules);
 
@@ -85,57 +99,126 @@ internal sealed partial class ContextReads(
     string rawPath,
     string machine,
     IReadOnlyCollection<string> clients,
-    SearchIndex index,
+    RawIndex index,
     TimeProvider? time = null)
 {
     public const int DefaultRawLimit = 50;
-    public const int MaxGraphRawSessions = 1500;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
-    public IReadOnlyList<PageItem> Pages(int? limit = null)
+    private sealed record LoadedWorkstream(string Name, string Status, string Summary, HashSet<string> DirectPageLinks);
+
+    private sealed record LoadedPage(string Slug, string Text, PageText Parsed, int Lines);
+
+    public IReadOnlyList<PageItem> Pages(string? ws = null, bool standalone = false)
     {
-        var folder = Path.Combine(contextPath, "pages");
-        if (!Directory.Exists(folder))
-            return [];
-        var pages = Directory.EnumerateFiles(folder, "*.md")
-            .Select(path => (Slug: Path.GetFileNameWithoutExtension(path), Text: Load(path)))
-            .Where(file => Markdown.IsSlug(file.Slug))
-            .SelectMany(file => file.Text is { } text
-                ? [(file.Slug, Page: PageText.Parse(text), Lines: Markdown.LineCount(Markdown.Lines(text)))]
-                : Array.Empty<(string Slug, PageText Page, int Lines)>())
-            .Select(file => new PageItem(
-                file.Slug,
-                $"pages/{file.Slug}.md",
-                file.Page.Title ?? file.Slug,
-                file.Page.Summary ?? "",
-                file.Page.Updated,
-                file.Lines))
+        var trimmedWs = string.IsNullOrWhiteSpace(ws) ? null : ws.Trim();
+        if (trimmedWs is not null && standalone)
+            throw new TacitException(TacitError.RequestInvalid, "Specify either ws or standalone, not both.");
+
+        var workstreams = LoadAllWorkstreams();
+        LoadedWorkstream? targetWs = null;
+        if (trimmedWs is not null)
+        {
+            if (!Markdown.IsSlug(trimmedWs)
+                || workstreams.FirstOrDefault(item => string.Equals(item.Name, trimmedWs, StringComparison.Ordinal)) is not { } found)
+                throw new TacitException(TacitError.ContextNotFound, $"There is no workstream {trimmedWs}.");
+            targetWs = found;
+        }
+
+        var workstreamsByPage = new Dictionary<string, List<PageWorkstreamRef>>(StringComparer.Ordinal);
+        foreach (var item in workstreams)
+        {
+            var reference = new PageWorkstreamRef(item.Name, item.Status);
+            foreach (var pageSlug in item.DirectPageLinks)
+            {
+                if (!workstreamsByPage.TryGetValue(pageSlug, out var list))
+                {
+                    list = [];
+                    workstreamsByPage[pageSlug] = list;
+                }
+                list.Add(reference);
+            }
+        }
+
+        var pages = LoadAllPages()
+            .Select(file =>
+            {
+                IReadOnlyList<PageWorkstreamRef> linked = workstreamsByPage.TryGetValue(file.Slug, out var refs)
+                    ? refs
+                    : [];
+                return new PageItem(
+                    file.Slug,
+                    $"pages/{file.Slug}.md",
+                    file.Parsed.Title ?? file.Slug,
+                    file.Parsed.Summary ?? "",
+                    file.Parsed.Updated,
+                    file.Lines,
+                    linked);
+            });
+
+        if (targetWs is not null)
+            pages = pages.Where(page => targetWs.DirectPageLinks.Contains(page.Slug));
+        else if (standalone)
+            pages = pages.Where(page => page.Workstreams.Count == 0);
+
+        return pages
             .OrderByDescending(page => page.Updated.HasValue)
             .ThenByDescending(page => page.Updated)
-            .ThenBy(page => page.Slug, StringComparer.Ordinal);
-        return limit is > 0 ? pages.Take(limit.Value).ToList() : pages.ToList();
-    }
-
-    public PageDocument? Page(string slug) =>
-        Markdown.IsSlug(slug) && Load(Path.Combine(contextPath, "pages", slug + ".md")) is { } text ? new PageDocument(slug, text) : null;
-
-    public IReadOnlyList<WorkstreamItem> Workstreams()
-    {
-        var folder = Path.Combine(contextPath, "workstreams");
-        if (!Directory.Exists(folder))
-            return [];
-        return Directory.EnumerateFiles(folder, "*.md")
-            .Select(path => (Name: Path.GetFileNameWithoutExtension(path), Text: Load(path)))
-            .Where(file => Markdown.IsSlug(file.Name))
-            .SelectMany(file => file.Text is { } text ? [(file.Name, Workstream: WorkstreamText.Parse(text))] : Array.Empty<(string Name, WorkstreamText Workstream)>())
-            .Select(file => new WorkstreamItem(file.Name, file.Workstream.Status ?? "active", file.Workstream.Summary))
-            .OrderBy(item => StatusOrder(item.Status))
-            .ThenBy(item => item.Name, StringComparer.Ordinal)
+            .ThenBy(page => page.Slug, StringComparer.Ordinal)
             .ToList();
     }
 
-    private static int StatusOrder(string status) => status switch
+    public PageDocument? Page(string slug)
+    {
+        if (!Markdown.IsSlug(slug) || Load(Path.Combine(contextPath, "pages", slug + ".md")) is not { } text)
+            return null;
+
+        var parsed = PageText.Parse(text);
+        var allPages = LoadAllPages();
+        var pagesBySlug = allPages.ToDictionary(item => item.Slug, StringComparer.Ordinal);
+
+        var links = new List<PageLinkRef>();
+        var seenLinks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var targetSlug in parsed.Links)
+        {
+            if (string.Equals(targetSlug, slug, StringComparison.Ordinal) || !seenLinks.Add(targetSlug))
+                continue;
+            if (!pagesBySlug.TryGetValue(targetSlug, out var target))
+                continue;
+            links.Add(new PageLinkRef(target.Slug, target.Parsed.Title ?? target.Slug, target.Parsed.Summary ?? ""));
+        }
+
+        var backlinkWorkstreams = LoadAllWorkstreams()
+            .Where(ws => ws.DirectPageLinks.Contains(slug))
+            .Select(ws => new PageWorkstreamBacklink(ws.Name, ws.Status, ws.Summary))
+            .ToList();
+
+        var backlinkPages = allPages
+            .Where(other => !string.Equals(other.Slug, slug, StringComparison.Ordinal)
+                && other.Parsed.Links.Any(link => string.Equals(link, slug, StringComparison.Ordinal)))
+            .OrderByDescending(other => other.Parsed.Updated.HasValue)
+            .ThenByDescending(other => other.Parsed.Updated)
+            .ThenBy(other => other.Slug, StringComparer.Ordinal)
+            .Select(other => new PageLinkRef(other.Slug, other.Parsed.Title ?? other.Slug, other.Parsed.Summary ?? ""))
+            .ToList();
+
+        return new PageDocument(
+            slug,
+            text,
+            parsed.Title ?? slug,
+            parsed.Summary ?? "",
+            parsed.Updated,
+            links,
+            new PageBacklinks(backlinkWorkstreams, backlinkPages));
+    }
+
+    public IReadOnlyList<WorkstreamItem> Workstreams() =>
+        LoadAllWorkstreams()
+            .Select(item => new WorkstreamItem(item.Name, item.Status, item.Summary))
+            .ToList();
+
+    internal static int StatusOrder(string status) => status switch
     {
         "active" => 0,
         "paused" => 1,
@@ -147,6 +230,7 @@ internal sealed partial class ContextReads(
     {
         if (!Markdown.IsSlug(name) || Load(Path.Combine(contextPath, "workstreams", name + ".md")) is not { } text)
             return null;
+        var parsed = WorkstreamText.Parse(text);
         var lines = Markdown.Lines(text);
         var lineCount = Markdown.LineCount(lines);
         var bodyStart = Markdown.ReadFrontMatter(lines).BodyStart;
@@ -161,7 +245,7 @@ internal sealed partial class ContextReads(
             referenced.Add(new ReferencedPage(slug, $"pages/{slug}.md", page.Title ?? slug, page.Summary ?? ""));
         }
 
-        return new WorkstreamDocument(name, text, referenced);
+        return new WorkstreamDocument(name, parsed.Status ?? "active", parsed.Summary, text, referenced);
     }
 
     public string? Persona() => Load(Path.Combine(contextPath, "persona.md"));
@@ -194,10 +278,53 @@ internal sealed partial class ContextReads(
         return new DomainRules(found.Slug, found.Trigger, sections);
     }
 
+    private List<LoadedWorkstream> LoadAllWorkstreams()
+    {
+        var folder = Path.Combine(contextPath, "workstreams");
+        if (!Directory.Exists(folder))
+            return [];
+        var list = new List<LoadedWorkstream>();
+        foreach (var path in Directory.EnumerateFiles(folder, "*.md"))
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            if (!Markdown.IsSlug(name) || Load(path) is not { } text)
+                continue;
+            var ws = WorkstreamText.Parse(text);
+            var lines = Markdown.Lines(text);
+            var lineCount = Markdown.LineCount(lines);
+            var bodyStart = Markdown.ReadFrontMatter(lines).BodyStart;
+            var directLinks = Markdown.WikilinkTargets(lines, bodyStart, lineCount)
+                .Where(Markdown.IsSlug)
+                .ToHashSet(StringComparer.Ordinal);
+            list.Add(new LoadedWorkstream(name, ws.Status ?? "active", ws.Summary, directLinks));
+        }
+
+        return list
+            .OrderBy(item => StatusOrder(item.Status))
+            .ThenBy(item => item.Name, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private List<LoadedPage> LoadAllPages()
+    {
+        var folder = Path.Combine(contextPath, "pages");
+        if (!Directory.Exists(folder))
+            return [];
+        var list = new List<LoadedPage>();
+        foreach (var path in Directory.EnumerateFiles(folder, "*.md"))
+        {
+            var slug = Path.GetFileNameWithoutExtension(path);
+            if (!Markdown.IsSlug(slug) || Load(path) is not { } text)
+                continue;
+            var lines = Markdown.Lines(text);
+            list.Add(new LoadedPage(slug, text, PageText.Parse(text), Markdown.LineCount(lines)));
+        }
+        return list;
+    }
+
     private bool IsClient(string tag) =>
         ClientPresets.IsKnownClient(tag)
         || clients.Contains(tag, StringComparer.OrdinalIgnoreCase);
 
-    // Null when the file is missing or not valid UTF-8: a read shows what it can.
     private static string? Load(string path) => File.Exists(path) ? TextFile.Read(path)?.Text : null;
 }

@@ -55,8 +55,8 @@ public sealed class RawDecisionPoolTests : IDisposable
             """{"ts":"2026-12-12T09:01:00Z","role":"assistant","text":"Resolved peer B."}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, "stub-embed");
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, "stub-embed");
+        index.Sync();
 
         // Give long-session chunks higher vector similarity than peers so without per-session cap they would fill LIMIT 5.
         await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(t =>
@@ -100,7 +100,7 @@ public sealed class RawDecisionPoolTests : IDisposable
             hits.Add(new ChunkHit(src, 0, $"s{s} c0", 1, 10, rrf -= 0.001));
         }
 
-        var pool = ContextSearch.SelectRawPool(hits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        var pool = RawSearch.SelectRawPool(hits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
         Assert.Equal(24, pool.Count);
         var distinctSessions = pool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count();
         Assert.Equal(16, distinctSessions);
@@ -131,7 +131,7 @@ public sealed class RawDecisionPoolTests : IDisposable
         for (var s = 17; s <= 20; s++)
             overlapHits.Add(new ChunkHit($"workstation/claude/2026-12/ov{s:00}", 0, $"ov{s} c0", 1, 10, rrf -= 0.001));
 
-        var overlapPool = ContextSearch.SelectRawPool(overlapHits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        var overlapPool = RawSearch.SelectRawPool(overlapHits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
         // 16 reserved + 2 non-overlapping 2nd chunks + 4 backfilled distinct sessions = 22.
         Assert.Equal(22, overlapPool.Count);
         Assert.Equal(20, overlapPool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count());
@@ -153,8 +153,8 @@ public sealed class RawDecisionPoolTests : IDisposable
             """{"ts":"2026-12-11T09:01:00Z","role":"assistant","text":"Short merge_target answer."}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         // Assign probabilities: session A chunk 0 = 0.38, session A chunk 1 = 0.32 (sum = 0.70), session B = 0.45.
         Decide splitDecision = (_, _, options, _) =>
@@ -173,7 +173,7 @@ public sealed class RawDecisionPoolTests : IDisposable
             return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
         };
 
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), splitDecision, time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), splitDecision, time: _home.Clock);
         var answer = await search.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
 
         Assert.Equal(2, answer.Items.Count);
@@ -193,7 +193,7 @@ public sealed class RawDecisionPoolTests : IDisposable
 
         var rendered = answer.Render();
         Assert.Contains("70%", rendered, StringComparison.Ordinal);
-        Assert.Contains($"   Also: {ContextSearch.FormatLineRange(first.SecondaryRange!)}", rendered, StringComparison.Ordinal);
+        Assert.Contains($"   Also: {RawSearch.FormatLineRange(first.SecondaryRange!)}", rendered, StringComparison.Ordinal);
         Assert.Contains("45%", rendered, StringComparison.Ordinal);
 
         // Secondary chunk below 0.05 threshold contributes to total probability but does not emit SecondaryRange or "Also:".
@@ -211,7 +211,7 @@ public sealed class RawDecisionPoolTests : IDisposable
             return Task.FromResult<IReadOnlyDictionary<string, double>?>(probs);
         };
 
-        var weakSearch = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), weakSecondDecision, time: _home.Clock);
+        var weakSearch = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), weakSecondDecision, time: _home.Clock);
         var weakAnswer = await weakSearch.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
         var weakItem = Assert.Single(weakAnswer.Items);
         Assert.Equal(0.42, weakItem.Probability!.Value, precision: 6);
@@ -219,7 +219,7 @@ public sealed class RawDecisionPoolTests : IDisposable
         Assert.DoesNotContain("Also:", weakAnswer.Render(), StringComparison.Ordinal);
 
         // Degraded path (decision model unavailable) deduplicates by session so no duplicate cards appear.
-        var degradedSearch = new ContextSearch(
+        var degradedSearch = new RawSearch(
             index,
             (_, _) => Task.FromResult<float[][]?>(null),
             (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null),
@@ -227,7 +227,7 @@ public sealed class RawDecisionPoolTests : IDisposable
         var degraded = await degradedSearch.SearchRawAsync("merge_target", limit: 5, CancellationToken.None);
         Assert.Equal(2, degraded.Items.Count);
         Assert.Equal(2, degraded.Items.Select(i => i.Source).Distinct(StringComparer.Ordinal).Count());
-        Assert.Contains(ContextSearch.Unranked, degraded.Notes);
+        Assert.Contains(RawSearch.Unranked, degraded.Notes);
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public sealed class RawDecisionPoolTests : IDisposable
             new("m/c/2026-12/s1", 42, 42, "2026-12-10", "my-app", "Title", "match b", null, "chunk b", "m", "c"),
         };
         var probs = new Dictionary<string, double>(StringComparer.Ordinal) { ["o1"] = 0.50, ["o2"] = 0.15, ["none"] = 0.05 };
-        var merged = ContextSearch.MergeRawDecisions(items, probs);
+        var merged = RawSearch.MergeRawDecisions(items, probs);
         var item = Assert.Single(merged);
         Assert.Equal(new RawLineRange(42, 42), item.SecondaryRange);
         var rendered = new RawSearchAnswer(merged, merged.Count, []).Render();
@@ -266,8 +266,8 @@ public sealed class RawDecisionPoolTests : IDisposable
             """{"ts":"2026-12-12T18:01:00Z","role":"assistant","text":"Unrelated later reply."}""",
         ]);
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, null);
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        index.Sync();
 
         IReadOnlyDictionary<string, string>? capturedOptions = null;
         Decide captureDecision = (_, _, options, _) =>
@@ -277,7 +277,7 @@ public sealed class RawDecisionPoolTests : IDisposable
                 new Dictionary<string, double>(StringComparer.Ordinal) { ["o1"] = 0.90, ["none"] = 0.05 });
         };
 
-        var search = new ContextSearch(index, (_, _) => Task.FromResult<float[][]?>(null), captureDecision, time: _home.Clock);
+        var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), captureDecision, time: _home.Clock);
         var answer = await search.SearchRawAsync("build_digest_marker", limit: 5, CancellationToken.None);
 
         Assert.NotNull(capturedOptions);
@@ -295,7 +295,7 @@ public sealed class RawDecisionPoolTests : IDisposable
         var digestEnd = optionText.IndexOf(']', digestStart);
         Assert.True(digestEnd > digestStart);
         var digest = optionText[digestStart..(digestEnd + 1)];
-        Assert.True(digest.Length <= ContextSearch.MaxToolDigestLength, $"Digest length {digest.Length} exceeded {ContextSearch.MaxToolDigestLength}: {digest}");
+        Assert.True(digest.Length <= RawSearch.MaxToolDigestLength, $"Digest length {digest.Length} exceeded {RawSearch.MaxToolDigestLength}: {digest}");
         Assert.Contains("Edit: src/SearchIndex.cs", digest, StringComparison.Ordinal);
         Assert.Contains("more)", digest, StringComparison.Ordinal);
         Assert.Equal(digestStart, optionText.LastIndexOf("[tools: ", StringComparison.Ordinal));
@@ -310,12 +310,12 @@ public sealed class RawDecisionPoolTests : IDisposable
     public void FormatOptionChunkText_appends_when_placeholder_missing_and_truncates_surrogate_safely()
     {
         var emojiHeavy = "Bash: " + new string('x', 142) + "🚀" + new string('y', 40);
-        var formatted = ContextSearch.FormatOptionChunkText("user: run it\nassistant: done", emojiHeavy);
+        var formatted = RawSearch.FormatOptionChunkText("user: run it\nassistant: done", emojiHeavy);
         var lines = formatted.Split('\n');
         var digestLine = lines[^1];
         Assert.StartsWith("[tools: ", digestLine, StringComparison.Ordinal);
         Assert.EndsWith("]", digestLine, StringComparison.Ordinal);
-        Assert.True(digestLine.Length <= ContextSearch.MaxToolDigestLength);
+        Assert.True(digestLine.Length <= RawSearch.MaxToolDigestLength);
 
         // Ensure no unpaired UTF-16 surrogates remain after truncation.
         for (var i = 0; i < digestLine.Length; i++)
@@ -326,25 +326,25 @@ public sealed class RawDecisionPoolTests : IDisposable
                 Assert.True(i > 0 && char.IsHighSurrogate(digestLine[i - 1]));
         }
 
-        Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", null));
-        Assert.Equal("plain text", ContextSearch.FormatOptionChunkText("plain text", "   "));
+        Assert.Equal("plain text", RawSearch.FormatOptionChunkText("plain text", null));
+        Assert.Equal("plain text", RawSearch.FormatOptionChunkText("plain text", "   "));
 
         // First entry exceeding 160 chars with additional entries still honors the 160-char cap and keeps (+N more).
         var longFirstWithMore = "Bash: " + new string('a', 180) + "\nEdit: src/Other.cs\nRead: README.md";
-        var truncatedMulti = ContextSearch.FormatOptionChunkText("user: test\n[3 tools]\nassistant: ok", longFirstWithMore);
+        var truncatedMulti = RawSearch.FormatOptionChunkText("user: test\n[3 tools]\nassistant: ok", longFirstWithMore);
         var digestLineMulti = truncatedMulti.Split('\n')[1];
         Assert.StartsWith("[tools: ", digestLineMulti, StringComparison.Ordinal);
         Assert.EndsWith(" (+2 more)]", digestLineMulti, StringComparison.Ordinal);
         Assert.Contains("… (+2 more)]", digestLineMulti, StringComparison.Ordinal);
-        Assert.True(digestLineMulti.Length <= ContextSearch.MaxToolDigestLength);
+        Assert.True(digestLineMulti.Length <= RawSearch.MaxToolDigestLength);
 
         // Multiple short entries that all fit omit (+N more).
-        var allFit = ContextSearch.FormatOptionChunkText("[2 tools]", "Edit: a.cs\nBash: dotnet test");
+        var allFit = RawSearch.FormatOptionChunkText("[2 tools]", "Edit: a.cs\nBash: dotnet test");
         Assert.Equal("[tools: Edit: a.cs; Bash: dotnet test]", allFit);
 
         // Inline mention of [2 tools] in dialogue text stays untouched; only the standalone placeholder line is replaced.
         var inlineMention = "user: why did it render [2 tools] in logs?\n[2 tools]\nassistant: because of folding.";
-        var anchored = ContextSearch.FormatOptionChunkText(inlineMention, "Edit: a.cs\nBash: dotnet test");
+        var anchored = RawSearch.FormatOptionChunkText(inlineMention, "Edit: a.cs\nBash: dotnet test");
         Assert.Contains("user: why did it render [2 tools] in logs?", anchored, StringComparison.Ordinal);
         Assert.Contains("\n[tools: Edit: a.cs; Bash: dotnet test]\n", anchored, StringComparison.Ordinal);
     }
@@ -368,7 +368,7 @@ public sealed class RawDecisionPoolTests : IDisposable
             ["none"] = 0.05,
         };
 
-        var merged = ContextSearch.MergeRawDecisions(items, probs);
+        var merged = RawSearch.MergeRawDecisions(items, probs);
         var item = Assert.Single(merged);
         Assert.Equal("m/c/2026-12/same-span", item.Source);
         Assert.Equal(0.65, item.Probability!.Value, precision: 6);
@@ -410,8 +410,8 @@ public sealed class RawDecisionPoolTests : IDisposable
             ]);
         }
 
-        using var index = new SearchIndex(IndexDb, ContextDir, RawDir, "stub-embed");
-        index.SyncAll();
+        using var index = new RawIndex(IndexDb, RawDir, "stub-embed");
+        index.Sync();
 
         await index.FillVectorsAsync((texts, _) => Task.FromResult<float[][]?>(texts.Select(t =>
         {

@@ -47,13 +47,10 @@ internal static class CliHelp
     public static IReadOnlyList<(string Heading, IReadOnlyList<(string Signature, string Summary)> Entries)> RootSections { get; } =
     [
         ("Context", [
-            ("page search <query> [--limit]", "Search knowledge pages semantically"),
-            ("page list [--limit] [--verbose]", "List knowledge pages"),
-            ("page show <slug>", "Print a knowledge page"),
+            ("page list [--ws <name>|--standalone]", "List knowledge pages by workstream"),
+            ("page show <slug>", "Print a knowledge page and its links"),
             ("ws list", "List workstreams by status"),
             ("ws show <name>", "Print a workstream handoff"),
-            ("ws new <name> --summary <text> [...]", "Create a new workstream"),
-            ("ws update <name> [fields...]", "Update an existing workstream"),
             ("persona <domain> [--client]", "Read filtered persona rules"),
         ]),
         ("Transcripts (raw/)", [
@@ -95,12 +92,12 @@ internal static class CliHelp
     {
         new(
             "page",
-            "Search, list and show knowledge pages in context/pages/.",
-            ["search", "list", "show"]),
+            "List and show knowledge pages in context/pages/.",
+            ["list", "show"]),
         new(
             "ws",
-            "List, inspect, create and update workstream handoffs in context/workstreams/.",
-            ["list", "show", "new", "update"]),
+            "List and inspect workstream handoffs in context/workstreams/.",
+            ["list", "show"]),
         new(
             "raw",
             "Search, find, list, outline, locate, read, scan and clear captured transcripts in raw/.",
@@ -114,7 +111,7 @@ internal static class CliHelp
             ["install", "uninstall", "start", "stop", "restart", "status"]),
         new(
             "docs",
-            "Print built-in offline reference docs for TacitContext (no query arguments; use 'page search' or 'raw search' to search context).",
+            "Print built-in offline reference docs for TacitContext (no query arguments; use 'page list' or 'raw search' to look up context).",
             ["how-to-use", "how-to-search", "how-to-write"]),
     }.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -123,51 +120,34 @@ internal static class CliHelp
         new(
             "page list",
             "List knowledge pages",
-            "List pages ordered by updated date descending (undated pages last, ties by slug), showing relative path, updated date and title.",
+            "List knowledge pages grouped by workstream (active workstreams, Standalone, paused, done), ordered by updated date descending within each group, showing slug, updated date, title and summary.",
             "tacit page list [options]",
             [],
             [
-                new("--limit", "<n>", "Maximum number of pages to list"),
-                new("--verbose", null, "Also show line count and summary"),
+                new("--ws", "<name>", "Only list pages directly referenced by this workstream"),
+                new("--standalone", null, "Only list pages not directly referenced by any workstream"),
                 JsonOption,
             ],
             [
                 "tacit page list",
-                "tacit page list --limit 20",
-                "tacit page list --verbose",
+                "tacit page list --ws my-app",
+                "tacit page list --standalone",
+            ],
+            Notes:
+            [
+                "--ws and --standalone are mutually exclusive.",
             ]),
 
         new(
             "page show",
             "Print a knowledge page",
-            "Print a knowledge page for reading.",
+            "Print a knowledge page with its title, updated date, summary, body, outgoing links and backlinks.",
             "tacit page show <slug> [options]",
             [new("<slug>", "Page slug or pages/<slug>.md path")],
             [JsonOption],
             [
                 "tacit page show my-app",
                 "tacit page show pages/my-app.md",
-            ],
-            RequiresArguments: true),
-
-        new(
-            "page search",
-            "Search knowledge pages",
-            "Search knowledge pages through the running service and print compact cards with relative path, line range, summary, matched excerpt and outgoing links.",
-            "tacit page search <query> [options]",
-            [new("<query>", "Search query text")],
-            [
-                new("--limit", "<n>", "Maximum number of results to return"),
-                JsonOption,
-            ],
-            [
-                "tacit page search \"connection pool timeout\"",
-                "tacit page search \"postgres\" --limit 10",
-            ],
-            Notes:
-            [
-                "Write a specific question or phrase with key identifiers; single broad words tend to abstain.",
-                "Boolean operators (AND, OR, NOT) and quoted phrases are not supported; query terms are tokenized and matched automatically.",
             ],
             RequiresArguments: true),
 
@@ -183,50 +163,11 @@ internal static class CliHelp
         new(
             "ws show",
             "Print a workstream handoff",
-            "Print a workstream handoff for continuing the work, followed by the pages it references and their summaries.",
+            "Print a workstream handoff with its status, summary and the pages it references.",
             "tacit ws show <name> [options]",
             [new("<name>", "Workstream slug")],
             [JsonOption],
             ["tacit ws show my-app"],
-            RequiresArguments: true),
-
-        new(
-            "ws new",
-            "Create a new workstream",
-            "Create a new active workstream from the default four-section template (Background, Conventions, State, Log).",
-            "tacit ws new <name> --summary <text> [options]",
-            [new("<name>", "New workstream slug: lowercase letters, digits and hyphens")],
-            [
-                new("--summary", "<text>", "One-line summary shown in the managed block and list", Required: true),
-                new("--background", "<text>", "Initial text for the Background section"),
-                new("--conventions", "<text>", "Initial text for the Conventions section"),
-                new("--state", "<text>", "Initial text for the State section"),
-                JsonOption,
-            ],
-            [
-                "tacit ws new my-app --summary \"Migrate the batch runner.\" --background \"Replacing host crontab.\" --state \"Core scheduler ready.\"",
-            ],
-            RequiresArguments: true),
-
-        new(
-            "ws update",
-            "Update an existing workstream",
-            "Update one or more fields of an existing workstream in a single commit. --background, --conventions and --state replace their sections; --log appends a dated, machine-signed line (latest 4 kept).",
-            "tacit ws update <name> [options]",
-            [new("<name>", "Workstream slug")],
-            [
-                new("--status", "<status>", "New status: active | paused | done"),
-                new("--summary", "<text>", "Replace the one-line summary"),
-                new("--background", "<text>", "Replace the Background section"),
-                new("--conventions", "<text>", "Replace the Conventions section"),
-                new("--state", "<text>", "Replace the State section"),
-                new("--log", "<text>", "Append a dated line to the Log section (latest 4 kept)"),
-                JsonOption,
-            ],
-            [
-                "tacit ws update my-app --state \"API ready; UI tests pending.\" --log \"Finished migration dry-run.\"",
-                "tacit ws update my-app --status paused --summary \"Waiting for upstream release.\"",
-            ],
             RequiresArguments: true),
 
         new(
@@ -626,7 +567,7 @@ internal static class CliHelp
         new(
             "reindex",
             "Rebuild the local search index",
-            "Drop and rebuild cache/index.db from context/ and raw/; vectors follow in the background.",
+            "Drop and rebuild cache/index.db from raw/; vectors follow in the background.",
             "tacit reindex [options]",
             [],
             [JsonOption],

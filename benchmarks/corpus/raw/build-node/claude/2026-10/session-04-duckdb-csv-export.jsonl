@@ -1,9 +1,0 @@
-{"ts":"2026-10-14T10:05:00Z","role":"user","text":"运营那边要一份十月订单明细，我用 DuckDB 直接从 Parquet 导出的 CSV，他们用 Windows Excel 双击打开中文全乱码，而且数字列里的逗号把列切乱了。"}
-{"ts":"2026-10-14T10:05:30Z","role":"tool","summary":"read_file: scripts/export_monthly_orders.sql"}
-{"ts":"2026-10-14T10:06:00Z","role":"assistant","text":"Windows Excel 双击打开 UTF-8 CSV 必须带 UTF-8 BOM（0xEF 0xBB 0xBF），否则会按 GBK 解码乱码；另外 DuckDB 的 COPY 默认不写 BOM。你可以先用 DuckDB 导出标准带引号 CSV，再在文件头拼上 BOM，或者按欧洲/安全习惯指定分号分隔。"}
-{"ts":"2026-10-14T10:07:10Z","role":"user","text":"给我一条直接在 build-node 上跑完的命令，导出来 Excel 双击就能正常分列不乱码。"}
-{"ts":"2026-10-14T10:07:40Z","role":"assistant","text":"两步拼在一起就行：先 duckdb 执行 COPY (SELECT * FROM read_parquet('out/orders_2026_10.parquet')) TO '/tmp/raw.csv' (FORMAT CSV, HEADER true, FORCE_QUOTE *); 然后用 printf '\\xef\\xbb\\xbf' | cat - /tmp/raw.csv > orders_2026_10_excel.csv。全字段 FORCE_QUOTE 可以防止正文逗号破坏分列，加上 UTF-8 BOM 后 Excel 双击直接正常显示中文。"}
-{"ts":"2026-10-14T10:09:00Z","role":"user","text":"如果要导给老版只认 GB18030 的系统呢？"}
-{"ts":"2026-10-14T10:09:20Z","role":"assistant","text":"直接 iconv -f UTF-8 -t GB18030//TRANSLIT /tmp/raw.csv > orders_gb18030.csv，不过优先还是带 BOM 的 UTF-8，避免生僻字丢失。"}
-{"ts":"2026-10-14T10:12:00Z","role":"user","text":"测试通过了，运营那边打开完全正常。"}
-{"ts":"2026-10-14T10:12:15Z","role":"assistant","text":"太好了，有需要再叫我。"}

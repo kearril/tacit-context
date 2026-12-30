@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using TacitContext.Core;
-using TacitContext.Core.Documents;
 using TacitContext.Core.Search;
 using TacitContext.Core.Transcripts;
 using YamlDotNet.Core;
@@ -41,12 +40,11 @@ internal sealed record TargetSpan(string Source, int? LineFrom = null, int? Line
 
 internal sealed record ReturnedHit(string Source, int? LineFrom = null, int? LineTo = null);
 
-/// <summary>One query of a dataset: what to search, which layer, and which sources answer it (none for a negative query).</summary>
+/// <summary>One query of a dataset: what to search and which raw transcript sources answer it (none for a negative query).</summary>
 internal sealed record RegressionQuery(
     string Id,
     string Category,
     string Query,
-    string Layer,
     IReadOnlyList<string> Targets,
     IReadOnlyList<TargetSpan>? TargetSpans = null)
 {
@@ -124,13 +122,12 @@ internal sealed record DatasetReport(
 internal sealed record RegressionReport(DateTimeOffset GeneratedAt, string EmbeddingModel, string DecisionModel, IReadOnlyList<DatasetReport> Datasets);
 
 /// <summary>
-/// Recall and abstention of the v2 search (<see cref="ContextSearch"/>, the code the service runs) on the built-in corpus,
-/// coding-raw, LongMemEval-S and LoCoMo, with the real models behind a response cache. Each abstain threshold reruns the same
-/// searches; with the cache warm that costs no model calls, so a sweep is cheap.
+/// Recall and abstention of <see cref="RawSearch"/> (the code the service runs) on coding-raw, LongMemEval-S and LoCoMo,
+/// with the real models behind a response cache. Each abstain threshold reruns the same searches; with the cache warm
+/// that costs no model calls, so a sweep is cheap.
 /// </summary>
 internal static partial class RegressionRunner
 {
-    public const string Own = "own";
     public const string CodingRaw = "coding-raw";
     public const string LongMemEval = "longmemeval";
     public const string Locomo = "locomo";
@@ -145,13 +142,13 @@ internal static partial class RegressionRunner
         IReadOnlyList<RegressionQuery> Queries,
         IReadOnlyList<RawFindQuery> FindQueries,
         Func<RegressionQuery, string> HaystackOf,
-        Action<RegressionQuery, string> Fill);
+        Action<RegressionQuery?, string> Fill);
 
     public static async Task<int> RunAsync(RegressionOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (options.Datasets.Except([Own, CodingRaw, LongMemEval, Locomo], StringComparer.OrdinalIgnoreCase).ToList() is [_, ..] unknown)
+        if (options.Datasets.Except([CodingRaw, LongMemEval, Locomo], StringComparer.OrdinalIgnoreCase).ToList() is [_, ..] unknown)
         {
-            error.WriteLine($"Unknown dataset: {string.Join(", ", unknown)}. regress runs {Own}, {CodingRaw}, {LongMemEval} and {Locomo}.");
+            error.WriteLine($"Unknown dataset: {string.Join(", ", unknown)}. regress runs {CodingRaw}, {LongMemEval} and {Locomo}.");
             return 1;
         }
         RegressionReport? baseline = null;
@@ -169,12 +166,6 @@ internal static partial class RegressionRunner
         }
 
         var runs = new List<DatasetRunSpec>();
-        if (options.Datasets.Contains(Own))
-        {
-            if (Corpus(options.CorpusDir, error) is not { } queries)
-                return 1;
-            runs.Add(new DatasetRunSpec(Own, queries, [], _ => Own, (_, root) => CopyCorpus(options.CorpusDir, root)));
-        }
         if (options.Datasets.Contains(CodingRaw))
         {
             var codingRawDir = Path.Combine(options.CorpusDir, CodingRaw);
@@ -199,7 +190,7 @@ internal static partial class RegressionRunner
                 questions.Select(question => question.Query).ToList(),
                 [],
                 query => query.Id,
-                (query, root) => WriteHaystack(byId[query.Id].Haystack, root)));
+                (query, root) => WriteHaystack(byId[query!.Id].Haystack, root)));
         }
         if (options.Datasets.Contains(Locomo))
         {
@@ -220,7 +211,7 @@ internal static partial class RegressionRunner
                 conversations.SelectMany(conversation => conversation.Queries).ToList(),
                 [],
                 query => conversationOf[query.Id].Id,
-                (query, root) => WriteHaystack(conversationOf[query.Id].Haystack, root)));
+                (query, root) => WriteHaystack(conversationOf[query!.Id].Haystack, root)));
         }
 
         using var models = new BenchmarkModelClient(options.Embedding, options.Decision, options.CacheDir, options.NoCache);
@@ -244,7 +235,8 @@ internal static partial class RegressionRunner
         foreach (var run in runs)
         {
             var findSuffix = run.FindQueries.Count > 0 ? $" + {run.FindQueries.Count} raw-find queries" : "";
-            output.WriteLine($"=== {run.Name}: {run.Queries.Count} queries{findSuffix} over {run.Queries.Select(run.HaystackOf).Distinct().Count()} haystacks ===");
+            var haystacks = run.Queries.Count > 0 ? run.Queries.Select(run.HaystackOf).Distinct().Count() : (run.FindQueries.Count > 0 ? 1 : 0);
+            output.WriteLine($"=== {run.Name}: {run.Queries.Count} queries{findSuffix} over {haystacks} haystacks ===");
             datasets.Add(await RunDatasetAsync(run, options, embed, decide, output, cancellationToken));
         }
 
@@ -264,8 +256,8 @@ internal static partial class RegressionRunner
 
     /// <summary>
     /// Searches every query once per threshold. <see cref="DatasetRunSpec.Fill"/> writes the corpus a query is searched in,
-    /// and the index is built again whenever <see cref="DatasetRunSpec.HaystackOf"/> names another one: the built-in corpus
-    /// serves every query, a LongMemEval haystack one question, a LoCoMo conversation all of its questions, which come in a row.
+    /// and the index is built again whenever <see cref="DatasetRunSpec.HaystackOf"/> names another one: coding-raw serves
+    /// every query, a LongMemEval haystack one question, a LoCoMo conversation all of its questions, which come in a row.
     /// </summary>
     private static async Task<DatasetReport> RunDatasetAsync(
         DatasetRunSpec run,
@@ -278,7 +270,7 @@ internal static partial class RegressionRunner
         var outcomes = options.AbstainThresholds.ToDictionary(threshold => threshold, _ => new List<QueryOutcome>());
         RawFindReport? rawFindReport = null;
         var root = Path.Combine(Path.GetTempPath(), "tacit-bench-regress-" + Guid.NewGuid().ToString("N")[..8]);
-        SearchIndex? index = null;
+        RawIndex? index = null;
         string? haystack = null;
         try
         {
@@ -292,8 +284,8 @@ internal static partial class RegressionRunner
                     index = null;
                     BenchmarkPaths.TryDeleteDirectory(root);
                     run.Fill(query, root);
-                    index = new SearchIndex(Path.Combine(root, "cache", "index.db"), Path.Combine(root, "context"), Path.Combine(root, "raw"), options.Embedding.Model);
-                    index.SyncAll();
+                    index = new RawIndex(Path.Combine(root, "cache", "index.db"), Path.Combine(root, "raw"), options.Embedding.Model);
+                    index.Sync();
                     await index.FillVectorsAsync((texts, ct) => embed(texts, ct), cancellationToken, batch: 128);
                 }
 
@@ -318,7 +310,7 @@ internal static partial class RegressionRunner
                 };
 
                 List<string> poolSources;
-                if (query.Layer == Layers.Raw && !index.HasRawSessions(new RawFilter()))
+                if (!index.HasRawSessions(new RawFilter()))
                 {
                     poolSources = [];
                 }
@@ -330,39 +322,23 @@ internal static partial class RegressionRunner
                     {
                         queryVector = first;
                     }
-                    var poolHits = query.Layer == Layers.Page
-                        ? index.SearchPages(query.Query, queryVector, PoolMaxK)
-                        : index.SearchRaw(query.Query, queryVector, new RawFilter());
+                    var poolHits = index.SearchRaw(query.Query, queryVector, new RawFilter());
                     poolSources = poolHits.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).Take(PoolMaxK).ToList();
                 }
 
                 foreach (var threshold in options.AbstainThresholds)
                 {
-                    var search = new ContextSearch(index, queryEmbed, decide, threshold, UtcTime, options.Embedding.QueryPrefix);
-                    List<string> returned;
-                    List<ReturnedHit> returnedHits;
-                    IReadOnlyList<string> notes;
-                    if (query.Layer == Layers.Page)
-                    {
-                        var answer = await search.SearchPagesAsync(query.Query, TopK, cancellationToken);
-                        returnedHits = answer.Items.Select(item => new ReturnedHit(item.Slug, item.LineFrom, item.LineTo)).ToList();
-                        returned = answer.Items.Select(item => item.Slug).Distinct(StringComparer.Ordinal).ToList();
-                        notes = answer.Notes;
-                    }
-                    else
-                    {
-                        var answer = await search.SearchRawAsync(query.Query, TopK, cancellationToken);
-                        returnedHits = answer.Items.Select(item => new ReturnedHit(item.Source, item.LineFrom, item.LineTo)).ToList();
-                        returned = answer.Items.Select(item => item.Source).Distinct(StringComparer.Ordinal).ToList();
-                        notes = answer.Notes;
-                    }
+                    var search = new RawSearch(index, queryEmbed, decide, threshold, UtcTime, options.Embedding.QueryPrefix);
+                    var answer = await search.SearchRawAsync(query.Query, TopK, cancellationToken);
+                    var returnedHits = answer.Items.Select(item => new ReturnedHit(item.Source, item.LineFrom, item.LineTo)).ToList();
+                    var returned = answer.Items.Select(item => item.Source).Distinct(StringComparer.Ordinal).ToList();
                     outcomes[threshold].Add(new QueryOutcome(
                         query.Id,
                         query.Category,
                         query.Negative,
                         query.Targets,
                         returned,
-                        notes,
+                        answer.Notes,
                         query.TargetSpans,
                         returnedHits,
                         poolSources));
@@ -371,8 +347,17 @@ internal static partial class RegressionRunner
                     output.WriteLine($"  searched {i + 1}/{run.Queries.Count}");
             }
 
-            if (run.FindQueries.Count > 0 && index is not null)
+            if (run.FindQueries.Count > 0)
+            {
+                if (index is null)
+                {
+                    BenchmarkPaths.TryDeleteDirectory(root);
+                    run.Fill(null, root);
+                    index = new RawIndex(Path.Combine(root, "cache", "index.db"), Path.Combine(root, "raw"), options.Embedding.Model);
+                    index.Sync();
+                }
                 rawFindReport = RunRawFindQueries(index, run.FindQueries);
+            }
         }
         finally
         {
@@ -393,11 +378,11 @@ internal static partial class RegressionRunner
             rawFindReport);
     }
 
-    private static RawFindReport RunRawFindQueries(SearchIndex index, IReadOnlyList<RawFindQuery> findQueries)
+    private static RawFindReport RunRawFindQueries(RawIndex index, IReadOnlyList<RawFindQuery> findQueries)
     {
         Embed noEmbed = (_, _) => throw new InvalidOperationException("raw find must not call the embedding model.");
         Decide noDecide = (_, _, _, _) => throw new InvalidOperationException("raw find must not call the decision model.");
-        var search = new ContextSearch(index, noEmbed, noDecide, time: UtcTime);
+        var search = new RawSearch(index, noEmbed, noDecide, time: UtcTime);
 
         var outcomes = new List<QueryOutcome>(findQueries.Count);
         foreach (var query in findQueries)
@@ -521,52 +506,6 @@ internal static partial class RegressionRunner
         return new RawFindMetrics(positives.Count, negatives.Count, hitRate, hitAt1, ranged.Count, chunkHitRate, chunkHitAt1, abstention);
     }
 
-    /// <summary>The corpus queries, or null with the reasons on <paramref name="error"/> when a page or query is not valid v2.</summary>
-    internal static IReadOnlyList<RegressionQuery>? Corpus(string corpusDir, TextWriter error)
-    {
-        var problems = new List<string>();
-        var pages = Directory.Exists(Path.Combine(corpusDir, "pages"))
-            ? Directory.EnumerateFiles(Path.Combine(corpusDir, "pages"), "*.md").Order(StringComparer.Ordinal).ToList()
-            : [];
-        var pageLineCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var page in pages)
-        {
-            var text = File.ReadAllText(page);
-            foreach (var problem in PageText.Parse(text).Problems)
-                problems.Add($"{Path.GetFileName(page)}: {problem.Location}: {problem.Description}");
-            pageLineCounts[Path.GetFileNameWithoutExtension(page)] = CountLines(text);
-        }
-
-        var rawLineCounts = LoadRawLineCounts(Path.Combine(corpusDir, "raw"), strictFourRole: false, problems);
-        var queries = new List<RegressionQuery>();
-        try
-        {
-            var root = LoadQueriesYamlRoot(Path.Combine(corpusDir, "queries.yaml"));
-            if (!root.Children.TryGetValue(new YamlScalarNode("queries"), out var list) || list is not YamlSequenceNode items)
-                throw new InvalidDataException("queries.yaml must be a mapping with a queries list.");
-            foreach (var item in items)
-            {
-                if (item is not YamlMappingNode node)
-                    throw new InvalidDataException($"queries.yaml line {item.Start.Line}: a query must be a mapping.");
-                if (Query(node, pageLineCounts, rawLineCounts, problems, rawOnly: false) is { } query)
-                    queries.Add(query);
-            }
-        }
-        catch (Exception e) when (e is IOException or YamlException or InvalidDataException)
-        {
-            problems.Add(e.Message);
-        }
-        foreach (var id in queries.GroupBy(query => query.Id).Where(group => group.Count() > 1).Select(group => group.Key))
-            problems.Add($"queries.yaml {id}: the id is used more than once.");
-
-        if (problems.Count == 0)
-            return queries;
-        error.WriteLine("The corpus is not valid v2:");
-        foreach (var problem in problems)
-            error.WriteLine("  " + problem);
-        return null;
-    }
-
     /// <summary>
     /// Validates and loads the <c>coding-raw</c> corpus (4-role JSONL transcripts, semantic queries, and lexical
     /// <c>raw find</c> queries), or returns null with all reasons on <paramref name="error"/>.
@@ -577,11 +516,10 @@ internal static partial class RegressionRunner
         var rawDir = Path.Combine(codingRawDir, "raw");
         if (!Directory.Exists(rawDir))
             problems.Add($"coding-raw directory missing raw/: {rawDir}");
-        var rawLineCounts = LoadRawLineCounts(rawDir, strictFourRole: true, problems);
+        var rawLineCounts = LoadRawLineCounts(rawDir, problems);
         if (rawLineCounts.Count == 0)
             problems.Add("coding-raw contains no valid raw/<machine>/<client>/<YYYY-MM>/<session>.jsonl transcripts.");
 
-        var emptyPages = new Dictionary<string, int>(StringComparer.Ordinal);
         var queries = new List<RegressionQuery>();
         var findQueries = new List<RawFindQuery>();
         try
@@ -593,7 +531,7 @@ internal static partial class RegressionRunner
             {
                 if (item is not YamlMappingNode node)
                     throw new InvalidDataException($"queries.yaml line {item.Start.Line}: a query must be a mapping.");
-                if (Query(node, emptyPages, rawLineCounts, problems, rawOnly: true) is { } query)
+                if (Query(node, rawLineCounts, problems) is { } query)
                     queries.Add(query);
             }
 
@@ -637,7 +575,7 @@ internal static partial class RegressionRunner
         return root;
     }
 
-    private static Dictionary<string, int> LoadRawLineCounts(string rawDir, bool strictFourRole, List<string> problems)
+    private static Dictionary<string, int> LoadRawLineCounts(string rawDir, List<string> problems)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         if (!Directory.Exists(rawDir))
@@ -650,15 +588,13 @@ internal static partial class RegressionRunner
             var id = rel[..^".jsonl".Length];
             if (id.Count(c => c == '/') != 3)
             {
-                if (strictFourRole)
-                    problems.Add($"{rel}: transcript path must match <machine>/<client>/<YYYY-MM>/<session>.jsonl.");
+                problems.Add($"{rel}: transcript path must match <machine>/<client>/<YYYY-MM>/<session>.jsonl.");
                 continue;
             }
 
             var text = File.ReadAllText(file);
             var lines = SplitLines(text);
-            if (strictFourRole)
-                ValidateTranscriptLines(rel, lines, problems);
+            ValidateTranscriptLines(rel, lines, problems);
             counts[id] = lines.Length;
         }
         return counts;
@@ -741,61 +677,35 @@ internal static partial class RegressionRunner
         return normalized.Length == 0 ? [] : normalized.Split('\n');
     }
 
-    private static int CountLines(string text) => SplitLines(text).Length;
-
     private static RegressionQuery? Query(
         YamlMappingNode node,
-        Dictionary<string, int> pageLineCounts,
         Dictionary<string, int> rawLineCounts,
-        List<string> problems,
-        bool rawOnly)
+        List<string> problems)
     {
         var count = problems.Count;
         string? Scalar(string key) => node.Children.TryGetValue(new YamlScalarNode(key), out var value) ? (value as YamlScalarNode)?.Value : null;
         var id = Scalar("id") ?? $"line {node.Start.Line}";
         void Problem(string text) => problems.Add($"queries.yaml {id}: {text}");
 
-        var (targets, spans) = ParseTargets(node, pageLineCounts, rawLineCounts, Problem, rawOnly);
+        var (targets, spans) = ParseTargets(node, rawLineCounts, Problem);
         if ((Scalar("negative") == "true") == targets.Count > 0)
             Problem("a negative query has no targets, a positive one has some.");
         if (Scalar("tag") is not null)
             Problem("tag filters were removed; remove tag from the query.");
-        var layer = Scalar("scope") switch
-        {
-            "pages" when !rawOnly => Layers.Page,
-            "pages" => InvalidRawOnlyScope(),
-            "raw" => Layers.Raw,
-            null => MissingScope(),
-            var other => UnknownScope(other),
-        };
+        var scope = Scalar("scope");
+        if (scope is null)
+            Problem("scope is required and must be raw.");
+        else if (scope != "raw")
+            Problem($"coding-raw queries must use scope: raw (got {scope}).");
         var query = new RegressionQuery(
             id,
             Scalar("category") ?? "uncategorized",
             Scalar("query") ?? "",
-            layer,
             targets,
             spans.Any(span => span.HasLineRange) ? spans : null);
-        if (ContextSearch.ValidateQuery(query.Query, TopK) is { } invalid)
+        if (RawSearch.ValidateQuery(query.Query, TopK) is { } invalid)
             Problem(invalid);
         return problems.Count == count ? query : null;
-
-        string MissingScope()
-        {
-            Problem("scope is required and must be pages or raw.");
-            return Layers.Page;
-        }
-
-        string UnknownScope(string other)
-        {
-            Problem($"scope {other} is not pages or raw.");
-            return Layers.Page;
-        }
-
-        string InvalidRawOnlyScope()
-        {
-            Problem("coding-raw queries must use scope: raw.");
-            return Layers.Raw;
-        }
     }
 
     private static RawFindQuery? ParseFindQuery(
@@ -808,11 +718,11 @@ internal static partial class RegressionRunner
         var id = Scalar("id") ?? $"line {node.Start.Line}";
         void Problem(string text) => problems.Add($"queries.yaml {id}: {text}");
 
-        var (targets, spans) = ParseTargets(node, [], rawLineCounts, Problem, rawOnly: true);
+        var (targets, spans) = ParseTargets(node, rawLineCounts, Problem);
         if ((Scalar("negative") == "true") == targets.Count > 0)
             Problem("a negative query has no targets, a positive one has some.");
 
-        var limit = ContextSearch.DefaultFindLimit;
+        var limit = RawSearch.DefaultFindLimit;
         if (Scalar("limit") is { } limitText)
         {
             if (!int.TryParse(limitText, CultureInfo.InvariantCulture, out limit) || limit < 1)
@@ -827,7 +737,7 @@ internal static partial class RegressionRunner
         }
 
         var sort = Scalar("sort");
-        if (!ContextSearch.TryParseFindSort(sort, out _, out var sortError))
+        if (!RawSearch.TryParseFindSort(sort, out _, out var sortError))
             Problem(sortError!);
 
         var options = new RawFindOptions(
@@ -849,7 +759,7 @@ internal static partial class RegressionRunner
         }
 
         var queryText = Scalar("query") ?? "";
-        if (ContextSearch.ValidateQuery(queryText, Math.Max(1, limit)) is { } invalid)
+        if (RawSearch.ValidateQuery(queryText, Math.Max(1, limit)) is { } invalid)
             Problem(invalid);
 
         return problems.Count == count
@@ -859,10 +769,8 @@ internal static partial class RegressionRunner
 
     private static (List<string> Targets, List<TargetSpan> Spans) ParseTargets(
         YamlMappingNode node,
-        Dictionary<string, int> pageLineCounts,
         Dictionary<string, int> rawLineCounts,
-        Action<string> problem,
-        bool rawOnly)
+        Action<string> problem)
     {
         var targets = new List<string>();
         var spans = new List<TargetSpan>();
@@ -872,15 +780,10 @@ internal static partial class RegressionRunner
             foreach (var target in (list as YamlSequenceNode)?.Children ?? [])
             {
                 if (target is not YamlMappingNode { Children: [var (key, value)] }
-                    || key is not YamlScalarNode { Value: "page" or "raw" } kind
+                    || key is not YamlScalarNode { Value: "raw" }
                     || value is not YamlScalarNode { Value: { } rawName })
                 {
-                    problem("each target is one page: <slug> or raw: <id>.");
-                    continue;
-                }
-                if (rawOnly && kind.Value != "raw")
-                {
-                    problem("coding-raw targets must use raw: <id>[#L<from>-<to>].");
+                    problem("each target must be raw: <id>[#L<from>-<to>].");
                     continue;
                 }
 
@@ -899,25 +802,24 @@ internal static partial class RegressionRunner
                         || parsedFrom < 1
                         || parsedTo < parsedFrom)
                     {
-                        problem($"target {kind.Value}: {rawName} has invalid line range (expected #L<from>-<to> with 1 <= from <= to).");
+                        problem($"target raw: {rawName} has invalid line range (expected #L<from>-<to> with 1 <= from <= to).");
                         continue;
                     }
                     lineFrom = parsedFrom;
                     lineTo = parsedTo;
                 }
 
-                var lookup = kind.Value == "page" ? pageLineCounts : rawLineCounts;
-                if (!lookup.TryGetValue(name, out var lineCount))
+                if (!rawLineCounts.TryGetValue(name, out var lineCount))
                 {
-                    problem($"target {kind.Value}: {name} is not in the corpus.");
+                    problem($"target raw: {name} is not in the corpus.");
                 }
                 else if (lineTo is { } to && to > lineCount)
                 {
-                    problem($"target {kind.Value}: {rawName} line range exceeds file length ({lineCount} lines).");
+                    problem($"target raw: {rawName} line range exceeds file length ({lineCount} lines).");
                 }
 
-                if (!seenTargets.Add($"{kind.Value}:{name}"))
-                    problem($"duplicate target {kind.Value}: {name}.");
+                if (!seenTargets.Add(name))
+                    problem($"duplicate target raw: {name}.");
 
                 targets.Add(name);
                 spans.Add(new TargetSpan(name, lineFrom, lineTo));
@@ -928,20 +830,16 @@ internal static partial class RegressionRunner
 
     private static void CopyCorpus(string corpusDir, string root)
     {
-        Copy(Path.Combine(corpusDir, "pages"), Path.Combine(root, "context", "pages"));
-        Copy(Path.Combine(corpusDir, "raw"), Path.Combine(root, "raw"));
-
-        static void Copy(string from, string to)
+        var from = Path.Combine(corpusDir, "raw");
+        var to = Path.Combine(root, "raw");
+        Directory.CreateDirectory(to);
+        if (!Directory.Exists(from))
+            return;
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
-            Directory.CreateDirectory(to);
-            if (!Directory.Exists(from))
-                return;
-            foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
-            {
-                var target = Path.Combine(to, Path.GetRelativePath(from, file));
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target);
-            }
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
         }
     }
 
@@ -1001,7 +899,6 @@ internal static partial class RegressionRunner
                 questionId,
                 abstention ? "abstention" : item.GetProperty("question_type").GetString() ?? "unknown",
                 item.GetProperty("question").GetString()!,
-                Layers.Raw,
                 answers.Select(id => $"lme/user/{monthOf[id]}/{id}").ToList());
             questions.Add(new LongMemEvalQuestion(query, new Haystack("lme", "user", sessions)));
         }
@@ -1084,7 +981,7 @@ internal static partial class RegressionRunner
                     skipped.Add($"{questionId}: {reason}.");
                     continue;
                 }
-                queries.Add(new RegressionQuery(questionId, LocomoCategory(category), question, Layers.Raw,
+                queries.Add(new RegressionQuery(questionId, LocomoCategory(category), question,
                     numbers.Order().Select(number => $"locomo/{id}/{monthOf[number]}/s{number}").ToList()));
             }
             conversations.Add(new LocomoConversation(id, new Haystack("locomo", id, sessions), queries));
@@ -1134,7 +1031,6 @@ internal static partial class RegressionRunner
 
     private static void WriteHaystack(Haystack haystack, string root)
     {
-        Directory.CreateDirectory(Path.Combine(root, "context", "pages"));
         foreach (var (id, timestamp, turns) in haystack.Sessions.Where(session => session.Turns.Count > 0))
         {
             var month = timestamp.ToString("yyyy-MM", CultureInfo.InvariantCulture);

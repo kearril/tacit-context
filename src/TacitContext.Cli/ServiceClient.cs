@@ -59,10 +59,7 @@ internal sealed class ServiceClient(Func<int> readPort) : IDisposable
     public Task<ServiceReply> PostAsync(string path, CancellationToken cancellationToken) =>
         SendAsync(new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent("{}", Encoding.UTF8, "application/json") }, cancellationToken);
 
-    /// <summary>
-    /// The service's answer. An <see cref="ApiFailure"/> is thrown as a <see cref="ServiceException"/>; a write's own
-    /// result, written or not, is returned whatever its status.
-    /// </summary>
+    /// <summary>The service's answer. An <see cref="ApiFailure"/> or non-2xx reply is thrown as a <see cref="ServiceException"/>.</summary>
     private async Task<ServiceReply> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken, TimeSpan? limit = null)
     {
         using (request)
@@ -94,7 +91,7 @@ internal sealed class ServiceClient(Func<int> readPort) : IDisposable
                 throw new ServiceException($"Port {port} answered, but not as tacit serve (HTTP {(int)status}).");
             if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null && Parse<ApiFailure>(text) is { } failure)
                 throw new ServiceException(failure.Message);
-            if (!IsSuccess(status) && (!root.TryGetProperty("status", out var replyStatus) || replyStatus.ValueKind == JsonValueKind.Null))
+            if (!IsSuccess(status))
                 throw new ServiceException($"Port {port} answered, but not as tacit serve (HTTP {(int)status}).");
             return new ServiceReply(status, text);
         }

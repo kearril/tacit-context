@@ -38,13 +38,13 @@ public sealed class CliTests : IAsyncLifetime
     [Fact]
     public async Task A_command_that_needs_the_service_fails_with_1_when_it_is_not_running()
     {
-        var result = await _cli.RunAsync("page", "search", "foo");
+        var result = await _cli.RunAsync("page", "list");
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"tacit serve is not running on 127.0.0.1:{_cli.Port}", result.Stderr, StringComparison.Ordinal);
 
         File.WriteAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), $"server:\n  port: {_cli.Port}\n");
-        var noModels = await _cli.RunAsync("page", "search", "foo");
+        var noModels = await _cli.RunAsync("raw", "search", "foo");
         Assert.Equal(1, noModels.ExitCode);
         Assert.Contains("tacit serve is not running", noModels.Stderr, StringComparison.Ordinal);
     }
@@ -91,116 +91,179 @@ public sealed class CliTests : IAsyncLifetime
             ("pages/older.md", "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n"),
             ("pages/alpha.md", "---\ntitle: Alpha Note\nupdated: 2026-01-01\n---\n\nSame day, no summary.\n"),
             ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n"),
-            ("pages/undated.md", "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n"));
+            ("pages/undated.md", "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n"),
+            ("workstreams/active-ws.md", "---\nstatus: active\nsummary: Active work\n---\n\n## References\n- [[newer]]\n- [[older]]\n"),
+            ("workstreams/beta-ws.md", "---\nstatus: active\nsummary: Second active work\n---\n\n## References\n- [[newer]]\n"),
+            ("workstreams/paused-empty.md", "---\nstatus: paused\nsummary: Empty paused work\n---\n\n## State\nNo pages yet.\n"),
+            ("workstreams/paused-ws.md", "---\nstatus: paused\nsummary: Paused work\n---\n\n## References\n- [[older]]\n"),
+            ("workstreams/done-ws.md", "---\nstatus: done\nsummary: Done work\n---\n\n## References\n- [[older]]\n"));
         CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
             """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
-        Assert.Equal(0, (await _cli.RunAsync("reindex")).ExitCode);
+        var reindexed = await _cli.RunAsync("reindex");
+        Assert.Equal(0, reindexed.ExitCode);
+        Assert.Contains("Indexed 1 transcript;", reindexed.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pages", reindexed.Stdout, StringComparison.Ordinal);
 
         var listed = await _cli.RunAsync("page", "list");
         Assert.Equal(0, listed.ExitCode);
         Assert.DoesNotContain(_cli.Context, listed.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pages/", listed.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(".md", listed.Stdout, StringComparison.Ordinal);
         Assert.Equal(
             [
-                "pages/newer.md  2026-10-15  Newer Cache",
-                "pages/alpha.md  2026-01-01  Alpha Note",
-                "pages/older.md  2026-01-01  Older Note",
-                "pages/undated.md  -  undated",
+                "active-ws (active, 2)",
+                "  newer  2026-10-15  Newer Cache — Valkey setup",
+                "  older  2026-01-01  Older Note — Earlier guide",
+                "",
+                "beta-ws (active, 1)",
+                "  newer  2026-10-15  Newer Cache — Valkey setup",
+                "",
+                "Standalone (2)",
+                "  alpha    2026-01-01  Alpha Note",
+                "  undated  -           undated — No date yet",
+                "",
+                "paused-ws (paused, 1)",
+                "  older  2026-01-01  Older Note — Earlier guide",
+                "",
+                "done-ws (done, 1)",
+                "  older  2026-01-01  Older Note — Earlier guide",
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
-        var limited = await _cli.RunAsync("page", "list", "--limit", "1");
-        Assert.Equal(0, limited.ExitCode);
-        Assert.Equal("pages/newer.md  2026-10-15  Newer Cache", limited.Stdout.TrimEnd());
-
-        var verbose = await _cli.RunAsync("page", "list", "--verbose");
-        Assert.Equal(0, verbose.ExitCode);
+        var byWs = await _cli.RunAsync("page", "list", "--ws", "active-ws");
+        Assert.Equal(0, byWs.ExitCode);
         Assert.Equal(
             [
-                "pages/newer.md  2026-10-15  7L  Newer Cache — Valkey setup",
-                "pages/alpha.md  2026-01-01  6L  Alpha Note",
-                "pages/older.md  2026-01-01  7L  Older Note — Earlier guide",
-                "pages/undated.md  -  7L  undated — No date yet",
+                "active-ws (active, 2)",
+                "  newer  2026-10-15  Newer Cache — Valkey setup",
+                "  older  2026-01-01  Older Note — Earlier guide",
             ],
-            verbose.Stdout.TrimEnd().Split('\n'));
+            byWs.Stdout.TrimEnd().Split('\n'));
+
+        var emptyWs = await _cli.RunAsync("page", "list", "--ws", "paused-empty");
+        Assert.Equal(0, emptyWs.ExitCode);
+        Assert.Equal("No pages.", emptyWs.Stdout.Trim());
+
+        var standalone = await _cli.RunAsync("page", "list", "--standalone");
+        Assert.Equal(0, standalone.ExitCode);
+        Assert.Equal(
+            [
+                "Standalone (2)",
+                "  alpha    2026-01-01  Alpha Note",
+                "  undated  -           undated — No date yet",
+            ],
+            standalone.Stdout.TrimEnd().Split('\n'));
+
+        var missingWs = await _cli.RunAsync("page", "list", "--ws", "missing-ws");
+        Assert.Equal(1, missingWs.ExitCode);
+        Assert.Contains("missing-ws", missingWs.Stderr, StringComparison.Ordinal);
+
+        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--ws", "active-ws", "--standalone")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--verbose")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("page", "list", "--limit", "1")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("page", "search", "Valkey")).ExitCode);
 
         var jsonList = await _cli.RunAsync("page", "list", "--json");
         Assert.Equal(0, jsonList.ExitCode);
-        Assert.Equal(7, JsonNode.Parse(jsonList.Stdout)!["pages"]![0]!["lines"]!.GetValue<int>());
-
-        Assert.NotEqual(0, (await _cli.RunAsync("page", "list", "--limit", "0")).ExitCode);
-        Assert.NotEqual(0, (await _cli.RunAsync("page", "list", "--limit", "-1")).ExitCode);
-
-        var pageSearch = await _cli.RunAsync("page", "search", "Valkey");
-        Assert.Equal(0, pageSearch.ExitCode);
-        Assert.DoesNotContain(_cli.Context, pageSearch.Stdout, StringComparison.Ordinal);
-        Assert.Contains("1. pages/newer.md#L7-7  (2026-10-15)  Newer Cache", pageSearch.Stdout, StringComparison.Ordinal);
-        Assert.Contains("   Summary: Valkey setup", pageSearch.Stdout, StringComparison.Ordinal);
-        Assert.Contains("   Match: Use Valkey for the session cache.", pageSearch.Stdout, StringComparison.Ordinal);
-        Assert.Contains("   Links: pages/older.md", pageSearch.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("pages/missing.md", pageSearch.Stdout, StringComparison.Ordinal);
+        var jsonPages = JsonNode.Parse(jsonList.Stdout)!["pages"]!.AsArray();
+        Assert.Equal(4, jsonPages.Count);
+        Assert.Equal(7, jsonPages[0]!["lines"]!.GetValue<int>());
+        Assert.Equal(["active-ws", "paused-ws", "done-ws"], jsonPages[2]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
 
         var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
         Assert.Equal(0, rawSearch.ExitCode);
         Assert.Contains("raw:", rawSearch.Stdout, StringComparison.Ordinal);
         Assert.Contains("workstation/claude", rawSearch.Stdout, StringComparison.Ordinal);
 
-        var pageMiss = await _cli.RunAsync("page", "search", "RawOnlyKeyword");
-        Assert.Equal(0, pageMiss.ExitCode);
-        Assert.Equal("No relevant context.", pageMiss.Stdout.Trim());
-
-        Assert.NotEqual(0, (await _cli.RunAsync("page", "search", "   ")).ExitCode);
-        Assert.NotEqual(0, (await _cli.RunAsync("page", "search", "Valkey", "--limit", "0")).ExitCode);
         Assert.NotEqual(0, (await _cli.RunAsync("raw", "search", "   ")).ExitCode);
         Assert.NotEqual(0, (await _cli.RunAsync("raw", "search", "RawOnlyKeyword", "--limit", "-1")).ExitCode);
     }
 
     [Fact]
-    public async Task Page_show_prints_body_without_frontmatter_and_validates_input()
+    public async Task Page_show_prints_header_body_links_backlinks_and_validates_input()
     {
-        CliHarness.Commit(_cli.Context, "pages/newer.md",
-            "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache.\nSecond line.\n");
-        CliHarness.Commit(_cli.Context, "pages/plain.md", "No frontmatter here.\n");
-        CliHarness.Commit(_cli.Context, "pages/broken.md", "---\ntitle: [unclosed\n---\n\nBroken header body.\n");
-        CliHarness.Commit(_cli.Context, "pages/empty.md", "---\ntitle: Empty\nsummary: Empty page\nupdated: 2026-10-15\n---\n\n");
-        CliHarness.Commit(_cli.Context, "pages/spaced.md",
-            "---\ntitle: Spaced\nsummary: Spaced lines\nupdated: 2026-10-15\n---\n\nLine one  \nLine two.\n");
+        CliHarness.CommitAll(_cli.Context,
+            ("pages/older.md", "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n"),
+            ("pages/middle.md", "---\ntitle: Middle Note\nsummary: Both links and backlinks\nupdated: 2026-05-01\n---\n\n# Middle Note\nLinks [[older]] and ignores `[[empty]]`.\n"),
+            ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache.\nSee [[older]], [[middle]], [[newer]] and [[missing]].\n"),
+            ("pages/plain.md", "No frontmatter here.\n"),
+            ("pages/broken.md", "---\ntitle: [unclosed\n---\n\nBroken header body.\n"),
+            ("pages/empty.md", "---\ntitle: Empty\nsummary: Empty page\nupdated: 2026-10-15\n---\n\n"),
+            ("pages/spaced.md", "---\ntitle: Spaced\nsummary: Spaced lines\nupdated: 2026-10-15\n---\n\nLine one  \nLine two.\n"),
+            ("workstreams/app.md", "---\nstatus: active\nsummary: App work\n---\n\n## State\nUsing [[older]] and [[middle]].\n"));
         await _cli.StartServiceAsync();
 
-        var expected = "Use Valkey for the session cache.\nSecond line.";
+        var expectedNewer =
+            "# Newer Cache\n"
+            + "Updated: 2026-10-15\n"
+            + "Summary: Valkey setup\n\n"
+            + "Use Valkey for the session cache.\n"
+            + "See [[older]], [[middle]], [[newer]] and [[missing]].\n\n"
+            + "--- Links ---\n"
+            + "- older: Older Note — Earlier guide\n"
+            + "- middle: Middle Note — Both links and backlinks";
         foreach (var input in new[] { "newer", "newer.md", "pages/newer.md" })
         {
             var shown = await _cli.RunAsync("page", "show", input);
             Assert.Equal(0, shown.ExitCode);
-            Assert.Equal(expected, shown.Stdout.TrimEnd('\r', '\n'));
-            Assert.DoesNotContain("---", shown.Stdout, StringComparison.Ordinal);
+            Assert.Equal(expectedNewer, shown.Stdout.TrimEnd('\r', '\n'));
             Assert.DoesNotContain("title:", shown.Stdout, StringComparison.Ordinal);
-            Assert.DoesNotContain("summary:", shown.Stdout, StringComparison.Ordinal);
-            Assert.DoesNotContain("updated:", shown.Stdout, StringComparison.Ordinal);
-            Assert.DoesNotContain("# Newer Cache", shown.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("missing", shown.Stdout.Split("--- Links ---")[1], StringComparison.Ordinal);
+            Assert.DoesNotContain("--- Referenced by ---", shown.Stdout, StringComparison.Ordinal);
         }
+
+        // Page with both Links and Referenced by has a single blank line between sections, and keeps a leading '# Title' in body verbatim.
+        var middleShown = await _cli.RunAsync("page", "show", "middle");
+        Assert.Equal(0, middleShown.ExitCode);
+        Assert.Equal(
+            "# Middle Note\n"
+            + "Updated: 2026-05-01\n"
+            + "Summary: Both links and backlinks\n\n"
+            + "# Middle Note\n"
+            + "Links [[older]] and ignores `[[empty]]`.\n\n"
+            + "--- Links ---\n"
+            + "- older: Older Note — Earlier guide\n\n"
+            + "--- Referenced by ---\n"
+            + "- ws: app (active) — App work\n"
+            + "- page: newer: Newer Cache — Valkey setup",
+            middleShown.Stdout.TrimEnd('\r', '\n'));
+
+        var olderShown = await _cli.RunAsync("page", "show", "older");
+        Assert.Equal(0, olderShown.ExitCode);
+        Assert.DoesNotContain("--- Links ---", olderShown.Stdout, StringComparison.Ordinal);
+        Assert.Contains(
+            "--- Referenced by ---\n"
+            + "- ws: app (active) — App work\n"
+            + "- page: newer: Newer Cache — Valkey setup\n"
+            + "- page: middle: Middle Note — Both links and backlinks",
+            olderShown.Stdout,
+            StringComparison.Ordinal);
 
         var plain = await _cli.RunAsync("page", "show", "plain");
         Assert.Equal(0, plain.ExitCode);
-        Assert.Equal("No frontmatter here.", plain.Stdout.TrimEnd('\r', '\n'));
+        Assert.Equal("# plain\n\nNo frontmatter here.", plain.Stdout.TrimEnd('\r', '\n'));
 
         var broken = await _cli.RunAsync("page", "show", "broken");
         Assert.Equal(0, broken.ExitCode);
-        Assert.Equal("Broken header body.", broken.Stdout.TrimEnd('\r', '\n'));
+        Assert.Equal("# broken\n\nBroken header body.", broken.Stdout.TrimEnd('\r', '\n'));
 
         var empty = await _cli.RunAsync("page", "show", "empty");
         Assert.Equal(0, empty.ExitCode);
-        Assert.Equal("", empty.Stdout.Trim());
+        Assert.Equal("# Empty\nUpdated: 2026-10-15\nSummary: Empty page", empty.Stdout.TrimEnd('\r', '\n'));
 
         var spaced = await _cli.RunAsync("page", "show", "spaced");
         Assert.Equal(0, spaced.ExitCode);
-        Assert.Equal("Line one  \nLine two.", spaced.Stdout.TrimEnd('\r', '\n'));
+        Assert.Equal("# Spaced\nUpdated: 2026-10-15\nSummary: Spaced lines\n\nLine one  \nLine two.", spaced.Stdout.TrimEnd('\r', '\n'));
 
         var json = await _cli.RunAsync("page", "show", "newer", "--json");
         Assert.Equal(0, json.ExitCode);
         var document = JsonNode.Parse(json.Stdout)!;
         Assert.Equal("newer", document["slug"]!.GetValue<string>());
+        Assert.Equal("Newer Cache", document["title"]!.GetValue<string>());
+        Assert.Equal("Valkey setup", document["summary"]!.GetValue<string>());
+        Assert.Equal("2026-10-15", document["updated"]!.GetValue<string>());
+        Assert.Equal(["older", "middle"], document["links"]!.AsArray().Select(item => item!["slug"]!.GetValue<string>()));
         Assert.Contains("title: Newer Cache", document["text"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Contains("Use Valkey for the session cache.", document["text"]!.GetValue<string>(), StringComparison.Ordinal);
 
         var missing = await _cli.RunAsync("page", "show", "missing");
         Assert.Equal(1, missing.ExitCode);
@@ -215,7 +278,7 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Workstream_show_omits_frontmatter_and_duplicate_wikilink_references()
+    public async Task Workstream_show_prints_header_folds_duplicate_references_and_uses_bare_slugs()
     {
         CliHarness.CommitAll(_cli.Context,
             ("pages/cache.md", "---\ntitle: Cache Guide\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey.\n"),
@@ -223,28 +286,32 @@ public sealed class CliTests : IAsyncLifetime
             ("workstreams/app.md", "---\nstatus: active\nsummary: App work\n---\n\n## Background\nApp background.\n\n## State\nUse [[cache]] here.\n\n## References\n- [[cache]]\n"),
             ("workstreams/annotated.md", "---\nstatus: paused\nsummary: Annotated\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache]] — preferred guide\n"),
             ("workstreams/aliased.md", "---\nstatus: active\nsummary: Aliased\n---\n\n## State\nSee [[cache]].\n\n## References\n- [[cache|Cache Guide]]\n"),
-            ("workstreams/unresolved.md", "---\nstatus: active\nsummary: Unresolved\n---\n\n## State\nSee [[missing]].\n\n## References\n- [[missing]]\n- [[Cache-Choice]]\n"));
+            ("workstreams/unresolved.md", "---\nstatus: active\nsummary: Unresolved\n---\n\n## State\nSee [[missing]].\n\n## References\n- [[missing]]\n- [[Cache-Choice]]\n"),
+            ("workstreams/multi.md", "---\nstatus: active\nsummary: Multi\n---\n\n## Background\nSee [[cache|Valkey]], [[missing]], [[tls]] and [[cache]] again. Ignore `[[tls]]`.\n\n## State\nInitial\n"),
+            ("workstreams/plain.md", "---\nstatus: done\nsummary: No links\n---\n\n## State\nOnly `[[cache]]` in code.\n"));
         await _cli.StartServiceAsync();
 
         var shown = await _cli.RunAsync("ws", "show", "app");
         Assert.Equal(0, shown.ExitCode);
+        Assert.StartsWith("# app (active)\nSummary: App work\n\n", shown.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("status: active", shown.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("summary: App work", shown.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("## References", shown.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("- [[cache]]", shown.Stdout, StringComparison.Ordinal);
         Assert.Contains("## Background\nApp background.", shown.Stdout, StringComparison.Ordinal);
         Assert.Contains("## State\nUse [[cache]] here.", shown.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup", shown.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--- Referenced pages ---\n- cache: Cache Guide — Valkey setup", shown.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("pages/cache.md", shown.Stdout, StringComparison.Ordinal);
 
         var annotated = await _cli.RunAsync("ws", "show", "annotated");
         Assert.Equal(0, annotated.ExitCode);
+        Assert.StartsWith("# annotated (paused)\nSummary: Annotated\n\n", annotated.Stdout, StringComparison.Ordinal);
         Assert.Contains("## References\n- [[cache]] — preferred guide", annotated.Stdout, StringComparison.Ordinal);
         Assert.Contains("--- Referenced pages ---", annotated.Stdout, StringComparison.Ordinal);
 
         var aliased = await _cli.RunAsync("ws", "show", "aliased");
         Assert.Equal(0, aliased.ExitCode);
         Assert.DoesNotContain("## References", aliased.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup", aliased.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--- Referenced pages ---\n- cache: Cache Guide — Valkey setup", aliased.Stdout, StringComparison.Ordinal);
 
         var unresolved = await _cli.RunAsync("ws", "show", "unresolved");
         Assert.Equal(0, unresolved.ExitCode);
@@ -253,38 +320,34 @@ public sealed class CliTests : IAsyncLifetime
 
         var json = await _cli.RunAsync("ws", "show", "app", "--json");
         Assert.Equal(0, json.ExitCode);
-        Assert.Contains("status: active", JsonNode.Parse(json.Stdout)!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        var jsonDoc = JsonNode.Parse(json.Stdout)!;
+        Assert.Equal("active", jsonDoc["status"]!.GetValue<string>());
+        Assert.Equal("App work", jsonDoc["summary"]!.GetValue<string>());
+        Assert.Contains("status: active", jsonDoc["text"]!.GetValue<string>(), StringComparison.Ordinal);
 
-        // Referenced page summaries are deduplicated, ignore inline code, and are omitted when none resolve.
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "multi", "--summary", "Multi",
-            "--background", "See [[cache|Valkey]], [[missing]], [[tls]] and [[cache]] again. Ignore `[[tls]]`.",
-            "--state", "Initial")).ExitCode);
         var multiShown = await _cli.RunAsync("ws", "show", "multi");
         Assert.Equal(0, multiShown.ExitCode);
         Assert.Contains(
-            "--- Referenced pages ---\n- pages/cache.md: Cache Guide — Valkey setup\n- pages/tls.md: TLS Guide",
+            "--- Referenced pages ---\n- cache: Cache Guide — Valkey setup\n- tls: TLS Guide",
             multiShown.Stdout,
             StringComparison.Ordinal);
         Assert.DoesNotContain("TLS Guide —", multiShown.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("missing.md", multiShown.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("missing", multiShown.Stdout.Split("--- Referenced pages ---")[1], StringComparison.Ordinal);
         var refs = JsonNode.Parse((await _cli.RunAsync("ws", "show", "multi", "--json")).Stdout)!["referencedPages"]!.AsArray();
         Assert.Equal(["cache", "tls"], refs.Select(item => item!["slug"]!.GetValue<string>()));
 
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "plain", "--summary", "No links", "--state", "Only `[[cache]]` in code.")).ExitCode);
         Assert.DoesNotContain("--- Referenced pages ---", (await _cli.RunAsync("ws", "show", "plain")).Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Workstreams_sort_by_status_cap_logs_to_four_and_enforce_guards()
+    public async Task Workstreams_sort_by_status_and_removed_write_commands_exit_2()
     {
+        CliHarness.CommitAll(_cli.Context,
+            ("workstreams/zeta-done.md", "---\nstatus: done\nsummary: Done work\n---\n\n## State\nFinished.\n"),
+            ("workstreams/beta-paused.md", "---\nstatus: paused\nsummary: Paused work\n---\n\n## State\nPaused.\n"),
+            ("workstreams/omega-active.md", "---\nstatus: active\nsummary: Active omega\n---\n\n## State\nRunning.\n"),
+            ("workstreams/alpha-active.md", "---\nstatus: active\nsummary: Active alpha\n---\n\n## State\nRunning.\n"));
         await _cli.StartServiceAsync();
-
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "zeta-done", "--summary", "Done work")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "zeta-done", "--status", "done")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "beta-paused", "--summary", "Paused work")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "beta-paused", "--status", "paused")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "omega-active", "--summary", "Active omega")).ExitCode);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Active alpha")).ExitCode);
 
         var listed = await _cli.RunAsync("ws", "list");
         Assert.Equal(0, listed.ExitCode);
@@ -297,38 +360,8 @@ public sealed class CliTests : IAsyncLifetime
             ],
             listed.Stdout.TrimEnd().Split('\n'));
 
-        // Duplicate new, missing update, and invalid status are refused (exit 1); secrets are written once the flag is removed.
-        var duplicate = await _cli.RunAsync("ws", "new", "alpha-active", "--summary", "Dup");
-        Assert.Equal(1, duplicate.ExitCode);
-        Assert.Empty(duplicate.Stdout);
-        Assert.NotEmpty(duplicate.Stderr);
-        Assert.Equal(1, (await _cli.RunAsync("ws", "update", "ghost", "--log", "hi")).ExitCode);
-        Assert.False(File.Exists(Path.Combine(_cli.Context, "workstreams", "ghost.md")));
-        Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--status", "invalid")).ExitCode);
-        Assert.Equal(1, (await _cli.RunAsync("ws", "update", "alpha-active", "--summary", "line1\nline2")).ExitCode);
-
-        const string secret = "sk-" + "abcdefghijklmnop1234";
-        var summaryPath = Path.Combine(_cli.Context, "workstreams", "secret-summary.md");
-        Assert.Equal(0, (await _cli.RunAsync("ws", "new", "secret-summary", "--summary", "DB_PASSWORD=" + "hunter22")).ExitCode);
-        Assert.Contains("DB_PASSWORD=hunter22", File.ReadAllText(summaryPath), StringComparison.Ordinal);
-        Assert.Equal(0, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret)).ExitCode);
-        Assert.Contains(secret, File.ReadAllText(summaryPath), StringComparison.Ordinal);
-        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "secret-summary", "--log", "token " + secret, "--confirm-no-secret")).ExitCode);
-        Assert.Equal(2, (await _cli.RunAsync("ws", "new", "secret-ws", "--summary", "x", "--confirm-no-secret")).ExitCode);
-
-        // Help flag text inside an option value is written, not intercepted.
-        var flagValue = await _cli.RunAsync("ws", "new", "dash-h", "--summary", "Flag test", "--state", "Run tacit -h or --help.");
-        Assert.Equal(0, flagValue.ExitCode);
-        Assert.Contains("Run tacit -h or --help.", (await _cli.RunAsync("ws", "show", "dash-h")).Stdout, StringComparison.Ordinal);
-
-        // Rolling log retains only the latest 4 entries.
-        for (var i = 1; i <= 6; i++)
-            Assert.Equal(0, (await _cli.RunAsync("ws", "update", "omega-active", "--log", $"step {i}")).ExitCode);
-        var shown = (await _cli.RunAsync("ws", "show", "omega-active")).Stdout;
-        Assert.DoesNotContain("step 1", shown, StringComparison.Ordinal);
-        Assert.DoesNotContain("step 2", shown, StringComparison.Ordinal);
-        foreach (var i in Enumerable.Range(3, 4))
-            Assert.Contains($"- 2026-11-02 (workstation): step {i}", shown, StringComparison.Ordinal);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "new", "my-app", "--summary", "x")).ExitCode);
+        Assert.Equal(2, (await _cli.RunAsync("ws", "update", "alpha-active", "--status", "paused")).ExitCode);
     }
 
     [Fact]
@@ -587,7 +620,8 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, statusNode["context"]!["activeWorkstreams"]!.GetValue<int>());
         Assert.Equal(2, statusNode["context"]!["totalWorkstreams"]!.GetValue<int>());
         Assert.Equal(0, statusNode["context"]!["totalTranscripts"]!.GetValue<int>());
-        Assert.True(statusNode["context"]!["embeddedChunks"]!.GetValue<int>() <= statusNode["context"]!["totalChunks"]!.GetValue<int>());
+        Assert.Equal(0, statusNode["context"]!["totalChunks"]!.GetValue<int>());
+        Assert.Equal(0, statusNode["context"]!["embeddedChunks"]!.GetValue<int>());
 
         // Touch config.yaml to verify Notices points to `tacit restart`.
         File.AppendAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), "\n# changed\n");
@@ -604,18 +638,18 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal("context", syncRepos[0]!["repo"]!.GetValue<string>());
 
         Assert.Equal(0, reindex.ExitCode);
-        Assert.Contains("Indexed 1 pages and 0 transcripts", reindex.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Indexed 0 transcripts", reindex.Stdout, StringComparison.Ordinal);
         Assert.Equal(0, reindexJson.ExitCode);
         var reindexNode = JsonNode.Parse(reindexJson.Stdout)!;
-        Assert.Equal(1, reindexNode["pages"]!.GetValue<int>());
+        Assert.False(reindexNode.AsObject().ContainsKey("pages"));
         Assert.Equal(0, reindexNode["transcripts"]!.GetValue<int>());
 
-        // Refused write (duplicate workstream) emits Error: on stderr without --help hint.
-        var refused = await _cli.RunAsync("ws", "new", "my-app", "--summary", "Duplicate");
-        Assert.Equal(1, refused.ExitCode);
-        Assert.Empty(refused.Stdout);
-        Assert.StartsWith("Error:", refused.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("--help", refused.Stderr, StringComparison.Ordinal);
+        // Missing workstream runtime failure emits Error: on stderr without --help hint.
+        var missingWs = await _cli.RunAsync("ws", "show", "missing-app");
+        Assert.Equal(1, missingWs.ExitCode);
+        Assert.Empty(missingWs.Stdout);
+        Assert.StartsWith("Error:", missingWs.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("--help", missingWs.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
