@@ -295,9 +295,6 @@ internal sealed partial class ContextReads
             RawIdResolutionKind.Ambiguous => throw new TacitException(
                 TacitError.RawIdAmbiguous,
                 RawIndex.FormatAmbiguousIdMessage(rawInput, resolution.Candidates!)),
-            RawIdResolutionKind.Invalid => throw new TacitException(
-                TacitError.RequestInvalid,
-                $"\"{rawInput}\" is not a valid transcript id (expected [raw:]machine/client/YYYY-MM/session or a hex prefix of at least 6 characters)."),
             _ => null,
         };
     }

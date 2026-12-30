@@ -534,11 +534,12 @@ function renderAt(initialPath: string) {
     },
   });
   const router = createMemoryRouter(routes, { initialEntries: [initialPath] });
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return { ...view, router };
 }
 
 describe("TacitContext Web UI", () => {
@@ -1435,9 +1436,19 @@ describe("TacitContext Web UI", () => {
   });
 
   it("treats 400 invalid transcript id as missing without retrying or keeping stale content", async () => {
-    renderAt("/raw/invalid-id");
+    const validId = backend.rawSessions[0].id;
+    backend.rawLines[validId] = [
+      JSON.stringify({ ts: "2026-11-12T09:00:00Z", role: "user", text: "Loaded valid session prompt" }),
+      JSON.stringify({ ts: "2026-11-12T09:01:00Z", role: "assistant", text: "Loaded valid session reply" }),
+    ];
+
+    const { router } = renderAt(`/raw/${validId}`);
+    expect(await screen.findByText("Loaded valid session reply")).toBeTruthy();
+
+    await router.navigate("/raw/invalid-id");
 
     expect(await screen.findByText(/未找到|不存在/)).toBeTruthy();
+    expect(screen.queryByText("Loaded valid session reply")).toBeNull();
 
     const invalidLineCalls = fetchSpy.mock.calls.filter(([input]) => {
       const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;

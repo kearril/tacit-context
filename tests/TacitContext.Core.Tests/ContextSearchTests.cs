@@ -160,11 +160,18 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Contains("服务启动失败", chineseExcerpt, StringComparison.Ordinal);
         Assert.DoesNotContain("无关紧要的背景内容", chineseExcerpt, StringComparison.Ordinal);
 
-        // ASCII short terms and phrases must respect word boundaries: "set timeout" must not match inside "offset timeout".
-        var boundaryChunk = $"Compute the byte offset timeout before reading headers. {filler} Explicitly set timeout to 5000ms for retries.";
-        var boundaryExcerpt = RawSearch.MatchExcerpt(boundaryChunk, "set timeout");
-        Assert.Contains("Explicitly set timeout", boundaryExcerpt, StringComparison.Ordinal);
-        Assert.DoesNotContain("byte offset", boundaryExcerpt, StringComparison.Ordinal);
+        // Direct phrase match respects ASCII word boundaries: "set timeout" must not match inside "offset timeout".
+        var directBoundaryChunk = $"Compute the byte offset timeout before reading headers. {filler} Explicitly set timeout to 5000ms for retries.";
+        var directBoundaryExcerpt = RawSearch.MatchExcerpt(directBoundaryChunk, "set timeout");
+        Assert.Contains("Explicitly set timeout", directBoundaryExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("byte offset", directBoundaryExcerpt, StringComparison.Ordinal);
+
+        // Natural-window ASCII terms (not bypassed by direct phrase match) must also enforce word boundaries:
+        // "set" must not match inside "offset" even when "timeout" sits right beside it.
+        var windowBoundaryChunk = $"Compute the byte offset and timeout before reading headers. {filler} Explicitly set the timeout to 5000ms for retries.";
+        var windowBoundaryExcerpt = RawSearch.MatchExcerpt(windowBoundaryChunk, "set timeout");
+        Assert.Contains("Explicitly set the timeout", windowBoundaryExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("byte offset", windowBoundaryExcerpt, StringComparison.Ordinal);
 
         // Mixed English stopwords + Chinese query keeps Chinese term without falling back to English stopwords.
         var mixedChunk = $"how to do unrelated setup how to check logs. {filler} 生产环境部署流程需要先跑构建验证。";
@@ -172,10 +179,11 @@ public sealed class ContextSearchTests : IDisposable
         Assert.Contains("生产环境部署流程", mixedExcerpt, StringComparison.Ordinal);
         Assert.DoesNotContain("unrelated setup", mixedExcerpt, StringComparison.Ordinal);
 
-        // Single-char CJK segment ("锁") is retained in natural excerpt windowing.
-        var singleCjkChunk = $"SQLite background discussion without lock details. {filler} SQLite 锁 失败时必须等待写入队列释放。";
-        var singleCjkExcerpt = RawSearch.MatchExcerpt(singleCjkChunk, "SQLite 锁 失败");
-        Assert.Contains("SQLite 锁 失败", singleCjkExcerpt, StringComparison.Ordinal);
+        // Single-char CJK segment ("锁") is the sole differentiator and is not bypassed by direct phrase match.
+        var singleCjkChunk = $"SQLite background discussion without contention details. {filler} SQLite 写入 锁 冲突时必须等待释放。";
+        var singleCjkExcerpt = RawSearch.MatchExcerpt(singleCjkChunk, "SQLite 锁");
+        Assert.Contains("SQLite 写入 锁 冲突", singleCjkExcerpt, StringComparison.Ordinal);
+        Assert.DoesNotContain("background discussion", singleCjkExcerpt, StringComparison.Ordinal);
 
         // All-stopword query safely falls back instead of throwing.
         var stopOnlyChunk = $"Opening intro paragraph. {filler} Here is why it happened later.";
