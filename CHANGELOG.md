@@ -6,6 +6,27 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## Unreleased
+
+Makes the `context/` layer read-only in the CLI with direct file editing, dedicates derived indexing and dual-model search exclusively to `raw/` transcripts, and upgrades Pages and Workstreams directory grouping, bidirectional navigation, and Web console views.
+
+### Added
+- **Workstream-grouped Pages listing and filters (`tacit page list` / `GET /api/pages`)**: lists all pages by default grouped across active workstreams, standalone pages, paused workstreams, and done workstreams with mutually exclusive `--ws <name>` and `--standalone` filters, bare `<slug>` identifiers, and untruncated summaries.
+- **Lightweight workstream status endpoint (`PUT /api/workstreams/{name}/status`)**: updates `active`, `paused`, or `done` status for the Web console and repairs missing or invalid `status` values in place while preserving other frontmatter and body content verbatim, then commits and refreshes managed blocks.
+
+### Changed
+- **Structured Page and Workstream reader cards (`tacit page show` / `tacit ws show`)**: `page show` prints title, updated date, and summary above the body with outgoing links and backlinks below; `ws show` restores status and summary headers and lists referenced pages by bare `<slug>`.
+- **Derived index dedicated to `raw/` transcripts (Schema v3)**: `cache/index.db` and `tacit reindex` / `POST /api/reindex` index and report transcripts only, rebuilding automatically on upgrade without touching `state/capture.db` cursors, while editing `pages/` commits and syncs without triggering embedding calls or client managed-block refreshes.
+- **Upgraded Pages, Workstreams, and Overview views in the Web console**: Pages render as single rows with workstream badges, workstream/standalone scope filters, and clickable outgoing links and backlinks; Workstreams surface and repair missing frontmatter status in one click; the Overview vector coverage ring displays an empty placeholder when zero sessions are indexed.
+- **Direct-editing guide (`tacit docs how-to-write`)**: unifies maintenance of `persona.md`, `workstreams/`, and `pages/` around native file edits and documents the minimal workstream template and log format.
+
+### Removed
+- **Pages semantic search and legacy graph route**: removes `tacit page search`, `POST /api/pages/search`, `GET /api/graph`, and the `--verbose` / `--limit` flags on `tacit page list`.
+- **CLI workstream write commands and routes**: removes `tacit ws new`, `tacit ws update`, `POST /api/workstreams`, and `PUT /api/workstreams/{name}` in favor of editing `workstreams/<name>.md` directly.
+
+### Fixed
+- **`omp` capture plugin action coverage and noise filtering**: records `eval` tool call summaries and drops punctuation-only or single-character placeholder assistant text paired with tool calls.
+
 ## 2.5.2 - 2026-12-28
 
 > [!NOTE]

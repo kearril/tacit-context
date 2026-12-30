@@ -6,6 +6,27 @@
 
 每个正式版本使用 `## <版本号> - <日期>` 标题，待发布内容记在 `## 未发布` 下。主版本与次版本开头附一句导语，破坏性变更与升级步骤置于顶部 `> [!IMPORTANT]` 提示块，条目按 `新增`、`变更`、`弃用`、`移除`、`修复`、`安全` 分组。
 
+## 未发布
+
+将 `context/` 层统一为 CLI 纯只读与原生文件编辑，把检索索引与双模型能力专用于 `raw/` 历史会话，并升级 Pages 与 Workstreams 的分组目录、双向导航与 Web 控制台视图。
+
+### 新增
+- **Pages 按主线归属分组与筛选（`tacit page list` / `GET /api/pages`）**：默认全量展示所有页面并按活跃主线、独立页、暂停主线、已完成主线分组，新增互斥筛选 `--ws <主线>` 与 `--standalone`，输出裸 `<slug>` 与完整摘要。
+- **Web 控制台主线状态接口（`PUT /api/workstreams/{name}/status`）**：支持直接切换 `active` / `paused` / `done` 并一键修正缺失或非法状态，在原样保留其余页头与正文的前提下自动提交并刷新托管区块。
+
+### 变更
+- **页面与主线阅读卡片升级（`tacit page show` / `tacit ws show`）**：`page show` 顶部固定展示标题、更新日期与摘要，底部按需附带有效出链与反链；`ws show` 补回状态与摘要头部，并将关联页面统一为裸 `<slug>` 列表。
+- **派生索引专职服务 `raw/`（Schema v3）**：`cache/index.db` 与 `tacit reindex` / `POST /api/reindex` 仅索引与汇报原始会话，升级启动时自动无损重建且不影响 `state/capture.db` 水位线；修改 `pages/` 仅提交同步，不再触发 Embedding 调用或客户端托管区块刷新。
+- **Web 控制台 Pages、Workstreams 与概览升级**：Pages 列表改为单行展示并附带多主线标签与主线/独立页筛选，详情页分区展示可点击的出链与反链；Workstreams 详情页支持识别并一键修复缺失状态；概览页向量覆盖圆环在零会话时显示空态占位。
+- **原生编辑写入指南（`tacit docs how-to-write`）**：统一以直接编辑文件维护 `persona.md`、`workstreams/` 与 `pages/`，并补充主线模板与日志追加约定。
+
+### 移除
+- **Pages 语义检索与旧图谱接口**：移除 `tacit page search`、`POST /api/pages/search`、`GET /api/graph` 及 `tacit page list` 的 `--verbose` / `--limit` 选项。
+- **CLI 主线写入命令与对应接口**：移除 `tacit ws new`、`tacit ws update`、`POST /api/workstreams` 与 `PUT /api/workstreams/{name}`，统一改由直接编辑 `workstreams/<name>.md` 维护。
+
+### 修复
+- **`omp` 采集插件动作记录与噪声过滤**：补充采集 `eval` 工具调用摘要，并过滤助手回复中的纯标点或伴随工具调用的单字符占位文本。
+
 ## 2.5.2 - 2026-12-28
 
 > [!NOTE]
