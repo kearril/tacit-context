@@ -64,7 +64,7 @@ On-demand browsing and lookup (`raw/` returns deterministic 8-character `raw:<ha
 
 ```text
 $ tacit page list
-By workstream (1 page — use --ws <name>, --all, or `tacit ws show <name>`):
+By workstream (1)
   query-latency  active  1 page  Bring event table P99 query latency back under 100ms
 
 Standalone (1)

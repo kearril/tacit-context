@@ -86,7 +86,7 @@ internal sealed partial class ContextCommands
 
         if (orderedWorkstreams.Count > 0)
         {
-            var heading = $"By workstream ({PageCountLabel(workstreamLinkedCount)} — use --ws <name>, --all, or `tacit ws show <name>`):";
+            var heading = string.Create(CultureInfo.InvariantCulture, $"By workstream ({workstreamLinkedCount})");
             text.Append(style.Interactive ? style.Heading(heading) : heading).Append('\n');
 
             var nameWidth = orderedWorkstreams.Max(entry => entry.Name.Length);

@@ -64,7 +64,7 @@ When the work enters one, run `tacit ws show <name>` first.
 
 ```text
 $ tacit page list
-By workstream (1 page — use --ws <name>, --all, or `tacit ws show <name>`):
+By workstream (1)
   query-latency  active  1 page  将事件表 P99 查询延迟压回 100ms 以内
 
 Standalone (1)

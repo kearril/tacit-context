@@ -282,7 +282,7 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
         var pageTty = await _cli.RunAsync(["page", "list"], outColor: true, width: 80);
         Assert.Equal(0, pageTty.ExitCode);
         Assert.Contains("\x1b[", pageTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("By workstream (1 page", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains("By workstream (1)", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("my-app", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("应用主线迭代与发布", pageTty.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("app-notes", pageTty.Stdout, StringComparison.Ordinal);

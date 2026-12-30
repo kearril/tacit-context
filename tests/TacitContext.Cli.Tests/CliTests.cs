@@ -111,7 +111,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.DoesNotContain(".md", listed.Stdout, StringComparison.Ordinal);
         Assert.Equal(
             [
-                "By workstream (2 pages — use --ws <name>, --all, or `tacit ws show <name>`):",
+                "By workstream (2)",
                 "  active-ws  active  2 pages  Active work",
                 "  beta-ws    active  1 page",
                 "  paused-ws  paused  1 page   Paused work",
@@ -172,7 +172,7 @@ public sealed class CliTests : IAsyncLifetime
         var wsOnly = await _cli.RunAsync("page", "list");
         Assert.Equal(0, wsOnly.ExitCode);
         Assert.DoesNotContain("Standalone", wsOnly.Stdout, StringComparison.Ordinal);
-        Assert.StartsWith("By workstream (4 pages", wsOnly.Stdout, StringComparison.Ordinal);
+        Assert.StartsWith("By workstream (4)\n", wsOnly.Stdout, StringComparison.Ordinal);
 
         var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
         Assert.Equal(0, rawSearch.ExitCode);

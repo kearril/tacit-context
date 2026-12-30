@@ -364,7 +364,7 @@ api GET pages/smoke-primary | jq -e '(.links | length == 1 and .[0].slug == "smo
 
 page_list=$(cli page list)
 case $page_list in
-    *"By workstream (1 page"*"smoke"*"1 page"*"Smoke workstream"*"Standalone (1)"*"smoke-linked"*) ;;
+    *"By workstream (1)"*"smoke"*"1 page"*"Smoke workstream"*"Standalone (1)"*"smoke-linked"*) ;;
     *) fail "tacit page list did not fold workstreams before Standalone: $page_list" ;;
 esac
 case $page_list in
