@@ -33,11 +33,11 @@ internal static class AgentGuide
 
         - Automatic (while the background service runs): projects the managed block into each configured client's context file (leaving text outside it untouched), captures transcripts into `raw/` with host-side secret redaction, watches `context/` for edits, refreshes managed blocks when `persona.md` or `workstreams/` change, commits, and pushes.
         - Deliberately NOT automatic: no background LLM summarizes chats, rewrites notes, edits `persona.md`, or opens new workstreams behind your back.
-        - Source of truth: only files under `{{contextPath}}` are authoritative; each client's managed block is a read-only, one-way projection.
+        - Source of truth: files under `{{contextPath}}` are the source of truth for curated context; each client's managed block is a read-only, one-way projection.
 
         ## Capabilities & recommended setup
 
-        Run `tacit status` at any time to check active services, clients, capture, models, sync state, and the Web console URL.
+        Run `tacit status` at any time to check config/log paths, repository sync state, models, context counts, index coverage, and client block/capture status.
 
         - Core (works out of the box, zero models required): cross-client managed-block projection, workstreams, pages (`page list`, `page show`), lexical transcript tools (`raw find`, `raw locate`, `raw outline`, `raw show`), OS background service & tray companion (`tacit service`, `tacit tray`), and the Web console.
         - Strongly recommended — transcript capture plugins: connect a language-agnostic plugin for each client so past chats archive automatically into `raw/` and become searchable across clients and machines. Plugins are customizable by design — edit an existing script or write one for any new client to adjust granularity, filtering, or client log format changes without waiting for a TacitContext release, and test safely with `tacit raw scan --client <name> --dry-run`.
@@ -71,13 +71,13 @@ internal static class AgentGuide
         - Editor + Web console split: edit `{{contextPath}}` directly in your editor for large rewrites (the running service picks up edits automatically; validate with `tacit check`). Use the Web console on localhost or a trusted private network for read-only browsing, toggling workstream status, settings, model probing, logs, and common admin actions.
         - Optional read-only sharing to web/mobile AI apps: because `context/` is a compact Markdown repo separate from `raw/`, you can connect its private remote read-only to web or mobile AI clients that support private Git repositories (connect `context/` only, never `raw/`).
 
-        ## Writing a good `persona.md` & maintenance
+        ## Persona hygiene & maintenance
 
         Start with 5–10 concrete rules you find yourself repeating, not a generic wish list:
         - Prefer actionable habits: `- Reply concisely; state concrete files, commands, and results instead of vague summaries.`
         - Avoid vague platitudes: `- Write clean, high-quality code.`
-        - Trim `persona.md` periodically (drop rules you no longer need; demote niche ones into `Domain` blocks), and keep project-specific rules inside that project's workstream.
-        - Maintenance commands: `tacit status` / `tacit check` for health and validation; `tacit reindex` to rebuild the derived raw search index; `tacit raw clear` to remove local transcript archives when needed.
+        - Keep `context/` lean periodically: trim `persona.md` (drop unused rules, demote niche ones into `Domain` blocks, keep project-specific rules in workstreams), review `pages/` to merge overlapping notes or delete stale ones and refresh `[[slug]]` links, and mark finished or idle workstreams `done`/`paused`.
+        - Maintenance commands: `tacit check` for offline validation; `tacit sync` to pull and push now; `tacit reindex` to rebuild the derived raw search index; `tacit raw clear` to remove local transcript archives when needed.
 
         ## Safety & permission boundaries
 
@@ -101,7 +101,7 @@ internal static class AgentGuide
 
         ## Quick routing
 
-        - Curated notes & conclusions -> `tacit page list` (workstream summaries + standalone pages; add `--ws <name>` for one workstream or `--all` for the flat catalog), then `tacit page show <slug>` (includes outgoing links and backlinks).
+        - Curated notes & conclusions -> `tacit page list`, then `tacit page show <slug>`.
         - Non-active workstreams (`paused`/`done`) -> `tacit ws list`, then `tacit ws show <name>`.
         - Past chats (`raw/`) -> `tacit raw search "<question>"` for natural-language recall; `tacit raw find "<terms>"` for exact errors, identifiers, filenames, or fallback; for long sessions, locate turns with `raw outline` or `raw locate` before reading ranges with `raw show`.
 
@@ -124,9 +124,9 @@ internal static class AgentGuide
         - `tacit raw search "<query>" [filters]` — semantic recall + decision gating (write a specific question or phrase; single broad words tend to abstain; `AND`/`OR`/`NOT` and quoted phrases are not supported).
         - `tacit raw find "<keywords>" [filters] [--any] [--sort recent|relevance]` — cross-session FTS5 lookup for exact terms (newest first; all terms must match in one chunk unless `--any`; supports `"quoted phrases"` and ASCII `prefix*`; no regex or `AND`/`OR`/`NOT`; follow `+N more in session` with `raw locate`).
         - `tacit raw list [filters]` — recent sessions newest active first (titles only reflect the opening and topics may drift).
-        - `tacit raw locate <id> "<keywords>" [--any] [--sort lines|relevance]` — all matching chunks inside one session without deduplication (line order by default).
+        - `tacit raw locate <id> "<keywords>" [--limit <n>] [--any] [--sort lines|relevance]` — all matching chunks inside one session without deduplication (line order by default).
         - `tacit raw outline <id> [--full]` — deterministic turn-by-turn map (`T1..Tn` with 1-based line ranges; pass `--full` if the middle is omitted).
-        - `tacit raw show <id>[#L<from>-<to>] [--around <n>] [--tools] [--full] [--tail <n>]` — readable dialogue with folded tool previews; `#L` + `--around <n>` expands by logical turns; pass `--tools` to expand tools or `--full` if output is truncated.
+        - `tacit raw show <id>[#L<from>[-<to>]] [--around <n>] [--tools] [--full] [--tail <n>]` — readable dialogue with folded tool previews; `#L` + `--around <n>` expands by logical turns; `--tail <n>` reads the end (mutually exclusive with `#L`/`--around`); pass `--tools` to expand tools, or `--full` to disable character/message truncation (still bounded to a range or default window).
 
         Examples:
           tacit page list
@@ -147,11 +147,11 @@ internal static class AgentGuide
         # TacitContext — How to Write
 
         Context directory: {{contextPath}}
-        Edit source files directly under `{{contextPath}}` — NEVER edit the `<!-- tacit:begin ... -->` managed block in a client's context file. Direct edits and `tacit check` work offline; the running service commits and pushes automatically.
+        Edit source files directly under `{{contextPath}}` — NEVER edit the `<!-- tacit:begin ... -->` managed block in a client's context file. Direct edits and `tacit check` work offline.
 
         ## Layers
 
-        - `workstreams/<name>.md` — ongoing handoffs (`Background`, `Conventions`, `State`, rolling 4-entry `Log`; `active|paused|done`).
+        - `workstreams/<name>.md` — ongoing handoffs for active projects or tracks.
         - `pages/<slug>.md` — open-ended long-term notes worth keeping across sessions.
         - `persona.md` — durable user rules and `Domain` blocks.
 
@@ -201,9 +201,9 @@ internal static class AgentGuide
 
         ## Validate & boundaries
 
-        - Never write secrets. After any direct edit to `context/` or `config.yaml`, run `tacit check` (the running service refreshes managed blocks for `persona.md` / `workstreams/`, commits, and pushes automatically).
+        - Never write secrets. After any direct edit to `context/`, run `tacit check` (the running service refreshes managed blocks for `persona.md` / `workstreams/`, commits, and pushes automatically). After editing `config.yaml`, run `tacit check` and reload with `tacit restart` once confirmed.
         - Safe directly: updating existing workstreams, creating/updating/deleting `pages/`, and read-only diagnostics (`tacit status`, `tacit probe`, `tacit check`).
-        - Ask the user first: editing `persona.md` (mention noticed preferences briefly and wait), creating a new workstream, editing `config.yaml` (`tacit status` shows its path), or state-changing service, repository, or archive commands (e.g. `init`, `service`, `restart`, `sync`, `reindex`, `raw scan`, `raw clear`).
+        - Ask the user first: editing `persona.md` (mention noticed preferences briefly and wait), creating a new workstream, editing `config.yaml` (`tacit status` shows its path), or state-changing service, repository, or archive commands (e.g. `service`, `sync`, `reindex`, `raw clear`).
         - Run `tacit <cmd> --help` for full options (`--json` supported). Exit codes: 0 ok, 1 failed/issues found, 2 usage error.
 
         """;
