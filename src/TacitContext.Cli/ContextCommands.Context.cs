@@ -157,11 +157,11 @@ internal sealed partial class ContextCommands
 
         var body = PageBody(page.Text);
         if (body.Length > 0)
-            text.Append('\n').Append(body);
+            text.Append('\n').Append(body).Append('\n');
 
         if (page.Links.Count > 0)
         {
-            text.Append("\n\n--- Links ---\n");
+            text.Append("\n--- Links ---\n");
             foreach (var link in page.Links)
             {
                 text.Append("- ").Append(link.Slug).Append(": ").Append(link.Title);
@@ -173,7 +173,7 @@ internal sealed partial class ContextCommands
 
         if (page.ReferencedBy.Workstreams.Count > 0 || page.ReferencedBy.Pages.Count > 0)
         {
-            text.Append("\n\n--- Referenced by ---\n");
+            text.Append("\n--- Referenced by ---\n");
             foreach (var ws in page.ReferencedBy.Workstreams)
             {
                 text.Append("- ws: ").Append(ws.Name).Append(" (").Append(ws.Status).Append(')');

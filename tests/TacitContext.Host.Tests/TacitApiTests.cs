@@ -193,7 +193,10 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Directory.CreateDirectory(wsDir);
 
         File.WriteAllText(Path.Combine(pagesDir, "older.md"), "---\ntitle: Older note\nsummary: Older summary\nupdated: 2026-01-01\n---\n\nLine one.\nLine two.\n");
-        File.WriteAllText(Path.Combine(pagesDir, "newer.md"), "---\ntitle: Newer note\nsummary: Newer summary\nupdated: 2026-10-15\n---\n\nSee [[older]], [[newer]], [[missing]] and [[older]].\n");
+        File.WriteAllText(Path.Combine(pagesDir, "zeta.md"), "---\ntitle: Zeta note\nsummary: Zeta summary\nupdated: 2026-10-15\n---\n\nReferences [[older]].\n");
+        File.WriteAllText(Path.Combine(pagesDir, "alpha-ref.md"), "---\ntitle: Alpha ref\nsummary: Same date tie-break\nupdated: 2026-10-15\n---\n\nAlso references [[older]].\n");
+        File.WriteAllText(Path.Combine(pagesDir, "code-only.md"), "---\ntitle: Code only\nsummary: Mentioned only in code\nupdated: 2026-01-02\n---\n\nBody.\n");
+        File.WriteAllText(Path.Combine(pagesDir, "newer.md"), "---\ntitle: Newer note\nsummary: Newer summary\nupdated: 2026-10-20\n---\n\nSee [[zeta]], [[older]], [[newer]], [[missing]], `[[code-only]]` and [[zeta]].\n```md\n[[code-only]]\n```\n");
         File.WriteAllText(Path.Combine(pagesDir, "undated.md"), "---\ntitle: Undated note\nsummary: No date\n---\n\nStandalone body.\n");
         File.WriteAllBytes(Path.Combine(pagesDir, "broken-utf8.md"), [0xFF, 0xFE, 0x00]);
 
@@ -202,14 +205,16 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         File.WriteAllText(Path.Combine(wsDir, "empty-ws.md"), "---\nstatus: paused\nsummary: Empty one\n---\n\n## State\nNo links.\n");
 
         var list = (await GetAsync("/api/pages"))["pages"]!.AsArray();
-        Assert.Equal(["newer", "older", "undated"], list.Select(item => item!["slug"]!.GetValue<string>()));
-        Assert.Equal("pages/older.md", list[1]!["path"]!.GetValue<string>());
-        Assert.Equal("Older summary", list[1]!["summary"]!.GetValue<string>());
-        Assert.Equal(8, list[1]!["lines"]!.GetValue<int>());
-        Assert.Equal(["active-ws", "done-ws"], list[1]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
-        Assert.Equal(["active", "done"], list[1]!["workstreams"]!.AsArray().Select(w => w!["status"]!.GetValue<string>()));
-        Assert.Null(list[2]!["updated"]);
-        Assert.Empty(list[2]!["workstreams"]!.AsArray());
+        Assert.Equal(["newer", "alpha-ref", "zeta", "code-only", "older", "undated"], list.Select(item => item!["slug"]!.GetValue<string>()));
+        var olderListItem = Assert.Single(list, item => item!["slug"]!.GetValue<string>() == "older")!;
+        Assert.Equal("pages/older.md", olderListItem["path"]!.GetValue<string>());
+        Assert.Equal("Older summary", olderListItem["summary"]!.GetValue<string>());
+        Assert.Equal(8, olderListItem["lines"]!.GetValue<int>());
+        Assert.Equal(["active-ws", "done-ws"], olderListItem["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
+        Assert.Equal(["active", "done"], olderListItem["workstreams"]!.AsArray().Select(w => w!["status"]!.GetValue<string>()));
+        var undatedItem = Assert.Single(list, item => item!["slug"]!.GetValue<string>() == "undated")!;
+        Assert.Null(undatedItem["updated"]);
+        Assert.Empty(undatedItem["workstreams"]!.AsArray());
 
         var byWs = (await GetAsync("/api/pages?ws=active-ws"))["pages"]!.AsArray();
         Assert.Equal(["newer", "older"], byWs.Select(item => item!["slug"]!.GetValue<string>()));
@@ -218,7 +223,7 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Empty(emptyWs);
 
         var standalone = (await GetAsync("/api/pages?standalone=true"))["pages"]!.AsArray();
-        Assert.Equal(["undated"], standalone.Select(item => item!["slug"]!.GetValue<string>()));
+        Assert.Equal(["alpha-ref", "zeta", "code-only", "undated"], standalone.Select(item => item!["slug"]!.GetValue<string>()));
 
         using var conflict = await _local.GetAsync(Url("/api/pages?ws=active-ws&standalone=true"));
         Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);
@@ -229,17 +234,16 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         var newer = await GetAsync("/api/pages/newer");
         Assert.Equal("Newer note", newer["title"]!.GetValue<string>());
         Assert.Equal("Newer summary", newer["summary"]!.GetValue<string>());
-        Assert.Equal("2026-10-15", newer["updated"]!.GetValue<string>());
-        var newerLink = Assert.Single(newer["links"]!.AsArray())!;
-        Assert.Equal("older", newerLink["slug"]!.GetValue<string>());
-        Assert.Equal("Older note", newerLink["title"]!.GetValue<string>());
+        Assert.Equal("2026-10-20", newer["updated"]!.GetValue<string>());
+        // Outgoing links preserve first-appearance order, deduplicate, and exclude self/missing/code-block links.
+        Assert.Equal(["zeta", "older"], newer["links"]!.AsArray().Select(link => link!["slug"]!.GetValue<string>()));
 
         var older = await GetAsync("/api/pages/older");
         Assert.Contains("Line one.", older["text"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Empty(older["links"]!.AsArray());
         Assert.Equal(["active-ws", "done-ws"], older["referencedBy"]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
-        var backlinkPage = Assert.Single(older["referencedBy"]!["pages"]!.AsArray())!;
-        Assert.Equal("newer", backlinkPage["slug"]!.GetValue<string>());
+        // Backlink pages are sorted by updated desc, then slug asc (alpha-ref before zeta on 2026-10-15).
+        Assert.Equal(["newer", "alpha-ref", "zeta"], older["referencedBy"]!["pages"]!.AsArray().Select(p => p!["slug"]!.GetValue<string>()));
 
         using var missing = await _local.GetAsync(Url("/api/pages/missing"));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
@@ -258,11 +262,16 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         File.WriteAllText(Path.Combine(wsDir, "paused-ws.md"), "---\nstatus: paused\nsummary: Paused one\n---\n\n## State\nWaiting.\n");
         File.WriteAllText(Path.Combine(wsDir, "active-ws.md"), "---\nstatus: active\nsummary: Active one\n---\n\n## State\nSee [[cache|Cache]] and [[missing]].\n");
         File.WriteAllText(Path.Combine(wsDir, "broken-status.md"), "---\nstatus: bogus\nsummary: Keep this summary\n---\n\n## State\nExact body line.\n");
+        File.WriteAllText(Path.Combine(wsDir, "missing-status.md"), "---\nsummary: Missing status key\n---\n\n## State\nPreserved body.\n");
         File.WriteAllText(Path.Combine(wsDir, "extra-key.md"), "---\nstatus: active\nextra: nope\n---\n\n## State\nMalformed.\n");
+        File.WriteAllText(Path.Combine(wsDir, "no-header.md"), "## State\nNo frontmatter.\n");
+        File.WriteAllText(Path.Combine(wsDir, "bad-yaml.md"), "---\nstatus: [unclosed\n---\n\n## State\nBroken yaml.\n");
+        File.WriteAllText(Path.Combine(wsDir, "multiline-summary.md"), "---\nstatus: active\nsummary: |\n  line one\n  line two\n---\n\n## State\nMultiline summary.\n");
         File.WriteAllBytes(Path.Combine(wsDir, "bad-utf8.md"), [0xFF, 0xFE]);
 
         var list = (await GetAsync("/api/workstreams"))["workstreams"]!.AsArray();
-        Assert.Equal(["active-ws", "extra-key", "paused-ws", "done-ws", "broken-status"], list.Select(item => item!["name"]!.GetValue<string>()));
+        Assert.Equal(["active-ws", "bad-yaml", "extra-key", "missing-status", "multiline-summary", "no-header", "paused-ws", "done-ws", "broken-status"],
+            list.Select(item => item!["name"]!.GetValue<string>()));
 
         var active = await GetAsync("/api/workstreams/active-ws");
         Assert.Equal("active", active["status"]!.GetValue<string>());
@@ -271,11 +280,16 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Equal(("cache", "pages/cache.md", "Cache Guide", "Valkey setup"),
             (referenced["slug"]!.GetValue<string>(), referenced["path"]!.GetValue<string>(), referenced["title"]!.GetValue<string>(), referenced["summary"]!.GetValue<string>()));
 
+        // An uncommitted hand edit is committed separately before the status commit under the repository lock.
+        File.WriteAllText(Path.Combine(pagesDir, "hand-note.md"), "---\ntitle: Hand Note\nsummary: Edited by hand\nupdated: 2026-10-16\n---\n\nHand body.\n");
         var (okStatus, okBody) = await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "paused" });
         Assert.Equal(HttpStatusCode.OK, okStatus);
         Assert.Equal("paused", okBody["status"]!.GetValue<string>());
         Assert.Equal("Active one", okBody["summary"]!.GetValue<string>());
         Assert.DoesNotContain("active-ws:", File.ReadAllText(Path.Combine(_home.UserHome, "CLAUDE.md")), StringComparison.Ordinal);
+        var recentCommits = TestHome.Git(contextDir, "log", "-2", "--format=%s").Trim().Split('\n');
+        Assert.Equal("workstream: active-ws status -> paused", recentCommits[0]);
+        Assert.StartsWith("manual:", recentCommits[1], StringComparison.Ordinal);
 
         var commitsBefore = TestHome.Git(contextDir, "rev-list", "--count", "HEAD").Trim();
         var (idempotentStatus, _) = await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "paused" });
@@ -289,10 +303,18 @@ public sealed class TacitApiTests(SeededRepoTemplate template) : TacitApiTestBas
         Assert.Contains("status: active\nsummary: Keep this summary\n", repairedText, StringComparison.Ordinal);
         Assert.Contains("Exact body line.", repairedText, StringComparison.Ordinal);
 
+        var (missingRepairStatus, missingRepairBody) = await SendAsync(HttpMethod.Put, "/api/workstreams/missing-status/status", new { status = "active" });
+        Assert.Equal(HttpStatusCode.OK, missingRepairStatus);
+        Assert.Equal("active", missingRepairBody["status"]!.GetValue<string>());
+        Assert.Equal("---\nstatus: active\nsummary: Missing status key\n---\n\n## State\nPreserved body.\n", File.ReadAllText(Path.Combine(wsDir, "missing-status.md")));
+
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "bogus" })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Put, "/api/workstreams/active-ws/status", new { status = "active", extra = true })).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Put, "/api/workstreams/missing/status", new { status = "active" })).Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/extra-key/status", new { status = "done" })).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/no-header/status", new { status = "done" })).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/bad-yaml/status", new { status = "done" })).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/multiline-summary/status", new { status = "done" })).Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(HttpMethod.Put, "/api/workstreams/bad-utf8/status", new { status = "done" })).Status);
 
         using var deletedSearch = await _local.PostAsync(Url("/api/pages/search"), Json(new { query = "cache" }));

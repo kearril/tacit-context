@@ -717,4 +717,37 @@ public sealed class RegressionTests : IDisposable
         Assert.Contains("exceeds file length", text, StringComparison.Ordinal);
         Assert.Contains("invalid line range", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task CodingRaw_runs_find_queries_even_when_semantic_queries_are_empty()
+    {
+        var corpusRoot = Path.Combine(_root, "find-only-corpus");
+        var sessionDir = Path.Combine(corpusRoot, RegressionRunner.CodingRaw, "raw", "workstation", "claude", "2026-10");
+        Directory.CreateDirectory(sessionDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(sessionDir, "s1.jsonl"),
+            "{\"ts\":\"2026-10-01T10:00:00.000Z\",\"role\":\"user\",\"text\":\"ExactSymbolToken_99 failed to bind.\"}\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(corpusRoot, RegressionRunner.CodingRaw, "queries.yaml"),
+            """
+            queries: []
+            find_queries:
+              - id: f1
+                category: literal
+                query: ExactSymbolToken_99
+                limit: 5
+                targets:
+                  - raw: workstation/claude/2026-10/s1#L1-1
+            """);
+
+        var stderr = new StringWriter();
+        var exit = await BenchmarkApp.RunAsync(Args("--datasets", RegressionRunner.CodingRaw, "--corpus", corpusRoot), new StringWriter(), stderr);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+        var rawFind = (await ReportAsync())["datasets"]![0]!["rawFind"]!;
+        Assert.NotNull(rawFind);
+        Assert.Equal(1, rawFind["overall"]!["positives"]!.GetValue<int>());
+        Assert.Equal(1.0, rawFind["overall"]!["hitRate"]!.GetValue<double>());
+    }
 }

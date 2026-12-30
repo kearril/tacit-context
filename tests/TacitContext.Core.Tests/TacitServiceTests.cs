@@ -634,4 +634,171 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             Assert.Null(claudeRemoved.Capture);
         }
     }
+
+    [Fact]
+    public async Task UpdateWorkstreamStatusAsync_handles_yaml_variants_preserves_crlf_and_rolls_back_on_git_failure()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var contextPath = Path.Combine(_home.PathFor("box-a"), "context");
+        var wsDir = Path.Combine(contextPath, "workstreams");
+        Directory.CreateDirectory(wsDir);
+
+        // 1. Zero-indent YAML sequence under status
+        var seqPath = Path.Combine(wsDir, "seq-ws.md");
+        File.WriteAllText(seqPath, "---\nstatus:\n- active\nsummary: Sequence status\n---\n\n## State\nBody.\n");
+        var seqUpdated = await service.UpdateWorkstreamStatusAsync("seq-ws", "paused", CancellationToken.None);
+        Assert.Equal("paused", seqUpdated.Status);
+        Assert.Equal("---\nstatus: paused\nsummary: Sequence status\n---\n\n## State\nBody.\n", File.ReadAllText(seqPath));
+
+        // 2. Block scalar with blank lines
+        var blockPath = Path.Combine(wsDir, "block-ws.md");
+        File.WriteAllText(blockPath, "---\nstatus: |\n  active\n\n  note\nsummary: Block status\n---\n\n## State\nBody.\n");
+        var blockUpdated = await service.UpdateWorkstreamStatusAsync("block-ws", "done", CancellationToken.None);
+        Assert.Equal("done", blockUpdated.Status);
+        Assert.Equal("---\nstatus: done\nsummary: Block status\n---\n\n## State\nBody.\n", File.ReadAllText(blockPath));
+
+        // 3. Quoted status key and indented top-level mapping
+        var quotedPath = Path.Combine(wsDir, "quoted-ws.md");
+        File.WriteAllText(quotedPath, "---\n  \"status\": bogus\n  summary: Quoted key\n---\n\n## State\nBody.\n");
+        var quotedUpdated = await service.UpdateWorkstreamStatusAsync("quoted-ws", "active", CancellationToken.None);
+        Assert.Equal("active", quotedUpdated.Status);
+        Assert.Equal("---\n  status: active\n  summary: Quoted key\n---\n\n## State\nBody.\n", File.ReadAllText(quotedPath));
+
+        // 4. CRLF preserved verbatim + missing status inserted
+        var crlfPath = Path.Combine(wsDir, "crlf-ws.md");
+        File.WriteAllText(crlfPath, "---\r\nsummary: Windows newlines\r\n---\r\n\r\n## State\r\nLine.\r\n");
+        var crlfUpdated = await service.UpdateWorkstreamStatusAsync("crlf-ws", "active", CancellationToken.None);
+        Assert.Equal("active", crlfUpdated.Status);
+        Assert.Equal("---\r\nstatus: active\r\nsummary: Windows newlines\r\n---\r\n\r\n## State\r\nLine.\r\n", File.ReadAllText(crlfPath));
+
+        // 5. Flow-style YAML mapping rejected with ContextInvalid without modifying file
+        var flowPath = Path.Combine(wsDir, "flow-ws.md");
+        const string flowOriginal = "---\n{status: bogus, summary: Flow map}\n---\n\n## State\nBody.\n";
+        File.WriteAllText(flowPath, flowOriginal);
+        var flowError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("flow-ws", "active", CancellationToken.None));
+        Assert.Equal(TacitError.ContextInvalid, flowError.Error);
+        Assert.Equal(flowOriginal, File.ReadAllText(flowPath));
+
+        // 6. Active .git/index.lock refuses the write before touching disk
+        var beforeLock = File.ReadAllText(seqPath);
+        var lockPath = Path.Combine(contextPath, ".git", "index.lock");
+        File.WriteAllText(lockPath, "");
+        try
+        {
+            var lockError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("seq-ws", "active", CancellationToken.None));
+            Assert.Equal(TacitError.GitFailed, lockError.Error);
+            Assert.Equal(beforeLock, File.ReadAllText(seqPath));
+        }
+        finally
+        {
+            File.Delete(lockPath);
+        }
+
+        // 7. A failing git commit rolls back the file on disk and keeps managed blocks consistent
+        var hookPath = Path.Combine(contextPath, ".git", "hooks", "pre-commit");
+        Directory.CreateDirectory(Path.GetDirectoryName(hookPath)!);
+        File.WriteAllText(hookPath, "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hookPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            var commitError = await Assert.ThrowsAsync<TacitException>(() => service.UpdateWorkstreamStatusAsync("seq-ws", "active", CancellationToken.None));
+            Assert.Equal(TacitError.GitFailed, commitError.Error);
+            Assert.Equal(beforeLock, File.ReadAllText(seqPath));
+            Assert.DoesNotContain("- seq-ws:", File.ReadAllText(Path.Combine(_home.PathFor("box-a"), "CLAUDE.md")), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(hookPath);
+        }
+    }
+
+    [Fact]
+    public async Task Start_upgrades_legacy_v2_index_without_touching_capture_database()
+    {
+        var settings = Settings("box-a");
+        Directory.CreateDirectory(Path.Combine(settings.TacitHome, "cache"));
+        Directory.CreateDirectory(Path.Combine(settings.TacitHome, "state"));
+
+        // Seed a legacy schema v2 cache/index.db and a populated state/capture.db before starting TacitService.
+        var indexDb = Path.Combine(settings.TacitHome, "cache", "index.db");
+        using (var legacy = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = indexDb, Pooling = false }.ToString()))
+        {
+            legacy.Open();
+            using var cmd = legacy.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE VIRTUAL TABLE pages_fts USING fts5 (header, body);
+                CREATE TABLE links (source TEXT NOT NULL, target TEXT NOT NULL);
+                CREATE TABLE sources (source TEXT PRIMARY KEY, hash TEXT NOT NULL);
+                INSERT INTO meta (key, value) VALUES ('schema', '2');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var captureDb = Path.Combine(settings.TacitHome, "state", "capture.db");
+        using (var capture = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = captureDb, Pooling = false }.ToString()))
+        {
+            capture.Open();
+            using var cmd = capture.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE marks (client TEXT NOT NULL, source TEXT NOT NULL, output TEXT NOT NULL, cursor TEXT NOT NULL, PRIMARY KEY (client, source));
+                INSERT INTO marks (client, source, output, cursor) VALUES ('claude', '/tmp/s1.jsonl', 'box-a/claude/2026-10/s1.jsonl', 'cursor-42');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var service = Create(settings);
+        service.Start(watch: false);
+        await service.IdleAsync();
+
+        // cache/index.db is now v3 without legacy page/link tables; state/capture.db retains its watermark row untouched.
+        using (var checkIndex = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = indexDb, Pooling = false }.ToString()))
+        {
+            checkIndex.Open();
+            using var schemaCmd = checkIndex.CreateCommand();
+            schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
+            Assert.Equal("3", (string?)schemaCmd.ExecuteScalar());
+            using var legacyTablesCmd = checkIndex.CreateCommand();
+            legacyTablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources')";
+            Assert.Equal(0L, (long)legacyTablesCmd.ExecuteScalar()!);
+        }
+
+        using (var checkCapture = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = captureDb, Pooling = false }.ToString()))
+        {
+            checkCapture.Open();
+            using var markCmd = checkCapture.CreateCommand();
+            markCmd.CommandText = "SELECT cursor FROM marks WHERE client = 'claude' AND source = '/tmp/s1.jsonl'";
+            Assert.Equal("cursor-42", (string?)markCmd.ExecuteScalar());
+        }
+    }
+
+    [Fact]
+    public async Task Moving_workstream_to_pages_refreshes_managed_blocks()
+    {
+        var service = Start("box-a");
+        await service.IdleAsync();
+        var contextPath = Path.Combine(_home.PathFor("box-a"), "context");
+        var wsPath = Path.Combine(contextPath, "workstreams", "moving-ws.md");
+        var pagePath = Path.Combine(contextPath, "pages", "moving-ws.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(wsPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(pagePath)!);
+        File.WriteAllText(wsPath, "---\nstatus: active\nsummary: Moving workstream\n---\n\n## State\nMoving.\n");
+        service.OnFileChanged(wsPath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync();
+
+        var blockPath = Path.Combine(_home.PathFor("box-a"), "CLAUDE.md");
+        Assert.Contains("- moving-ws: Moving workstream", File.ReadAllText(blockPath), StringComparison.Ordinal);
+
+        // Simulate FileSystemWatcher.Renamed delivering OldFullPath (workstreams/) + FullPath (pages/).
+        File.Move(wsPath, pagePath);
+        service.OnFileChanged(wsPath);
+        service.OnFileChanged(pagePath);
+        _home.Clock.Elapse(TacitService.HandEditDelay);
+        await service.IdleAsync();
+
+        Assert.DoesNotContain("moving-ws", File.ReadAllText(blockPath), StringComparison.Ordinal);
+    }
 }

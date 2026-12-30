@@ -1,7 +1,8 @@
-using System.Text.RegularExpressions;
 using TacitContext.Core.Documents;
 using TacitContext.Core.Git;
 using TacitContext.Core.Injection;
+using YamlDotNet.Core.Events;
+using YamlDotNet.RepresentationModel;
 
 namespace TacitContext.Core.Service;
 
@@ -10,7 +11,8 @@ internal sealed partial class TacitService
     /// <summary>
     /// Updates only the frontmatter <c>status</c> of an existing workstream for the Web console.
     /// Runs under the context repository lock, allows repairing a missing or invalid status while preserving all other
-    /// frontmatter lines and body text verbatim, commits, refreshes managed blocks synchronously, and queues a push.
+    /// frontmatter lines, line endings and body text verbatim, validates the rewritten file before writing to disk,
+    /// rolls back if git fails, commits, refreshes managed blocks synchronously, and queues a push.
     /// </summary>
     public async Task<WorkstreamItem> UpdateWorkstreamStatusAsync(string name, string status, CancellationToken cancellationToken)
     {
@@ -44,16 +46,30 @@ internal sealed partial class TacitService
                 && parsed.Problems.All(issue => issue.Kind != "status"))
                 return (new WorkstreamItem(name, trimmedStatus, parsed.Summary), false);
 
-            var updatedText = RewriteFrontMatterStatus(lines, header.BodyStart, trimmedStatus);
-            TextFile.Write(path, updatedText, file.HasBom);
+            var updatedText = RewriteFrontMatterStatus(name, file.Text, lines, header, trimmedStatus);
+            var updated = WorkstreamText.Parse(updatedText);
+            if (updated.Problems.Count > 0 || !string.Equals(updated.Status, trimmedStatus, StringComparison.Ordinal))
+                throw new TacitException(TacitError.ContextInvalid, $"Workstream {name} frontmatter cannot be safely updated in place.");
 
-            var git = new GitCli(_settings.ContextPath);
-            await git.RunAsync(CancellationToken.None, "add", "--", relative);
-            if ((await git.TryRunAsync(CancellationToken.None, "diff", "--cached", "--quiet", "--", relative)).ExitCode != 0)
-                await git.RunAsync(CancellationToken.None, "commit", "--quiet", "-m", $"workstream: {name} status -> {trimmedStatus}", "--", relative);
+            if (await Context.WriteBlockerAsync() is { } blocker)
+                throw new TacitException(TacitError.GitFailed, blocker);
+
+            TextFile.Write(path, updatedText, file.HasBom);
+            try
+            {
+                var git = new GitCli(_settings.ContextPath);
+                await git.RunAsync(CancellationToken.None, "add", "--", relative);
+                if ((await git.TryRunAsync(CancellationToken.None, "diff", "--cached", "--quiet", "--", relative)).ExitCode != 0)
+                    await git.RunAsync(CancellationToken.None, "commit", "--quiet", "-m", $"workstream: {name} status -> {trimmedStatus}", "--", relative);
+            }
+            catch
+            {
+                TextFile.Write(path, file.Text, file.HasBom);
+                await new GitCli(_settings.ContextPath).TryRunAsync(CancellationToken.None, "reset", "--quiet", "HEAD", "--", relative);
+                throw;
+            }
 
             Refresh();
-            var updated = WorkstreamText.Parse(updatedText);
             return (new WorkstreamItem(name, trimmedStatus, updated.Summary), true);
         }, cancellationToken);
 
@@ -62,40 +78,70 @@ internal sealed partial class TacitService
         return item;
     }
 
-    private static string RewriteFrontMatterStatus(string[] lines, int bodyStart, string status)
+    private static string RewriteFrontMatterStatus(string name, string originalText, string[] lines, FrontMatter header, string status)
     {
-        var lineCount = Markdown.LineCount(lines);
-        // Opening '---' is at index 0; closing '---' is at bodyStart - 1.
-        var closeIndex = bodyStart - 1;
-        var output = new List<string>(lineCount + 1) { lines[0] };
-        var replaced = false;
+        var root = header.Root!;
+        if (root.Style != MappingStyle.Block)
+            throw new TacitException(TacitError.ContextInvalid, $"Workstream {name} uses flow-style YAML frontmatter that cannot be edited line-by-line.");
 
-        for (var i = 1; i < closeIndex; i++)
+        var lineCount = Markdown.LineCount(lines);
+        // Opening '---' is at index 0; YAML line L (1-based) maps to lines[L]; closing '---' is at bodyStart - 1.
+        var closeIndex = header.BodyStart - 1;
+        var entries = root.Children
+            .Select(pair => (Key: pair.Key, Value: pair.Value, StartLine: (int)pair.Key.Start.Line))
+            .OrderBy(entry => entry.StartLine)
+            .ToList();
+
+        var statusIndex = entries.FindIndex(entry => entry.Key is YamlScalarNode scalar && string.Equals(scalar.Value, "status", StringComparison.Ordinal));
+        var output = new List<string>(lineCount + 1);
+
+        if (statusIndex >= 0)
         {
-            if (!replaced && StatusKeyLine().IsMatch(lines[i]))
-            {
-                output.Add($"status: {status}");
-                replaced = true;
-                // Skip any indented continuation lines of a multi-line/block status value.
-                while (i + 1 < closeIndex && IsIndentedContinuation(lines[i + 1]))
-                    i++;
-                continue;
-            }
-            output.Add(lines[i]);
+            var statusEntry = entries[statusIndex];
+            var startLine = statusEntry.StartLine;
+            if (startLine < 1 || startLine >= closeIndex)
+                throw new TacitException(TacitError.ContextInvalid, $"Workstream {name} has an unreadable status line.");
+            // Refuse single-line multi-key constructs so replacing this line never touches another key.
+            if (entries.Any(entry => !ReferenceEquals(entry.Key, statusEntry.Key) && entry.StartLine == startLine))
+                throw new TacitException(TacitError.ContextInvalid, $"Workstream {name} frontmatter shares a line with another key.");
+
+            var nextKeyLine = statusIndex + 1 < entries.Count ? entries[statusIndex + 1].StartLine : closeIndex;
+            var valueEnd = statusEntry.Value.End;
+            var rawEndExclusive = (int)valueEnd.Line > startLine && valueEnd.Column == 1
+                ? (int)valueEnd.Line
+                : (int)valueEnd.Line + 1;
+            var endExclusive = Math.Clamp(rawEndExclusive, startLine + 1, Math.Min(nextKeyLine, closeIndex));
+
+            var indent = LeadingIndent(lines[startLine]);
+            for (var i = 0; i < startLine; i++)
+                output.Add(lines[i]);
+            output.Add($"{indent}status: {status}");
+            for (var i = endExclusive; i < lineCount; i++)
+                output.Add(lines[i]);
+        }
+        else
+        {
+            var insertAt = entries.Count > 0 && entries[0].StartLine >= 1 && entries[0].StartLine < closeIndex
+                ? entries[0].StartLine
+                : 1;
+            var indent = entries.Count > 0 && insertAt < closeIndex ? LeadingIndent(lines[insertAt]) : "";
+            for (var i = 0; i < insertAt; i++)
+                output.Add(lines[i]);
+            output.Add($"{indent}status: {status}");
+            for (var i = insertAt; i < lineCount; i++)
+                output.Add(lines[i]);
         }
 
-        if (!replaced)
-            output.Insert(1, $"status: {status}");
-
-        for (var i = closeIndex; i < lineCount; i++)
-            output.Add(lines[i]);
-
-        return string.Join('\n', output) + "\n";
+        var newline = TextFile.NewlineOf(originalText);
+        var hasTrailingNewline = originalText.EndsWith('\n');
+        return string.Join(newline, output) + (hasTrailingNewline ? newline : "");
     }
 
-    private static bool IsIndentedContinuation(string line) =>
-        line.Length > 0 && (line[0] == ' ' || line[0] == '\t');
-
-    [GeneratedRegex(@"^status\s*:")]
-    private static partial Regex StatusKeyLine();
+    private static string LeadingIndent(string line)
+    {
+        var count = 0;
+        while (count < line.Length && (line[count] == ' ' || line[count] == '\t'))
+            count++;
+        return line[..count];
+    }
 }

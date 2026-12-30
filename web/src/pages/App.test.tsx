@@ -192,7 +192,10 @@ function createMockBackend(): MockBackend {
         updated: "2026-11-05",
         lines: 28,
         path: "pages/cache-choice.md",
-        workstreams: [{ name: "my-app", status: "active" }],
+        workstreams: [
+          { name: "my-app", status: "active" },
+          { name: "db-migration", status: "paused" },
+        ],
       },
       {
         slug: "deploy-notes",
@@ -712,6 +715,31 @@ describe("TacitContext Web UI", () => {
     expect(nextPausedRadio.disabled).toBe(false);
   });
 
+  it("shows missing-status badge and lets clicking Active repair a workstream missing frontmatter status", async () => {
+    backend.workstreams.push({
+      name: "broken-ws",
+      status: "active",
+      summary: "Missing status in file",
+    });
+    backend.workstreamDocs["broken-ws"] = {
+      name: "broken-ws",
+      status: "active",
+      summary: "Missing status in file",
+      text: "---\nsummary: Missing status in file\n---\n\n## State\nNeeds status.\n",
+      referencedPages: [],
+    };
+    const user = userEvent.setup();
+    renderAt("/workstreams/broken-ws");
+
+    expect(await screen.findByText("缺少状态")).toBeTruthy();
+    const statusSwitch = screen.getByRole("radiogroup", { name: "状态" });
+    const activeRadio = within(statusSwitch).getByRole("radio", { name: "Active" });
+    expect(activeRadio.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(activeRadio);
+    await waitFor(() => expect(backend.lastPutWorkstream).toEqual({ name: "broken-ws", status: "active" }));
+  });
+
   it("filters pages by workstream and standalone, shows directional links and backlinks, sanitizes links, and handles missing pages", async () => {
     backend.pageDocs["cache-choice"] = {
       ...backend.pageDocs["cache-choice"],
@@ -739,7 +767,16 @@ describe("TacitContext Web UI", () => {
     // Scope filter pills filter by workstream and standalone without duplicating multi-referenced rows
     const scopeGroup = screen.getByRole("group", { name: "主线筛选" });
     const pageList = screen.getByRole("list", { name: "Pages 列表" });
+    expect(within(pageList).getAllByRole("link", { name: /Cache Choice/ })).toHaveLength(1);
+    const cacheRow = within(pageList).getByRole("link", { name: /Cache Choice/ });
+    expect(within(cacheRow).getByText("my-app")).toBeTruthy();
+    expect(within(cacheRow).getByText("db-migration")).toBeTruthy();
+
     await user.click(within(scopeGroup).getByRole("button", { name: "my-app" }));
+    expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
+    expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
+
+    await user.click(within(scopeGroup).getByRole("button", { name: "db-migration" }));
     expect(within(pageList).getByRole("link", { name: /Cache Choice/ })).toBeTruthy();
     expect(within(pageList).queryByRole("link", { name: /Deploy Notes/ })).toBeNull();
 

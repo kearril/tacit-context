@@ -196,10 +196,11 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
     public async Task Interactive_commands_render_icons_headers_progress_and_keep_non_tty_and_json_clean()
     {
         await _cli.InitAsync();
-        CliHarness.Commit(_cli.Context, "pages/cache-guide.md", """
+        const string longSummary = "本地缓存淘汰与超时约定：这是一条超过一百二十列显示宽度的完整摘要文本，用来验证交互终端下 page list 绝不会把 summary 截断成省略号结尾-TAIL-OK";
+        CliHarness.Commit(_cli.Context, "pages/cache-guide.md", $"""
             ---
             title: 缓存配置指南
-            summary: 本地缓存淘汰与超时约定
+            summary: {longSummary}
             updated: 2026-10-15
             ---
 
@@ -258,15 +259,16 @@ public sealed partial class TerminalFormattingTests : IAsyncDisposable
         Assert.DoesNotContain("✓", statusPlain.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("━", statusPlain.Stdout, StringComparison.Ordinal);
 
-        // page list / ws list / raw list: grouped page list with full summary on TTY, compact on non-TTY
-        var pageTty = await _cli.RunAsync(["page", "list"], outColor: true);
+        // page list / ws list / raw list: grouped page list with full summary on narrow TTY (never truncated to …), compact on non-TTY
+        var pageTty = await _cli.RunAsync(["page", "list"], outColor: true, width: 80);
         Assert.Equal(0, pageTty.ExitCode);
         Assert.Contains("\x1b[", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("Standalone (1)", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("cache-guide", pageTty.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("pages/cache-guide.md", pageTty.Stdout, StringComparison.Ordinal);
         Assert.Contains("缓存配置指南", pageTty.Stdout, StringComparison.Ordinal);
-        Assert.Contains("本地缓存淘汰与超时约定", pageTty.Stdout, StringComparison.Ordinal);
+        Assert.Contains(longSummary, pageTty.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("…", pageTty.Stdout, StringComparison.Ordinal);
 
         var wsTty = await _cli.RunAsync(["ws", "list"], outColor: true);
         Assert.Equal(0, wsTty.ExitCode);

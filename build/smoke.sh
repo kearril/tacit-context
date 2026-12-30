@@ -87,20 +87,24 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 echo "tray: $tray_version"
 
-"$tacit" --help | grep -q "page list" || fail "tacit --help did not list page list"
-"$tacit" page --help | grep -q "tacit page list" || fail "tacit page --help did not list page list"
-"$tacit" page --help | grep -q "tacit page show" || fail "tacit page --help did not list page show"
-if "$tacit" page --help | grep -q "page search"; then fail "tacit page --help still mentions page search"; fi
-"$tacit" ws --help | grep -q "tacit ws list" || fail "tacit ws --help did not list ws list"
-"$tacit" ws --help | grep -q "tacit ws show" || fail "tacit ws --help did not list ws show"
-if "$tacit" ws --help | grep -qE "ws (new|update)"; then fail "tacit ws --help still mentions ws new/update"; fi
-"$tacit" docs how-to-use | grep -q "How to Use" || fail "tacit docs how-to-use did not print the usage guide"
+help_out=$("$tacit" --help)
+case "$help_out" in *"page list"*) ;; *) fail "tacit --help did not list page list" ;; esac
+page_help=$("$tacit" page --help)
+case "$page_help" in *"tacit page list"*) ;; *) fail "tacit page --help did not list page list" ;; esac
+case "$page_help" in *"tacit page show"*) ;; *) fail "tacit page --help did not list page show" ;; esac
+case "$page_help" in *"page search"*) fail "tacit page --help still mentions page search" ;; esac
+ws_help=$("$tacit" ws --help)
+case "$ws_help" in *"tacit ws list"*) ;; *) fail "tacit ws --help did not list ws list" ;; esac
+case "$ws_help" in *"tacit ws show"*) ;; *) fail "tacit ws --help did not list ws show" ;; esac
+case "$ws_help" in *"ws new"*|*"ws update"*) fail "tacit ws --help still mentions ws new/update" ;; esac
+docs_use=$("$tacit" docs how-to-use)
+case "$docs_use" in *"How to Use"*) ;; *) fail "tacit docs how-to-use did not print the usage guide" ;; esac
 docs_search=$("$tacit" docs how-to-search)
-printf '%s\n' "$docs_search" | grep -q "tacit page list" || fail "tacit docs how-to-search did not print the search reference"
-if printf '%s\n' "$docs_search" | grep -q "tacit page search"; then fail "tacit docs how-to-search still mentions tacit page search"; fi
+case "$docs_search" in *"tacit page list"*) ;; *) fail "tacit docs how-to-search did not print the search reference" ;; esac
+case "$docs_search" in *"tacit page search"*) fail "tacit docs how-to-search still mentions tacit page search" ;; esac
 docs_write=$("$tacit" docs how-to-write)
-printf '%s\n' "$docs_write" | grep -q 'workstreams/<name>.md' || fail "tacit docs how-to-write did not print the write reference"
-if printf '%s\n' "$docs_write" | grep -q "tacit ws update"; then fail "tacit docs how-to-write still mentions tacit ws update"; fi
+case "$docs_write" in *'workstreams/<name>.md'*) ;; *) fail "tacit docs how-to-write did not print the write reference" ;; esac
+case "$docs_write" in *"tacit ws update"*) fail "tacit docs how-to-write still mentions tacit ws update" ;; esac
 "$tacit" init > /dev/null || fail "tacit init exited with $?"
 for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"

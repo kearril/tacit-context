@@ -93,7 +93,9 @@ public sealed class CliTests : IAsyncLifetime
             ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache. See [[older]] and [[missing]].\n"),
             ("pages/undated.md", "---\ntitle: \"\"\nsummary: No date yet\n---\n\nLine 1.\nLine 2.\n"),
             ("workstreams/active-ws.md", "---\nstatus: active\nsummary: Active work\n---\n\n## References\n- [[newer]]\n- [[older]]\n"),
-            ("workstreams/paused-ws.md", "---\nstatus: paused\nsummary: Paused work\n---\n\n## State\nNo pages yet.\n"),
+            ("workstreams/beta-ws.md", "---\nstatus: active\nsummary: Second active work\n---\n\n## References\n- [[newer]]\n"),
+            ("workstreams/paused-empty.md", "---\nstatus: paused\nsummary: Empty paused work\n---\n\n## State\nNo pages yet.\n"),
+            ("workstreams/paused-ws.md", "---\nstatus: paused\nsummary: Paused work\n---\n\n## References\n- [[older]]\n"),
             ("workstreams/done-ws.md", "---\nstatus: done\nsummary: Done work\n---\n\n## References\n- [[older]]\n"));
         CliHarness.Commit(_cli.Raw, "workstation/claude/2026-10/s1.jsonl",
             """{"ts":"2026-10-30T09:00:00Z","role":"user","text":"RawOnlyKeyword appears only in transcripts."}""" + "\n");
@@ -113,9 +115,15 @@ public sealed class CliTests : IAsyncLifetime
                 "  newer  2026-10-15  Newer Cache — Valkey setup",
                 "  older  2026-01-01  Older Note — Earlier guide",
                 "",
+                "beta-ws (active, 1)",
+                "  newer  2026-10-15  Newer Cache — Valkey setup",
+                "",
                 "Standalone (2)",
                 "  alpha    2026-01-01  Alpha Note",
                 "  undated  -           undated — No date yet",
+                "",
+                "paused-ws (paused, 1)",
+                "  older  2026-01-01  Older Note — Earlier guide",
                 "",
                 "done-ws (done, 1)",
                 "  older  2026-01-01  Older Note — Earlier guide",
@@ -132,7 +140,7 @@ public sealed class CliTests : IAsyncLifetime
             ],
             byWs.Stdout.TrimEnd().Split('\n'));
 
-        var emptyWs = await _cli.RunAsync("page", "list", "--ws", "paused-ws");
+        var emptyWs = await _cli.RunAsync("page", "list", "--ws", "paused-empty");
         Assert.Equal(0, emptyWs.ExitCode);
         Assert.Equal("No pages.", emptyWs.Stdout.Trim());
 
@@ -160,7 +168,7 @@ public sealed class CliTests : IAsyncLifetime
         var jsonPages = JsonNode.Parse(jsonList.Stdout)!["pages"]!.AsArray();
         Assert.Equal(4, jsonPages.Count);
         Assert.Equal(7, jsonPages[0]!["lines"]!.GetValue<int>());
-        Assert.Equal(["active-ws", "done-ws"], jsonPages[2]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
+        Assert.Equal(["active-ws", "paused-ws", "done-ws"], jsonPages[2]!["workstreams"]!.AsArray().Select(w => w!["name"]!.GetValue<string>()));
 
         var rawSearch = await _cli.RunAsync("raw", "search", "RawOnlyKeyword");
         Assert.Equal(0, rawSearch.ExitCode);
@@ -176,12 +184,13 @@ public sealed class CliTests : IAsyncLifetime
     {
         CliHarness.CommitAll(_cli.Context,
             ("pages/older.md", "---\ntitle: Older Note\nsummary: Earlier guide\nupdated: 2026-01-01\n---\n\nOld details.\n"),
-            ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache.\nSee [[older]], [[newer]] and [[missing]].\n"),
+            ("pages/middle.md", "---\ntitle: Middle Note\nsummary: Both links and backlinks\nupdated: 2026-05-01\n---\n\n# Middle Note\nLinks [[older]] and ignores `[[empty]]`.\n"),
+            ("pages/newer.md", "---\ntitle: Newer Cache\nsummary: Valkey setup\nupdated: 2026-10-15\n---\n\nUse Valkey for the session cache.\nSee [[older]], [[middle]], [[newer]] and [[missing]].\n"),
             ("pages/plain.md", "No frontmatter here.\n"),
             ("pages/broken.md", "---\ntitle: [unclosed\n---\n\nBroken header body.\n"),
             ("pages/empty.md", "---\ntitle: Empty\nsummary: Empty page\nupdated: 2026-10-15\n---\n\n"),
             ("pages/spaced.md", "---\ntitle: Spaced\nsummary: Spaced lines\nupdated: 2026-10-15\n---\n\nLine one  \nLine two.\n"),
-            ("workstreams/app.md", "---\nstatus: active\nsummary: App work\n---\n\n## State\nUsing [[older]].\n"));
+            ("workstreams/app.md", "---\nstatus: active\nsummary: App work\n---\n\n## State\nUsing [[older]] and [[middle]].\n"));
         await _cli.StartServiceAsync();
 
         var expectedNewer =
@@ -189,9 +198,10 @@ public sealed class CliTests : IAsyncLifetime
             + "Updated: 2026-10-15\n"
             + "Summary: Valkey setup\n\n"
             + "Use Valkey for the session cache.\n"
-            + "See [[older]], [[newer]] and [[missing]].\n\n"
+            + "See [[older]], [[middle]], [[newer]] and [[missing]].\n\n"
             + "--- Links ---\n"
-            + "- older: Older Note — Earlier guide";
+            + "- older: Older Note — Earlier guide\n"
+            + "- middle: Middle Note — Both links and backlinks";
         foreach (var input in new[] { "newer", "newer.md", "pages/newer.md" })
         {
             var shown = await _cli.RunAsync("page", "show", input);
@@ -202,13 +212,30 @@ public sealed class CliTests : IAsyncLifetime
             Assert.DoesNotContain("--- Referenced by ---", shown.Stdout, StringComparison.Ordinal);
         }
 
+        // Page with both Links and Referenced by has a single blank line between sections, and keeps a leading '# Title' in body verbatim.
+        var middleShown = await _cli.RunAsync("page", "show", "middle");
+        Assert.Equal(0, middleShown.ExitCode);
+        Assert.Equal(
+            "# Middle Note\n"
+            + "Updated: 2026-05-01\n"
+            + "Summary: Both links and backlinks\n\n"
+            + "# Middle Note\n"
+            + "Links [[older]] and ignores `[[empty]]`.\n\n"
+            + "--- Links ---\n"
+            + "- older: Older Note — Earlier guide\n\n"
+            + "--- Referenced by ---\n"
+            + "- ws: app (active) — App work\n"
+            + "- page: newer: Newer Cache — Valkey setup",
+            middleShown.Stdout.TrimEnd('\r', '\n'));
+
         var olderShown = await _cli.RunAsync("page", "show", "older");
         Assert.Equal(0, olderShown.ExitCode);
         Assert.DoesNotContain("--- Links ---", olderShown.Stdout, StringComparison.Ordinal);
         Assert.Contains(
             "--- Referenced by ---\n"
             + "- ws: app (active) — App work\n"
-            + "- page: newer: Newer Cache — Valkey setup",
+            + "- page: newer: Newer Cache — Valkey setup\n"
+            + "- page: middle: Middle Note — Both links and backlinks",
             olderShown.Stdout,
             StringComparison.Ordinal);
 
@@ -235,7 +262,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal("Newer Cache", document["title"]!.GetValue<string>());
         Assert.Equal("Valkey setup", document["summary"]!.GetValue<string>());
         Assert.Equal("2026-10-15", document["updated"]!.GetValue<string>());
-        Assert.Equal(["older"], document["links"]!.AsArray().Select(item => item!["slug"]!.GetValue<string>()));
+        Assert.Equal(["older", "middle"], document["links"]!.AsArray().Select(item => item!["slug"]!.GetValue<string>()));
         Assert.Contains("title: Newer Cache", document["text"]!.GetValue<string>(), StringComparison.Ordinal);
 
         var missing = await _cli.RunAsync("page", "show", "missing");
@@ -593,7 +620,8 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(1, statusNode["context"]!["activeWorkstreams"]!.GetValue<int>());
         Assert.Equal(2, statusNode["context"]!["totalWorkstreams"]!.GetValue<int>());
         Assert.Equal(0, statusNode["context"]!["totalTranscripts"]!.GetValue<int>());
-        Assert.True(statusNode["context"]!["embeddedChunks"]!.GetValue<int>() <= statusNode["context"]!["totalChunks"]!.GetValue<int>());
+        Assert.Equal(0, statusNode["context"]!["totalChunks"]!.GetValue<int>());
+        Assert.Equal(0, statusNode["context"]!["embeddedChunks"]!.GetValue<int>());
 
         // Touch config.yaml to verify Notices points to `tacit restart`.
         File.AppendAllText(Path.Combine(_cli.Home.TacitHome, "config.yaml"), "\n# changed\n");

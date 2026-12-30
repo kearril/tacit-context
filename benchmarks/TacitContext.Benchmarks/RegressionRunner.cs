@@ -142,7 +142,7 @@ internal static partial class RegressionRunner
         IReadOnlyList<RegressionQuery> Queries,
         IReadOnlyList<RawFindQuery> FindQueries,
         Func<RegressionQuery, string> HaystackOf,
-        Action<RegressionQuery, string> Fill);
+        Action<RegressionQuery?, string> Fill);
 
     public static async Task<int> RunAsync(RegressionOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
@@ -190,7 +190,7 @@ internal static partial class RegressionRunner
                 questions.Select(question => question.Query).ToList(),
                 [],
                 query => query.Id,
-                (query, root) => WriteHaystack(byId[query.Id].Haystack, root)));
+                (query, root) => WriteHaystack(byId[query!.Id].Haystack, root)));
         }
         if (options.Datasets.Contains(Locomo))
         {
@@ -211,7 +211,7 @@ internal static partial class RegressionRunner
                 conversations.SelectMany(conversation => conversation.Queries).ToList(),
                 [],
                 query => conversationOf[query.Id].Id,
-                (query, root) => WriteHaystack(conversationOf[query.Id].Haystack, root)));
+                (query, root) => WriteHaystack(conversationOf[query!.Id].Haystack, root)));
         }
 
         using var models = new BenchmarkModelClient(options.Embedding, options.Decision, options.CacheDir, options.NoCache);
@@ -235,7 +235,8 @@ internal static partial class RegressionRunner
         foreach (var run in runs)
         {
             var findSuffix = run.FindQueries.Count > 0 ? $" + {run.FindQueries.Count} raw-find queries" : "";
-            output.WriteLine($"=== {run.Name}: {run.Queries.Count} queries{findSuffix} over {run.Queries.Select(run.HaystackOf).Distinct().Count()} haystacks ===");
+            var haystacks = run.Queries.Count > 0 ? run.Queries.Select(run.HaystackOf).Distinct().Count() : (run.FindQueries.Count > 0 ? 1 : 0);
+            output.WriteLine($"=== {run.Name}: {run.Queries.Count} queries{findSuffix} over {haystacks} haystacks ===");
             datasets.Add(await RunDatasetAsync(run, options, embed, decide, output, cancellationToken));
         }
 
@@ -346,8 +347,17 @@ internal static partial class RegressionRunner
                     output.WriteLine($"  searched {i + 1}/{run.Queries.Count}");
             }
 
-            if (run.FindQueries.Count > 0 && index is not null)
+            if (run.FindQueries.Count > 0)
+            {
+                if (index is null)
+                {
+                    BenchmarkPaths.TryDeleteDirectory(root);
+                    run.Fill(null, root);
+                    index = new RawIndex(Path.Combine(root, "cache", "index.db"), Path.Combine(root, "raw"), options.Embedding.Model);
+                    index.Sync();
+                }
                 rawFindReport = RunRawFindQueries(index, run.FindQueries);
+            }
         }
         finally
         {

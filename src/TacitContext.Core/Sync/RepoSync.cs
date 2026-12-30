@@ -81,6 +81,19 @@ internal sealed class RepoSync(
             return await write();
         }, cancellationToken);
 
+    /// <summary>
+    /// Returns a reason why git writes must not run right now (an active index.lock or unfinished rebase/merge), or
+    /// null when the working tree is ready for a commit. Call under <see cref="WriteAsync{T}"/>.
+    /// </summary>
+    public async Task<string?> WriteBlockerAsync()
+    {
+        if (await IndexLockExistsAsync())
+            return $"A git index.lock file is present in {repoPath}: wait for git to finish or remove the stale lock, then retry.";
+        if (await OperationInProgressAsync())
+            return $"A git rebase or merge is in progress in {repoPath}: finish or abort it with git, then retry.";
+        return null;
+    }
+
     private async Task<T> LockedAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
     {
         await _lock.WaitAsync(cancellationToken);

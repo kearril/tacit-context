@@ -314,7 +314,11 @@ internal sealed partial class TacitService : IAsyncDisposable
             watcher.Changed += changed;
             watcher.Created += changed;
             watcher.Deleted += changed;
-            watcher.Renamed += (_, e) => OnFileChanged(e.FullPath);
+            watcher.Renamed += (_, e) =>
+            {
+                OnFileChanged(e.OldFullPath);
+                OnFileChanged(e.FullPath);
+            };
             watcher.Error += (_, _) =>
             {
                 Volatile.Write(ref _needsBlockRefresh, 1);
