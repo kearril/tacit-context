@@ -13,7 +13,7 @@ flowchart LR
     Cli -->|HTTP /api| Host
     Cli -->|离线命令| Core["TacitContext.Core"]
     Host --> Core
-    Core --> ContextRepo & RawRepo[("raw/")] & Db[("cache/index.db (raw/)")]
+    Core --> ContextRepo & RawRepo[("raw/")] & Db[("cache/index.db + vectors.db (raw/)")]
 ```
 
 | 程序集 | 职责与可见性 | 依赖 |
@@ -42,7 +42,8 @@ flowchart LR
 
 ### 托盘伴生外壳（`tray/`）
 - 独立 Rust crate（包名与二进制名 `tacit-tray`，MSRV >= 1.90），`Cargo.toml` / `Cargo.lock` 收纳在 `tray/` 目录内，不建根目录 workspace。
-- 严格面向公开回环 HTTP 契约（`/api/status`、`/api/shutdown`、`/api/update-check`）与 `tacit` CLI 通信，不直接读写 `cache/index.db` 或 `state/capture.db`。
+- 严格面向公开回环 HTTP 契约（`/api/status`、`/api/shutdown`、`/api/update-check`）与 `tacit` CLI 通信，不直接读写 `cache/index.db`、`cache/vectors.db` 或 `state/capture.db`。
+- Windows 资源与高 DPI：`tray/build.rs` 通过 `rc.exe` 一并嵌入应用图标与 `tray/assets/tacit-tray.manifest`（`PerMonitorV2`）并向链接器传入 `/MANIFEST:NO`，进程入口通过 `GetModuleHandleW` + `GetProcAddress` 动态调用 `SetProcessDpiAwarenessContext` 兜底；CI 与 `build/smoke.sh` 通过 `build/verify-tray-pe.py` 解析 PE Resource Directory 与 Import Directory 校验清单内嵌与零静态导入。
 - 依赖与特性收口：`tray-icon` 关闭默认特性并在 Linux 仅启用纯 Rust `ksni`（复用其 `tray_icon::menu` re-export，避免拉入 GTK/AppIndicator）；`ureq` 关闭默认 TLS 特性仅做回环 HTTP；所有传递依赖须通过 `build/package.sh` 的宽松许可白名单并附带许可全文。
 - 常用开发命令：`just tray-check`（`cargo fmt --check` + `cargo clippy --all-targets -- -D warnings` + `cargo test`）、`just tray-dev`（连接 `.dev/home` 18990 调试，不触碰真实 `~/.tacit`）。
 
@@ -66,7 +67,8 @@ flowchart LR
 
 | 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
 | :--- | :--- | :--- | :--- |
-| **派生索引 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`SchemaVersion`) | `"3"` | 变更 `cache/index.db` 表结构、回合切块/三栏索引格式或元数据列时递增；启动比对不符会自动删库重建（不触碰 `state/capture.db`） |
+| **派生索引 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`SchemaVersion`) | `"4"` | 变更 `cache/index.db` 表结构、回合切块、四栏索引或 `raw_fts_vocab` 时递增；启动比对不符仅重建 `cache/index.db`（保留 `cache/vectors.db` 与 `state/capture.db`） |
+| **向量缓存 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`VectorsSchemaVersion`) | `"1"` | 变更 `cache/vectors.db` 表结构或元数据键时递增；启动比对不符仅重建 `cache/vectors.db`（保留 `cache/index.db` 与 `state/capture.db`） |
 | **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 

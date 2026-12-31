@@ -25,7 +25,10 @@ internal sealed partial class RawSearch
         if (item.Project is { Length: > 0 } project)
             meta.Add(project);
         var title = item.Title is { Length: > 0 } t ? $" {t}" : "";
-        var body = FormatOptionChunkText(item.ChunkText, item.ToolText);
+        var fullChunkText = item.ContextPrefix is { Length: > 0 } prefix
+            ? prefix + "\n" + item.ChunkText
+            : item.ChunkText;
+        var body = FormatOptionChunkText(fullChunkText, item.ToolText);
         return $"[raw {string.Join(" | ", meta)}]{title}\n{body}";
     }
 
@@ -266,14 +269,14 @@ internal sealed partial class RawSearch
 
         var hasHeader = !string.IsNullOrWhiteSpace(headerText);
         var hasDialogue = !string.IsNullOrWhiteSpace(dialogueText);
-        var headerTokens = hasHeader ? IndexText.ExtractUnicode61Tokens(headerText!) : [];
-        var dialogueTokens = hasDialogue ? IndexText.ExtractUnicode61Tokens(dialogueText) : [];
+        var headerTokens = hasHeader ? IndexText.TokenizeForLexicalMatch(headerText!) : [];
+        var dialogueTokens = hasDialogue ? IndexText.TokenizeForLexicalMatch(dialogueText) : [];
 
-        var missingFromBody = new List<int>();
+        var missingFromBody = new HashSet<int>();
         for (var i = 0; i < clauses.Count; i++)
         {
-            var inHeader = hasHeader && ClauseMatchesText(clauses[i], headerText!, headerTokens);
-            var inDialogue = hasDialogue && ClauseMatchesText(clauses[i], dialogueText, dialogueTokens);
+            var inHeader = hasHeader && IndexText.ClauseMatches(headerTokens, clauses[i]);
+            var inDialogue = hasDialogue && IndexText.ClauseMatches(dialogueTokens, clauses[i]);
             if (!inHeader && !inDialogue)
                 missingFromBody.Add(i);
         }
@@ -288,14 +291,14 @@ internal sealed partial class RawSearch
             var line = rawLine.Trim();
             if (line.Length == 0)
                 continue;
-            var lineTokens = IndexText.ExtractUnicode61Tokens(line);
+            var lineTokens = IndexText.TokenizeForLexicalMatch(line);
             var matchedMissing = 0;
             var matchedClauses = 0;
             var exactMatches = 0;
             for (var i = 0; i < clauses.Count; i++)
             {
                 var clause = clauses[i];
-                if (!ClauseMatchesText(clause, line, lineTokens))
+                if (!IndexText.ClauseMatches(lineTokens, clause))
                     continue;
                 matchedClauses++;
                 if (missingFromBody.Contains(i))
@@ -320,70 +323,6 @@ internal sealed partial class RawSearch
         }
 
         return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
-    }
-
-    private static bool ClauseMatchesText(FindClause clause, string line, IReadOnlyList<string> lineTokens)
-    {
-        if (clause.BodyTerms.Count == 0)
-            return false;
-
-        // Single phrases with multiple non-CJK tokens must match consecutively.
-        if (clause.IsSinglePhrase && clause.BodyTerms.Count > 1 && clause.BodyTerms.All(t => !t.Any(IndexText.IsCjk)))
-            return ContainsConsecutiveTokens(lineTokens, clause.BodyTerms, trailingPrefix: clause.IsTrailingPrefix);
-
-        for (var i = 0; i < clause.BodyTerms.Count; i++)
-        {
-            var term = clause.BodyTerms[i];
-            if (term.Any(IndexText.IsCjk))
-            {
-                if (!line.Contains(term, StringComparison.OrdinalIgnoreCase))
-                    return false;
-                continue;
-            }
-
-            var allowPrefix = clause.IsTrailingPrefix && i == clause.BodyTerms.Count - 1;
-            var found = false;
-            for (var j = 0; j < lineTokens.Count; j++)
-            {
-                if (allowPrefix
-                    ? lineTokens[j].StartsWith(term, StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[j].Equals(term, StringComparison.OrdinalIgnoreCase))
-                {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool ContainsConsecutiveTokens(IReadOnlyList<string> lineTokens, IReadOnlyList<string> phraseTokens, bool trailingPrefix)
-    {
-        var count = phraseTokens.Count;
-        if (count == 0 || lineTokens.Count < count)
-            return false;
-        for (var start = 0; start <= lineTokens.Count - count; start++)
-        {
-            var matched = true;
-            for (var k = 0; k < count; k++)
-            {
-                var allowPrefix = trailingPrefix && k == count - 1;
-                var ok = allowPrefix
-                    ? lineTokens[start + k].StartsWith(phraseTokens[k], StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[start + k].Equals(phraseTokens[k], StringComparison.OrdinalIgnoreCase);
-                if (!ok)
-                {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched)
-                return true;
-        }
-        return false;
     }
 
     [GeneratedRegex(@"^\[\d+ tools?\]$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]

@@ -19,7 +19,9 @@ public sealed class RawNavigationTests : IDisposable
         var migrat = IndexText.ForFind("migrat*");
         Assert.NotNull(migrat);
         Assert.Equal("\"migrat\"*", migrat.FtsMatch);
-        Assert.Contains("migrat", migrat.Clauses[0].BodyTerms);
+        var phrase = Assert.Single(migrat.Clauses[0].MatchPhrases);
+        Assert.Equal(["migrat"], phrase.Tokens);
+        Assert.True(phrase.TrailingPrefix);
         Assert.Contains("migrat", migrat.Clauses[0].ExcerptTerms);
         Assert.DoesNotContain("migrat*", migrat.Clauses[0].ExcerptTerms);
 
@@ -204,8 +206,8 @@ public sealed class RawNavigationTests : IDisposable
         var locateEmpty = search.LocateRaw(sessionId, "nonexistent_token_xyz");
         Assert.Empty(locateEmpty.Items);
         Assert.NotNull(locateEmpty.Session);
-        Assert.Equal(RawSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
-        Assert.StartsWith(RawSearch.NoMatchingChunks + "\n", locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.Equal(RawSearch.NoMatchingTurns, locateEmpty.EmptyMessage);
+        Assert.StartsWith(RawSearch.NoMatchingTurns + "\n", locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("SQLite lock diagnosis", locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain(RawSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("<id>", locateEmpty.Render(), StringComparison.Ordinal);
@@ -481,6 +483,9 @@ public sealed class RawNavigationTests : IDisposable
         var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var hit = Assert.Single(search.LocateRaw(blankId, "Needle").Items);
         Assert.Equal(3, hit.LineFrom);
-        Assert.Equal(4, hit.LineTo);
+        Assert.Equal(3, hit.LineTo);
+        var spanHit = Assert.Single(search.LocateRaw(blankId, "Needle Reply").Items);
+        Assert.Equal(3, spanHit.LineFrom);
+        Assert.Equal(4, spanHit.LineTo);
     }
 }

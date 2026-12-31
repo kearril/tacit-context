@@ -58,7 +58,7 @@ internal static class CliHelp
             ("raw find <query> [filters...] [--any]", "Cross-session FTS5 lookup"),
             ("raw list [filters...]", "List recent sessions"),
             ("raw outline <id> [--full]", "Turn-by-turn session map"),
-            ("raw locate <id> <query> [--any] [--sort]", "In-session FTS5 lookup"),
+            ("raw locate <id> <query> [--any] [--sort]", "In-session turn lookup"),
             ("raw show <id>[#Lfrom-to] [--tail] [--around]", "Print transcript dialogue"),
             ("raw scan [--client] [--force] [...]", "Scan and capture sessions"),
             ("raw clear [<id>|--client] --yes", "Clear local transcripts"),
@@ -236,7 +236,7 @@ internal static class CliHelp
             Notes:
             [
                 "Unquoted ASCII alphanumeric tokens of length >= 2 ending in * match prefixes (e.g. migrat*); regex and boolean operators (AND, OR, NOT) are not supported.",
-                "When a card shows `+N more in session`, run `tacit raw locate <id> \"<query>\"` to list every matching chunk inside that session.",
+                "When a card shows `+N more in session`, run `tacit raw locate <id> \"<query>\"` to list every matching turn inside that session.",
                 "When a match hits a tool summary, cards show `Tool: ...` inline. Run `tacit raw show <id>#L<from>-<to> --tools` to inspect full tool runs.",
             ],
             RequiresArguments: true),
@@ -283,17 +283,17 @@ internal static class CliHelp
 
         new(
             "raw locate",
-            "In-session FTS5 chunk lookup",
-            "Find all matching chunks inside one captured transcript using FTS5 without deduplication. Sorted in line order by default, or by BM25 with --sort relevance.",
+            "In-session turn lookup",
+            "Find all matching turns inside one captured transcript directly from its JSONL file (excluding synthetic chunk prefixes and session headers). Sorted in line order by default, or by local BM25 with --sort relevance.",
             "tacit raw locate <id> <query> [options]",
             [
                 new("<id>", "Transcript short id (raw:<hash8>) or full canonical id (no #L range)"),
                 new("<query>", "Space-separated keywords, prefix* wildcards or double-quoted phrases"),
             ],
             [
-                new("--limit", "<n>", "Maximum number of chunks to return", Default: "10"),
-                new("--any", null, "Match chunks containing any term (OR) instead of all terms (AND)"),
-                new("--sort", "<mode>", "Sort matching chunks: lines or relevance", Default: "lines"),
+                new("--limit", "<n>", "Maximum number of turns to return", Default: "10"),
+                new("--any", null, "Match turns containing any term (OR) instead of all terms (AND)"),
+                new("--sort", "<mode>", "Sort matching turns: lines or relevance", Default: "lines"),
                 JsonOption,
             ],
             [
@@ -562,7 +562,7 @@ internal static class CliHelp
         new(
             "reindex",
             "Rebuild the local search index",
-            "Drop and rebuild cache/index.db from raw/; vectors follow in the background.",
+            "Drop and rebuild cache/index.db and cache/vectors.db from raw/; vectors follow in the background.",
             "tacit reindex [options]",
             [],
             [JsonOption],

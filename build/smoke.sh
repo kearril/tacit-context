@@ -18,8 +18,11 @@ if [ $# -lt 1 ] || [ $# -gt 2 ]; then
     echo "usage: build/smoke.sh <publish-dir> [<expected-version>]" >&2
     exit 2
 fi
+script_dir=$(cd "$(dirname "$0")" && pwd)
 publish=$(cd "$1" && pwd)
 expected=${2:-}
+python=python3
+command -v python3 > /dev/null || python=python
 
 windows=false
 if command -v cygpath > /dev/null; then windows=true; fi
@@ -85,6 +88,9 @@ tray_version=$("$tray" --version | tr -d '\r') || fail "tacit-tray --version exi
 if [ "$(uname -s)" = "Darwin" ]; then
     codesign -v "$tray" || fail "codesign verification failed for $tray"
 fi
+if $windows; then
+    "$python" "$script_dir/verify-tray-pe.py" "$tray" || fail "PE manifest/import verification failed for $tray"
+fi
 echo "tray: $tray_version"
 
 help_out=$("$tacit" --help)
@@ -109,9 +115,6 @@ case "$docs_write" in *"tacit ws update"*) fail "tacit docs how-to-write still m
 for folder in context/.git raw/.git cache state logs; do
     [ -e "$tacit_home/$folder" ] || fail "tacit init made no $folder"
 done
-
-python=python3
-command -v python3 > /dev/null || python=python
 
 # Let the OS pick an unused loopback port; curl connect-refused timing varies across platforms (notably Windows).
 free_port() {

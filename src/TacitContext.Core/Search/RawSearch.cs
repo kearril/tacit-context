@@ -62,7 +62,8 @@ internal sealed record RawSearchItem(
     string? ShortId = null,
     string? MatchedTool = null,
     RawLineRange? SecondaryRange = null,
-    string? ToolText = null);
+    string? ToolText = null,
+    string? ContextPrefix = null);
 
 internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
@@ -130,8 +131,9 @@ internal sealed record RawSearchAnswer(
 
 /// <summary>
 /// Search pipeline for raw transcripts: SQL pre-filtering with full semantic search (<see cref="SearchRawAsync"/>),
-/// zero-model cross-session lexical lookup (<see cref="FindRaw"/>), and single-session chunk lookup (<see cref="LocateRaw"/>).
-/// Pool/merge/tool helpers live in <c>RawSearch.Pool.cs</c>; snippet excerpting lives in <c>RawSearch.Excerpt.cs</c>.
+/// zero-model cross-session lexical lookup (<see cref="FindRaw"/>), and direct single-session turn lookup (<see cref="LocateRaw"/>).
+/// Pool/merge/tool helpers live in <c>RawSearch.Pool.cs</c>; snippet excerpting lives in <c>RawSearch.Excerpt.cs</c>;
+/// single-session JSONL turn scanning lives in <c>RawSearch.Locate.cs</c>.
 /// </summary>
 internal sealed partial class RawSearch(
     RawIndex index,
@@ -151,7 +153,7 @@ internal sealed partial class RawSearch(
 
     public const string NoContext = "No relevant context.";
     public const string NoMatchingTranscripts = "No matching transcripts.";
-    public const string NoMatchingChunks = "No matching chunks in this transcript.";
+    public const string NoMatchingTurns = "No matching turns in this transcript.";
     public const string FindNoIndexableTermsHint = "Hint: no indexable keywords in query. Try plain words or 'tacit raw search'.";
     public const string FindZeroMatchesAndHint = "Hint: raw find matches exact terms in one chunk (AND). Try 'tacit raw search' for natural-language queries, fewer keywords, or --any.";
     public const string FindZeroMatchesAnyHint = "Hint: raw find matches exact terms only. Try 'tacit raw search' for natural-language queries, or broader keywords.";
@@ -161,7 +163,7 @@ internal sealed partial class RawSearch(
         $"Hint: no indexable keywords in query. Try plain words or 'tacit raw outline {handle}'.";
 
     public static string FormatLocateZeroMatchesAndHint(string handle) =>
-        $"Hint: raw locate matches exact terms in one chunk (AND). Try fewer keywords, --any, or 'tacit raw outline {handle}'.";
+        $"Hint: raw locate matches exact terms in one turn (AND). Try fewer keywords, --any, or 'tacit raw outline {handle}'.";
 
     public static string FormatLocateZeroMatchesAnyHint(string handle) =>
         $"Hint: raw locate matches exact terms only. Try broader keywords or 'tacit raw outline {handle}'.";
@@ -256,7 +258,10 @@ internal sealed partial class RawSearch(
         if (pool.Count == 0)
             return new RawSearchAnswer([], 0, notes);
 
-        var items = DescribeRaw(pool, query, findClauses: null);
+        var lookupTerms = ExtractVocabLookupTerms(query);
+        var (totalChunks, docFreqs) = index.GetDialogueDocumentFrequencies(lookupTerms);
+        var idfContext = totalChunks > 0 ? new ExcerptIdfContext(totalChunks, docFreqs) : null;
+        var items = DescribeRaw(pool, query, findClauses: null, idfContext);
         IReadOnlyDictionary<string, double>? probabilities = null;
         if (!hasDecision)
         {
@@ -375,57 +380,7 @@ internal sealed partial class RawSearch(
         if (hits.Count == 0)
             return new RawSearchAnswer([], 0, [any ? FindZeroMatchesAnyHint : FindZeroMatchesAndHint], NoMatchingTranscripts);
 
-        return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingTranscripts);
-    }
-
-    /// <summary>Zero-model lexical chunk lookup inside a single transcript, sorted by line order or BM25 relevance.</summary>
-    public RawSearchAnswer LocateRaw(string id, string query, int limit = DefaultFindLimit, bool any = false, string? sort = null)
-    {
-        if (ValidateQuery(query, limit) is { } problem)
-            throw new ArgumentException(problem, nameof(query));
-        if (!TryParseLocateSort(sort, out var parsedSort, out var sortError))
-            throw new TacitException(TacitError.RequestInvalid, sortError!);
-        if (!RawIndex.TryParseRawTarget(id, allowLineRange: false, out var target, out var sessionError, "Transcript locate"))
-            throw new TacitException(TacitError.RequestInvalid, sessionError);
-
-        var resolution = index.ResolveRawId(target.BareId, _time.LocalTimeZone);
-        var resolvedSession = resolution.Kind switch
-        {
-            RawIdResolutionKind.Found => index.RawSessionExists(resolution.CanonicalId!)
-                ? resolution.CanonicalId!
-                : throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
-            RawIdResolutionKind.NotFound => throw new TacitException(TacitError.ContextNotFound, $"There is no transcript {id}."),
-            RawIdResolutionKind.Ambiguous => throw new TacitException(TacitError.RawIdAmbiguous, RawIndex.FormatAmbiguousIdMessage(id, resolution.Candidates!)),
-            _ => throw new TacitException(TacitError.RequestInvalid, $"\"{id}\" is not a valid transcript id."),
-        };
-
-        var sessionHeader = BuildSessionHeader(resolvedSession);
-        var handle = FormatSessionHandle(sessionHeader.Source, sessionHeader.ShortId);
-
-        var parsed = IndexText.ForFind(query, any);
-        if (parsed is null)
-            return new RawSearchAnswer([], 0, [FormatLocateNoIndexableTermsHint(handle)], NoMatchingChunks, sessionHeader);
-
-        var (hits, total) = index.LocateRaw(parsed, resolvedSession, limit, parsedSort);
-        if (hits.Count == 0)
-        {
-            var emptyHint = any ? FormatLocateZeroMatchesAnyHint(handle) : FormatLocateZeroMatchesAndHint(handle);
-            return new RawSearchAnswer([], 0, [emptyHint], NoMatchingChunks, sessionHeader);
-        }
-
-        return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses), total, [], NoMatchingChunks, sessionHeader);
-    }
-
-    private RawSessionHeader BuildSessionHeader(string canonicalId)
-    {
-        var row = index.RawSessionsById([canonicalId]).GetValueOrDefault(canonicalId);
-        var parts = canonicalId.Split('/');
-        var machine = row?.Machine ?? (parts.Length >= 1 ? parts[0] : "");
-        var client = row?.Client ?? (parts.Length >= 2 ? parts[1] : "");
-        var date = row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, _time.LocalTimeZone);
-        var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
-        var title = row is { Title.Length: > 0 } ? row.Title : null;
-        return new RawSessionHeader(canonicalId, index.ShortIdOf(canonicalId), date, machine, client, project, title);
+        return new RawSearchAnswer(DescribeRaw(hits, query, parsed.Clauses, idfContext: null), total, [], NoMatchingTranscripts);
     }
 
     private async Task<float[]?> EmbedQueryAsync(string query, List<string> notes, CancellationToken cancellationToken)
@@ -457,7 +412,11 @@ internal sealed partial class RawSearch(
 
     private static string Key(int i) => "o" + (i + 1).ToString(CultureInfo.InvariantCulture);
 
-    private List<RawSearchItem> DescribeRaw(IReadOnlyList<ChunkHit> pool, string query, IReadOnlyList<FindClause>? findClauses)
+    private List<RawSearchItem> DescribeRaw(
+        IReadOnlyList<ChunkHit> pool,
+        string query,
+        IReadOnlyList<FindClause>? findClauses,
+        ExcerptIdfContext? idfContext)
     {
         var sourceIds = pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList();
         var sessions = index.RawSessionsById(sourceIds);
@@ -487,7 +446,7 @@ internal sealed partial class RawSearch(
                 date,
                 project,
                 title,
-                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead, findClauses, allowToolPlaceholder: matchedTool is { Length: > 0 }),
+                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead, findClauses, allowToolPlaceholder: matchedTool is { Length: > 0 }, idfContext: idfContext),
                 null,
                 hit.Text,
                 machine,
@@ -496,7 +455,8 @@ internal sealed partial class RawSearch(
                 shortIds.GetValueOrDefault(hit.Source),
                 matchedTool,
                 SecondaryRange: null,
-                ToolText: hit.ToolText);
+                ToolText: hit.ToolText,
+                ContextPrefix: hit.ContextPrefix);
         }).ToList();
     }
 }

@@ -525,13 +525,7 @@ internal static partial class TranscriptChunker
     {
         var list = items as IList<ExchangeItem> ?? items.ToList();
         var displayBuilder = new StringBuilder();
-        var embedBuilder = new StringBuilder();
-
-        if (syntheticPrefix is { Length: > 0 })
-        {
-            displayBuilder.Append(syntheticPrefix);
-            embedBuilder.Append(syntheticPrefix);
-        }
+        var dialogueBuilder = new StringBuilder();
 
         var lineFrom = int.MaxValue;
         var lineTo = 0;
@@ -547,9 +541,9 @@ internal static partial class TranscriptChunker
 
             if (!item.IsTool)
             {
-                if (embedBuilder.Length > 0)
-                    embedBuilder.Append('\n');
-                embedBuilder.Append(item.DisplayText);
+                if (dialogueBuilder.Length > 0)
+                    dialogueBuilder.Append('\n');
+                dialogueBuilder.Append(item.DisplayText);
             }
             else if (item.ToolSummaries is { Count: > 0 })
             {
@@ -565,14 +559,16 @@ internal static partial class TranscriptChunker
         }
 
         var toolText = BuildToolText(toolSummaries);
+        var contextPrefix = string.IsNullOrEmpty(syntheticPrefix) ? null : syntheticPrefix;
         return new Chunk(
             displayBuilder.ToString(),
             lineFrom == int.MaxValue ? null : lineFrom,
             lineTo == 0 ? null : lineTo,
-            embedBuilder.ToString(),
+            dialogueBuilder.ToString(),
             toolText,
             tsFrom,
-            tsTo);
+            tsTo,
+            contextPrefix);
     }
 
     /// <summary>
