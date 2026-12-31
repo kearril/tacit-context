@@ -6,6 +6,17 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## Unreleased
+
+### Changed
+- **Separated vector cache and Schema v4 derived index**: moves embedding vectors into an independent `cache/vectors.db` so rebuilding `cache/index.db` on upgrade or corruption preserves existing vectors, while excluding synthetic context prefixes from `raw find` lexical matches.
+- **Corpus-weighted `raw search` excerpts and Chinese punctuation boundaries**: anchors 320-character previews using corpus term rarity and query coverage, and aligns long-turn splits and excerpt boundaries on Chinese sentence or pause punctuation and ASCII word breaks.
+- **Direct turn-based `raw locate` over JSONL transcripts**: scans the target session's JSONL file directly by logical turn with zero index lag, reporting the shortest matching line range per turn and local relevance ranking under `--sort relevance`.
+- **Improved `raw search` lexical tokenization and English stop-word filtering**: splits punctuated non-CJK terms into independent tokens and filters high-frequency English stop words with automatic fallback on all-stopword queries, reducing false candidates on long English prompts.
+
+### Fixed
+- **Windows tray High DPI clarity**: embeds a Per-Monitor V2 DPI awareness manifest into `tacit-tray.exe` with a runtime fallback so tray menus and dialogs render sharply across high-DPI and mixed-scale displays.
+
 ## 2.6.0 - 2026-12-31
 
 Makes the `context/` layer read-only in the CLI with direct file editing, dedicates derived indexing and dual-model search exclusively to `raw/` transcripts, and upgrades Pages and Workstreams directory grouping, bidirectional navigation, and Web console views.
