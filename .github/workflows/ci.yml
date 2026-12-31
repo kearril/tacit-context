@@ -70,6 +70,12 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
+      - name: Verify Windows tray High DPI manifest and imports
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --manifest-path tray/Cargo.toml --bin tacit-tray --locked
+          python build/verify-tray-pe.py tray/target/debug/tacit-tray.exe
+
   # The format and web checks give the same answer on every platform, so they run once, on Linux.
   check:
     runs-on: ubuntu-latest
