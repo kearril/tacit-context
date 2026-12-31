@@ -50,6 +50,74 @@ public sealed class RawNavigationTests : IDisposable
     }
 
     [Fact]
+    public void IndexText_ForQuery_aligns_unicode61_filters_english_stop_words_and_falls_back_when_all_filtered()
+    {
+        // Punctuation splits into independent unicode61 tokens instead of implicit adjacent phrases.
+        Assert.Equal(
+            "\"sqlite\" OR \"postgres\" OR \"lock\" OR \"timeout\" OR \"auth\"",
+            IndexText.ForQuery("sqlite/postgres lock-timeout (auth)"));
+
+        // English stop words and single-char ASCII tokens are filtered when real terms exist.
+        Assert.Equal(
+            "\"fix\" OR \"bug\" OR \"macOS\" OR \"steps\"",
+            IndexText.ForQuery("How to fix a bug on macOS in 2 steps?"));
+
+        // Case and Latin diacritic variants deduplicate under unicode61 normalization.
+        Assert.Equal("\"SQLite\" OR \"café\"", IndexText.ForQuery("SQLite sqlite café cafe"));
+
+        // CJK bigrams deduplicate across runs, single CJK uses prefix match, kana dakuten stays intact,
+        // and English stop words are dropped when CJK terms are present.
+        Assert.Equal("\"数据\" OR \"据库\"", IndexText.ForQuery("the 数据库 数据库"));
+        Assert.Equal("\"がぎ\" OR \"の\"*", IndexText.ForQuery("がぎ の"));
+
+        // All-stopword and single-char-only queries fall back to keeping their tokens instead of returning null.
+        Assert.Equal("\"to\" OR \"be\" OR \"or\" OR \"not\"", IndexText.ForQuery("to be or not to be"));
+        Assert.Equal("\"C\"", IndexText.ForQuery("C#"));
+
+        // Pure punctuation, whitespace, or unicode61 separators like ModifierLetter produce null.
+        Assert.Null(IndexText.ForQuery(""));
+        Assert.Null(IndexText.ForQuery("   --- ??? \"\" "));
+        Assert.Null(IndexText.ForQuery("々"));
+    }
+
+    [Fact]
+    public void SearchRaw_fts_matches_punctuated_terms_independently_and_excludes_stopword_only_chunks()
+    {
+        var rawDir = _home.PathFor("raw");
+        void Write(string id, string text)
+        {
+            var path = Path.Combine(rawDir, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(
+                path,
+                $$"""{"ts":"2026-12-01T10:00:00Z","role":"user","text":{{JsonSerializer.Serialize(text)}}}""" + "\n");
+        }
+
+        Write("workstation/claude/2026-12/sqlite-only", "SQLite WAL mode avoids write lock contention.");
+        Write("workstation/claude/2026-12/stopwords-only", "How to do it on the way in a moment.");
+        Write("workstation/claude/2026-12/diacritics-kana", "Discussed café menu and がぎぐ notes.");
+        Write("workstation/claude/2026-12/plain-kana", "Discussed かきく plain kana notes.");
+
+        using var index = new RawIndex(_home.PathFor("cache/index.db"), rawDir, null);
+        index.Sync();
+
+        // Slash-separated query matches sqlite-only without pulling in stopword-only noise.
+        var hits = index.SearchRaw("how to fix sqlite/postgres on the mac", vector: null, new RawFilter());
+        var only = Assert.Single(hits);
+        Assert.Equal("workstation/claude/2026-12/sqlite-only", only.Source);
+
+        // Latin diacritic folding and kana dakuten preservation are asserted independently so OR cannot mask either.
+        var cafeHit = Assert.Single(index.SearchRaw("cafe", vector: null, new RawFilter()));
+        Assert.Equal("workstation/claude/2026-12/diacritics-kana", cafeHit.Source);
+        var kanaHit = Assert.Single(index.SearchRaw("がぎぐ", vector: null, new RawFilter()));
+        Assert.Equal("workstation/claude/2026-12/diacritics-kana", kanaHit.Source);
+
+        // All-stopword query falls back instead of returning empty.
+        var fallbackHits = index.SearchRaw("to be or not to be", vector: null, new RawFilter());
+        Assert.Single(fallbackHits, hit => hit.Source == "workstation/claude/2026-12/stopwords-only");
+    }
+
+    [Fact]
     public void FormatConfidencePercent_rounds_clamps_and_omits_null()
     {
         Assert.Equal("88%", RawSearch.FormatConfidencePercent(0.88));

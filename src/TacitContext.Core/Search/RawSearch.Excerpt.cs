@@ -29,17 +29,6 @@ internal sealed partial class RawSearch
         IReadOnlyList<SingleCjkQueryUnit> SingleCjkUnits,
         IReadOnlyList<CjkRunQueryUnit> CjkRunUnits);
 
-    private static readonly HashSet<string> NaturalExcerptStopWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
-        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
-        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
-        "me", "my", "no", "not", "of", "on", "or", "our", "she", "should", "so", "that",
-        "the", "their", "them", "then", "there", "these", "they", "this", "to", "us",
-        "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
-        "with", "would", "you", "your",
-    };
-
     /// <summary>
     /// Extracts the normalized non-CJK tokens and CJK bigrams needed from <c>raw_fts_vocab(col='dialogue')</c> for one
     /// <c>raw search</c> query. Single-character CJK runs are intentionally excluded because the index only records
@@ -47,24 +36,24 @@ internal sealed partial class RawSearch
     /// </summary>
     internal static IReadOnlyList<string> ExtractVocabLookupTerms(string query)
     {
-        var (nonCjk, _, cjkRuns) = ParseNaturalQueryTokens(IndexText.CollapseWhitespace(query));
-        var terms = new List<string>(nonCjk.Count + cjkRuns.Count * 2);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var parsed = IndexText.ParseNaturalQuery(query);
+        var terms = new List<string>(parsed.NonCjk.Count + parsed.CjkRuns.Count * 2);
 
-        foreach (var run in cjkRuns)
+        if (parsed.CjkRuns.Count > 0)
         {
-            foreach (var bigram in IndexText.Bigrams(run))
+            var seenBigrams = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var run in parsed.CjkRuns)
             {
-                if (seen.Add(bigram))
-                    terms.Add(bigram);
+                foreach (var bigram in IndexText.Bigrams(run))
+                {
+                    if (seenBigrams.Add(bigram))
+                        terms.Add(bigram);
+                }
             }
         }
 
-        foreach (var (_, normalized) in nonCjk)
-        {
-            if (seen.Add(normalized))
-                terms.Add(normalized);
-        }
+        foreach (var (_, normalized) in parsed.NonCjk)
+            terms.Add(normalized);
 
         return terms;
     }
@@ -135,7 +124,7 @@ internal sealed partial class RawSearch
         }
 
         var trimmed = IndexText.CollapseWhitespace(query);
-        if (trimmed.Length >= 2 && !IsPureAsciiWord(trimmed) && FindDirectMatch(folded, trimmed) is { } direct)
+        if (trimmed.Length >= 2 && !IndexText.IsPureAsciiWord(trimmed) && FindDirectMatch(folded, trimmed) is { } direct)
             return new ExcerptAnchor(direct - lead, direct, Math.Min(folded.Length, direct + trimmed.Length));
 
         var plan = BuildNaturalQueryPlan(trimmed, idfContext);
@@ -210,69 +199,17 @@ internal sealed partial class RawSearch
         return SelectDensestClauseWindow(folded.Length, events, clauses.Count, maxLength, lead);
     }
 
-    private static (List<(string Raw, string Normalized)> NonCjk, List<string> SingleCjk, List<string> CjkRuns) ParseNaturalQueryTokens(string query)
-    {
-        if (query.Length == 0)
-            return ([], [], []);
-
-        var nonCjkKept = new List<(string Raw, string Normalized)>();
-        var nonCjkKeptSeen = new HashSet<string>(StringComparer.Ordinal);
-        var nonCjkAll = new List<(string Raw, string Normalized)>();
-        var nonCjkAllSeen = new HashSet<string>(StringComparer.Ordinal);
-        var singleCjk = new List<string>();
-        var singleCjkSeen = new HashSet<string>(StringComparer.Ordinal);
-        var cjkRuns = new List<string>();
-        var cjkRunSeen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var (run, isCjk) in IndexText.Runs(query))
-        {
-            if (isCjk)
-            {
-                if (run.Length == 1)
-                {
-                    if (singleCjkSeen.Add(run))
-                        singleCjk.Add(run);
-                }
-                else if (cjkRunSeen.Add(run))
-                {
-                    cjkRuns.Add(run);
-                }
-                continue;
-            }
-
-            foreach (var token in IndexText.ExtractUnicode61Tokens(run))
-            {
-                var normalized = IndexText.NormalizeUnicode61NonCjkToken(token);
-                if (normalized.Length == 0)
-                    continue;
-                if (nonCjkAllSeen.Add(normalized))
-                    nonCjkAll.Add((token, normalized));
-
-                var asciiWord = IsPureAsciiWord(token);
-                if (asciiWord && (token.Length == 1 || NaturalExcerptStopWords.Contains(token)))
-                    continue;
-                if (nonCjkKeptSeen.Add(normalized))
-                    nonCjkKept.Add((token, normalized));
-            }
-        }
-
-        var chosenNonCjk = nonCjkKept.Count > 0 || singleCjk.Count > 0 || cjkRuns.Count > 0
-            ? nonCjkKept
-            : nonCjkAll;
-        return (chosenNonCjk, singleCjk, cjkRuns);
-    }
-
     private static NaturalQueryPlan BuildNaturalQueryPlan(string query, ExcerptIdfContext? idfContext)
     {
-        var (chosenNonCjk, singleCjk, cjkRunTexts) = ParseNaturalQueryTokens(query);
+        var parsed = IndexText.ParseNaturalQuery(query);
 
-        var nonCjkUnits = chosenNonCjk
+        var nonCjkUnits = parsed.NonCjk
             .Select(item => new NonCjkQueryUnit(item.Normalized, ComputeTermWeight(item.Normalized, item.Raw, isCjk: false, idfContext)))
             .ToList();
-        var singleCjkUnits = singleCjk
+        var singleCjkUnits = parsed.SingleCjk
             .Select(text => new SingleCjkQueryUnit(text, SingleCjkFallbackWeight))
             .ToList();
-        var cjkRunUnits = cjkRunTexts
+        var cjkRunUnits = parsed.CjkRuns
             .Select(run =>
             {
                 var bigrams = IndexText.Bigrams(run)
@@ -601,18 +538,6 @@ internal sealed partial class RawSearch
             pos++;
         }
         return null;
-    }
-
-    private static bool IsPureAsciiWord(string text)
-    {
-        if (text.Length == 0)
-            return false;
-        foreach (var c in text)
-        {
-            if (!IsAsciiWord(c))
-                return false;
-        }
-        return true;
     }
 
     internal static int SnapStart(string text, int start, int maxStart)

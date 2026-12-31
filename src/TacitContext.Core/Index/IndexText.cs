@@ -18,9 +18,26 @@ internal sealed record FindQuery(
     string FtsMatch,
     IReadOnlyList<FindClause> Clauses);
 
+/// <summary>Normalized natural-language query terms shared by FTS5 semantic search and excerpt scoring.</summary>
+internal sealed record NaturalQueryTokens(
+    IReadOnlyList<(string Raw, string Normalized)> NonCjk,
+    IReadOnlyList<string> SingleCjk,
+    IReadOnlyList<string> CjkRuns);
+
 // FTS5 unicode61 treats a CJK run as one token; split into overlapping bigrams plus trailing char so single-char prefix queries match.
 internal static class IndexText
 {
+    private static readonly HashSet<string> EnglishStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
+        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
+        "me", "my", "no", "not", "of", "on", "or", "our", "she", "should", "so", "that",
+        "the", "their", "them", "then", "there", "these", "they", "this", "to", "us",
+        "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
+        "with", "would", "you", "your",
+    };
+
     public static string ForIndex(string text)
     {
         var output = new StringBuilder(text.Length * 3);
@@ -34,18 +51,86 @@ internal static class IndexText
         return output.ToString();
     }
 
-    public static string? ForQuery(string query)
+    /// <summary>
+    /// Splits a natural-language query into deduplicated non-CJK tokens (filtering single-char ASCII and English stop
+    /// words, falling back to all non-CJK tokens when nothing else survives) plus single-char and multi-char CJK runs.
+    /// </summary>
+    public static NaturalQueryTokens ParseNaturalQuery(string query)
     {
-        var terms = new List<string>();
+        if (string.IsNullOrWhiteSpace(query))
+            return new NaturalQueryTokens([], [], []);
+
+        var nonCjkKept = new List<(string Raw, string Normalized)>();
+        var nonCjkKeptSeen = new HashSet<string>(StringComparer.Ordinal);
+        var nonCjkAll = new List<(string Raw, string Normalized)>();
+        var nonCjkAllSeen = new HashSet<string>(StringComparer.Ordinal);
+        var singleCjk = new List<string>();
+        var singleCjkSeen = new HashSet<string>(StringComparer.Ordinal);
+        var cjkRuns = new List<string>();
+        var cjkRunSeen = new HashSet<string>(StringComparer.Ordinal);
+
         foreach (var (run, isCjk) in Runs(query))
         {
             if (isCjk)
-                terms.AddRange(run.Length > 1 ? Bigrams(run).Select(Phrase) : [Phrase(run) + "*"]);
-            else
-                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => word.Any(char.IsLetterOrDigit)).Select(Phrase));
+            {
+                if (run.Length == 1)
+                {
+                    if (singleCjkSeen.Add(run))
+                        singleCjk.Add(run);
+                }
+                else if (cjkRunSeen.Add(run))
+                {
+                    cjkRuns.Add(run);
+                }
+                continue;
+            }
+
+            foreach (var token in ExtractUnicode61Tokens(run))
+            {
+                var normalized = NormalizeUnicode61NonCjkToken(token);
+                if (normalized.Length == 0)
+                    continue;
+                if (nonCjkAllSeen.Add(normalized))
+                    nonCjkAll.Add((token, normalized));
+
+                if (IsPureAsciiWord(token) && (token.Length == 1 || EnglishStopWords.Contains(token)))
+                    continue;
+                if (nonCjkKeptSeen.Add(normalized))
+                    nonCjkKept.Add((token, normalized));
+            }
         }
 
-        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.Ordinal));
+        var chosenNonCjk = nonCjkKept.Count > 0 || singleCjk.Count > 0 || cjkRuns.Count > 0
+            ? nonCjkKept
+            : nonCjkAll;
+        return new NaturalQueryTokens(chosenNonCjk, singleCjk, cjkRuns);
+    }
+
+    public static string? ForQuery(string query)
+    {
+        var parsed = ParseNaturalQuery(query);
+        var terms = new List<string>(parsed.NonCjk.Count + parsed.SingleCjk.Count + parsed.CjkRuns.Count * 2);
+
+        if (parsed.CjkRuns.Count > 0)
+        {
+            var seenBigrams = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var run in parsed.CjkRuns)
+            {
+                foreach (var bigram in Bigrams(run))
+                {
+                    if (seenBigrams.Add(bigram))
+                        terms.Add(Phrase(bigram));
+                }
+            }
+        }
+
+        foreach (var ch in parsed.SingleCjk)
+            terms.Add(Phrase(ch) + "*");
+
+        foreach (var (raw, _) in parsed.NonCjk)
+            terms.Add(Phrase(raw));
+
+        return terms.Count == 0 ? null : string.Join(" OR ", terms);
     }
 
     /// <summary>
@@ -578,6 +663,18 @@ internal static class IndexText
         if (current.Length > 0)
             runs.Add((current.ToString(), currentIsCjk));
         return runs;
+    }
+
+    internal static bool IsPureAsciiWord(string text)
+    {
+        if (text.Length == 0)
+            return false;
+        foreach (var c in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(c))
+                return false;
+        }
+        return true;
     }
 
     public static bool IsCjk(char c) =>
