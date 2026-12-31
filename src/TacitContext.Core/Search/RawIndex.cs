@@ -435,6 +435,7 @@ internal sealed partial class RawIndex : IDisposable
         if (_embeddingModel is not null && VecMeta("embedding_model") != _embeddingModel)
         {
             _connection.Execute("DELETE FROM vec.vectors");
+            _connection.Execute("DELETE FROM vec.meta WHERE key = 'embedding_dimensions'");
             SetVecMeta("embedding_model", _embeddingModel);
         }
     }
@@ -442,7 +443,34 @@ internal sealed partial class RawIndex : IDisposable
     private void RecoverCorruptDatabaseLocked()
     {
         _connection.Dispose();
-        _connection = OpenCurrent();
+        EnsureVectorsDbHealthy();
+        var freshIndex = CreateFreshIndexDb();
+        try
+        {
+            AttachVectors(freshIndex);
+            _connection = freshIndex;
+        }
+        catch (SqliteException e) when (IsCorrupt(e))
+        {
+            freshIndex.Dispose();
+            CreateFreshVectorsDb();
+            var retry = CreateFreshIndexDb();
+            try
+            {
+                AttachVectors(retry);
+                _connection = retry;
+            }
+            catch
+            {
+                retry.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            freshIndex.Dispose();
+            throw;
+        }
         SyncEmbeddingModelLocked();
     }
 
@@ -583,9 +611,7 @@ internal sealed partial class RawIndex : IDisposable
     private void AttachVectors(SqliteConnection connection)
     {
         connection.Execute("ATTACH DATABASE @path AS vec", new { path = _vectorsPath });
-        connection.Execute("PRAGMA vec.journal_mode = WAL; PRAGMA vec.busy_timeout = 30000;");
-        if (connection.ExecuteScalar<string?>("PRAGMA vec.quick_check") != "ok")
-            throw new SqliteException("Vectors database failed quick_check.", 11);
+        connection.Execute("PRAGMA vec.journal_mode = WAL;");
     }
 
     private static void DeleteDatabaseFiles(string path)

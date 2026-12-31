@@ -128,15 +128,19 @@ public sealed class RawExcerptAndLocateTests : IDisposable
     {
         var filler = new string('x', 420);
 
-        // 1. Rare English term (df=1/100 -> w~17.7) vs medium-frequency 4-char CJK phrase (each bigram df=15/100 -> 2.0 * w~7.0).
+        // 1. Critical regime proving BOTH squared IDF AND query-character coverage are active simultaneously:
+        //    N=100, raretoken df=1 -> idf≈4.21, idf²≈17.72; 4-char CJK phrase bigrams df=5 -> idf≈2.91, idf²≈8.47.
+        //    - Without squaring (linear IDF): 4.21 < 2.0 * 2.91 = 5.82 -> FAILS (CJK would win).
+        //    - Without query-char coverage (3 bigrams summed): 17.72 < 3 * 8.47 = 25.41 -> FAILS (CJK would win).
+        //    - With squared IDF + query-char coverage (2.0x): 17.72 > 2.0 * 8.47 = 16.94 -> RareToken wins!
         var idfRareEnglish = new ExcerptIdfContext(
             TotalChunks: 100,
             DialogueDocFreqs: new Dictionary<string, int>(StringComparer.Ordinal)
             {
                 ["raretoken"] = 1,
-                ["配置"] = 15,
-                ["置参"] = 15,
-                ["参数"] = 15,
+                ["配置"] = 5,
+                ["置参"] = 5,
+                ["参数"] = 5,
             });
         var text1 = $"Front mentions RareToken handler. {filler} Tail mentions 配置参数 tuning.";
         var excerpt1 = RawSearch.MatchExcerpt(text1, "RareToken 配置参数", idfContext: idfRareEnglish);
@@ -156,16 +160,19 @@ public sealed class RawExcerptAndLocateTests : IDisposable
         var excerpt2 = RawSearch.MatchExcerpt(text2, "config 双仓同步", idfContext: idfRareCjk);
         Assert.Contains("双仓同步 protocol", excerpt2, StringComparison.Ordinal);
 
-        // 3. Contiguous "为什么" outranks (or ties on score and wins by tighter span over) scattered "为什 ... 什么".
+        // 3. Multi-word query with no verbatim direct match forces FindWeightedNaturalWindow / ScoreWindow:
+        //    contiguous "为什么" scores at least as high as scattered "为什...什么" and wins on tighter span.
         var idfEqual = new ExcerptIdfContext(
             TotalChunks: 20,
             DialogueDocFreqs: new Dictionary<string, int>(StringComparer.Ordinal)
             {
                 ["为什"] = 5,
                 ["什么"] = 5,
+                ["背景"] = 5,
+                ["景词"] = 5,
             });
         var scatteredVsContiguous = $"前半段先提为什然后隔了很长一段文字{new string('甲', 60)}再提什么而已。{filler}后半段直接问为什么失败。";
-        var excerpt3 = RawSearch.MatchExcerpt(scatteredVsContiguous, "为什么", idfContext: idfEqual);
+        var excerpt3 = RawSearch.MatchExcerpt(scatteredVsContiguous, "背景词 为什么", idfContext: idfEqual);
         Assert.Contains("为什么失败", excerpt3, StringComparison.Ordinal);
 
         // 4. Index-free fallback still favors longer technical ASCII token over a single CJK bigram.
@@ -389,5 +396,46 @@ public sealed class RawExcerptAndLocateTests : IDisposable
         var byLines = search.LocateRaw(id, "lock", sort: "lines");
         Assert.Equal(1, byLines.Items[0].LineFrom);
         Assert.Equal(3, byLines.Items[1].LineFrom);
+    }
+
+    [Fact]
+    public void Raw_locate_surfaces_tool_for_role_word_avoids_cross_line_phrase_bm25_and_keeps_nested_phrase_intact()
+    {
+        // 1. Query "hello user" where "user" only appears in the tool summary (dialogue is "hello world", role is "user").
+        //    BuildSpanContent must NOT leak "user: " into spanDialogue, so Tool: is preserved.
+        const string roleId = "workstation/claude/2026-12/role-tool";
+        WriteTranscript(roleId, [
+            """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"hello world"}""",
+            """{"ts":"2026-12-10T09:00:05Z","role":"tool","summary":"Bash: check user permissions"}""",
+        ]);
+
+        // 2. Quoted phrase "SQLite lock" across two turns: Turn 1 has 1 real phrase hit + a false cross-line boundary
+        //    ("...SQLite" / "lock..."), Turn 2 has 2 real phrase hits -> Turn 2 must outrank Turn 1 under --sort relevance.
+        const string boundaryId = "workstation/claude/2026-12/cross-line-bm25";
+        WriteTranscript(boundaryId, [
+            """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"SQLite lock happened once here. Also ends with SQLite"}""",
+            """{"ts":"2026-12-10T09:00:05Z","role":"assistant","text":"lock starts the next line, then ends with SQLite"}""",
+            """{"ts":"2026-12-10T09:00:10Z","role":"assistant","text":"lock starts yet another line."}""",
+            """{"ts":"2026-12-10T09:01:00Z","role":"user","text":"Real SQLite lock and another SQLite lock inside one line."}""",
+            """{"ts":"2026-12-10T09:01:05Z","role":"assistant","text":"Confirmed both occurrences."}""",
+        ]);
+
+        using var index = new RawIndex(IndexDb, RawDir, null);
+        var search = CreateSearch(index, _home.Clock);
+
+        var roleHit = Assert.Single(search.LocateRaw(roleId, "hello user").Items);
+        Assert.Equal((1, 2), (roleHit.LineFrom, roleHit.LineTo));
+        Assert.Equal("Bash: check user permissions", roleHit.MatchedTool);
+
+        var ranked = search.LocateRaw(boundaryId, "\"SQLite lock\"", sort: "relevance");
+        Assert.Equal(2, ranked.Items.Count);
+        Assert.Equal(4, ranked.Items[0].LineFrom);
+        Assert.Equal(1, ranked.Items[1].LineFrom);
+
+        // 3. Nested overlapping clauses ("database lock timeout" + "lock") must keep the full outer phrase in MatchExcerpt.
+        var nestedQuery = IndexText.ForFind("\"database lock timeout\" lock")!;
+        var nestedText = new string('a', 120) + " database lock timeout " + new string('b', 20) + " tail words " + new string('c', 220);
+        var nestedExcerpt = RawSearch.MatchExcerpt(nestedText, "\"database lock timeout\" lock", maxLength: 60, lead: 25, findClauses: nestedQuery.Clauses);
+        Assert.Contains("database lock timeout", nestedExcerpt, StringComparison.Ordinal);
     }
 }

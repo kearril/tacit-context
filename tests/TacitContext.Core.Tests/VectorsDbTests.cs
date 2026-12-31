@@ -180,4 +180,22 @@ public sealed class VectorsDbTests : IDisposable
         Assert.Single(index.PendingEmbeds(10));
         Assert.Null(index.Dimensions);
     }
+
+    [Fact]
+    public async Task Switching_embedding_model_clears_stale_dimensions_in_vec_meta()
+    {
+        WriteTranscript("workstation/claude/2026-12/s1", ("user", "Switch embedding model cleanly."));
+
+        using (var first = new RawIndex(IndexDb, RawDir, "embed-v1"))
+        {
+            first.Sync();
+            await first.FillVectorsAsync(StubEmbed, CancellationToken.None);
+            Assert.Equal(4, first.Dimensions);
+        }
+
+        // Reopen with a different model -> vectors and stale embedding_dimensions are cleared immediately.
+        using var second = new RawIndex(IndexDb, RawDir, "embed-v2");
+        Assert.Null(second.Dimensions);
+        Assert.Single(second.PendingEmbeds(10));
+    }
 }

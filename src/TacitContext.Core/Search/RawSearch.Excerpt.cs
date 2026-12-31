@@ -424,14 +424,15 @@ internal sealed partial class RawSearch
             }
 
             var (score, hitUnits) = ScoreWindow(plan, nonCjkTermIds, singleCjkTermIds, cjkRunTermStarts, counts);
-            var span = events[right].End - events[left].Pos;
+            var windowEnd = MaxEventEnd(events, left, right);
+            var span = windowEnd - events[left].Pos;
             if (score > bestScore + ScoreEpsilon
                 || (Math.Abs(score - bestScore) <= ScoreEpsilon && span < bestSpan))
             {
                 bestScore = score;
                 bestSpan = span;
                 bestFirstPos = events[left].Pos;
-                bestLastEnd = events[right].End;
+                bestLastEnd = windowEnd;
                 bestHitUnits = hitUnits;
             }
         }
@@ -556,13 +557,14 @@ internal sealed partial class RawSearch
                 left++;
             }
 
-            var span = events[right].End - events[left].Pos;
+            var windowEnd = MaxEventEnd(events, left, right);
+            var span = windowEnd - events[left].Pos;
             if (distinct > bestDistinct || (distinct == bestDistinct && span < bestSpan))
             {
                 bestDistinct = distinct;
                 bestSpan = span;
                 bestFirstPos = events[left].Pos;
-                bestLastEnd = events[right].End;
+                bestLastEnd = windowEnd;
             }
         }
 
@@ -571,6 +573,17 @@ internal sealed partial class RawSearch
             ? bestFirstPos - Math.Min(lead, margin)
             : bestFirstPos - lead;
         return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(textLength, bestLastEnd));
+    }
+
+    private static int MaxEventEnd(List<(int Pos, int End, int GroupOrTerm)> events, int left, int right)
+    {
+        var maxEnd = events[right].End;
+        for (var i = left; i < right; i++)
+        {
+            if (events[i].End > maxEnd)
+                maxEnd = events[i].End;
+        }
+        return maxEnd;
     }
 
     private static int? FindDirectMatch(string folded, string phrase)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify that a Windows tacit-tray.exe PE binary embeds the PerMonitorV2 application manifest
-(RT_MANIFEST = 24) and does not statically import SetProcessDpiAwarenessContext.
+(RT_MANIFEST = 24
+CREATEPROCESS_MANIFEST_RESOURCE_ID = 1) and does not statically import SetProcessDpiAwarenessContext.
 
 Uses only the Python standard library so it runs in both CI and build/smoke.sh without extra tools.
 """
@@ -12,6 +13,7 @@ import sys
 from pathlib import Path
 
 RT_MANIFEST = 24
+CREATEPROCESS_MANIFEST_RESOURCE_ID = 1
 REQUIRED_MANIFEST_MARKERS = (
     "PerMonitorV2",
     "http://schemas.microsoft.com/SMI/2016/WindowsSettings",
@@ -40,7 +42,7 @@ def read_c_string(data: bytes, offset: int) -> str:
     return data[offset:end].decode("ascii", errors="replace")
 
 
-def parse_pe(data: bytes) -> tuple[list[bytes], set[str]]:
+def parse_pe(data: bytes) -> tuple[list[tuple[int | None, bytes]], set[str]]:
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise ValueError("not a PE executable (missing MZ header)")
 
@@ -131,7 +133,7 @@ def parse_manifests(
     data: bytes,
     rsrc_dir: tuple[int, int],
     sections: list[tuple[int, int, int, int]],
-) -> list[bytes]:
+) -> list[tuple[int | None, bytes]]:
     rva, size = rsrc_dir
     if rva == 0 or size == 0:
         return []
@@ -139,9 +141,9 @@ def parse_manifests(
     if rsrc_base is None:
         return []
 
-    manifests: list[bytes] = []
+    manifests: list[tuple[int | None, bytes]] = []
 
-    def walk(dir_rel: int, depth: int) -> None:
+    def walk(dir_rel: int, depth: int, res_id: int | None) -> None:
         dir_off = rsrc_base + dir_rel
         if dir_off + 16 > len(data):
             return
@@ -156,26 +158,38 @@ def parse_manifests(
             if depth == 0 and ((name_or_id & 0x80000000) != 0 or name_or_id != RT_MANIFEST):
                 continue
 
+            next_res_id = res_id
+            if depth == 1:
+                next_res_id = None if (name_or_id & 0x80000000) != 0 else name_or_id
+
             if offset_to_data & 0x80000000:
-                walk(offset_to_data & 0x7FFFFFFF, depth + 1)
+                walk(offset_to_data & 0x7FFFFFFF, depth + 1, next_res_id)
             else:
                 leaf_off = rsrc_base + offset_to_data
                 if leaf_off + 16 <= len(data):
                     data_rva, data_size = struct.unpack_from("<II", data, leaf_off)
                     payload_off = rva_to_offset(data_rva, sections)
                     if payload_off is not None and payload_off + data_size <= len(data):
-                        manifests.append(data[payload_off : payload_off + data_size])
+                        manifests.append((next_res_id, data[payload_off : payload_off + data_size]))
 
-    walk(0, 0)
+    walk(0, 0, None)
     return manifests
 
 
 def verify_pe_bytes(data: bytes) -> None:
     manifests, imports = parse_pe(data)
-    if not manifests:
-        raise AssertionError("PE Resource Directory does not contain an RT_MANIFEST (24) entry")
+    if len(manifests) != 1:
+        raise AssertionError(
+            f"PE Resource Directory must contain exactly 1 RT_MANIFEST (24) entry, found {len(manifests)}"
+        )
 
-    manifest_text = "\n".join(m.decode("utf-8", errors="replace") for m in manifests)
+    res_id, payload = manifests[0]
+    if res_id != CREATEPROCESS_MANIFEST_RESOURCE_ID:
+        raise AssertionError(
+            f"RT_MANIFEST resource ID must be {CREATEPROCESS_MANIFEST_RESOURCE_ID}, found {res_id!r}"
+        )
+
+    manifest_text = payload.decode("utf-8", errors="replace")
     missing = [marker for marker in REQUIRED_MANIFEST_MARKERS if marker not in manifest_text]
     if missing:
         raise AssertionError(f"embedded manifest is missing required markers: {', '.join(missing)}")

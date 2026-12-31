@@ -19,7 +19,9 @@ public sealed class RawNavigationTests : IDisposable
         var migrat = IndexText.ForFind("migrat*");
         Assert.NotNull(migrat);
         Assert.Equal("\"migrat\"*", migrat.FtsMatch);
-        Assert.Contains("migrat", migrat.Clauses[0].BodyTerms);
+        var phrase = Assert.Single(migrat.Clauses[0].MatchPhrases);
+        Assert.Equal(["migrat"], phrase.Tokens);
+        Assert.True(phrase.TrailingPrefix);
         Assert.Contains("migrat", migrat.Clauses[0].ExcerptTerms);
         Assert.DoesNotContain("migrat*", migrat.Clauses[0].ExcerptTerms);
 

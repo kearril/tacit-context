@@ -10,7 +10,6 @@ internal sealed record LexicalPhrase(IReadOnlyList<string> Tokens, bool Trailing
 internal sealed record FindClause(
     string FtsExpression,
     bool IsSinglePhrase,
-    IReadOnlyList<string> BodyTerms,
     IReadOnlyList<string> ExcerptTerms,
     IReadOnlyList<LexicalPhrase> MatchPhrases);
 
@@ -138,7 +137,6 @@ internal static class IndexText
     {
         var phraseTokens = new List<string>();
         var matchTokens = new List<string>();
-        var bodyTerms = new List<string>();
         var excerptTerms = new List<string>();
         var subwordExcerpts = new List<string>();
 
@@ -162,7 +160,6 @@ internal static class IndexText
                     pendingCjkTail = null;
                 }
 
-                AddDistinctIgnoreCase(bodyTerms, run);
                 AddDistinctIgnoreCase(excerptTerms, run);
                 if (run.Length == 1)
                 {
@@ -199,7 +196,6 @@ internal static class IndexText
                     var normalized = NormalizeUnicode61NonCjkToken(token);
                     phraseTokens.Add(token);
                     matchTokens.Add(normalized);
-                    AddDistinctIgnoreCase(bodyTerms, normalized);
                     AddDistinctIgnoreCase(subwordExcerpts, token);
                 }
                 trailingSingleCjk = false;
@@ -217,7 +213,6 @@ internal static class IndexText
         return new FindClause(
             expression,
             IsSinglePhrase: true,
-            bodyTerms,
             excerptTerms,
             [new LexicalPhrase(matchTokens, trailingSingleCjk)]);
     }
@@ -226,7 +221,6 @@ internal static class IndexText
     {
         var parts = new List<string>();
         var matchPhrases = new List<LexicalPhrase>();
-        var bodyTerms = new List<string>();
         var excerptTerms = new List<string>();
         var subwordExcerpts = new List<string>();
 
@@ -239,7 +233,6 @@ internal static class IndexText
         {
             if (isCjk)
             {
-                AddDistinctIgnoreCase(bodyTerms, run);
                 AddDistinctIgnoreCase(excerptTerms, run);
                 if (run.Length == 1)
                 {
@@ -266,9 +259,7 @@ internal static class IndexText
                 var normalizedTokens = new List<string>(tokens.Count);
                 foreach (var token in tokens)
                 {
-                    var normalized = NormalizeUnicode61NonCjkToken(token);
-                    normalizedTokens.Add(normalized);
-                    AddDistinctIgnoreCase(bodyTerms, normalized);
+                    normalizedTokens.Add(NormalizeUnicode61NonCjkToken(token));
                     AddDistinctIgnoreCase(subwordExcerpts, token);
                 }
                 matchPhrases.Add(new LexicalPhrase(normalizedTokens, isPrefixWildcard));
@@ -287,7 +278,6 @@ internal static class IndexText
         return new FindClause(
             string.Join(" AND ", parts),
             IsSinglePhrase: parts.Count == 1,
-            bodyTerms,
             excerptTerms,
             matchPhrases);
     }

@@ -20,8 +20,10 @@ internal sealed partial class RawSearch
     private sealed class LocateTurn
     {
         public List<TranscriptChunker.ParsedTranscriptLine> Entries { get; } = [];
-        public List<string> DialogueTokens { get; } = [];
-        public List<string> ToolTokens { get; } = [];
+        public List<List<string>> DialogueEntryTokens { get; } = [];
+        public List<List<string>> ToolEntryTokens { get; } = [];
+        public int DialogueTokenCount { get; set; }
+        public int ToolTokenCount { get; set; }
         public string? TsFrom { get; set; }
         public string? TsTo { get; set; }
     }
@@ -102,9 +104,15 @@ internal sealed partial class RawSearch
                     continue;
                 var tokens = IndexText.TokenizeForLexicalMatch(entry.Text);
                 if (entry.Role == "tool")
-                    turn.ToolTokens.AddRange(tokens);
+                {
+                    turn.ToolEntryTokens.Add(tokens);
+                    turn.ToolTokenCount += tokens.Count;
+                }
                 else
-                    turn.DialogueTokens.AddRange(tokens);
+                {
+                    turn.DialogueEntryTokens.Add(tokens);
+                    turn.DialogueTokenCount += tokens.Count;
+                }
 
                 List<int>? matchedInEntry = null;
                 for (var c = 0; c < clauses.Count; c++)
@@ -294,18 +302,19 @@ internal sealed partial class RawSearch
         IReadOnlyList<LexicalPhrase> phrases)
     {
         var n = allTurns.Count;
-        var avgDlg = Math.Max(1.0, allTurns.Average(t => (double)t.DialogueTokens.Count));
-        var avgTool = Math.Max(1.0, allTurns.Average(t => (double)t.ToolTokens.Count));
+        var avgDlg = Math.Max(1.0, allTurns.Average(t => (double)t.DialogueTokenCount));
+        var avgTool = Math.Max(1.0, allTurns.Average(t => (double)t.ToolTokenCount));
 
         // Positive Lucene IDF across all turns in the session prevents negative-IDF inversion on 1-2 turn sessions.
+        // Match phrases within individual entries so adjacent entries never fabricate cross-line phrase hits.
         var idfs = new double[phrases.Count];
         for (var p = 0; p < phrases.Count; p++)
         {
             var df = 0;
             foreach (var turn in allTurns)
             {
-                if (IndexText.PhraseMatches(turn.DialogueTokens, phrases[p])
-                    || IndexText.PhraseMatches(turn.ToolTokens, phrases[p]))
+                if (AnyEntryMatches(turn.DialogueEntryTokens, phrases[p])
+                    || AnyEntryMatches(turn.ToolEntryTokens, phrases[p]))
                     df++;
             }
             idfs[p] = Math.Log(1.0 + (n - df + 0.5) / (df + 0.5));
@@ -315,14 +324,14 @@ internal sealed partial class RawSearch
         for (var i = 0; i < matched.Count; i++)
         {
             var turn = matched[i].Turn;
-            var dlgNorm = 1.0 - LocateBm25B + LocateBm25B * (turn.DialogueTokens.Count / avgDlg);
-            var toolNorm = 1.0 - LocateBm25B + LocateBm25B * (turn.ToolTokens.Count / avgTool);
+            var dlgNorm = 1.0 - LocateBm25B + LocateBm25B * (turn.DialogueTokenCount / avgDlg);
+            var toolNorm = 1.0 - LocateBm25B + LocateBm25B * (turn.ToolTokenCount / avgTool);
             var score = 0.0;
 
             for (var p = 0; p < phrases.Count; p++)
             {
-                var tfDlg = IndexText.CountPhraseMatches(turn.DialogueTokens, phrases[p]);
-                var tfTool = IndexText.CountPhraseMatches(turn.ToolTokens, phrases[p]);
+                var tfDlg = CountEntryMatches(turn.DialogueEntryTokens, phrases[p]);
+                var tfTool = CountEntryMatches(turn.ToolEntryTokens, phrases[p]);
                 if (tfDlg == 0 && tfTool == 0)
                     continue;
                 var effectiveTf = LocateDialogueWeight * (tfDlg / dlgNorm) + LocateToolsWeight * (tfTool / toolNorm);
@@ -333,6 +342,24 @@ internal sealed partial class RawSearch
         }
 
         return scores;
+    }
+
+    private static bool AnyEntryMatches(IReadOnlyList<List<string>> entryTokens, LexicalPhrase phrase)
+    {
+        for (var i = 0; i < entryTokens.Count; i++)
+        {
+            if (IndexText.PhraseMatches(entryTokens[i], phrase))
+                return true;
+        }
+        return false;
+    }
+
+    private static int CountEntryMatches(IReadOnlyList<List<string>> entryTokens, LexicalPhrase phrase)
+    {
+        var total = 0;
+        for (var i = 0; i < entryTokens.Count; i++)
+            total += IndexText.CountPhraseMatches(entryTokens[i], phrase);
+        return total;
     }
 
     private static (string DisplayText, string DialogueText, string? ToolText, string? TsFrom, string? TsTo) BuildSpanContent(
@@ -386,9 +413,11 @@ internal sealed partial class RawSearch
                 display.Append('\n');
             display.Append(formatted);
 
+            // Keep dialogue free of synthetic "user:" / "assistant:" prefixes so FindMatchedToolLine matches the same
+            // raw entry text that turn filtering inspected.
             if (dialogue.Length > 0)
                 dialogue.Append('\n');
-            dialogue.Append(formatted);
+            dialogue.Append(entry.Text);
         }
 
         FlushTools();
