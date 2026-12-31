@@ -13,7 +13,9 @@
 ├── state/                      # 本机运行状态（不进 Git）
 │   ├── capture.db              # 本机采集水位线与客户端运行状态 SQLite（与 cache/ 隔离）
 │   └── sync-*-paused.txt       # 同步冲突暂停标记
-├── cache/index.db              # 专职服务 raw/ 的派生检索索引（可随时删库重建）
+├── cache/                      # 专职服务 raw/ 的派生检索缓存（两库独立校验自愈）
+│   ├── index.db                # FTS5、回合与会话元数据索引（可独立删库重建，保留向量）
+│   └── vectors.db              # 内容寻址嵌入向量与模型元数据缓存（WAL 挂载）
 ├── context/                    # 独立私有 Git 仓：长期提炼上下文（Markdown）
 │   ├── persona.md
 │   ├── workstreams/<slug>.md
@@ -117,7 +119,7 @@ retrieval:
 - **系统托盘伴生应用（`tacit-tray`）**：发行包随 `tacit` 并排提供轻量纯托盘可执行文件 `tacit-tray`（Windows 为 `tacit-tray.exe`），可通过 `tacit tray [--no-autostart]` 分离启动，或在桌面机上执行 `tacit service install --tray` **仅**注册托盘登录自启（不安装 OS 后台服务，非图形会话写入自启项后正常返回；`tacit service uninstall` 仍幂等清理 OS 后台服务与托盘自启）：
   - **macOS**：图形会话 LaunchAgent（`~/Library/LaunchAgents/io.tacitcontext.tray.plist`，`KeepAlive: false`、`LimitLoadToSessionType: Aqua`）与本机免公证快捷壳 `~/Applications/TacitContext.app`（支持 Spotlight 搜索启动）；
   - **Linux**：XDG 桌面自启文件 `$XDG_CONFIG_HOME/autostart/tacit-tray.desktop`（默认 `~/.config/autostart/tacit-tray.desktop`，使用 D-Bus StatusNotifierItem 协议，零 GTK 依赖）；
-  - **Windows**：当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TacitContextTray`（Scoop 安装同步创建开始菜单快捷方式；无控制台窗口的 `tacit-tray.exe` 直接以 `CREATE_NO_WINDOW` 拉起 `tacit.exe serve`，不依赖计划任务）。
+  - **Windows**：当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TacitContextTray`（Scoop 安装同步创建开始菜单快捷方式；无控制台窗口的 `tacit-tray.exe` 嵌入 `PerMonitorV2` 高 DPI 应用清单并辅以运行时动态 API 兜底，直接以 `CREATE_NO_WINDOW` 拉起 `tacit.exe serve`，不依赖计划任务）。
   - 托盘通过混合附着自动识别 `Service` / `Tray` / `External` / `Stopped` / `Conflict` 五态：启动时先完成首轮本地状态探测再建图标（避免闪灰；Windows 先查内核 TCP 监听表再做 HTTP 校验，绕开未监听回环端口 ~2s 拒绝退避），若未运行则默认自动拉起（缺少 `config.yaml` 时自动执行 `tacit init`）；「开机自启」勾选框仅控制 `tacit-tray` 自身登录自启，不安装/卸载 OS 后台服务、不启停正在运行的后端、也不改变退出语义；启停与重启点击后立即进入过渡态，失败原因追加写入 `logs/tray.log` 并提示。
   - 退出时托盘托管或已停止状态固定显示「退出 TacitContext」并优雅停止托管子进程，仅附着外部手动 `tacit serve` 或遗留独立 OS 服务时显示「退出托盘」且不动对应进程。
   - 托盘菜单随系统语言自动切换中/英（macOS 读 `NSLocale`、Windows 读 `GetUserDefaultUILanguage`、Linux 遵循 `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE` 优先级），状态区仅保留单行运行状态/过渡态与版本号（端口、归属模式及冲突详情保留在图标 Hover Tooltip，Windows 截断在 128 UTF-16 字符以内），启停操作合并为单个动态菜单项；每 6 小时低频调用 `GET /api/update-check` 更新菜单与角标，手动点击「检查更新」后通过非阻塞原生提示反馈结果（macOS `NSAlert`、Windows `Shell_NotifyIconW` `NIF_INFO` 右下角通知横幅且支持点击打开下载页、Linux `notify-send`）。
@@ -130,7 +132,7 @@ retrieval:
   - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（`<id>` 支持 6 位及以上 hex 短句柄或完整规范路径，仍校验本机归属），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
   - 删除 `state/capture.db` 后，下次扫描会重读源端并依托 SHA-256 与碰撞规则平稳接管已有归档。
 - **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `/api/logs` 或 Web 设置页查看），绝不记录上下文正文、对话原文或密钥；插件 `stderr` 会记入日志便于排障。
-- **索引自愈与重建**：`cache/index.db`（Schema v3，专职索引 `raw/`）打开时运行 `PRAGMA quick_check`，损坏或版本不符时自动删库重建；更换嵌入模型或维度变化时执行 `tacit reindex` 重建索引并后台补算向量（返回 `transcripts` 数量，绝不动 `state/capture.db`）。
+- **索引自愈与重建**：`cache/index.db`（Schema v4，专职索引 `raw/`）与 `cache/vectors.db`（独立 WAL 向量缓存）打开时各自运行 `PRAGMA quick_check` 与 Schema 版本核对——仅 `index.db` 缺失或损坏时只重建文本索引而保留已有向量，仅 `vectors.db` 缺失、损坏或模型/维度变化时只重建向量库而保留文本索引；执行 `tacit reindex` 同时重置重建两库并后台补算向量（返回 `transcripts` 数量，绝不动 `state/capture.db`）。
 
 ## 5. 排障速查
 

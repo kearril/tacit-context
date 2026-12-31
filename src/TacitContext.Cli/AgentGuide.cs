@@ -124,7 +124,7 @@ internal static class AgentGuide
         - `tacit raw search "<query>" [filters]` — semantic recall + decision gating (write a specific question or phrase; single broad words tend to abstain; `AND`/`OR`/`NOT` and quoted phrases are not supported).
         - `tacit raw find "<keywords>" [filters] [--any] [--sort recent|relevance]` — cross-session FTS5 lookup for exact terms (newest first; all terms must match in one chunk unless `--any`; supports `"quoted phrases"` and ASCII `prefix*`; no regex or `AND`/`OR`/`NOT`; follow `+N more in session` with `raw locate`).
         - `tacit raw list [filters]` — recent sessions newest active first (titles only reflect the opening and topics may drift).
-        - `tacit raw locate <id> "<keywords>" [--limit <n>] [--any] [--sort lines|relevance]` — all matching chunks inside one session without deduplication (line order by default).
+        - `tacit raw locate <id> "<keywords>" [--limit <n>] [--any] [--sort lines|relevance]` — all matching turns inside one session directly from its JSONL transcript (line order by default).
         - `tacit raw outline <id> [--full]` — deterministic turn-by-turn map (`T1..Tn` with 1-based line ranges; pass `--full` if the middle is omitted).
         - `tacit raw show <id>[#L<from>[-<to>]] [--around <n>] [--tools] [--full] [--tail <n>]` — readable dialogue with folded tool previews; `#L` + `--around <n>` expands by logical turns; `--tail <n>` reads the end (mutually exclusive with `#L`/`--around`); pass `--tools` to expand tools, or `--full` to disable character/message truncation (still bounded to a range or default window).
 

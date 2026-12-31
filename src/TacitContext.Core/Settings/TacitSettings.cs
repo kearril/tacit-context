@@ -44,5 +44,7 @@ internal sealed record TacitSettings
 
     public string IndexPath => Path.Combine(TacitHome, "cache", "index.db");
 
+    public string VectorsPath => Path.Combine(TacitHome, "cache", "vectors.db");
+
     public string StatePath => Path.Combine(TacitHome, "state");
 }

@@ -131,11 +131,11 @@ public sealed class RawIndexV2Tests : IDisposable
         using var index = new RawIndex(IndexDb, RawDir, null);
         index.Sync();
 
-        // Inspect persisted chunks directly to verify schema v2 chunk invariants.
+        // Inspect persisted chunks directly to verify schema v4 chunk invariants.
         using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString());
         conn.Open();
-        var chunks = conn.Query<(int Ordinal, string Text, string Embed, int LineFrom, int LineTo, string? TsFrom, string? TsTo)>(
-            "SELECT ordinal, text, embed, line_from, line_to, ts_from, ts_to FROM chunks WHERE source = @id ORDER BY ordinal",
+        var chunks = conn.Query<(int Ordinal, string Text, string? ContextPrefix, string Embed, int LineFrom, int LineTo, string? TsFrom, string? TsTo)>(
+            "SELECT ordinal, text, context_prefix, embed, line_from, line_to, ts_from, ts_to FROM chunks WHERE source = @id ORDER BY ordinal",
             new { id }).ToList();
 
         Assert.True(chunks.Count >= 5, $"Expected >=5 chunks, got {chunks.Count}");
@@ -148,19 +148,22 @@ public sealed class RawIndexV2Tests : IDisposable
             Assert.StartsWith("my-app\n", chunks[i].Embed, StringComparison.Ordinal);
         }
 
-        // 2. Continuation sub-chunks of the 4,000-char assistant reply (line 3) carry both bounded user anchor (<=240 chars)
-        //    and explicit "assistant: " role prefix, with zero orphaned surrogates.
+        // 2. Continuation sub-chunks of the 4,000-char assistant reply (line 3) store bounded user anchor (<=240 chars)
+        //    in context_prefix (never polluting chunks.text) and keep explicit "assistant: " role prefix in chunks.text,
+        //    with zero orphaned surrogates.
         var continuationChunks = chunks.Where(c => c.Ordinal > 0 && c.LineFrom == 3 && c.LineTo == 3).ToList();
         Assert.True(continuationChunks.Count >= 2, $"Expected >=2 continuation chunks for line 3, got {continuationChunks.Count}");
         foreach (var c in continuationChunks)
         {
-            var firstLine = c.Text.Split('\n')[0];
-            Assert.StartsWith("user: ", firstLine, StringComparison.Ordinal);
-            var anchorBody = firstLine["user: ".Length..];
+            Assert.NotNull(c.ContextPrefix);
+            Assert.StartsWith("user: ", c.ContextPrefix!, StringComparison.Ordinal);
+            var anchorBody = c.ContextPrefix!["user: ".Length..];
             Assert.True(anchorBody.Length <= 240, $"User anchor exceeded 240 chars: {anchorBody.Length}");
             Assert.Contains("HEAD_MARKER", anchorBody, StringComparison.Ordinal);
             Assert.Contains("TAIL_MARKER", anchorBody, StringComparison.Ordinal);
-            Assert.Contains("\nassistant: ", c.Text, StringComparison.Ordinal);
+            Assert.StartsWith("assistant: ", c.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("HEAD_MARKER", c.Text, StringComparison.Ordinal);
+            Assert.Contains("HEAD_MARKER", c.Embed, StringComparison.Ordinal);
             for (var idx = 0; idx < anchorBody.Length; idx++)
             {
                 if (char.IsHighSurrogate(anchorBody[idx]))
@@ -168,9 +171,13 @@ public sealed class RawIndexV2Tests : IDisposable
             }
         }
 
-        // 3. Short follow-up ("Why did it fail?", <=60 chars) starting a new chunk inherits compact tail from previous exchange.
+        // 3. Short follow-up ("Why did it fail?", <=60 chars) starting a new chunk stores compact tail from previous exchange
+        //    in context_prefix while chunks.text starts directly with the follow-up dialogue.
         var day2Chunk = Assert.Single(chunks, c => c.Text.Contains("Why did it fail?", StringComparison.Ordinal));
-        Assert.StartsWith("assistant: …", day2Chunk.Text, StringComparison.Ordinal);
+        Assert.NotNull(day2Chunk.ContextPrefix);
+        Assert.StartsWith("assistant: …", day2Chunk.ContextPrefix!, StringComparison.Ordinal);
+        Assert.StartsWith("user: Why did it fail?", day2Chunk.Text, StringComparison.Ordinal);
+        Assert.Contains(day2Chunk.ContextPrefix!, day2Chunk.Embed, StringComparison.Ordinal);
         Assert.StartsWith("2026-11-11", day2Chunk.TsFrom, StringComparison.Ordinal);
         Assert.StartsWith("2026-11-11", day2Chunk.TsTo, StringComparison.Ordinal);
 
@@ -279,7 +286,7 @@ public sealed class RawIndexV2Tests : IDisposable
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
-            Assert.Equal("3", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal("4", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions"));
         }
 
@@ -400,9 +407,10 @@ public sealed class RawIndexV2Tests : IDisposable
         var userLineCount = result.Chunks[0].Text.Split('\n').Count(l => l.StartsWith("user: ", StringComparison.Ordinal));
         Assert.Equal(1, userLineCount);
         Assert.Contains("clause62_detail", result.Chunks[0].Text, StringComparison.Ordinal);
-        // Continuation chunk carries bounded user anchor + assistant role prefix.
-        Assert.Contains("user: ", result.Chunks[1].Text, StringComparison.Ordinal);
-        Assert.Contains("assistant: ", result.Chunks[1].Text, StringComparison.Ordinal);
+        // Continuation chunk carries bounded user anchor in ContextPrefix and assistant role prefix in Text.
+        Assert.NotNull(result.Chunks[1].ContextPrefix);
+        Assert.StartsWith("user: ", result.Chunks[1].ContextPrefix!, StringComparison.Ordinal);
+        Assert.StartsWith("assistant: ", result.Chunks[1].Text, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -304,7 +304,7 @@ public sealed partial class RawNavigationCliTests : IAsyncDisposable
             var locateEmpty = await _cli.RunAsync(["raw", "locate", "raw:" + s1Short, "nonexistent_term_xyz"], outColor: tty);
             Assert.Equal(0, locateEmpty.ExitCode);
             var emptyPlain = StripAnsi(locateEmpty.Stdout);
-            Assert.StartsWith("No matching chunks in this transcript.", emptyPlain, StringComparison.Ordinal);
+            Assert.StartsWith("No matching turns in this transcript.", emptyPlain, StringComparison.Ordinal);
             Assert.DoesNotContain("SQLite tuning", emptyPlain, StringComparison.Ordinal);
             Assert.Contains($"'tacit raw outline raw:{s1Short}'", emptyPlain, StringComparison.Ordinal);
             Assert.DoesNotContain("<id>", emptyPlain, StringComparison.Ordinal);

@@ -52,10 +52,12 @@ public sealed class RawIndexV2CliTests : IAsyncDisposable
         Assert.Equal(localShort, hitNode["shortId"]!.GetValue<string>());
         Assert.Equal("Edit: src/patch-10.cs", hitNode["matchedTool"]!.GetValue<string>());
 
-        // raw locate accepts short handle (raw:<hash8> and bare <hash8>) and preserves full #L range anchor.
+        // raw locate accepts short handle (raw:<hash8> and bare <hash8>) and pins the exact matching tool line (#L12-12).
         var sessionFind = await _cli.RunAsync("raw", "locate", $"raw:{localShort}", "patch-10");
         Assert.Equal(0, sessionFind.ExitCode);
-        Assert.Contains($"raw:{localShort}#L2-18", sessionFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains($"raw:{localShort}#L12-12", sessionFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains("   Match: [1 tool]", sessionFind.Stdout, StringComparison.Ordinal);
+        Assert.Contains("   Tool: Edit: src/patch-10.cs", sessionFind.Stdout, StringComparison.Ordinal);
 
         // raw show accepts short handle with #L range and prints dual-track header (shortId + canonical id).
         var showRange = await _cli.RunAsync("raw", "show", $"raw:{localShort}#L2-2");
