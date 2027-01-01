@@ -320,7 +320,7 @@ public sealed class RawIndexHotpathTests : IDisposable
         using var index = new RawIndex(IndexDb, RawDir, null);
         index.Sync();
 
-        // Compare streaming SearchRaw against the reference SQL window query directly on index.db.
+        // Compare in-memory FTS ranking in SearchRaw against the reference SQL window query directly on index.db.
         List<(string Source, int Ordinal)> ExpectedViaWindow(string? machineFilter, int limit)
         {
             using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString());
