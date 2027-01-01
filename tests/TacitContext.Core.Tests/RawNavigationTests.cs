@@ -19,7 +19,9 @@ public sealed class RawNavigationTests : IDisposable
         var migrat = IndexText.ForFind("migrat*");
         Assert.NotNull(migrat);
         Assert.Equal("\"migrat\"*", migrat.FtsMatch);
-        Assert.Contains("migrat", migrat.Clauses[0].BodyTerms);
+        var phrase = Assert.Single(migrat.Clauses[0].MatchPhrases);
+        Assert.Equal(["migrat"], phrase.Tokens);
+        Assert.True(phrase.TrailingPrefix);
         Assert.Contains("migrat", migrat.Clauses[0].ExcerptTerms);
         Assert.DoesNotContain("migrat*", migrat.Clauses[0].ExcerptTerms);
 
@@ -45,6 +47,74 @@ public sealed class RawNavigationTests : IDisposable
         // Bare '*' has no indexable terms and does not throw.
         Assert.Null(IndexText.ForFind("*"));
         Assert.Null(IndexText.ForFind("***"));
+    }
+
+    [Fact]
+    public void IndexText_ForQuery_aligns_unicode61_filters_english_stop_words_and_falls_back_when_all_filtered()
+    {
+        // Punctuation splits into independent unicode61 tokens instead of implicit adjacent phrases.
+        Assert.Equal(
+            "\"sqlite\" OR \"postgres\" OR \"lock\" OR \"timeout\" OR \"auth\"",
+            IndexText.ForQuery("sqlite/postgres lock-timeout (auth)"));
+
+        // English stop words and single ASCII letters are filtered while standalone digits stay intact.
+        Assert.Equal(
+            "\"fix\" OR \"bug\" OR \"macOS\" OR \"2\" OR \"steps\"",
+            IndexText.ForQuery("How to fix a bug on macOS in 2 steps?"));
+
+        // Case and Latin diacritic variants deduplicate under unicode61 normalization.
+        Assert.Equal("\"SQLite\" OR \"café\"", IndexText.ForQuery("SQLite sqlite café cafe"));
+
+        // CJK bigrams deduplicate across runs, single CJK uses prefix match, kana dakuten stays intact,
+        // and English stop words are dropped when CJK terms are present.
+        Assert.Equal("\"数据\" OR \"据库\"", IndexText.ForQuery("the 数据库 数据库"));
+        Assert.Equal("\"がぎ\" OR \"の\"*", IndexText.ForQuery("がぎ の"));
+
+        // All-stopword and single-char-only queries fall back to keeping their tokens instead of returning null.
+        Assert.Equal("\"to\" OR \"be\" OR \"or\" OR \"not\"", IndexText.ForQuery("to be or not to be"));
+        Assert.Equal("\"C\"", IndexText.ForQuery("C#"));
+
+        // Pure punctuation, whitespace, or unicode61 separators like ModifierLetter produce null.
+        Assert.Null(IndexText.ForQuery(""));
+        Assert.Null(IndexText.ForQuery("   --- ??? \"\" "));
+        Assert.Null(IndexText.ForQuery("々"));
+    }
+
+    [Fact]
+    public void SearchRaw_fts_matches_punctuated_terms_independently_and_excludes_stopword_only_chunks()
+    {
+        var rawDir = _home.PathFor("raw");
+        void Write(string id, string text)
+        {
+            var path = Path.Combine(rawDir, id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(
+                path,
+                $$"""{"ts":"2026-12-01T10:00:00Z","role":"user","text":{{JsonSerializer.Serialize(text)}}}""" + "\n");
+        }
+
+        Write("workstation/claude/2026-12/sqlite-only", "SQLite WAL mode avoids write lock contention.");
+        Write("workstation/claude/2026-12/stopwords-only", "How to do it on the way in a moment.");
+        Write("workstation/claude/2026-12/diacritics-kana", "Discussed café menu and がぎぐ notes.");
+        Write("workstation/claude/2026-12/plain-kana", "Discussed かきく plain kana notes.");
+
+        using var index = new RawIndex(_home.PathFor("cache/index.db"), rawDir, null);
+        index.Sync();
+
+        // Slash-separated query matches sqlite-only without pulling in stopword-only noise.
+        var hits = index.SearchRaw("how to fix sqlite/postgres on the mac", vector: null, new RawFilter());
+        var only = Assert.Single(hits);
+        Assert.Equal("workstation/claude/2026-12/sqlite-only", only.Source);
+
+        // Latin diacritic folding and kana dakuten preservation are asserted independently so OR cannot mask either.
+        var cafeHit = Assert.Single(index.SearchRaw("cafe", vector: null, new RawFilter()));
+        Assert.Equal("workstation/claude/2026-12/diacritics-kana", cafeHit.Source);
+        var kanaHit = Assert.Single(index.SearchRaw("がぎぐ", vector: null, new RawFilter()));
+        Assert.Equal("workstation/claude/2026-12/diacritics-kana", kanaHit.Source);
+
+        // All-stopword query falls back instead of returning empty.
+        var fallbackHits = index.SearchRaw("to be or not to be", vector: null, new RawFilter());
+        Assert.Single(fallbackHits, hit => hit.Source == "workstation/claude/2026-12/stopwords-only");
     }
 
     [Fact]
@@ -204,8 +274,8 @@ public sealed class RawNavigationTests : IDisposable
         var locateEmpty = search.LocateRaw(sessionId, "nonexistent_token_xyz");
         Assert.Empty(locateEmpty.Items);
         Assert.NotNull(locateEmpty.Session);
-        Assert.Equal(RawSearch.NoMatchingChunks, locateEmpty.EmptyMessage);
-        Assert.StartsWith(RawSearch.NoMatchingChunks + "\n", locateEmpty.Render(), StringComparison.Ordinal);
+        Assert.Equal(RawSearch.NoMatchingTurns, locateEmpty.EmptyMessage);
+        Assert.StartsWith(RawSearch.NoMatchingTurns + "\n", locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("SQLite lock diagnosis", locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain(RawSearch.NoMatchingTranscripts, locateEmpty.Render(), StringComparison.Ordinal);
         Assert.DoesNotContain("<id>", locateEmpty.Render(), StringComparison.Ordinal);
@@ -481,6 +551,9 @@ public sealed class RawNavigationTests : IDisposable
         var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         var hit = Assert.Single(search.LocateRaw(blankId, "Needle").Items);
         Assert.Equal(3, hit.LineFrom);
-        Assert.Equal(4, hit.LineTo);
+        Assert.Equal(3, hit.LineTo);
+        var spanHit = Assert.Single(search.LocateRaw(blankId, "Needle Reply").Items);
+        Assert.Equal(3, spanHit.LineFrom);
+        Assert.Equal(4, spanHit.LineTo);
     }
 }

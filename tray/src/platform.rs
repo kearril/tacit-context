@@ -733,6 +733,44 @@ pub fn run_event_loop(
 }
 
 #[cfg(target_os = "windows")]
+fn enable_windows_dpi_awareness() {
+    use core::ffi::c_void;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+    const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: *mut c_void = (-4isize) as *mut c_void;
+    type SetProcessDpiAwarenessContextFn = unsafe extern "system" fn(*mut c_void) -> i32;
+
+    // Resolve dynamically so the PE import table does not take a hard dependency on Win10 1703+.
+    const USER32_UTF16: [u16; 11] = [
+        b'u' as u16,
+        b's' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b'3' as u16,
+        b'2' as u16,
+        b'.' as u16,
+        b'd' as u16,
+        b'l' as u16,
+        b'l' as u16,
+        0,
+    ];
+    unsafe {
+        let user32 = GetModuleHandleW(USER32_UTF16.as_ptr());
+        if user32.is_null() {
+            return;
+        }
+        if let Some(proc) = GetProcAddress(
+            user32,
+            c"SetProcessDpiAwarenessContext".as_ptr().cast::<u8>(),
+        ) {
+            let set_dpi: SetProcessDpiAwarenessContextFn = std::mem::transmute(proc);
+            let _ = set_dpi(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 pub fn run_event_loop(
     initial: TraySnapshot,
     guid: u128,
@@ -744,6 +782,7 @@ pub fn run_event_loop(
         DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
     };
 
+    enable_windows_dpi_awareness();
     let locale = detect_locale();
     let (tray, mut widgets, mut last_model) = build_tray(&initial, locale, guid)?;
     win_notify::install_click_handler(tray.window_handle());

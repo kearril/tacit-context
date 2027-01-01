@@ -14,10 +14,10 @@
 
 <br />
 
-- **数据归你，不绑工具**：全部内容保存在本机两个私有 Git 仓库——`context/`（纯 Markdown 规则、进度与笔记）和 `raw/`（脱敏历史对话 JSONL）；SQLite 只是随时可重建的本地检索缓存。
-- **平时克制，用时精准**：每个客户端的全局 `CLAUDE.md` / `AGENTS.md` 里只自动维护极薄一段入口（外面的手写内容字节级保留）；知识与历史对话平时零占用，按需检索、按行精读。
-- **零黑盒改写，搜不到不硬凑**：后台不用大模型改写或总结你的笔记，凭据落盘前按 Gitleaks 规则集强制脱敏；单轮检索在 LongMemEval-S 458 道正例中漏检为 **0**，本地混合召回 P50 **4.64 ms**。
-- **轻量原生，外置采集**：单进程自包含二进制（运行期只需 `git`），随包提供三端原生系统托盘（Linux 零 GTK 依赖）；采集走语言无关的外部脚本，客户端日志改格式只需改脚本。
+- **数据归你，不绑工具**：全部内容保存在本机两个私有 Git 仓库——`context/`（纯 Markdown 规则、项目进度与笔记）和 `raw/`（脱敏后的历史对话）；SQLite 只是随时可重建的本地检索缓存。
+- **平时克制，用时精准**：每个客户端的全局 `CLAUDE.md` / `AGENTS.md` 里只自动维护极薄一段入口（你在区块外手写的内容原样保留）；笔记与历史对话平时零占用，需要时再查、按行精读。
+- **零黑盒改写，搜不到不硬凑**：后台不用大模型改写或总结你的笔记，敏感信息落盘前按 Gitleaks 规则集强制脱敏；在 LongMemEval-S 458 道有答案的测试题中 **0 漏检**，1 万条历史片段下本地检索中位耗时仅 **1.74 ms**。
+- **轻量原生，外置采集**：单个可执行文件（运行只需 `git`），随包提供三端原生系统托盘（Linux 零 GTK 依赖）；采集走外部脚本，客户端日志改格式只需改脚本。
 
 ## 日常使用场景
 
@@ -31,11 +31,11 @@
 
 ### 3. 踩过的坑和定下来的方案，随时翻出原处
 
-排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持 `[[slug]]` 互链。它们平时不占对话窗口，也不依赖额外的搜索索引；需要时 Agent 先按主线摘要与独立目录定位，再按需展开对应页面及其双向出链与反链。
+排错记录、调研结论和配置经验存放在 `context/pages/<slug>.md`，支持用 `[[slug]]` 互相链接。它们平时不占对话窗口，也不需要额外建索引；需要时 Agent 先看项目目录和笔记列表，再按需展开对应文档及其关联笔记。
 
 ### 4. 翻旧账：查笔记外聊过、敲过的原话和命令
 
-接上采集脚本后，各客户端的历史对话自动脱敏归档到独立私有仓库 `raw/`（敏感信息替换为 `[REDACTED]`）。`raw/` 永不自动塞进对话，按需支持三种方式回查：语义检索（带置信百分比与次级行号线索）、精确词法查词（零模型，支持前缀通配与工具行命中），以及按轮次折叠的会话目录，定位后再展开前后几轮。
+接上采集脚本后，各客户端的历史对话自动脱敏归档到独立私有仓库 `raw/`（敏感信息替换为 `[REDACTED]`）。`raw/` 永不自动塞进对话，按需支持三种回查方式：按意思搜索（带匹配度提示）、按关键词精确查找（不用模型也能搜命令和代码报错），以及先看会话目录再按行展开前后几轮。
 
 > **网页端只读共享**：`context/` 独立且精炼，接入支持读取 GitHub 私有仓库的网页或移动端 AI 即可作为只读背景（单独接 `context/`，保留 `raw/` 在本地）。
 
@@ -60,7 +60,7 @@ When the work enters one, run `tacit ws show <name>` first.
 <!-- tacit:end -->
 ```
 
-按需浏览与回查（`raw/` 默认返回 8 位短句柄 `raw:<hash8>` 和精确行号）：
+按需浏览与回查（历史对话默认返回 8 位短编号如 `raw:a1b2c3d4` 和精确行号）：
 
 ```text
 $ tacit page list
@@ -125,13 +125,13 @@ brew install kearril/tap/tacit
 
 ### 配置客户端与模型
 
-从托盘菜单打开本机控制台 `http://127.0.0.1:18888/`（仅放行回环与私网来源），在设置页添加各客户端独立的全局规则文件（如 `~/.claude/CLAUDE.md`）：
+从托盘菜单打开本机控制台 `http://127.0.0.1:18888/`（仅允许本机和局域网 / Tailscale 等私网直连访问），在设置页添加各客户端独立的全局规则文件（如 `~/.claude/CLAUDE.md`）：
 
-- **推荐配齐两个模型**：填入 OpenAI Embeddings 兼容的 **embedding 模型**与 TypeSafe System One 或 Cloudflare `clef` 的 **decision 模型**并探活，解锁 `raw/` 的语义检索与概率弃答。仅配单侧时 `raw search` 自动沿可用路径运行并在 `notes` 标注原因；未配模型也能直接用规则同步、`workstreams/` / `pages/` 浏览（`context/` 三层为纯文件直读）及 `raw find` / `raw outline` / `raw locate`。
+- **推荐配齐两个模型**：填入 OpenAI Embeddings 兼容的 **embedding 模型**与 TypeSafe System One 或 Cloudflare `clef` 的 **decision 模型**并测试连通性，即可开启 `raw/` 的语义搜索与自动拒答（搜不到直接返回空结果，不硬凑）。只配其中一个也能降级工作；两个都不配，依然可以使用规则同步、项目进度与笔记管理，以及关键词查历史对话（`raw find` / `raw outline` / `raw locate`）。
 
 ### 启用原始对话自动采集（推荐）
 
-接上采集脚本后，跨端历史对话会自动脱敏归档到 `raw/`，解锁翻旧账能力。采集协议语言无关（[`docs/capture-plugins.md`](docs/capture-plugins.md)），客户端日志格式变动时只需改本地脚本。仓库 [`plugins/capture/`](plugins/capture/) 提供三份零第三方依赖的 Python 3 参考脚本，放到 `~/.tacit/plugins/` 后在设置页或 `~/.tacit/config.yaml` 填入对应 `capture` 命令即可：
+接上采集脚本后，跨端历史对话会自动脱敏归档到 `raw/`，解锁翻旧账能力。采集接口不限编程语言（[`docs/capture-plugins.md`](docs/capture-plugins.md)），客户端日志格式变动时只需改本地脚本。仓库 [`plugins/capture/`](plugins/capture/) 提供三份零第三方依赖的 Python 3 参考脚本，放到 `~/.tacit/plugins/` 后在设置页或 `~/.tacit/config.yaml` 填入对应 `capture` 命令即可：
 
 | 参考脚本 | 对应客户端 | 默认读取位置 |
 | :--- | :--- | :--- |
@@ -139,11 +139,11 @@ brew install kearril/tap/tacit
 | `omp.py` | Oh My Pi | `~/.omp/agent/sessions` |
 | `antigravity.py` | Antigravity CLI | `~/.gemini/antigravity-cli/brain` |
 
-脚本均支持 `--sessions-dir <路径>` 覆盖默认目录；扫描时间、新增会话数与脱敏报错可在概览页和 `tacit status` 直接查看。
+脚本均支持 `--sessions-dir <路径>` 覆盖默认目录；扫描时间、新增会话数与报错信息可在概览页和 `tacit status` 直接查看。
 
 ### 开始使用
 
-部署完成后，直接让已接入的 Agent 读取内置离线手册 `tacit docs how-to-use`，它会带你梳理首批 `persona.md`、主线与日常用法：
+部署完成后，直接让已接入的 Agent 读取内置离线手册 `tacit docs how-to-use`，它会带你梳理首批个人规则、进行中的项目与日常用法：
 
 ```text
 请运行 `tacit docs how-to-use` 阅读内置使用手册，结合我现在已接入的客户端，带我快速上手 TacitContext。
@@ -160,9 +160,9 @@ brew install kearril/tap/tacit
 
 本机 `http://127.0.0.1:18888/` 提供 Nord 浅/深色控制台：
 
-- **概览**：活跃热力图、向量覆盖率、快捷操作、客户端采集状态（报错直达日志）与占比矩阵。
-- **内容浏览**：`Persona`、`Workstreams`（支持切换状态）、`Pages`（主线归属标签/筛选与详情出链反链跳转）、`Raw`，支持代码高亮、KaTeX 公式、外链标识与右侧悬浮导航。
-- **设置与移动端**：分组管理客户端、模型探活与日志，顶栏提示更新；手机竖屏提供底部导航与单栏切换。
+- **概览**：活跃热力图、历史对话索引进度、常用操作以及各客户端采集状态（报错直达日志）。
+- **内容浏览**：按分类查看个人规则（`Persona`）、项目进度（`Workstreams`，可直接切换状态）、经验笔记（`Pages`，按项目筛选并支持双向链接跳转）与历史对话（`Raw`），支持代码高亮与数学公式渲染。
+- **设置与移动端**：管理客户端、测试模型连通性与查看运行日志，顶栏自动提示新版本；手机竖屏提供底部导航与单栏切换。
 
 随包提供的 **`tacit-tray`** 菜单随系统语言自适应中/英，支持一键启停、打开控制台/目录/日志、切换开机自启与检查更新。
 
@@ -172,27 +172,28 @@ brew install kearril/tap/tacit
 
 ## 检索表现与安全边界
 
-`raw/` 语义检索依靠本地嵌入式引擎（SQLite FTS5 + 内存 SIMD 向量）与单次概率筛选（≤ 24 槽），搜不到直接返回空结果。以下为**单轮、无元数据过滤**静态裸搜的实测下限（`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`，`abstainThreshold = 0.85`）：
+历史对话搜索结合本地全文、向量检索与轻量结果筛选，找不到直接返回空结果。以下为**不加时间或项目过滤、仅搜一次**的实测下限（`microsoft/harrier-oss-v1-0.6b` + TypeSafe `jev-1.14.0`，默认拒答阈值 `0.85`）：
 
-| 数据集 | 规模 | Recall@5 | Hit@1 | All@5 | MRR | 正例误拒 |
+| 数据集 | 规模 | Recall@5 | Hit@1 | All@5 | MRR | 有答案却判空 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| 编码长对话（`coding-raw`） | 28 题（23 正 / 5 负） | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
-| LongMemEval-S（纯 Raw） | 487 题（458 正 / 29 负） | **94.5%** | **95.6%** | **90.0%** | **0.965** | **2.6%** |
-| LoCoMo（纯 Raw 超长对话） | 1,982 题（全正例） | **89.9%** | **81.3%** | **86.3%** | **0.863** | **4.3%** |
+| 编码长对话（`coding-raw`） | 28 题（23 有答案 / 5 无答案） | **100.0%** | **100.0%** | **100.0%** | **1.000** | **0.0%** |
+| LongMemEval-S | 487 题（458 有答案 / 29 无答案） | **94.5%** | **95.6%** | **90.0%** | **0.965** | **2.6%** |
+| LoCoMo（超长对话） | 1,982 题（均有答案） | **89.9%** | **81.3%** | **86.3%** | **0.863** | **4.3%** |
 
-- LongMemEval-S 458 道正例中返回结果但不含目标的**漏检为 0**；`coding-raw` 块级 `ChunkHit@1` 为 `87.0%`，零模型 `raw find` 命中率 `100.0%`。
-- Apple Silicon、2,000 切块（1024 维向量）下，FTS5 P50 `0.34 ms`，混合召回 P50 `4.64 ms`，端到端本地管线 P50 `4.68 ms`。
-- 完整类别拆解、阈值扫描与复现步骤见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- LongMemEval-S 458 道有答案的测试题中 **0 漏检**；内置编码长对话集上，精准定位到目标段落的比例为 `87.0%`，纯关键词查找（`raw find`）命中率 `100.0%`。
+- **真实开发对话自测参考**（200 场跨客户端真实会话，涵盖中英混杂、长链路排查与跨天续聊，共 80 道测试题，语料不公开）：首条结果即命中目标会话达 `94.5%`，直接定位到目标段落达 `81.8%`，关键词查找命中率 `100.0%`，有答案的题目零误拒。
+- Apple Silicon、10,000 条对话片段（1024 维向量）下，本地检索中位耗时 `1.74 ms`（P95 `1.96 ms`，纯全文检索 `1.19 ms`）。
+- 完整评测数据、调优对照与复现步骤见 [`docs/benchmarks.md`](docs/benchmarks.md) 与 [`benchmarks/experiments.md`](benchmarks/experiments.md)。
 
-安全边界：面向单人本机或受信任私网使用，仅放行回环与私网来源，不信任 `X-Forwarded-For`；`raw/` 写入前强制按 Gitleaks 规则集脱敏；`persona.md` 必须经你明确同意才可修改。
+安全边界：面向单人本机或受信任私网使用，仅允许本机和局域网 / Tailscale 等私网直连访问（不信任代理转发头）；历史对话写入前强制按 Gitleaks 规则集脱敏；`persona.md` 必须经你明确同意才可修改。
 
 ## 文档与反馈
 
-- [`docs/design.md`](docs/design.md) — 四层模型、纯文件直读、`raw/` 检索管道、投影规则、双仓同步与安全边界
-- [`docs/operations.md`](docs/operations.md) — 数据布局、文件格式、`config.yaml` 参数、多机同步、后台服务与托盘、排障与打包
-- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 采集插件协议（v1.1）与 Python 3 参考脚本
-- [`docs/development.md`](docs/development.md) — 程序集边界、插件与前端工程约定、测试接缝
-- [`docs/benchmarks.md`](docs/benchmarks.md) — 检索与性能基准基线及复现方法
+- [`docs/design.md`](docs/design.md) — 核心架构、检索机制、多端规则同步与安全模型
+- [`docs/operations.md`](docs/operations.md) — 目录布局、配置文件、Git 同步、后台服务与托盘、排障与打包
+- [`docs/capture-plugins.md`](docs/capture-plugins.md) — 对话采集脚本协议（v1.1）与 Python 3 参考实现
+- [`docs/development.md`](docs/development.md) — 模块划分、开发约定与测试说明
+- [`docs/benchmarks.md`](docs/benchmarks.md) — 检索与性能基准及复现方法
 - [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) — 更新日志（[English](CHANGELOG.md)）
 
 以 [Apache License 2.0](LICENSE) 发布；问题与建议欢迎提交至 [GitHub Issues](https://github.com/kearril/tacit-context/issues)。

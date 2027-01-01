@@ -87,12 +87,32 @@ internal static partial class RawTimeRange
         return (endDay ?? startDay)!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
-    private static DateOnly? ParseLocalDate(string utcIso, TimeZoneInfo zone)
+    /// <summary>
+    /// Formats a chunk's own UTC timestamps into local <c>YYYY-MM-DD HH:mm</c> (or <c>YYYY-MM-DD..YYYY-MM-DD HH:mm</c>
+    /// when a single chunk spans midnight). Returns null when the chunk has no valid timestamps so callers never
+    /// fabricate a chunk clock time from session-level metadata.
+    /// </summary>
+    public static string? FormatChunkDateTime(string tsFromUtc, string tsToUtc, TimeZoneInfo zone)
+    {
+        var start = ParseLocalDateTime(tsFromUtc, zone);
+        var end = ParseLocalDateTime(tsToUtc, zone);
+        if (start is null && end is null)
+            return null;
+        var primary = (end ?? start)!.Value;
+        if (start is { } s && end is { } e && DateOnly.FromDateTime(s) != DateOnly.FromDateTime(e))
+            return $"{s.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}..{e.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}";
+        return primary.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private static DateOnly? ParseLocalDate(string utcIso, TimeZoneInfo zone) =>
+        ParseLocalDateTime(utcIso, zone) is { } dt ? DateOnly.FromDateTime(dt) : null;
+
+    private static DateTime? ParseLocalDateTime(string utcIso, TimeZoneInfo zone)
     {
         if (utcIso.Length == 0
             || !DateTimeOffset.TryParse(utcIso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
             return null;
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(parsed, zone).DateTime);
+        return TimeZoneInfo.ConvertTime(parsed, zone).DateTime;
     }
 
     private static DateTimeOffset LocalMidnight(DateOnly date, TimeZoneInfo zone)

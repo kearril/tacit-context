@@ -3,23 +3,63 @@ using TacitContext.Core.Index;
 
 namespace TacitContext.Core.Search;
 
-/// <summary>Snippet anchoring and word-boundary truncation for raw search cards.</summary>
+/// <summary>Corpus-wide term document frequencies in <c>raw_fts.dialogue</c> for IDF-weighted excerpt selection.</summary>
+internal sealed record ExcerptIdfContext(
+    int TotalChunks,
+    IReadOnlyDictionary<string, int> DialogueDocFreqs);
+
+/// <summary>Snippet anchoring, IDF-weighted query-character coverage scoring, and CJK/ASCII boundary truncation for raw search cards.</summary>
 internal sealed partial class RawSearch
 {
+    private const double SingleCjkFallbackWeight = 0.25;
+    private const double CjkBigramIdfSmoothing = 3.0;
+    private const double NonCjkIdfSmoothing = 0.5;
+    private const double ScoreEpsilon = 1e-9;
+    private const int MaxOccurrencesPerTerm = 256;
+    private const int SnapStartWindow = 24;
+    private const int SnapEndWindow = 36;
+
     private readonly record struct ExcerptAnchor(int Start, int MustKeepStart, int MustKeepEnd);
 
-    private readonly record struct ExcerptTerm(string Text, bool RequireAsciiWordBounds);
+    private sealed record NonCjkQueryUnit(string Normalized, double Weight);
 
-    private static readonly HashSet<string> NaturalExcerptStopWords = new(StringComparer.OrdinalIgnoreCase)
+    private sealed record SingleCjkQueryUnit(string CharText, double Weight);
+
+    private sealed record CjkRunQueryUnit(string RunText, IReadOnlyList<(string Bigram, double Weight)> Bigrams);
+
+    private sealed record NaturalQueryPlan(
+        IReadOnlyList<NonCjkQueryUnit> NonCjkUnits,
+        IReadOnlyList<SingleCjkQueryUnit> SingleCjkUnits,
+        IReadOnlyList<CjkRunQueryUnit> CjkRunUnits);
+
+    /// <summary>
+    /// Extracts the normalized non-CJK tokens and CJK bigrams needed for dialogue document-frequency lookup on one
+    /// <c>raw search</c> query. Single-character CJK runs are intentionally excluded because the index only records
+    /// bigrams plus trailing characters, making single-char vocabulary counts unreliable.
+    /// </summary>
+    internal static IReadOnlyList<string> ExtractVocabLookupTerms(string query)
     {
-        "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
-        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
-        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
-        "me", "my", "no", "not", "of", "on", "or", "our", "she", "should", "so", "that",
-        "the", "their", "them", "then", "there", "these", "they", "this", "to", "us",
-        "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
-        "with", "would", "you", "your",
-    };
+        var parsed = IndexText.ParseNaturalQuery(query);
+        var terms = new List<string>(parsed.NonCjk.Count + parsed.CjkRuns.Count * 2);
+
+        if (parsed.CjkRuns.Count > 0)
+        {
+            var seenBigrams = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var run in parsed.CjkRuns)
+            {
+                foreach (var bigram in IndexText.Bigrams(run))
+                {
+                    if (seenBigrams.Add(bigram))
+                        terms.Add(bigram);
+                }
+            }
+        }
+
+        foreach (var (_, normalized) in parsed.NonCjk)
+            terms.Add(normalized);
+
+        return terms;
+    }
 
     internal static string MatchExcerpt(
         string chunkText,
@@ -27,13 +67,14 @@ internal sealed partial class RawSearch
         int maxLength = RawMatchLength,
         int lead = RawMatchLead,
         IReadOnlyList<FindClause>? findClauses = null,
-        bool allowToolPlaceholder = false)
+        bool allowToolPlaceholder = false,
+        ExcerptIdfContext? idfContext = null)
     {
         var folded = IndexText.CollapseWhitespace(chunkText);
         if (folded.Length <= maxLength)
             return folded;
 
-        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses, allowToolPlaceholder);
+        var anchor = FindBestAnchor(folded, query, maxLength, lead, findClauses, allowToolPlaceholder, idfContext);
         int start;
         int end;
         if (anchor is { } hit)
@@ -65,7 +106,8 @@ internal sealed partial class RawSearch
         int maxLength,
         int lead,
         IReadOnlyList<FindClause>? findClauses,
-        bool allowToolPlaceholder)
+        bool allowToolPlaceholder,
+        ExcerptIdfContext? idfContext)
     {
         if (findClauses is { Count: >= 1 })
         {
@@ -85,11 +127,8 @@ internal sealed partial class RawSearch
         }
 
         var trimmed = IndexText.CollapseWhitespace(query);
-        if (trimmed.Length >= 2 && !IsPureAsciiWord(trimmed) && FindDirectMatch(folded, trimmed) is { } direct)
-            return new ExcerptAnchor(direct - lead, direct, Math.Min(folded.Length, direct + trimmed.Length));
-
-        var terms = ExtractNaturalExcerptTerms(trimmed);
-        if (terms.Count > 0 && FindNaturalTermWindow(folded, terms, maxLength, lead) is { } natural)
+        var plan = BuildNaturalQueryPlan(trimmed, idfContext);
+        if (FindWeightedNaturalWindow(folded, plan, maxLength, lead) is { } natural)
             return natural;
 
         return null;
@@ -104,6 +143,8 @@ internal sealed partial class RawSearch
         // Collect occurrences per clause (preferring its highest-specificity matching term), then pick the window
         // covering the most distinct clauses with the tightest span.
         var events = new List<(int Pos, int End, int GroupIndex)>();
+        List<(int Start, int End, string Normalized)>? positionedTokens = null;
+
         for (var c = 0; c < clauses.Count; c++)
         {
             var foundAny = false;
@@ -111,7 +152,7 @@ internal sealed partial class RawSearch
             {
                 var pos = 0;
                 var count = 0;
-                while (count < 32 && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+                while (count < MaxOccurrencesPerTerm && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
                     events.Add((pos, pos + term.Length, c));
                     pos += Math.Max(1, term.Length);
@@ -122,77 +163,277 @@ internal sealed partial class RawSearch
                 if (foundAny)
                     break;
             }
-        }
 
-        return SelectDensestWindow(folded.Length, events, clauses.Count, maxLength, lead);
-    }
-
-    private static List<ExcerptTerm> ExtractNaturalExcerptTerms(string query)
-    {
-        var kept = new List<ExcerptTerm>();
-        var keptSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var all = new List<ExcerptTerm>();
-        var allSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        static void AddTerm(List<ExcerptTerm> list, HashSet<string> seen, string text, bool requireAsciiBounds)
-        {
-            if (text.Length > 0 && seen.Add(text))
-                list.Add(new ExcerptTerm(text, requireAsciiBounds));
-        }
-
-        foreach (var (run, isCjk) in IndexText.Runs(query))
-        {
-            if (isCjk)
+            // Fallback for diacritic-folded non-CJK tokens (e.g. query "café" matching folded "cafe").
+            if (!foundAny)
             {
-                foreach (var item in IndexText.Bigrams(run))
+                positionedTokens ??= IndexText.ExtractPositionedNonCjkTokens(folded);
+                foreach (var phrase in clauses[c].MatchPhrases)
                 {
-                    AddTerm(kept, keptSeen, item, requireAsciiBounds: false);
-                    AddTerm(all, allSeen, item, requireAsciiBounds: false);
+                    for (var i = 0; i < phrase.Tokens.Count; i++)
+                    {
+                        var token = phrase.Tokens[i];
+                        if (token.Length == 0 || token.Any(IndexText.IsCjk))
+                            continue;
+                        var allowPrefix = phrase.TrailingPrefix && i == phrase.Tokens.Count - 1;
+                        var count = 0;
+                        foreach (var (tStart, tEnd, normalized) in positionedTokens)
+                        {
+                            var match = allowPrefix
+                                ? normalized.StartsWith(token, StringComparison.Ordinal)
+                                : normalized.Equals(token, StringComparison.Ordinal);
+                            if (!match)
+                                continue;
+                            events.Add((tStart, tEnd, c));
+                            foundAny = true;
+                            if (++count >= MaxOccurrencesPerTerm)
+                                break;
+                        }
+                    }
+                    if (foundAny)
+                        break;
                 }
-                continue;
-            }
-
-            foreach (var token in IndexText.ExtractUnicode61Tokens(run))
-            {
-                var asciiWord = IsPureAsciiWord(token);
-                AddTerm(all, allSeen, token, asciiWord);
-                if (asciiWord && (token.Length == 1 || NaturalExcerptStopWords.Contains(token)))
-                    continue;
-                AddTerm(kept, keptSeen, token, asciiWord);
             }
         }
 
-        return kept.Count > 0 ? kept : all;
+        return SelectDensestClauseWindow(folded.Length, events, clauses.Count, maxLength, lead);
     }
 
-    private static ExcerptAnchor? FindNaturalTermWindow(
+    private static NaturalQueryPlan BuildNaturalQueryPlan(string query, ExcerptIdfContext? idfContext)
+    {
+        var parsed = IndexText.ParseNaturalQuery(query);
+
+        var nonCjkUnits = parsed.NonCjk
+            .Select(item => new NonCjkQueryUnit(item.Normalized, ComputeTermWeight(item.Normalized, isCjk: false, idfContext)))
+            .ToList();
+        var singleCjkUnits = parsed.SingleCjk
+            .Select(text => new SingleCjkQueryUnit(text, SingleCjkFallbackWeight))
+            .ToList();
+        var cjkRunUnits = parsed.CjkRuns
+            .Select(run =>
+            {
+                var bigrams = IndexText.Bigrams(run)
+                    .Select(bigram => (bigram, ComputeTermWeight(bigram, isCjk: true, idfContext)))
+                    .ToList();
+                return new CjkRunQueryUnit(run, bigrams);
+            })
+            .ToList();
+
+        return new NaturalQueryPlan(nonCjkUnits, singleCjkUnits, cjkRunUnits);
+    }
+
+    internal static double ComputeSquaredLuceneIdf(int totalChunks, int docFreq, double denominatorOffset = NonCjkIdfSmoothing)
+    {
+        if (totalChunks <= 0)
+            return 1.0;
+        var df = Math.Clamp(docFreq, 0, totalChunks);
+        var idf = Math.Log(1.0 + (totalChunks - df + 0.5) / (df + denominatorOffset));
+        return idf * idf;
+    }
+
+    private static double ComputeTermWeight(string normalizedTerm, bool isCjk, ExcerptIdfContext? idfContext)
+    {
+        if (idfContext is { TotalChunks: > 0 })
+        {
+            var df = idfContext.DialogueDocFreqs.GetValueOrDefault(normalizedTerm, 0);
+            return ComputeSquaredLuceneIdf(idfContext.TotalChunks, df, isCjk ? CjkBigramIdfSmoothing : NonCjkIdfSmoothing);
+        }
+
+        // Index-free fallback: non-CJK technical tokens outrank CJK bigrams, while single-char CJK stays at 0.25.
+        if (isCjk)
+            return 1.0;
+        return normalizedTerm.Length >= 4 ? 2.0 : 1.5;
+    }
+
+    private static ExcerptAnchor? FindWeightedNaturalWindow(
         string folded,
-        IReadOnlyList<ExcerptTerm> terms,
+        NaturalQueryPlan plan,
         int maxLength,
         int lead)
     {
-        var events = new List<(int Pos, int End, int GroupIndex)>();
-        for (var i = 0; i < terms.Count; i++)
+        if (plan.NonCjkUnits.Count == 0 && plan.SingleCjkUnits.Count == 0 && plan.CjkRunUnits.Count == 0)
+            return null;
+
+        // Assign each matchable term (non-CJK unit, single CJK char, or bigram inside a CJK run) a dense termId.
+        var events = new List<(int Pos, int End, int TermId)>();
+        var nextTermId = 0;
+
+        // 1. Non-CJK units: match via unicode61-normalized positioned tokens so case and Latin diacritics match cleanly
+        //    with strict word boundaries (never touching CJK/kana).
+        var nonCjkTermIds = new int[plan.NonCjkUnits.Count];
+        if (plan.NonCjkUnits.Count > 0)
         {
-            var term = terms[i];
-            var pos = 0;
-            var count = 0;
-            while (count < 32 && (pos = folded.IndexOf(term.Text, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+            var indexByNormalized = new Dictionary<string, int>(plan.NonCjkUnits.Count, StringComparer.Ordinal);
+            for (var i = 0; i < plan.NonCjkUnits.Count; i++)
             {
-                var end = pos + term.Text.Length;
-                if (!term.RequireAsciiWordBounds || HasAsciiWordBoundaries(folded, pos, end))
-                {
-                    events.Add((pos, end, i));
-                    count++;
-                }
-                pos += Math.Max(1, term.Text.Length);
+                var termId = nextTermId++;
+                nonCjkTermIds[i] = termId;
+                indexByNormalized[plan.NonCjkUnits[i].Normalized] = termId;
+            }
+
+            var perTermHits = new Dictionary<int, int>();
+            foreach (var (tStart, tEnd, normalized) in IndexText.ExtractPositionedNonCjkTokens(folded))
+            {
+                if (!indexByNormalized.TryGetValue(normalized, out var termId))
+                    continue;
+                var count = perTermHits.GetValueOrDefault(termId);
+                if (count >= MaxOccurrencesPerTerm)
+                    continue;
+                perTermHits[termId] = count + 1;
+                events.Add((tStart, tEnd, termId));
             }
         }
 
-        return SelectDensestWindow(folded.Length, events, terms.Count, maxLength, lead);
+        // 2. Single-char CJK units (ordinal match; Japanese kana dakuten preserved).
+        var singleCjkTermIds = new int[plan.SingleCjkUnits.Count];
+        for (var i = 0; i < plan.SingleCjkUnits.Count; i++)
+        {
+            var termId = nextTermId++;
+            singleCjkTermIds[i] = termId;
+            CollectOrdinalMatches(folded, plan.SingleCjkUnits[i].CharText, termId, events);
+        }
+
+        // 3. CJK run units (length >= 2): each bigram gets its own termId; scoring aggregates by query-character position.
+        var cjkRunTermStarts = new int[plan.CjkRunUnits.Count];
+        for (var r = 0; r < plan.CjkRunUnits.Count; r++)
+        {
+            cjkRunTermStarts[r] = nextTermId;
+            var run = plan.CjkRunUnits[r];
+            for (var b = 0; b < run.Bigrams.Count; b++)
+            {
+                var termId = nextTermId++;
+                CollectOrdinalMatches(folded, run.Bigrams[b].Bigram, termId, events);
+            }
+        }
+
+        if (events.Count == 0)
+            return null;
+
+        events.Sort((a, b) => a.Pos != b.Pos
+            ? a.Pos.CompareTo(b.Pos)
+            : a.End != b.End ? a.End.CompareTo(b.End) : a.TermId.CompareTo(b.TermId));
+
+        var counts = new int[nextTermId];
+        var bestScore = -1.0;
+        var bestSpan = int.MaxValue;
+        var bestFirstPos = 0;
+        var bestLastEnd = 0;
+        var bestHitUnits = 0;
+
+        var left = 0;
+        for (var right = 0; right < events.Count; right++)
+        {
+            counts[events[right].TermId]++;
+
+            while (left < right && events[right].End - events[left].Pos > maxLength)
+            {
+                counts[events[left].TermId]--;
+                left++;
+            }
+
+            // Trim redundant duplicate hits from the left to tighten the span without changing term presence or score.
+            while (left < right && counts[events[left].TermId] > 1)
+            {
+                counts[events[left].TermId]--;
+                left++;
+            }
+
+            var (score, hitUnits) = ScoreWindow(plan, nonCjkTermIds, singleCjkTermIds, cjkRunTermStarts, counts);
+            var windowEnd = MaxEventEnd(events, left, right);
+            var span = windowEnd - events[left].Pos;
+            if (score > bestScore + ScoreEpsilon
+                || (Math.Abs(score - bestScore) <= ScoreEpsilon && span < bestSpan))
+            {
+                bestScore = score;
+                bestSpan = span;
+                bestFirstPos = events[left].Pos;
+                bestLastEnd = windowEnd;
+                bestHitUnits = hitUnits;
+            }
+        }
+
+        var margin = Math.Max(0, (maxLength - bestSpan) / 2);
+        var windowStart = bestHitUnits >= 2
+            ? bestFirstPos - Math.Min(lead, margin)
+            : bestFirstPos - lead;
+        return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(folded.Length, bestLastEnd));
     }
 
-    private static ExcerptAnchor? SelectDensestWindow(
+    private static (double Score, int HitUnits) ScoreWindow(
+        NaturalQueryPlan plan,
+        int[] nonCjkTermIds,
+        int[] singleCjkTermIds,
+        int[] cjkRunTermStarts,
+        int[] counts)
+    {
+        var score = 0.0;
+        var hitUnits = 0;
+
+        for (var i = 0; i < plan.NonCjkUnits.Count; i++)
+        {
+            if (counts[nonCjkTermIds[i]] > 0)
+            {
+                score += plan.NonCjkUnits[i].Weight;
+                hitUnits++;
+            }
+        }
+
+        for (var i = 0; i < plan.SingleCjkUnits.Count; i++)
+        {
+            if (counts[singleCjkTermIds[i]] > 0)
+            {
+                score += plan.SingleCjkUnits[i].Weight;
+                hitUnits++;
+            }
+        }
+
+        // Query-character coverage model for CJK runs (length >= 2):
+        // each character position i covered by at least one hit bigram contributes once: 0.5 * max(w(b) for hit b covering i).
+        for (var r = 0; r < plan.CjkRunUnits.Count; r++)
+        {
+            var run = plan.CjkRunUnits[r];
+            var baseTermId = cjkRunTermStarts[r];
+            var charLen = run.RunText.Length;
+            var runHit = false;
+
+            for (var pos = 0; pos < charLen; pos++)
+            {
+                var bestCovering = 0.0;
+                if (pos > 0 && counts[baseTermId + pos - 1] > 0)
+                    bestCovering = Math.Max(bestCovering, run.Bigrams[pos - 1].Weight);
+                if (pos < run.Bigrams.Count && counts[baseTermId + pos] > 0)
+                    bestCovering = Math.Max(bestCovering, run.Bigrams[pos].Weight);
+                if (bestCovering > 0)
+                {
+                    score += 0.5 * bestCovering;
+                    runHit = true;
+                }
+            }
+
+            if (runHit)
+                hitUnits++;
+        }
+
+        return (score, hitUnits);
+    }
+
+    private static void CollectOrdinalMatches(
+        string folded,
+        string term,
+        int termId,
+        List<(int Pos, int End, int TermId)> events)
+    {
+        var pos = 0;
+        var count = 0;
+        while (count < MaxOccurrencesPerTerm && (pos = folded.IndexOf(term, pos, StringComparison.Ordinal)) >= 0)
+        {
+            events.Add((pos, pos + term.Length, termId));
+            pos += Math.Max(1, term.Length);
+            count++;
+        }
+    }
+
+    private static ExcerptAnchor? SelectDensestClauseWindow(
         int textLength,
         List<(int Pos, int End, int GroupIndex)> events,
         int groupCount,
@@ -231,13 +472,14 @@ internal sealed partial class RawSearch
                 left++;
             }
 
-            var span = events[right].End - events[left].Pos;
+            var windowEnd = MaxEventEnd(events, left, right);
+            var span = windowEnd - events[left].Pos;
             if (distinct > bestDistinct || (distinct == bestDistinct && span < bestSpan))
             {
                 bestDistinct = distinct;
                 bestSpan = span;
                 bestFirstPos = events[left].Pos;
-                bestLastEnd = events[right].End;
+                bestLastEnd = windowEnd;
             }
         }
 
@@ -248,70 +490,151 @@ internal sealed partial class RawSearch
         return new ExcerptAnchor(windowStart, bestFirstPos, Math.Min(textLength, bestLastEnd));
     }
 
-    private static int? FindDirectMatch(string folded, string phrase)
+    private static int MaxEventEnd(List<(int Pos, int End, int GroupOrTerm)> events, int left, int right)
     {
-        var needStartBound = IsAsciiWord(phrase[0]);
-        var needEndBound = IsAsciiWord(phrase[^1]);
-        var pos = 0;
-        while ((pos = folded.IndexOf(phrase, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+        var maxEnd = events[right].End;
+        for (var i = left; i < right; i++)
         {
-            var end = pos + phrase.Length;
-            var startOk = !needStartBound || pos == 0 || !IsAsciiWord(folded[pos - 1]);
-            var endOk = !needEndBound || end >= folded.Length || !IsAsciiWord(folded[end]);
-            if (startOk && endOk)
-                return pos;
-            pos++;
+            if (events[i].End > maxEnd)
+                maxEnd = events[i].End;
         }
-        return null;
+        return maxEnd;
     }
 
-    private static bool HasAsciiWordBoundaries(string text, int start, int end) =>
-        (start == 0 || !IsAsciiWord(text[start - 1]))
-        && (end >= text.Length || !IsAsciiWord(text[end]));
-
-    private static bool IsPureAsciiWord(string text)
+    internal static int SnapStart(string text, int start, int maxStart)
     {
-        if (text.Length == 0)
-            return false;
-        foreach (var c in text)
-        {
-            if (!IsAsciiWord(c))
-                return false;
-        }
-        return true;
-    }
-
-    private static int SnapStart(string text, int start, int maxStart)
-    {
-        if (char.IsLowSurrogate(text[start]))
+        if (start < text.Length && char.IsLowSurrogate(text[start]))
             start++;
-        if (start > 0 && IsAsciiWord(text[start]) && IsAsciiWord(text[start - 1]))
+        if (start <= 0 || start >= text.Length)
+            return start;
+
+        var cap = Math.Min(text.Length, Math.Max(start, maxStart));
+
+        // Skip orphaned closing quotes/brackets at the start when doing so does not intrude into MustKeep.
+        if (TranscriptChunker.IsClosingQuoteOrBracket(text[start]))
         {
-            var space = text.IndexOf(' ', start, Math.Min(15, text.Length - start));
-            if (space > start && space + 1 <= maxStart)
-                return space + 1;
+            var skipped = AdvancePastClosing(text, start, cap);
+            if (skipped > start)
+                return skipped;
         }
+
+        // Already at a natural boundary (whitespace or immediately after CJK break/closing punctuation): do not shrink.
+        if (char.IsWhiteSpace(text[start])
+            || char.IsWhiteSpace(text[start - 1])
+            || TranscriptChunker.IsCjkBreakPunctuation(text[start - 1])
+            || TranscriptChunker.IsClosingQuoteOrBracket(text[start - 1]))
+            return start;
+
+        var limit = Math.Min(cap, start + SnapStartWindow);
+        if (limit <= start)
+            return start;
+
+        var sentenceEndPos = -1;
+        var pausePos = -1;
+        var spacePos = -1;
+
+        for (var i = start; i < limit; i++)
+        {
+            var c = text[i];
+            if (sentenceEndPos < 0 && TranscriptChunker.IsSentenceEndAt(text, i))
+            {
+                var isCjkEnd = TranscriptChunker.IsCjkSentenceEnd(c);
+                var cand = AdvancePastClosing(text, i + 1, text.Length, asciiSentence: !isCjkEnd);
+                if (!isCjkEnd)
+                {
+                    while (cand < text.Length && text[cand] == ' ')
+                        cand++;
+                }
+                if (cand <= cap)
+                    sentenceEndPos = cand;
+            }
+            else if (pausePos < 0 && TranscriptChunker.IsCjkPause(c))
+            {
+                var cand = AdvancePastClosing(text, i + 1, text.Length);
+                if (cand <= cap)
+                    pausePos = cand;
+            }
+            else if (spacePos < 0 && c == ' ' && i + 1 <= cap)
+            {
+                spacePos = i + 1;
+            }
+        }
+
+        if (sentenceEndPos >= 0)
+            return sentenceEndPos;
+        if (pausePos >= 0 && spacePos >= 0)
+            return Math.Min(pausePos, spacePos);
+        if (pausePos >= 0)
+            return pausePos;
+        if (spacePos >= 0)
+            return spacePos;
         return start;
     }
 
-    private static int SnapEnd(string text, int end, int minEnd)
+    internal static int SnapEnd(string text, int end, int minEnd)
     {
-        if (end < text.Length && char.IsHighSurrogate(text[end - 1]))
+        if (end > 0 && end < text.Length && char.IsHighSurrogate(text[end - 1]))
             end--;
-        if (end < text.Length && IsAsciiWord(text[end - 1]) && IsAsciiWord(text[end]))
+        if (end <= 0 || end >= text.Length)
+            return end;
+
+        // Already at a natural boundary (whitespace or immediately after CJK break/closing punctuation): do not shrink.
+        if (char.IsWhiteSpace(text[end]) || char.IsWhiteSpace(text[end - 1]))
+            return end;
+        if (TranscriptChunker.IsCjkBreakPunctuation(text[end - 1]) || TranscriptChunker.IsClosingQuoteOrBracket(text[end - 1]))
+            return AdvancePastClosing(text, end, text.Length);
+
+        var floor = Math.Max(minEnd, end - SnapEndWindow);
+        if (floor >= end)
+            return end;
+
+        var sentenceEndPos = -1;
+        var pausePos = -1;
+        var spacePos = -1;
+
+        for (var i = end - 1; i >= floor; i--)
         {
-            var lookback = Math.Min(15, end - minEnd);
-            if (lookback > 0)
+            var c = text[i];
+            if (TranscriptChunker.IsSentenceEndAt(text, i))
             {
-                var space = text.LastIndexOf(' ', end - 1, lookback);
-                if (space >= minEnd)
-                    return space;
+                var cand = AdvancePastClosing(text, i + 1, end, asciiSentence: !TranscriptChunker.IsCjkSentenceEnd(c));
+                if (cand >= minEnd)
+                {
+                    sentenceEndPos = cand;
+                    break;
+                }
+            }
+            else if (pausePos < 0 && TranscriptChunker.IsCjkPause(c))
+            {
+                var cand = AdvancePastClosing(text, i + 1, end);
+                if (cand >= minEnd)
+                    pausePos = cand;
+            }
+            else if (spacePos < 0 && c == ' ' && i >= minEnd)
+            {
+                spacePos = i;
             }
         }
+
+        if (sentenceEndPos >= 0)
+            return sentenceEndPos;
+        if (pausePos >= 0 && spacePos >= 0)
+            return Math.Max(pausePos, spacePos);
+        if (pausePos >= 0)
+            return pausePos;
+        if (spacePos >= 0)
+            return spacePos;
         return end;
     }
 
-    private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
+    private static int AdvancePastClosing(string text, int index, int limit, bool asciiSentence = false)
+    {
+        while (index < limit && (asciiSentence
+            ? TranscriptChunker.IsSentenceClosingQuote(text[index])
+            : TranscriptChunker.IsClosingQuoteOrBracket(text[index])))
+            index++;
+        return index;
+    }
 
     [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
     private static partial Regex ToolPlaceholder();

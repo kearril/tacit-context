@@ -31,10 +31,9 @@ internal sealed record RawSessionRow(
 internal sealed partial class RawIndex
 {
     internal const int DefaultRawChannelCandidates = 80;
-    internal const int DefaultRawMaxPerSessionPerChannel = 3;
     // Steeper RRF smoothing for raw's 80-candidate channels so deep dual-channel tail noise (rank 35-80) cannot outrank a top single-channel semantic hit.
     private const int RawRrfK = 15;
-    private const string RawBm25 = "bm25(raw_fts, 0.35, 1.0, 0.55)";
+    private const string RawBm25 = "bm25(raw_fts, 0.35, 0.35, 1.0, 0.55)";
 
     /// <summary>Indexes a transcript by its path under raw/ again if it changed, or drops it when it is gone.</summary>
     public string? SyncTranscript(string relativePath)
@@ -55,8 +54,8 @@ internal sealed partial class RawIndex
         });
     }
 
-    // Parses each transcript line once for both raw_sessions metadata and exchange chunking.
-    private static (RawSessionRow Row, List<TranscriptChunker.ParsedTranscriptLine> ParsedLines) ParseRawSession(
+    // Parses each transcript line once for both raw_sessions metadata and exchange chunking / live turn locate.
+    internal static (RawSessionRow Row, List<TranscriptChunker.ParsedTranscriptLine> ParsedLines) ParseRawSession(
         string id, string machine, string client, string[] lines)
     {
         string? started = null;
@@ -133,12 +132,6 @@ internal sealed partial class RawIndex
         return title.Length > 0 ? title : project;
     }
 
-    public bool RawSessionExists(string canonicalId)
-    {
-        lock (_gate)
-            return _connection.ExecuteScalar<int?>("SELECT 1 FROM raw_sessions WHERE id = @id LIMIT 1", new { id = canonicalId }) is 1;
-    }
-
     /// <summary>Whether any indexed raw transcript matches <paramref name="filter"/>; used to short-circuit before embedding.</summary>
     public bool HasRawSessions(RawFilter filter)
     {
@@ -153,9 +146,8 @@ internal sealed partial class RawIndex
     }
 
     /// <summary>
-    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and per-channel
-    /// per-session caps (<see cref="DefaultRawMaxPerSessionPerChannel"/>), fused by RRF (k = 15) without mathematical
-    /// time decay.
+    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and a fixed per-channel
+    /// Top-3 cap per session, fused by RRF (k = 15) without mathematical time decay.
     /// </summary>
     public IReadOnlyList<ChunkHit> SearchRaw(
         string query,
@@ -165,60 +157,154 @@ internal sealed partial class RawIndex
     {
         lock (_gate)
         {
-            var (where, args) = BuildRawFilterSql(filter);
-            var fused = new Dictionary<long, double>();
-
-            if (IndexText.ForQuery(query) is { } match)
-            {
-                args.Add("match", match);
-                args.Add("candidates", candidates);
-                args.Add("maxPerSession", DefaultRawMaxPerSessionPerChannel);
-                var filterClause = where.Length == 0 ? "" : " AND " + where;
-                var sql = $"""
-                    WITH matched AS (
-                        SELECT
-                            c.id,
-                            c.source,
-                            c.ordinal,
-                            {RawBm25} AS score
-                        FROM raw_fts f
-                        JOIN chunks c ON c.id = f.rowid
-                        JOIN raw_sessions r ON r.id = c.source
-                        WHERE raw_fts MATCH @match{filterClause}
-                    ),
-                    capped AS (
-                        SELECT
-                            id,
-                            source,
-                            ordinal,
-                            score,
-                            ROW_NUMBER() OVER (PARTITION BY source ORDER BY score ASC, ordinal ASC) AS rn
-                        FROM matched
-                    )
-                    SELECT id
-                    FROM capped
-                    WHERE rn <= @maxPerSession
-                    ORDER BY score ASC, source ASC, ordinal ASC
-                    LIMIT @candidates
-                    """;
-                var rank = 0;
-                foreach (var id in _connection.Query<long>(sql, args))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
-            }
-
-            if (vector is not null)
-            {
-                var rank = 0;
-                foreach (var id in NearestRaw(vector, filter, candidates, DefaultRawMaxPerSessionPerChannel))
-                    fused[id] = fused.GetValueOrDefault(id) + 1.0 / (RawRrfK + ++rank);
-            }
-
+            var fused = FuseRawChannelsLocked(query, vector, filter, candidates);
             return LoadRankedChunksLocked(fused);
         }
     }
 
     /// <summary>
-    /// Pure-lexical FTS5 lookup over raw transcripts using column-weighted BM25 on raw_fts(header, dialogue, tools).
+    /// Fuses FTS5 and vector channels, applies reserve-then-expand pool selection on lightweight in-memory metadata,
+    /// and loads full chunk text from SQLite only for the selected pool slots.
+    /// </summary>
+    public IReadOnlyList<ChunkHit> SearchRawPool(
+        string query,
+        float[]? vector,
+        RawFilter filter,
+        int poolSize,
+        int reserveSessions,
+        int maxPerSession,
+        int candidates = DefaultRawChannelCandidates)
+    {
+        lock (_gate)
+        {
+            var fused = FuseRawChannelsLocked(query, vector, filter, candidates);
+            if (fused.Count == 0)
+                return [];
+
+            EnsureChunkMetaLoadedLocked();
+            var ranked = new List<RawSearch.PoolCandidate>(fused.Count);
+            foreach (var (chunkId, rrf) in fused)
+            {
+                if (_searchCache.TryGetChunkMeta(chunkId, out var meta))
+                    ranked.Add(new RawSearch.PoolCandidate(chunkId, _searchCache.SourceOf(meta.SourceId), meta.Ordinal, meta.LineFrom, meta.LineTo, rrf));
+            }
+
+            ranked.Sort(static (a, b) =>
+            {
+                var rrfCmp = b.Rrf.CompareTo(a.Rrf);
+                if (rrfCmp != 0)
+                    return rrfCmp;
+                var srcCmp = string.CompareOrdinal(a.Source, b.Source);
+                return srcCmp != 0 ? srcCmp : a.Ordinal.CompareTo(b.Ordinal);
+            });
+
+            var selected = RawSearch.SelectRawPoolCandidates(ranked, poolSize, reserveSessions, maxPerSession);
+            if (selected.Count == 0)
+                return [];
+
+            var selectedFused = new Dictionary<long, double>(selected.Count);
+            for (var i = 0; i < selected.Count; i++)
+                selectedFused[selected[i].ChunkId] = selected[i].Rrf;
+            return LoadRankedChunksLocked(selectedFused);
+        }
+    }
+
+    private Dictionary<long, double> FuseRawChannelsLocked(
+        string query,
+        float[]? vector,
+        RawFilter filter,
+        int candidates)
+    {
+        var fused = _fusedScratch;
+        fused.Clear();
+        var parsed = IndexText.ParseNaturalQuery(query);
+        var hasFtsTerms = parsed.NonCjk.Count > 0 || parsed.SingleCjk.Count > 0 || parsed.CjkRuns.Count > 0;
+        if (!hasFtsTerms && vector is null)
+            return fused;
+
+        var (where, args) = BuildRawFilterSql(filter);
+        HashSet<string>? allowedSources = null;
+        if (where.Length > 0)
+        {
+            allowedSources = new HashSet<string>(StringComparer.Ordinal);
+            using var filterReader = _connection.ExecuteReader($"SELECT r.id FROM raw_sessions r WHERE {where}", args);
+            while (filterReader.Read())
+                allowedSources.Add(filterReader.GetString(0));
+            if (allowedSources.Count == 0)
+                return fused;
+        }
+
+        string? match = null;
+        if (hasFtsTerms)
+        {
+            EnsureChunkMetaLoadedLocked();
+            EnsureDialogueDfLoadedLocked();
+            match = IndexText.ForQuery(parsed, _dialogueTotalChunks, _dialogueDf);
+        }
+        if (vector is not null)
+            EnsureVectorCacheLoadedLocked();
+
+        var (useFilter, filterGen, matchedAny) = _searchCache.PrepareFilter(allowedSources);
+        if (!matchedAny)
+            return fused;
+
+        if (match is not null)
+        {
+            _searchCache.BeginChannelTopK();
+            var (ftsCommand, ftsMatchParam) = GetOrPrepareFtsSearchCommandLocked();
+            ftsMatchParam.Value = match;
+            using var reader = ftsCommand.ExecuteReader();
+            while (reader.Read())
+            {
+                var chunkId = reader.GetInt64(0);
+                if (!_searchCache.TryGetChunkMeta(chunkId, out var meta))
+                    continue;
+                if (!_searchCache.IsSourceAllowed(meta.SourceId, useFilter, filterGen))
+                    continue;
+                // FTS5 bm25() returns negative scores (more negative = better); negate so higher is better.
+                _searchCache.ConsiderChannelHit(chunkId, meta.SourceId, meta.Ordinal, meta.LineFrom, meta.LineTo, -reader.GetDouble(1));
+            }
+
+            var ftsIds = _searchCache.FinishChannelTopK(candidates);
+            for (var i = 0; i < ftsIds.Length; i++)
+                fused[ftsIds[i]] = fused.GetValueOrDefault(ftsIds[i]) + 1.0 / (RawRrfK + i + 1);
+        }
+
+        if (vector is not null)
+        {
+            var vecIds = _searchCache.SearchVectorsTopK(vector, useFilter, filterGen, candidates);
+            for (var i = 0; i < vecIds.Length; i++)
+                fused[vecIds[i]] = fused.GetValueOrDefault(vecIds[i]) + 1.0 / (RawRrfK + i + 1);
+        }
+
+        return fused;
+    }
+
+    private (Microsoft.Data.Sqlite.SqliteCommand Command, Microsoft.Data.Sqlite.SqliteParameter MatchParam) GetOrPrepareFtsSearchCommandLocked()
+    {
+        if (_ftsSearchCommand is { } existingCmd && _ftsMatchParam is { } existingParam)
+            return (existingCmd, existingParam);
+
+        var cmd = _connection.CreateCommand();
+        try
+        {
+            cmd.CommandText = $"SELECT rowid, {RawBm25} FROM raw_fts WHERE raw_fts MATCH @match";
+            var param = cmd.Parameters.Add("@match", Microsoft.Data.Sqlite.SqliteType.Text);
+            cmd.Prepare();
+            _ftsSearchCommand = cmd;
+            _ftsMatchParam = param;
+            return (cmd, param);
+        }
+        catch
+        {
+            cmd.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Pure-lexical FTS5 lookup over raw transcripts using column-weighted BM25 on raw_fts(header, context, dialogue, tools),
+    /// filtered to <c>{header dialogue tools}</c> so synthetic context prefixes never inflate matches or sessionHits.
     /// Results are grouped per session in SQL via window functions (best weighted BM25 first, then newer ordinal) and
     /// carry per-session hit counts.
     /// </summary>
@@ -228,7 +314,7 @@ internal sealed partial class RawIndex
         lock (_gate)
         {
             var (where, args) = BuildRawFilterSql(filter);
-            args.Add("match", parsed.FtsMatch);
+            args.Add("match", $"{{header dialogue tools}} : ({parsed.FtsMatch})");
             args.Add("limit", limit);
             var filterClause = where.Length == 0 ? "" : " AND " + where;
             var outerOrder = sort == RawFindSort.Relevance
@@ -314,73 +400,25 @@ internal sealed partial class RawIndex
     }
 
     /// <summary>
-    /// Zero-model lexical lookup inside one canonical transcript, returning un-deduped matching chunks in line order
-    /// (or BM25 order when <paramref name="sort"/> is <see cref="RawLocateSort.Relevance"/>).
+    /// Returns the total chunk count and per-term document frequency in the <c>dialogue</c> column of <c>raw_fts</c>
+    /// from the in-memory dictionary (lazily initialized and incrementally maintained on writes).
     /// </summary>
-    public (IReadOnlyList<ChunkHit> Hits, int TotalMatches) LocateRaw(
-        FindQuery parsed, string session, int limit, RawLocateSort sort)
+    public (int TotalChunks, Dictionary<string, int> DocFrequencies) GetDialogueDocumentFrequencies(
+        IReadOnlyCollection<string> terms)
     {
         lock (_gate)
         {
-            var args = new DynamicParameters();
-            args.Add("match", parsed.FtsMatch);
-            args.Add("session", session);
-            args.Add("limit", limit);
-            var order = sort == RawLocateSort.Relevance
-                ? "score ASC, ordinal ASC"
-                : "ordinal ASC";
-            var sql = $"""
-                WITH hits AS (
-                    SELECT
-                        c.source,
-                        c.ordinal,
-                        c.text,
-                        c.line_from,
-                        c.line_to,
-                        c.tool_text,
-                        c.ts_from,
-                        c.ts_to,
-                        {RawBm25} AS score
-                    FROM raw_fts f
-                    JOIN chunks c ON c.id = f.rowid
-                    JOIN raw_sessions r ON r.id = c.source
-                    WHERE raw_fts MATCH @match AND r.id = @session
-                )
-                SELECT
-                    source,
-                    ordinal,
-                    text,
-                    line_from,
-                    line_to,
-                    tool_text,
-                    ts_from,
-                    ts_to,
-                    score,
-                    COUNT(*) OVER () AS total_matches
-                FROM hits
-                ORDER BY {order}
-                LIMIT @limit
-                """;
-            var rows = new List<ChunkHit>();
-            var total = 0;
-            using var reader = _connection.ExecuteReader(sql, args);
-            while (reader.Read())
+            EnsureDialogueDfLoadedLocked();
+            var freqs = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (_dialogueTotalChunks == 0 || terms.Count == 0)
+                return (_dialogueTotalChunks, freqs);
+
+            foreach (var term in terms)
             {
-                if (rows.Count == 0)
-                    total = reader.GetInt32(9);
-                rows.Add(new ChunkHit(
-                    reader.GetString(0),
-                    reader.GetInt32(1),
-                    reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                    reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                    -reader.GetDouble(8),
-                    SessionHits: null,
-                    reader.IsDBNull(5) ? null : reader.GetString(5),
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7)));
+                if (!freqs.ContainsKey(term) && _dialogueDf.TryGetValue(term, out var docFreq))
+                    freqs[term] = docFreq;
             }
-            return (rows, total);
+            return (_dialogueTotalChunks, freqs);
         }
     }
 
@@ -489,14 +527,5 @@ internal sealed partial class RawIndex
         }
 
         return (string.Join(" AND ", clauses), args);
-    }
-
-    private IEnumerable<long> NearestRaw(float[] query, RawFilter filter, int count, int? maxPerSession = null)
-    {
-        var (where, args) = BuildRawFilterSql(filter);
-        var sql = where.Length == 0
-            ? "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash"
-            : $"SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN raw_sessions r ON r.id = c.source JOIN vectors v ON v.hash = c.embed_hash WHERE {where}";
-        return ReadNearestLocked(sql, args, query, count, maxPerSession);
     }
 }

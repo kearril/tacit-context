@@ -6,6 +6,19 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
+## 2.6.1 - 2027-01-02
+
+### Changed
+- **Separated vector cache and faster local search (Schema v6)**: moves stored vectors into a dedicated `cache/vectors.db` with an in-memory vector and term-frequency index, cutting 10k-chunk local search latency by over 10x and heap allocations by nearly 99%; the first upgrade rebuilds `cache/index.db` and populates `cache/vectors.db` automatically without touching `state/capture.db`, and subsequent text-index rebuilds preserve cached vectors while `raw find` excludes synthetic context prefixes.
+- **Idle-gap chunking, head-tail tool indexing, and cleaner lexical recall**: splits long transcripts at 1-hour idle pauses, samples both early and late tool actions in long sessions, stops oversized replies from crowding out other turns, and keeps standalone digits searchable while ignoring ubiquitous terms and synthetic speaker labels.
+- **Same-day timestamps and balanced ranking in `raw search`**: includes local `HH:mm` timestamps in candidate excerpts and prioritizes direct answers over newer passing mentions, preferring newer entries only when they supersede an earlier conclusion.
+- **Corpus-weighted `raw search` excerpts and bilingual sentence boundaries**: anchors 320-character previews using corpus term rarity and query coverage, aligning long-turn splits and excerpt boundaries on Chinese and English sentence punctuation.
+- **Direct turn-based `raw locate` over JSONL transcripts**: scans the target session's JSONL file directly by logical turn with zero index lag, reporting the shortest matching line range per turn and local relevance ranking under `--sort relevance`.
+- **Improved `raw search` lexical tokenization and English stop-word filtering**: splits punctuated non-CJK terms into independent tokens and filters high-frequency English stop words with automatic fallback on all-stopword queries, reducing false candidates on long English prompts.
+
+### Fixed
+- **Windows tray High DPI clarity**: embeds a Per-Monitor V2 DPI awareness manifest into `tacit-tray.exe` with a runtime fallback so tray menus and dialogs render sharply across high-DPI and mixed-scale displays.
+
 ## 2.6.0 - 2026-12-31
 
 Makes the `context/` layer read-only in the CLI with direct file editing, dedicates derived indexing and dual-model search exclusively to `raw/` transcripts, and upgrades Pages and Workstreams directory grouping, bidirectional navigation, and Web console views.

@@ -82,25 +82,26 @@ public sealed class RawDecisionPoolTests : IDisposable
     }
 
     [Fact]
-    public void SelectRawPool_reserves_distinct_sessions_expands_non_overlapping_second_chunks_and_backfills()
+    public void SelectRawPoolCandidates_reserves_distinct_sessions_expands_non_overlapping_second_chunks_and_backfills()
     {
         // Case 1: 20 sessions, first 10 have 3 non-overlapping chunks each; pool=24, reserve=16, maxPerSession=2.
-        var hits = new List<ChunkHit>();
+        var hits = new List<RawSearch.PoolCandidate>();
         var rrf = 1.0;
+        long nextId = 1;
         for (var s = 1; s <= 10; s++)
         {
             var src = $"workstation/claude/2026-12/s{s:00}";
-            hits.Add(new ChunkHit(src, 0, $"s{s} c0", 1, 10, rrf -= 0.001));
-            hits.Add(new ChunkHit(src, 1, $"s{s} c1", 20, 30, rrf -= 0.001));
-            hits.Add(new ChunkHit(src, 2, $"s{s} c2", 40, 50, rrf -= 0.001));
+            hits.Add(new RawSearch.PoolCandidate(nextId++, src, 0, 1, 10, rrf -= 0.001));
+            hits.Add(new RawSearch.PoolCandidate(nextId++, src, 1, 20, 30, rrf -= 0.001));
+            hits.Add(new RawSearch.PoolCandidate(nextId++, src, 2, 40, 50, rrf -= 0.001));
         }
         for (var s = 11; s <= 20; s++)
         {
             var src = $"workstation/claude/2026-12/s{s:00}";
-            hits.Add(new ChunkHit(src, 0, $"s{s} c0", 1, 10, rrf -= 0.001));
+            hits.Add(new RawSearch.PoolCandidate(nextId++, src, 0, 1, 10, rrf -= 0.001));
         }
 
-        var pool = RawSearch.SelectRawPool(hits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        var pool = RawSearch.SelectRawPoolCandidates(hits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
         Assert.Equal(24, pool.Count);
         var distinctSessions = pool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count();
         Assert.Equal(16, distinctSessions);
@@ -111,27 +112,27 @@ public sealed class RawDecisionPoolTests : IDisposable
             Assert.True(pool[i - 1].Rrf >= pool[i].Rrf);
 
         // Case 2: Strong overlap rejects second chunks and Phase C backfills with additional distinct sessions.
-        var overlapHits = new List<ChunkHit>();
+        var overlapHits = new List<RawSearch.PoolCandidate>();
         rrf = 1.0;
         for (var s = 1; s <= 16; s++)
         {
             var src = $"workstation/claude/2026-12/ov{s:00}";
-            overlapHits.Add(new ChunkHit(src, 0, $"ov{s} c0", 10, 20, rrf -= 0.001));
+            overlapHits.Add(new RawSearch.PoolCandidate(nextId++, src, 0, 10, 20, rrf -= 0.001));
             if (s <= 2)
             {
                 // Borderline touch at line 20: overlap=1 out of 11 (< 50%), allowed.
-                overlapHits.Add(new ChunkHit(src, 1, $"ov{s} c1", 20, 30, rrf -= 0.001));
+                overlapHits.Add(new RawSearch.PoolCandidate(nextId++, src, 1, 20, 30, rrf -= 0.001));
             }
             else
             {
                 // Overlap [15..20] = 6 lines out of 11 (>= 50%), strongly overlapping -> rejected.
-                overlapHits.Add(new ChunkHit(src, 1, $"ov{s} c1", 15, 25, rrf -= 0.001));
+                overlapHits.Add(new RawSearch.PoolCandidate(nextId++, src, 1, 15, 25, rrf -= 0.001));
             }
         }
         for (var s = 17; s <= 20; s++)
-            overlapHits.Add(new ChunkHit($"workstation/claude/2026-12/ov{s:00}", 0, $"ov{s} c0", 1, 10, rrf -= 0.001));
+            overlapHits.Add(new RawSearch.PoolCandidate(nextId++, $"workstation/claude/2026-12/ov{s:00}", 0, 1, 10, rrf -= 0.001));
 
-        var overlapPool = RawSearch.SelectRawPool(overlapHits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
+        var overlapPool = RawSearch.SelectRawPoolCandidates(overlapHits, poolSize: 24, reserveSessions: 16, maxPerSession: 2);
         // 16 reserved + 2 non-overlapping 2nd chunks + 4 backfilled distinct sessions = 22.
         Assert.Equal(22, overlapPool.Count);
         Assert.Equal(20, overlapPool.Select(h => h.Source).Distinct(StringComparer.Ordinal).Count());

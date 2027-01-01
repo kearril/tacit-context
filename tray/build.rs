@@ -13,23 +13,30 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os == "windows" && target_env == "msvc" {
-        embed_windows_icon();
+        embed_windows_resources();
     }
 }
 
-fn embed_windows_icon() {
+fn embed_windows_resources() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let icon_src = manifest_dir.join("../src/TacitContext.Cli/tacit.ico");
+    let manifest_src = manifest_dir.join("assets/tacit-tray.manifest");
     println!("cargo:rerun-if-changed={}", icon_src.display());
+    println!("cargo:rerun-if-changed={}", manifest_src.display());
 
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set"));
-    // Copy the icon beside the generated .rc file so the resource script stays pure ASCII with no
+    // Copy assets beside the generated .rc file so the resource script stays pure ASCII with no
     // path-escaping, whitespace, or verbatim-prefix pitfalls for rc.exe.
     std::fs::copy(&icon_src, out_dir.join("tacit.ico"))
         .unwrap_or_else(|e| panic!("failed to copy {}: {e}", icon_src.display()));
+    std::fs::copy(&manifest_src, out_dir.join("tacit-tray.manifest"))
+        .unwrap_or_else(|e| panic!("failed to copy {}: {e}", manifest_src.display()));
     let rc_path = out_dir.join("tacit-tray.rc");
-    std::fs::write(&rc_path, "1 ICON \"tacit.ico\"\n")
-        .unwrap_or_else(|e| panic!("failed to write {}: {e}", rc_path.display()));
+    std::fs::write(
+        &rc_path,
+        "1 ICON \"tacit.ico\"\n1 24 \"tacit-tray.manifest\"\n",
+    )
+    .unwrap_or_else(|e| panic!("failed to write {}: {e}", rc_path.display()));
 
     let res_path = out_dir.join("tacit-tray.res");
     let rc_exe = find_rc_exe().expect("could not locate rc.exe in PATH or Windows Kits/10/bin");
@@ -44,6 +51,9 @@ fn embed_windows_icon() {
         rc_exe.display()
     );
 
+    // Embed the manifest solely through rc.exe and disable MSVC's default manifest generation so
+    // the linker neither produces duplicate RT_MANIFEST resources nor invokes mt.exe (LNK1327).
+    println!("cargo:rustc-link-arg-bins=/MANIFEST:NO");
     println!("cargo:rustc-link-arg-bins={}", res_path.display());
 }
 

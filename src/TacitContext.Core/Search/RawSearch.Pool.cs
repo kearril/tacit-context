@@ -19,13 +19,18 @@ internal sealed partial class RawSearch
     private static string RawOption(RawSearchItem item)
     {
         var meta = new List<string>(3);
-        if (item.Date is { Length: > 0 } date)
+        if (item.ChunkDateTime is { Length: > 0 } dt)
+            meta.Add(dt);
+        else if (item.Date is { Length: > 0 } date)
             meta.Add(date);
         meta.Add($"{item.Machine}/{item.Client}");
         if (item.Project is { Length: > 0 } project)
             meta.Add(project);
         var title = item.Title is { Length: > 0 } t ? $" {t}" : "";
-        var body = FormatOptionChunkText(item.ChunkText, item.ToolText);
+        var fullChunkText = item.ContextPrefix is { Length: > 0 } prefix
+            ? prefix + "\n" + item.ChunkText
+            : item.ChunkText;
+        var body = FormatOptionChunkText(fullChunkText, item.ToolText);
         return $"[raw {string.Join(" | ", meta)}]{title}\n{body}";
     }
 
@@ -120,6 +125,14 @@ internal sealed partial class RawSearch
         return items.Where(item => seen.Add(item.Source)).ToList();
     }
 
+    internal readonly record struct PoolCandidate(
+        long ChunkId,
+        string Source,
+        int Ordinal,
+        int? LineFrom,
+        int? LineTo,
+        double Rrf);
+
     /// <summary>
     /// Reserve-then-Expand controlled multi-chunk pool selection for raw search:
     /// Phase A reserves up to <paramref name="reserveSessions"/> distinct sessions (top-1 chunk each);
@@ -128,27 +141,28 @@ internal sealed partial class RawSearch
     /// Phase C fills any remaining slots with additional distinct sessions.
     /// Selected hits are returned in their original RRF order.
     /// </summary>
-    internal static List<ChunkHit> SelectRawPool(
-        IReadOnlyList<ChunkHit> hits,
+    internal static List<PoolCandidate> SelectRawPoolCandidates(
+        IReadOnlyList<PoolCandidate> hits,
         int poolSize = RawPoolSize,
         int reserveSessions = RawReserveSessions,
         int maxPerSession = RawMaxChunksPerSession)
     {
-        if (hits.Count == 0 || poolSize <= 0)
+        var hitCount = hits.Count;
+        if (hitCount == 0 || poolSize <= 0)
             return [];
 
         var reserveTarget = Math.Min(Math.Max(0, reserveSessions), poolSize);
-        var selectedIndices = new List<int>(Math.Min(poolSize, hits.Count));
+        var selectedIndices = new List<int>(Math.Min(poolSize, hitCount));
         var chosen = new HashSet<int>();
-        var perSession = new Dictionary<string, List<ChunkHit>>(StringComparer.Ordinal);
+        var perSession = new Dictionary<string, List<int>>(StringComparer.Ordinal);
 
         // Phase A: distinct-session reserve (top-1 chunk per session).
-        for (var i = 0; i < hits.Count && selectedIndices.Count < reserveTarget; i++)
+        for (var i = 0; i < hitCount && selectedIndices.Count < reserveTarget; i++)
         {
-            var hit = hits[i];
-            if (perSession.ContainsKey(hit.Source))
+            var source = hits[i].Source;
+            if (perSession.ContainsKey(source))
                 continue;
-            perSession[hit.Source] = [hit];
+            perSession[source] = [i];
             selectedIndices.Add(i);
             chosen.Add(i);
         }
@@ -156,16 +170,26 @@ internal sealed partial class RawSearch
         // Phase B: controlled second-chunk expansion for already-reserved sessions.
         if (selectedIndices.Count < poolSize && maxPerSession > 1)
         {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            for (var i = 0; i < hitCount && selectedIndices.Count < poolSize; i++)
             {
                 if (chosen.Contains(i))
                     continue;
-                var hit = hits[i];
-                if (!perSession.TryGetValue(hit.Source, out var existing) || existing.Count >= maxPerSession)
+                var candidate = hits[i];
+                if (!perSession.TryGetValue(candidate.Source, out var existing) || existing.Count >= maxPerSession)
                     continue;
-                if (existing.Any(prev => IsStronglyOverlapping(prev, hit)))
+                var overlaps = false;
+                for (var e = 0; e < existing.Count; e++)
+                {
+                    var prev = hits[existing[e]];
+                    if (IsStronglyOverlapping(prev.Ordinal, prev.LineFrom, prev.LineTo, candidate.Ordinal, candidate.LineFrom, candidate.LineTo))
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (overlaps)
                     continue;
-                existing.Add(hit);
+                existing.Add(i);
                 selectedIndices.Add(i);
                 chosen.Add(i);
             }
@@ -174,21 +198,24 @@ internal sealed partial class RawSearch
         // Phase C: backfill any remaining slots with additional distinct sessions.
         if (selectedIndices.Count < poolSize)
         {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            for (var i = 0; i < hitCount && selectedIndices.Count < poolSize; i++)
             {
                 if (chosen.Contains(i))
                     continue;
-                var hit = hits[i];
-                if (perSession.ContainsKey(hit.Source))
+                var source = hits[i].Source;
+                if (perSession.ContainsKey(source))
                     continue;
-                perSession[hit.Source] = [hit];
+                perSession[source] = [i];
                 selectedIndices.Add(i);
                 chosen.Add(i);
             }
         }
 
         selectedIndices.Sort();
-        return selectedIndices.Select(i => hits[i]).ToList();
+        var result = new List<PoolCandidate>(selectedIndices.Count);
+        for (var i = 0; i < selectedIndices.Count; i++)
+            result.Add(hits[selectedIndices[i]]);
+        return result;
     }
 
     /// <summary>
@@ -197,10 +224,12 @@ internal sealed partial class RawSearch
     /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
     /// for a distinct turn.
     /// </summary>
-    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b)
+    internal static bool IsStronglyOverlapping(
+        int aOrdinal, int? aLineFrom, int? aLineTo,
+        int bOrdinal, int? bLineFrom, int? bLineTo)
     {
-        if (a.LineFrom is not { } aFrom || a.LineTo is not { } aTo || b.LineFrom is not { } bFrom || b.LineTo is not { } bTo)
-            return a.Ordinal == b.Ordinal;
+        if (aLineFrom is not { } aFrom || aLineTo is not { } aTo || bLineFrom is not { } bFrom || bLineTo is not { } bTo)
+            return aOrdinal == bOrdinal;
 
         var overlapStart = Math.Max(aFrom, bFrom);
         var overlapEnd = Math.Min(aTo, bTo);
@@ -266,14 +295,16 @@ internal sealed partial class RawSearch
 
         var hasHeader = !string.IsNullOrWhiteSpace(headerText);
         var hasDialogue = !string.IsNullOrWhiteSpace(dialogueText);
-        var headerTokens = hasHeader ? IndexText.ExtractUnicode61Tokens(headerText!) : [];
-        var dialogueTokens = hasDialogue ? IndexText.ExtractUnicode61Tokens(dialogueText) : [];
+        var headerTokens = hasHeader ? IndexText.TokenizeForLexicalMatch(headerText!) : [];
+        var dialogueTokens = hasDialogue
+            ? IndexText.TokenizeForLexicalMatch(TranscriptChunker.StripStandardRolePrefixes(dialogueText))
+            : [];
 
-        var missingFromBody = new List<int>();
+        var missingFromBody = new HashSet<int>();
         for (var i = 0; i < clauses.Count; i++)
         {
-            var inHeader = hasHeader && ClauseMatchesText(clauses[i], headerText!, headerTokens);
-            var inDialogue = hasDialogue && ClauseMatchesText(clauses[i], dialogueText, dialogueTokens);
+            var inHeader = hasHeader && IndexText.ClauseMatches(headerTokens, clauses[i]);
+            var inDialogue = hasDialogue && IndexText.ClauseMatches(dialogueTokens, clauses[i]);
             if (!inHeader && !inDialogue)
                 missingFromBody.Add(i);
         }
@@ -288,14 +319,14 @@ internal sealed partial class RawSearch
             var line = rawLine.Trim();
             if (line.Length == 0)
                 continue;
-            var lineTokens = IndexText.ExtractUnicode61Tokens(line);
+            var lineTokens = IndexText.TokenizeForLexicalMatch(line);
             var matchedMissing = 0;
             var matchedClauses = 0;
             var exactMatches = 0;
             for (var i = 0; i < clauses.Count; i++)
             {
                 var clause = clauses[i];
-                if (!ClauseMatchesText(clause, line, lineTokens))
+                if (!IndexText.ClauseMatches(lineTokens, clause))
                     continue;
                 matchedClauses++;
                 if (missingFromBody.Contains(i))
@@ -320,70 +351,6 @@ internal sealed partial class RawSearch
         }
 
         return bestLine is null ? null : IndexText.CollapseWhitespace(bestLine);
-    }
-
-    private static bool ClauseMatchesText(FindClause clause, string line, IReadOnlyList<string> lineTokens)
-    {
-        if (clause.BodyTerms.Count == 0)
-            return false;
-
-        // Single phrases with multiple non-CJK tokens must match consecutively.
-        if (clause.IsSinglePhrase && clause.BodyTerms.Count > 1 && clause.BodyTerms.All(t => !t.Any(IndexText.IsCjk)))
-            return ContainsConsecutiveTokens(lineTokens, clause.BodyTerms, trailingPrefix: clause.IsTrailingPrefix);
-
-        for (var i = 0; i < clause.BodyTerms.Count; i++)
-        {
-            var term = clause.BodyTerms[i];
-            if (term.Any(IndexText.IsCjk))
-            {
-                if (!line.Contains(term, StringComparison.OrdinalIgnoreCase))
-                    return false;
-                continue;
-            }
-
-            var allowPrefix = clause.IsTrailingPrefix && i == clause.BodyTerms.Count - 1;
-            var found = false;
-            for (var j = 0; j < lineTokens.Count; j++)
-            {
-                if (allowPrefix
-                    ? lineTokens[j].StartsWith(term, StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[j].Equals(term, StringComparison.OrdinalIgnoreCase))
-                {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool ContainsConsecutiveTokens(IReadOnlyList<string> lineTokens, IReadOnlyList<string> phraseTokens, bool trailingPrefix)
-    {
-        var count = phraseTokens.Count;
-        if (count == 0 || lineTokens.Count < count)
-            return false;
-        for (var start = 0; start <= lineTokens.Count - count; start++)
-        {
-            var matched = true;
-            for (var k = 0; k < count; k++)
-            {
-                var allowPrefix = trailingPrefix && k == count - 1;
-                var ok = allowPrefix
-                    ? lineTokens[start + k].StartsWith(phraseTokens[k], StringComparison.OrdinalIgnoreCase)
-                    : lineTokens[start + k].Equals(phraseTokens[k], StringComparison.OrdinalIgnoreCase);
-                if (!ok)
-                {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched)
-                return true;
-        }
-        return false;
     }
 
     [GeneratedRegex(@"^\[\d+ tools?\]$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]

@@ -68,12 +68,12 @@ internal sealed partial class ContextCommands
                 reply => FormatRawSearch(reply, run.Console.OutStyle));
         });
 
-    /// <summary>Zero-model lexical chunk lookup inside a single transcript.</summary>
+    /// <summary>Zero-model lexical turn lookup inside a single transcript.</summary>
     /// <param name="id">Transcript short id (raw:&lt;hash8&gt;) or canonical id.</param>
     /// <param name="query">Space-separated terms, prefix* wildcards or double-quoted phrases to match.</param>
-    /// <param name="limit">How many chunks to return, at most (default 10).</param>
-    /// <param name="any">Match chunks containing any term (OR) instead of all terms (AND).</param>
-    /// <param name="sort">Sort matching chunks by lines (default) or relevance.</param>
+    /// <param name="limit">How many turns to return, at most (default 10).</param>
+    /// <param name="any">Match turns containing any term (OR) instead of all terms (AND).</param>
+    /// <param name="sort">Sort matching turns by lines (default) or relevance.</param>
     /// <param name="json">Print the service's JSON.</param>
     [Command("raw locate")]
     public Task<int> RawLocate(

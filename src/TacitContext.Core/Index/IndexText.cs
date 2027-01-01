@@ -3,22 +3,41 @@ using System.Text;
 
 namespace TacitContext.Core.Index;
 
-/// <summary>One normalized clause of a lexical `raw find` query.</summary>
+/// <summary>One contiguous token sequence (optionally with a trailing prefix wildcard) matching <see cref="IndexText.TokenizeForLexicalMatch"/>.</summary>
+internal sealed record LexicalPhrase(IReadOnlyList<string> Tokens, bool TrailingPrefix);
+
+/// <summary>One normalized clause of a lexical `raw find` / `raw locate` query.</summary>
 internal sealed record FindClause(
     string FtsExpression,
     bool IsSinglePhrase,
-    bool IsTrailingPrefix,
-    IReadOnlyList<string> BodyTerms,
-    IReadOnlyList<string> ExcerptTerms);
+    IReadOnlyList<string> ExcerptTerms,
+    IReadOnlyList<LexicalPhrase> MatchPhrases);
 
-/// <summary>Parsed `raw find` lexical query driving FTS5 matching, body-hit ranking and excerpt selection.</summary>
+/// <summary>Parsed `raw find` / `raw locate` lexical query driving FTS5 matching, in-memory turn matching and excerpt selection.</summary>
 internal sealed record FindQuery(
     string FtsMatch,
     IReadOnlyList<FindClause> Clauses);
 
+/// <summary>Normalized natural-language query terms shared by FTS5 semantic search and excerpt scoring.</summary>
+internal sealed record NaturalQueryTokens(
+    IReadOnlyList<(string Raw, string Normalized)> NonCjk,
+    IReadOnlyList<string> SingleCjk,
+    IReadOnlyList<string> CjkRuns);
+
 // FTS5 unicode61 treats a CJK run as one token; split into overlapping bigrams plus trailing char so single-char prefix queries match.
 internal static class IndexText
 {
+    private static readonly HashSet<string> EnglishStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
+        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
+        "me", "my", "no", "not", "of", "on", "or", "our", "she", "should", "so", "that",
+        "the", "their", "them", "then", "there", "these", "they", "this", "to", "us",
+        "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
+        "with", "would", "you", "your",
+    };
+
     public static string ForIndex(string text)
     {
         var output = new StringBuilder(text.Length * 3);
@@ -32,18 +51,119 @@ internal static class IndexText
         return output.ToString();
     }
 
-    public static string? ForQuery(string query)
+    /// <summary>Minimum corpus chunk count before DF-based high-frequency term pruning activates in FTS5 natural queries.</summary>
+    internal const int HighDfPruningMinChunks = 32;
+
+    /// <summary>
+    /// Splits a natural-language query into deduplicated non-CJK tokens (filtering single ASCII letters and English
+    /// stop words while retaining standalone digits, falling back to all non-CJK tokens when nothing else survives)
+    /// plus single-char and multi-char CJK runs.
+    /// </summary>
+    public static NaturalQueryTokens ParseNaturalQuery(string query)
     {
-        var terms = new List<string>();
+        if (string.IsNullOrWhiteSpace(query))
+            return new NaturalQueryTokens([], [], []);
+
+        var nonCjkKept = new List<(string Raw, string Normalized)>();
+        var nonCjkKeptSeen = new HashSet<string>(StringComparer.Ordinal);
+        var nonCjkAll = new List<(string Raw, string Normalized)>();
+        var nonCjkAllSeen = new HashSet<string>(StringComparer.Ordinal);
+        var singleCjk = new List<string>();
+        var singleCjkSeen = new HashSet<string>(StringComparer.Ordinal);
+        var cjkRuns = new List<string>();
+        var cjkRunSeen = new HashSet<string>(StringComparer.Ordinal);
+
         foreach (var (run, isCjk) in Runs(query))
         {
             if (isCjk)
-                terms.AddRange(run.Length > 1 ? Bigrams(run).Select(Phrase) : [Phrase(run) + "*"]);
-            else
-                terms.AddRange(run.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => word.Any(char.IsLetterOrDigit)).Select(Phrase));
+            {
+                if (run.Length == 1)
+                {
+                    if (singleCjkSeen.Add(run))
+                        singleCjk.Add(run);
+                }
+                else if (cjkRunSeen.Add(run))
+                {
+                    cjkRuns.Add(run);
+                }
+                continue;
+            }
+
+            foreach (var token in ExtractUnicode61Tokens(run))
+            {
+                var normalized = NormalizeUnicode61NonCjkToken(token);
+                if (normalized.Length == 0)
+                    continue;
+                if (nonCjkAllSeen.Add(normalized))
+                    nonCjkAll.Add((token, normalized));
+
+                if (IsPureAsciiWord(token) && ((token.Length == 1 && char.IsAsciiLetter(token[0])) || EnglishStopWords.Contains(token)))
+                    continue;
+                if (nonCjkKeptSeen.Add(normalized))
+                    nonCjkKept.Add((token, normalized));
+            }
         }
 
-        return terms.Count == 0 ? null : string.Join(" OR ", terms.Distinct(StringComparer.Ordinal));
+        var chosenNonCjk = nonCjkKept.Count > 0 || singleCjk.Count > 0 || cjkRuns.Count > 0
+            ? nonCjkKept
+            : nonCjkAll;
+        return new NaturalQueryTokens(chosenNonCjk, singleCjk, cjkRuns);
+    }
+
+    public static string? ForQuery(string query) =>
+        ForQuery(ParseNaturalQuery(query), totalChunks: 0, dialogueDf: null);
+
+    public static string? ForQuery(
+        NaturalQueryTokens parsed,
+        int totalChunks,
+        IReadOnlyDictionary<string, int>? dialogueDf)
+    {
+        var candidates = new List<(string FtsExpr, string DfKey)>(
+            parsed.NonCjk.Count + parsed.SingleCjk.Count + parsed.CjkRuns.Count * 2);
+
+        if (parsed.CjkRuns.Count > 0)
+        {
+            var seenBigrams = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var run in parsed.CjkRuns)
+            {
+                foreach (var bigram in Bigrams(run))
+                {
+                    if (seenBigrams.Add(bigram))
+                        candidates.Add((Phrase(bigram), bigram));
+                }
+            }
+        }
+
+        foreach (var ch in parsed.SingleCjk)
+            candidates.Add((Phrase(ch) + "*", ch));
+
+        foreach (var (raw, normalized) in parsed.NonCjk)
+            candidates.Add((Phrase(raw), normalized));
+
+        if (candidates.Count == 0)
+            return null;
+
+        if (totalChunks < HighDfPruningMinChunks || dialogueDf is null || candidates.Count == 1)
+            return string.Join(" OR ", candidates.Select(c => c.FtsExpr));
+
+        // Skip terms present in >= 50% of dialogue chunks (where SQLite FTS5 clamps BM25 IDF to ~1e-6), keeping at
+        // least the lowest-DF term so a query composed solely of ubiquitous terms never turns empty.
+        var kept = new List<string>(candidates.Count);
+        var minDf = int.MaxValue;
+        var minDfExpr = candidates[0].FtsExpr;
+        foreach (var (ftsExpr, dfKey) in candidates)
+        {
+            var df = dialogueDf.GetValueOrDefault(dfKey, 0);
+            if (df < minDf)
+            {
+                minDf = df;
+                minDfExpr = ftsExpr;
+            }
+            if ((long)df * 2 < totalChunks)
+                kept.Add(ftsExpr);
+        }
+
+        return kept.Count > 0 ? string.Join(" OR ", kept) : minDfExpr;
     }
 
     /// <summary>
@@ -134,7 +254,7 @@ internal static class IndexText
     private static FindClause? BuildQuotedClause(string segment)
     {
         var phraseTokens = new List<string>();
-        var bodyTerms = new List<string>();
+        var matchTokens = new List<string>();
         var excerptTerms = new List<string>();
         var subwordExcerpts = new List<string>();
 
@@ -154,14 +274,15 @@ internal static class IndexText
                 if (pendingCjkTail is not null)
                 {
                     phraseTokens.Add(pendingCjkTail);
+                    matchTokens.Add(pendingCjkTail);
                     pendingCjkTail = null;
                 }
 
-                AddDistinctIgnoreCase(bodyTerms, run);
                 AddDistinctIgnoreCase(excerptTerms, run);
                 if (run.Length == 1)
                 {
                     phraseTokens.Add(run);
+                    matchTokens.Add(run);
                     trailingSingleCjk = true;
                 }
                 else
@@ -169,6 +290,7 @@ internal static class IndexText
                     foreach (var bigram in Bigrams(run))
                     {
                         phraseTokens.Add(bigram);
+                        matchTokens.Add(bigram);
                         AddDistinctIgnoreCase(subwordExcerpts, bigram);
                     }
                     pendingCjkTail = run[^1].ToString();
@@ -183,13 +305,15 @@ internal static class IndexText
                 if (pendingCjkTail is not null)
                 {
                     phraseTokens.Add(pendingCjkTail);
+                    matchTokens.Add(pendingCjkTail);
                     pendingCjkTail = null;
                 }
 
                 foreach (var token in tokens)
                 {
+                    var normalized = NormalizeUnicode61NonCjkToken(token);
                     phraseTokens.Add(token);
-                    AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
+                    matchTokens.Add(normalized);
                     AddDistinctIgnoreCase(subwordExcerpts, token);
                 }
                 trailingSingleCjk = false;
@@ -207,15 +331,14 @@ internal static class IndexText
         return new FindClause(
             expression,
             IsSinglePhrase: true,
-            IsTrailingPrefix: trailingSingleCjk,
-            bodyTerms,
-            excerptTerms);
+            excerptTerms,
+            [new LexicalPhrase(matchTokens, trailingSingleCjk)]);
     }
 
     private static FindClause? BuildUnquotedClause(string segment)
     {
         var parts = new List<string>();
-        var bodyTerms = new List<string>();
+        var matchPhrases = new List<LexicalPhrase>();
         var excerptTerms = new List<string>();
         var subwordExcerpts = new List<string>();
 
@@ -224,23 +347,21 @@ internal static class IndexText
         if (runs.Count > 1 && trimmed.Length > 0)
             AddDistinctIgnoreCase(excerptTerms, trimmed);
 
-        var lastPartIsPrefix = false;
         foreach (var (run, isCjk) in runs)
         {
             if (isCjk)
             {
-                AddDistinctIgnoreCase(bodyTerms, run);
                 AddDistinctIgnoreCase(excerptTerms, run);
                 if (run.Length == 1)
                 {
                     parts.Add(Phrase(run) + "*");
-                    lastPartIsPrefix = true;
+                    matchPhrases.Add(new LexicalPhrase([run], TrailingPrefix: true));
                 }
                 else
                 {
                     var bigrams = Bigrams(run).ToList();
                     parts.Add(Phrase(string.Join(' ', bigrams)));
-                    lastPartIsPrefix = false;
+                    matchPhrases.Add(new LexicalPhrase(bigrams, TrailingPrefix: false));
                     if (run.Length > 2)
                         foreach (var bigram in bigrams)
                             AddDistinctIgnoreCase(subwordExcerpts, bigram);
@@ -253,15 +374,16 @@ internal static class IndexText
                     continue;
                 var isPrefixWildcard = IsTrailingAsciiPrefixWildcard(run, tokens);
                 parts.Add(Phrase(string.Join(' ', tokens)) + (isPrefixWildcard ? "*" : ""));
-                lastPartIsPrefix = isPrefixWildcard;
+                var normalizedTokens = new List<string>(tokens.Count);
+                foreach (var token in tokens)
+                {
+                    normalizedTokens.Add(NormalizeUnicode61NonCjkToken(token));
+                    AddDistinctIgnoreCase(subwordExcerpts, token);
+                }
+                matchPhrases.Add(new LexicalPhrase(normalizedTokens, isPrefixWildcard));
                 var cleanRun = isPrefixWildcard ? run[..^1].Trim() : run.Trim();
                 if (cleanRun.Length > 0 && cleanRun.IndexOf('"') < 0)
                     AddDistinctIgnoreCase(excerptTerms, cleanRun);
-                foreach (var token in tokens)
-                {
-                    AddDistinctIgnoreCase(bodyTerms, token.ToLowerInvariant());
-                    AddDistinctIgnoreCase(subwordExcerpts, token);
-                }
             }
         }
 
@@ -274,9 +396,8 @@ internal static class IndexText
         return new FindClause(
             string.Join(" AND ", parts),
             IsSinglePhrase: parts.Count == 1,
-            IsTrailingPrefix: lastPartIsPrefix,
-            bodyTerms,
-            excerptTerms);
+            excerptTerms,
+            matchPhrases);
     }
 
     // Allows safe trailing FTS5 prefix wildcards (e.g. `migrat*`) only for unquoted ASCII alphanumeric prefixes of length >= 2.
@@ -293,6 +414,228 @@ internal static class IndexText
                 return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// Normalizes a non-CJK token to match SQLite FTS5's default unicode61 tokenizer: decomposes diacritics (FormD),
+    /// removes NonSpacingMark characters, and lowercases. Must never be called on CJK or Japanese kana runs because
+    /// SQLite preserves kana dakuten marks.
+    /// </summary>
+    internal static string NormalizeUnicode61NonCjkToken(string token)
+    {
+        var asciiOnly = true;
+        foreach (var c in token)
+        {
+            if (c > 0x7F)
+            {
+                asciiOnly = false;
+                break;
+            }
+        }
+        if (asciiOnly)
+            return token.ToLowerInvariant();
+
+        var decomposed = token.Normalize(NormalizationForm.FormD);
+        var builder = new StringBuilder(decomposed.Length);
+        foreach (var c in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+                builder.Append(c);
+        }
+        return builder.ToString().ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Produces the exact normalized token stream that <see cref="ForIndex"/> + SQLite FTS5 <c>unicode61</c> produces
+    /// for <paramref name="text"/>, enabling exact in-memory lexical matching aligned with FTS5.
+    /// </summary>
+    internal static List<string> TokenizeForLexicalMatch(string text)
+    {
+        var tokens = new List<string>();
+        foreach (var (run, isCjk) in Runs(text))
+        {
+            if (isCjk)
+            {
+                if (run.Length == 1)
+                {
+                    tokens.Add(run);
+                }
+                else
+                {
+                    foreach (var bigram in Bigrams(run))
+                        tokens.Add(bigram);
+                    tokens.Add(run[^1].ToString());
+                }
+                continue;
+            }
+
+            foreach (var token in ExtractUnicode61Tokens(run))
+                tokens.Add(NormalizeUnicode61NonCjkToken(token));
+        }
+
+        return tokens;
+    }
+
+    /// <summary>
+    /// Extracts the distinct FTS5 <c>unicode61</c> term set from text already transformed by <see cref="ForIndex"/>
+    /// (such as <c>raw_fts.dialogue</c>), preserving CJK/kana characters without applying Latin diacritic folding.
+    /// </summary>
+    internal static void CollectDistinctIndexedTerms(string indexedText, HashSet<string> target)
+    {
+        target.Clear();
+        var i = 0;
+        var len = indexedText.Length;
+        while (i < len)
+        {
+            if (IsCjk(indexedText[i]))
+            {
+                var start = i;
+                i++;
+                while (i < len && IsCjk(indexedText[i]))
+                    i++;
+                target.Add(indexedText[start..i]);
+                continue;
+            }
+
+            if (!Rune.TryGetRuneAt(indexedText, i, out var rune))
+            {
+                i++;
+                continue;
+            }
+            if (!IsUnicode61TokenRune(rune))
+            {
+                i += rune.Utf16SequenceLength;
+                continue;
+            }
+
+            var tokenStart = i;
+            i += rune.Utf16SequenceLength;
+            while (i < len && !IsCjk(indexedText[i]))
+            {
+                if (!Rune.TryGetRuneAt(indexedText, i, out var next))
+                    break;
+                if (IsUnicode61TokenRune(next) || Rune.GetUnicodeCategory(next) == UnicodeCategory.NonSpacingMark)
+                    i += next.Utf16SequenceLength;
+                else
+                    break;
+            }
+
+            var normalized = NormalizeUnicode61NonCjkToken(indexedText[tokenStart..i]);
+            if (normalized.Length > 0)
+                target.Add(normalized);
+        }
+    }
+
+    /// <summary>
+    /// Extracts positioned, unicode61-normalized non-CJK tokens from <paramref name="text"/> with their original
+    /// UTF-16 character spans, skipping CJK runs.
+    /// </summary>
+    internal static List<(int Start, int End, string Normalized)> ExtractPositionedNonCjkTokens(string text)
+    {
+        var result = new List<(int Start, int End, string Normalized)>();
+        var i = 0;
+        var len = text.Length;
+        while (i < len)
+        {
+            if (IsCjk(text[i]))
+            {
+                i++;
+                continue;
+            }
+
+            if (!Rune.TryGetRuneAt(text, i, out var rune))
+            {
+                i++;
+                continue;
+            }
+            if (!IsUnicode61TokenRune(rune))
+            {
+                i += rune.Utf16SequenceLength;
+                continue;
+            }
+
+            var tokenStart = i;
+            i += rune.Utf16SequenceLength;
+            while (i < len && !IsCjk(text[i]))
+            {
+                if (!Rune.TryGetRuneAt(text, i, out var next))
+                    break;
+                if (IsUnicode61TokenRune(next) || Rune.GetUnicodeCategory(next) == UnicodeCategory.NonSpacingMark)
+                    i += next.Utf16SequenceLength;
+                else
+                    break;
+            }
+
+            var raw = text[tokenStart..i];
+            result.Add((tokenStart, i, NormalizeUnicode61NonCjkToken(raw)));
+        }
+
+        return result;
+    }
+
+    internal static bool ClauseMatches(IReadOnlyList<string> textTokens, FindClause clause)
+    {
+        if (clause.MatchPhrases.Count == 0)
+            return false;
+        foreach (var phrase in clause.MatchPhrases)
+        {
+            if (!PhraseMatches(textTokens, phrase))
+                return false;
+        }
+        return true;
+    }
+
+    internal static bool PhraseMatches(IReadOnlyList<string> textTokens, LexicalPhrase phrase)
+    {
+        var count = phrase.Tokens.Count;
+        if (count == 0 || textTokens.Count < count)
+            return false;
+        for (var start = 0; start <= textTokens.Count - count; start++)
+        {
+            var matched = true;
+            for (var k = 0; k < count; k++)
+            {
+                var allowPrefix = phrase.TrailingPrefix && k == count - 1;
+                var ok = allowPrefix
+                    ? textTokens[start + k].StartsWith(phrase.Tokens[k], StringComparison.Ordinal)
+                    : textTokens[start + k].Equals(phrase.Tokens[k], StringComparison.Ordinal);
+                if (!ok)
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched)
+                return true;
+        }
+        return false;
+    }
+
+    internal static int CountPhraseMatches(IReadOnlyList<string> textTokens, LexicalPhrase phrase)
+    {
+        var count = phrase.Tokens.Count;
+        if (count == 0 || textTokens.Count < count)
+            return 0;
+        var hits = 0;
+        for (var start = 0; start <= textTokens.Count - count; start++)
+        {
+            var matched = true;
+            for (var k = 0; k < count; k++)
+            {
+                var allowPrefix = phrase.TrailingPrefix && k == count - 1;
+                var ok = allowPrefix
+                    ? textTokens[start + k].StartsWith(phrase.Tokens[k], StringComparison.Ordinal)
+                    : textTokens[start + k].Equals(phrase.Tokens[k], StringComparison.Ordinal);
+                if (!ok)
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched)
+                hits++;
+        }
+        return hits;
     }
 
     /// <summary>
@@ -408,6 +751,18 @@ internal static class IndexText
         if (current.Length > 0)
             runs.Add((current.ToString(), currentIsCjk));
         return runs;
+    }
+
+    internal static bool IsPureAsciiWord(string text)
+    {
+        if (text.Length == 0)
+            return false;
+        foreach (var c in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(c))
+                return false;
+        }
+        return true;
     }
 
     public static bool IsCjk(char c) =>

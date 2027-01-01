@@ -75,7 +75,7 @@ public sealed class RegressionTests : IDisposable
         Oracle(
             new Dictionary<string, IReadOnlyList<string>> { ["Which city did I move to last spring?"] = ["lme/user/2023-05/s_2"] },
             none: 0.6,
-            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "[raw 2023-05-20 | lme/user]" });
+            rawMarkers: new Dictionary<string, string> { ["lme/user/2023-05/s_2"] = "[raw 2023-05-20 22:21 | lme/user]" });
         var stderr = new StringWriter();
 
         var exit = await BenchmarkApp.RunAsync(Args("--datasets", "longmemeval", "--datasets-dir", datasets, "--abstain", "0.5,0.9"), new StringWriter(), stderr);
@@ -161,8 +161,8 @@ public sealed class RegressionTests : IDisposable
             },
             rawMarkers: new Dictionary<string, string>
             {
-                ["locomo/conv-1/2023-05/s1"] = "[raw 2023-05-08 | locomo/conv-1]",
-                ["locomo/conv-1/2023-06/s2"] = "[raw 2023-06-03 | locomo/conv-1]",
+                ["locomo/conv-1/2023-05/s1"] = "[raw 2023-05-08 13:56 | locomo/conv-1]",
+                ["locomo/conv-1/2023-06/s2"] = "[raw 2023-06-03 19:00 | locomo/conv-1]",
             });
         var stdout = new StringWriter();
 

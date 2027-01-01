@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Dapper;
 using Microsoft.Data.Sqlite;
@@ -23,39 +22,52 @@ internal sealed record ChunkHit(
     int? SessionHits = null,
     string? ToolText = null,
     string? TsFrom = null,
-    string? TsTo = null);
+    string? TsTo = null,
+    string? ContextPrefix = null);
 
 /// <summary>
-/// The derived index of raw transcripts at cache/index.db: chunks with column-weighted raw_fts (CJK bigrams), vectors
-/// cached by the hash of the contextual text they embed, raw_sessions metadata with deterministic SHA-256 short-id
-/// hashes, and raw_exchanges turn metadata. It can be deleted at any time and is rebuilt from raw/.
-/// Query methods live in <c>RawIndex.Query.cs</c>; short-id resolution and outline caches live in <c>RawIndex.Handles.cs</c>.
+/// The derived index of raw transcripts at cache/index.db paired with an attached content-addressed unit-vector cache
+/// at cache/vectors.db: chunks (pure dialogue text plus separate synthetic context_prefix), 4-column raw_fts with an
+/// in-memory dialogue term document-frequency dictionary, raw_sessions metadata with deterministic SHA-256 short-id
+/// hashes, and raw_exchanges turn metadata. index.db can be deleted or rebuilt independently without losing cached
+/// vectors in vectors.db.
+/// Query methods live in <c>RawIndex.Query.cs</c>; vector math and slab cache live in <c>RawIndex.Vectors.cs</c>;
+/// short-id resolution and outline caches live in <c>RawIndex.Handles.cs</c>.
 /// </summary>
 internal sealed partial class RawIndex : IDisposable
 {
-    internal const string SchemaVersion = "3";
+    internal const string SchemaVersion = "6";
+    internal const string VectorsSchemaVersion = "2";
 
     private readonly string _rawPath;
     private readonly string _databasePath;
+    private readonly string _vectorsPath;
     private readonly string? _embeddingModel;
     private readonly Lock _gate = new();
     private SqliteConnection _connection;
+    private SqliteCommand? _ftsSearchCommand;
+    private SqliteParameter? _ftsMatchParam;
 
-    public RawIndex(string databasePath, string rawPath, string? embeddingModel)
+    // In-memory dialogue document-frequency table lazily built from raw_fts.dialogue and incrementally updated on writes.
+    private bool _dialogueDfLoaded;
+    private int _dialogueTotalChunks;
+    private readonly Dictionary<string, int> _dialogueDf = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _termScratch = new(StringComparer.Ordinal);
+    private readonly Dictionary<long, double> _fusedScratch = new();
+    private readonly System.Text.StringBuilder _loadSqlScratch = new(1024);
+
+    public RawIndex(string databasePath, string rawPath, string? embeddingModel, string? vectorsPath = null)
     {
         _databasePath = databasePath;
         _rawPath = rawPath;
+        _vectorsPath = vectorsPath ?? Path.Combine(Path.GetDirectoryName(databasePath)!, "vectors.db");
         _embeddingModel = embeddingModel;
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(_vectorsPath)!);
         _connection = OpenCurrent();
         try
         {
-            // Vectors of another model are not comparable to the query's. With no model configured they are kept for its return.
-            if (embeddingModel is not null && Meta("embedding_model") != embeddingModel)
-            {
-                _connection.Execute("DELETE FROM vectors");
-                SetMeta("embedding_model", embeddingModel);
-            }
+            SyncEmbeddingModelLocked();
         }
         catch
         {
@@ -64,10 +76,24 @@ internal sealed partial class RawIndex : IDisposable
         }
     }
 
+    internal string RawPath => _rawPath;
+
+    internal string VectorsPath => _vectorsPath;
+
     public void Dispose()
     {
         lock (_gate)
+        {
+            DisposePreparedCommandsLocked();
             _connection.Dispose();
+        }
+    }
+
+    private void DisposePreparedCommandsLocked()
+    {
+        _ftsSearchCommand?.Dispose();
+        _ftsSearchCommand = null;
+        _ftsMatchParam = null;
     }
 
     /// <summary>Brings every transcript up to date and drops those gone from disk. Rebuilds on corruption.</summary>
@@ -80,19 +106,19 @@ internal sealed partial class RawIndex : IDisposable
         catch (SqliteException e) when (IsCorrupt(e))
         {
             lock (_gate)
-                ResetDatabaseLocked();
+                RecoverCorruptDatabaseLocked();
             SyncAllRaw();
         }
     }
 
     /// <summary>
-    /// Deletes and recreates cache/index.db from raw/, clearing stored vectors so both corruption and an embedding
-    /// dimension change recover cleanly. Returns how many transcripts are indexed.
+    /// Deletes and recreates both cache/index.db and cache/vectors.db from raw/, clearing stored vectors so both
+    /// corruption and an embedding dimension change recover cleanly. Returns how many transcripts are indexed.
     /// </summary>
     public int Rebuild()
     {
         lock (_gate)
-            ResetDatabaseLocked();
+            ResetBothDatabasesLocked();
         Sync();
         lock (_gate)
             return _connection.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions");
@@ -113,7 +139,7 @@ internal sealed partial class RawIndex : IDisposable
             // A transcript written while this scan ran is not in seen but is on disk: keep it.
             foreach (var id in _connection.Query<string>("SELECT id FROM raw_sessions").Where(id => !seen.Contains(id)).ToList())
                 if (!File.Exists(PathOf(id)))
-                    Remove(id, null);
+                    RemoveSessionAndUpdateCachesLocked(id);
         }
     }
 
@@ -133,7 +159,7 @@ internal sealed partial class RawIndex : IDisposable
         {
             if (!File.Exists(path))
             {
-                Remove(id, null);
+                RemoveSessionAndUpdateCachesLocked(id);
                 return null;
             }
 
@@ -143,11 +169,17 @@ internal sealed partial class RawIndex : IDisposable
                 return id;
             if (TextFile.Decode(bytes) is not { } decoded)
             {
-                Remove(id, null);
+                RemoveSessionAndUpdateCachesLocked(id);
                 return null;
             }
 
             var data = read(decoded.Text);
+            var oldDialogues = _dialogueDfLoaded ? ReadIndexedDialoguesLocked(id) : null;
+            var newDialogues = _dialogueDfLoaded ? new List<string>(data.Chunks.Count) : null;
+            var insertedChunks = _searchCache.ChunkMetaLoaded
+                ? new List<(long ChunkId, int Ordinal, int? LineFrom, int? LineTo)>(data.Chunks.Count)
+                : null;
+
             using var transaction = _connection.BeginTransaction();
             Remove(id, transaction);
             _connection.Execute(
@@ -196,12 +228,13 @@ internal sealed partial class RawIndex : IDisposable
             {
                 var chunk = data.Chunks[i];
                 var chunkHeader = i == 0 ? data.FirstChunkPrefix : data.LaterChunkPrefix;
-                var embedBody = chunk.EmbedText ?? chunk.Text;
-                var embed = chunkHeader is { Length: > 0 } prefix ? prefix + "\n" + embedBody : embedBody;
+                var pureDialogue = chunk.EmbedText ?? chunk.Text;
+                var contextPrefix = chunk.ContextPrefix;
+                var embed = JoinNonEmpty("\n", chunkHeader, contextPrefix, pureDialogue);
                 var chunkId = _connection.ExecuteScalar<long>(
                     """
-                    INSERT INTO chunks (source, ordinal, text, embed, embed_hash, line_from, line_to, tool_text, ts_from, ts_to)
-                    VALUES (@id, @i, @text, @embed, @embedHash, @from, @to, @toolText, @tsFrom, @tsTo)
+                    INSERT INTO chunks (source, ordinal, text, context_prefix, embed, embed_hash, line_from, line_to, tool_text, ts_from, ts_to)
+                    VALUES (@id, @i, @text, @contextPrefix, @embed, @embedHash, @from, @to, @toolText, @tsFrom, @tsTo)
                     RETURNING id
                     """,
                     new
@@ -209,6 +242,7 @@ internal sealed partial class RawIndex : IDisposable
                         id,
                         i,
                         text = chunk.Text,
+                        contextPrefix,
                         embed,
                         embedHash = ContentHash.Of(embed),
                         from = chunk.LineFrom,
@@ -218,21 +252,45 @@ internal sealed partial class RawIndex : IDisposable
                         tsTo = chunk.TsTo,
                     },
                     transaction);
+                var ftsDialogue = chunk.DialogueFtsText ?? TranscriptChunker.StripStandardRolePrefixes(pureDialogue);
+                var ftsContext = contextPrefix is null ? "" : TranscriptChunker.StripStandardRolePrefixes(contextPrefix);
+                var indexedDialogue = IndexText.ForIndex(ftsDialogue);
+                newDialogues?.Add(indexedDialogue);
+                insertedChunks?.Add((chunkId, i, chunk.LineFrom, chunk.LineTo));
                 _connection.Execute(
-                    "INSERT INTO raw_fts (rowid, header, dialogue, tools) VALUES (@chunkId, @header, @dialogue, @tools)",
+                    "INSERT INTO raw_fts (rowid, header, context, dialogue, tools) VALUES (@chunkId, @header, @context, @dialogue, @tools)",
                     new
                     {
                         chunkId,
                         header = IndexText.ForIndex(chunkHeader ?? ""),
-                        dialogue = IndexText.ForIndex(embedBody),
+                        context = IndexText.ForIndex(ftsContext),
+                        dialogue = indexedDialogue,
                         tools = IndexText.ForIndex(chunk.ToolText ?? ""),
                     },
                     transaction);
             }
 
             transaction.Commit();
+
+            if (oldDialogues is not null)
+                ApplyDialogueDfDeltaLocked(oldDialogues, delta: -1);
+            if (newDialogues is not null)
+                ApplyDialogueDfDeltaLocked(newDialogues, delta: +1);
+            SyncSessionInSearchCacheLocked(id, insertedChunks ?? []);
             return id;
         }
+    }
+
+    private void RemoveSessionAndUpdateCachesLocked(string id)
+    {
+        var oldDialogues = _dialogueDfLoaded ? ReadIndexedDialoguesLocked(id) : null;
+        Remove(id, null);
+        if (oldDialogues is not null)
+            ApplyDialogueDfDeltaLocked(oldDialogues, delta: -1);
+        if (_searchCache.ChunkMetaLoaded)
+            _searchCache.RemoveChunkMetaSource(id);
+        if (_searchCache.VectorsLoaded)
+            _searchCache.RemoveVectorSource(id);
     }
 
     private void Remove(string id, SqliteTransaction? transaction)
@@ -243,15 +301,89 @@ internal sealed partial class RawIndex : IDisposable
         _connection.Execute("DELETE FROM raw_sessions WHERE id = @id", new { id }, transaction);
     }
 
-    /// <summary>Texts still waiting for a vector, by the hash they are stored under.</summary>
-    internal IReadOnlyList<(string Hash, string Text)> PendingEmbeds(int limit)
+    private List<string> ReadIndexedDialoguesLocked(string source)
+    {
+        var list = new List<string>();
+        using var reader = _connection.ExecuteReader(
+            "SELECT f.dialogue FROM raw_fts f JOIN chunks c ON c.id = f.rowid WHERE c.source = @source",
+            new { source });
+        while (reader.Read())
+            list.Add(reader.GetString(0));
+        return list;
+    }
+
+    private void EnsureDialogueDfLoadedLocked()
+    {
+        if (_dialogueDfLoaded)
+            return;
+
+        _dialogueDf.Clear();
+        _dialogueTotalChunks = 0;
+        using var reader = _connection.ExecuteReader("SELECT dialogue FROM raw_fts");
+        while (reader.Read())
+        {
+            _dialogueTotalChunks++;
+            IndexText.CollectDistinctIndexedTerms(reader.GetString(0), _termScratch);
+            foreach (var term in _termScratch)
+                _dialogueDf[term] = _dialogueDf.GetValueOrDefault(term) + 1;
+        }
+        _dialogueDfLoaded = true;
+    }
+
+    private void ApplyDialogueDfDeltaLocked(IReadOnlyList<string> indexedDialogues, int delta)
+    {
+        for (var i = 0; i < indexedDialogues.Count; i++)
+        {
+            _dialogueTotalChunks += delta;
+            IndexText.CollectDistinctIndexedTerms(indexedDialogues[i], _termScratch);
+            foreach (var term in _termScratch)
+            {
+                var next = _dialogueDf.GetValueOrDefault(term) + delta;
+                if (next <= 0)
+                    _dialogueDf.Remove(term);
+                else
+                    _dialogueDf[term] = next;
+            }
+        }
+    }
+
+    private void InvalidateAllCachesLocked()
+    {
+        DisposePreparedCommandsLocked();
+        _searchCache.InvalidateAll();
+        _dialogueDfLoaded = false;
+        _dialogueTotalChunks = 0;
+        _dialogueDf.Clear();
+    }
+
+    /// <summary>
+    /// Texts still waiting for a vector, ordered by hash with an optional monotonic cursor (<paramref name="afterHash"/>)
+    /// so full backfill runs in O(N) instead of rescanning already-embedded prefixes on every batch.
+    /// </summary>
+    internal IReadOnlyList<(string Hash, string Text)> PendingEmbeds(int limit, string? afterHash = null)
     {
         lock (_gate)
         {
             var list = new List<(string Hash, string Text)>();
-            using var reader = _connection.ExecuteReader(
-                "SELECT embed_hash, min(embed) FROM chunks WHERE embed_hash NOT IN (SELECT hash FROM vectors) GROUP BY embed_hash LIMIT @limit",
-                new { limit });
+            var sql = string.IsNullOrEmpty(afterHash)
+                ? """
+                  SELECT c.embed_hash, min(c.embed)
+                  FROM chunks c
+                  WHERE NOT EXISTS (SELECT 1 FROM vec.vectors v WHERE v.hash = c.embed_hash)
+                  GROUP BY c.embed_hash
+                  ORDER BY c.embed_hash ASC
+                  LIMIT @limit
+                  """
+                : """
+                  SELECT c.embed_hash, min(c.embed)
+                  FROM chunks c
+                  WHERE c.embed_hash > @afterHash
+                    AND NOT EXISTS (SELECT 1 FROM vec.vectors v WHERE v.hash = c.embed_hash)
+                  GROUP BY c.embed_hash
+                  ORDER BY c.embed_hash ASC
+                  LIMIT @limit
+                  """;
+            using var reader = _connection.ExecuteReader(sql, new { limit, afterHash });
             while (reader.Read())
                 list.Add((reader.GetString(0), reader.GetString(1)));
             return list;
@@ -260,36 +392,57 @@ internal sealed partial class RawIndex : IDisposable
 
     private void StoreVectors(IReadOnlyList<(string Hash, float[] Vector)> vectors)
     {
+        var unitVectors = new List<(string Hash, float[] UnitVector)>(vectors.Count);
+        for (var i = 0; i < vectors.Count; i++)
+            unitVectors.Add((vectors[i].Hash, NormalizeUnit(vectors[i].Vector)));
+
         lock (_gate)
         {
             // Vectors of another length come from a reconfigured model and cannot be compared with the stored ones.
-            var dimensions = vectors[0].Vector.Length.ToString(CultureInfo.InvariantCulture);
-            if (Meta("embedding_dimensions") != dimensions)
+            var dimensions = unitVectors[0].UnitVector.Length.ToString(CultureInfo.InvariantCulture);
+            if (VecMeta("embedding_dimensions") != dimensions)
             {
-                _connection.Execute("DELETE FROM vectors");
-                SetMeta("embedding_dimensions", dimensions);
+                _connection.Execute("DELETE FROM vec.vectors");
+                SetVecMeta("embedding_dimensions", dimensions);
+                _searchCache.InvalidateVectors();
             }
 
             using var transaction = _connection.BeginTransaction();
-            foreach (var (hash, vector) in vectors)
-                _connection.Execute("INSERT OR REPLACE INTO vectors (hash, vector) VALUES (@hash, @blob)",
-                    new { hash, blob = MemoryMarshal.AsBytes(vector.AsSpan()).ToArray() }, transaction);
+            foreach (var (hash, unitVector) in unitVectors)
+                _connection.Execute("INSERT OR REPLACE INTO vec.vectors (hash, vector) VALUES (@hash, @blob)",
+                    new { hash, blob = MemoryMarshal.AsBytes(unitVector.AsSpan()).ToArray() }, transaction);
             transaction.Commit();
+
+            UpsertStoredVectorsInCacheLocked(unitVectors);
         }
     }
 
     /// <summary>
-    /// Embeds every chunk still without a vector, a batch at a time. Stops at the first batch the model does not answer,
-    /// so search keeps working with the vectors already there.
+    /// Embeds every chunk still without a vector, a batch at a time using a monotonic hash cursor. Stops at the first
+    /// batch the model does not answer, so search keeps working with the vectors already there.
     /// </summary>
     public async Task FillVectorsAsync(Func<IReadOnlyList<string>, CancellationToken, Task<float[][]?>> embed, CancellationToken cancellationToken, int batch = 32)
     {
-        while (PendingEmbeds(batch) is { Count: > 0 } pending)
+        string? afterHash = null;
+        while (true)
         {
+            var pending = PendingEmbeds(batch, afterHash);
+            if (pending.Count == 0)
+            {
+                if (afterHash is null)
+                    return;
+                // Re-check once from the start in case concurrent indexing added a smaller hash while backfilling.
+                afterHash = null;
+                pending = PendingEmbeds(batch, null);
+                if (pending.Count == 0)
+                    return;
+            }
+
             if (await embed(pending.Select(item => item.Text).ToList(), cancellationToken) is not { } vectors || vectors.Length != pending.Count
                 || vectors.Any(vector => vector.Length == 0 || vector.Length != vectors[0].Length))
                 return;
             StoreVectors(pending.Select((item, i) => (item.Hash, vectors[i])).ToList());
+            afterHash = pending[^1].Hash;
         }
     }
 
@@ -297,95 +450,53 @@ internal sealed partial class RawIndex : IDisposable
     {
         if (fused.Count == 0)
             return [];
+        EnsureChunkMetaLoadedLocked();
+
+        _loadSqlScratch.Clear();
+        _loadSqlScratch.Append("SELECT id, text, tool_text, ts_from, ts_to, context_prefix FROM chunks WHERE id IN (");
+        var first = true;
+        foreach (var id in fused.Keys)
+        {
+            if (!first)
+                _loadSqlScratch.Append(',');
+            first = false;
+            _loadSqlScratch.Append(CultureInfo.InvariantCulture, $"{id}");
+        }
+        _loadSqlScratch.Append(')');
+
         var hits = new List<ChunkHit>(fused.Count);
-        using var reader = _connection.ExecuteReader(
-            "SELECT id, source, ordinal, text, line_from, line_to, tool_text, ts_from, ts_to FROM chunks WHERE id IN @ids",
-            new { ids = fused.Keys.ToArray() });
+        using var command = _connection.CreateCommand();
+        command.CommandText = _loadSqlScratch.ToString();
+        using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            var chunkId = reader.GetInt64(0);
+            if (!_searchCache.TryGetChunkMeta(chunkId, out var meta))
+                continue;
             hits.Add(new ChunkHit(
+                _searchCache.SourceOf(meta.SourceId),
+                meta.Ordinal,
                 reader.GetString(1),
-                reader.GetInt32(2),
-                reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                fused[reader.GetInt64(0)],
+                meta.LineFrom,
+                meta.LineTo,
+                fused[chunkId],
                 SessionHits: null,
-                reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.IsDBNull(8) ? null : reader.GetString(8)));
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5)));
         }
 
         // Ties break by source and position, not by row id, so a rebuilt index answers in the same order.
-        return hits
-            .OrderByDescending(hit => hit.Rrf)
-            .ThenBy(hit => hit.Source, StringComparer.Ordinal)
-            .ThenBy(hit => hit.Ordinal)
-            .ToList();
-    }
-
-    private IEnumerable<long> ReadNearestLocked(string sql, object args, float[] query, int count, int? maxPerSession = null)
-    {
-        var scored = new List<(long Id, string Source, long Ordinal, double Similarity)>();
-        using var reader = _connection.ExecuteReader(sql, args);
-        while (reader.Read())
+        hits.Sort(static (a, b) =>
         {
-            var blob = (byte[])reader.GetValue(3);
-            if (blob.Length == query.Length * sizeof(float))
-                scored.Add((reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), Cosine(MemoryMarshal.Cast<byte, float>(blob), query)));
-        }
-
-        var ordered = scored
-            .OrderByDescending(item => item.Similarity)
-            .ThenBy(item => item.Source, StringComparer.Ordinal)
-            .ThenBy(item => item.Ordinal);
-
-        if (maxPerSession is not { } cap)
-            return ordered.Take(count).Select(item => item.Id);
-
-        var selected = new List<long>(Math.Min(count, scored.Count));
-        var perSession = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var item in ordered)
-        {
-            var current = perSession.GetValueOrDefault(item.Source);
-            if (current >= cap)
-                continue;
-            perSession[item.Source] = current + 1;
-            selected.Add(item.Id);
-            if (selected.Count >= count)
-                break;
-        }
-        return selected;
-    }
-
-    /// <summary>Cosine similarity of two vectors of the same length; 0 when either is all zeros.</summary>
-    internal static double Cosine(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var length = a.Length;
-        var width = Vector<float>.Count;
-        var dot = Vector<float>.Zero;
-        var normA = Vector<float>.Zero;
-        var normB = Vector<float>.Zero;
-        var i = 0;
-        for (; i <= length - width; i += width)
-        {
-            var va = new Vector<float>(a.Slice(i, width));
-            var vb = new Vector<float>(b.Slice(i, width));
-            dot += va * vb;
-            normA += va * va;
-            normB += vb * vb;
-        }
-
-        double d = Vector.Sum(dot), na = Vector.Sum(normA), nb = Vector.Sum(normB);
-        for (; i < length; i++)
-        {
-            d += a[i] * b[i];
-            na += a[i] * a[i];
-            nb += b[i] * b[i];
-        }
-
-        var denominator = Math.Sqrt(na) * Math.Sqrt(nb);
-        return denominator > 0 ? d / denominator : 0;
+            var rrfCmp = b.Rrf.CompareTo(a.Rrf);
+            if (rrfCmp != 0)
+                return rrfCmp;
+            var srcCmp = string.CompareOrdinal(a.Source, b.Source);
+            return srcCmp != 0 ? srcCmp : a.Ordinal.CompareTo(b.Ordinal);
+        });
+        return hits;
     }
 
     /// <summary>Live raw chunk counts and how many of them have a stored vector (excluding orphan vectors).</summary>
@@ -395,7 +506,7 @@ internal sealed partial class RawIndex : IDisposable
         {
             var total = _connection.ExecuteScalar<int>("SELECT count(*) FROM chunks");
             var embedded = _connection.ExecuteScalar<int>(
-                "SELECT count(*) FROM chunks c WHERE EXISTS (SELECT 1 FROM vectors v WHERE v.hash = c.embed_hash)");
+                "SELECT count(*) FROM chunks c WHERE EXISTS (SELECT 1 FROM vec.vectors v WHERE v.hash = c.embed_hash)");
             return (embedded, total);
         }
     }
@@ -406,35 +517,157 @@ internal sealed partial class RawIndex : IDisposable
         get
         {
             lock (_gate)
-                return Meta("embedding_dimensions") is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
+                return VecMeta("embedding_dimensions") is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
         }
     }
 
-    private string? Meta(string key) => _connection.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = @key", new { key });
+    private string? VecMeta(string key) =>
+        _connection.ExecuteScalar<string?>("SELECT value FROM vec.meta WHERE key = @key", new { key });
 
-    private void SetMeta(string key, string value) =>
-        _connection.Execute("INSERT INTO meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value", new { key, value });
+    private void SetVecMeta(string key, string value) =>
+        _connection.Execute(
+            "INSERT INTO vec.meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            new { key, value });
 
-    private static bool IsCorrupt(SqliteException exception) => exception.SqliteErrorCode is 11 or 26;
+    private static bool IsCorrupt(SqliteException exception) => exception.SqliteErrorCode is 11 or 14 or 26;
 
-    private void ResetDatabaseLocked()
+    private void SyncEmbeddingModelLocked()
     {
+        // Vectors of another model are not comparable to the query's. With no model configured they are kept for its return.
+        if (_embeddingModel is not null && VecMeta("embedding_model") != _embeddingModel)
+        {
+            _connection.Execute("DELETE FROM vec.vectors");
+            _connection.Execute("DELETE FROM vec.meta WHERE key = 'embedding_dimensions'");
+            SetVecMeta("embedding_model", _embeddingModel);
+            _searchCache.InvalidateVectors();
+        }
+    }
+
+    private void RecoverCorruptDatabaseLocked()
+    {
+        InvalidateAllCachesLocked();
         _connection.Dispose();
-        _connection = CreateFresh();
+        EnsureVectorsDbHealthy();
+        var freshIndex = CreateFreshIndexDb();
+        try
+        {
+            AttachVectors(freshIndex);
+            _connection = freshIndex;
+        }
+        catch (SqliteException e) when (IsCorrupt(e))
+        {
+            freshIndex.Dispose();
+            CreateFreshVectorsDb();
+            var retry = CreateFreshIndexDb();
+            try
+            {
+                AttachVectors(retry);
+                _connection = retry;
+            }
+            catch
+            {
+                retry.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            freshIndex.Dispose();
+            throw;
+        }
+        SyncEmbeddingModelLocked();
+    }
+
+    private void ResetBothDatabasesLocked()
+    {
+        InvalidateAllCachesLocked();
+        _connection.Dispose();
+        CreateFreshVectorsDb();
+        _connection = CreateFreshIndexDb();
+        AttachVectors(_connection);
         if (_embeddingModel is not null)
-            SetMeta("embedding_model", _embeddingModel);
+            SetVecMeta("embedding_model", _embeddingModel);
     }
 
     private SqliteConnection OpenCurrent()
     {
+        EnsureVectorsDbHealthy();
+        var indexConn = OpenOrRecreateIndexDb();
+        try
+        {
+            AttachVectors(indexConn);
+            return indexConn;
+        }
+        catch (SqliteException e) when (IsCorrupt(e))
+        {
+            indexConn.Dispose();
+            CreateFreshVectorsDb();
+            var retry = OpenOrRecreateIndexDb();
+            try
+            {
+                AttachVectors(retry);
+                return retry;
+            }
+            catch
+            {
+                retry.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            indexConn.Dispose();
+            throw;
+        }
+    }
+
+    private void EnsureVectorsDbHealthy()
+    {
         SqliteConnection? existing = null;
         try
         {
-            existing = Connect();
+            existing = ConnectFile(_vectorsPath);
+            var hasMeta = existing.ExecuteScalar<long>("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'") > 0;
+            var hasVectors = existing.ExecuteScalar<long>("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'vectors'") > 0;
+            if (hasMeta
+                && hasVectors
+                && existing.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = 'schema'") == VectorsSchemaVersion
+                && existing.ExecuteScalar<string?>("PRAGMA quick_check") == "ok")
+                return;
+        }
+        catch (SqliteException)
+        {
+            // Corrupt or not a database: rebuilt below.
+        }
+        finally
+        {
+            existing?.Dispose();
+        }
+
+        CreateFreshVectorsDb();
+    }
+
+    private void CreateFreshVectorsDb()
+    {
+        DeleteDatabaseFiles(_vectorsPath);
+        using var fresh = ConnectFile(_vectorsPath);
+        fresh.Execute($"""
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
+            INSERT INTO meta (key, value) VALUES ('schema', '{VectorsSchemaVersion}');
+            """);
+    }
+
+    private SqliteConnection OpenOrRecreateIndexDb()
+    {
+        SqliteConnection? existing = null;
+        try
+        {
+            existing = ConnectFile(_databasePath);
             var hasMeta = existing.ExecuteScalar<long>("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'") > 0;
             if (hasMeta
-                && existing.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = 'schema'") == SchemaVersion
-                && existing.ExecuteScalar<string?>("PRAGMA quick_check") == "ok")
+                && existing.ExecuteScalar<string?>("SELECT value FROM main.meta WHERE key = 'schema'") == SchemaVersion
+                && existing.ExecuteScalar<string?>("PRAGMA main.quick_check") == "ok")
                 return existing;
         }
         catch (SqliteException)
@@ -448,14 +681,13 @@ internal sealed partial class RawIndex : IDisposable
         }
 
         existing?.Dispose();
-        return CreateFresh();
+        return CreateFreshIndexDb();
     }
 
-    private SqliteConnection CreateFresh()
+    private SqliteConnection CreateFreshIndexDb()
     {
-        foreach (var suffix in (string[])["", "-wal", "-shm", "-journal"])
-            File.Delete(_databasePath + suffix);
-        var fresh = Connect();
+        DeleteDatabaseFiles(_databasePath);
+        var fresh = ConnectFile(_databasePath);
         try
         {
             fresh.Execute($"""
@@ -465,12 +697,11 @@ internal sealed partial class RawIndex : IDisposable
                 CREATE INDEX raw_sessions_ended ON raw_sessions (ended DESC);
                 CREATE INDEX raw_sessions_scope ON raw_sessions (machine, client, ended DESC);
                 CREATE TABLE raw_exchanges (source TEXT NOT NULL, turn INTEGER NOT NULL, line_from INTEGER NOT NULL, line_to INTEGER NOT NULL, ts TEXT NOT NULL, user_preview TEXT, assistant_preview TEXT, assistant_chars INTEGER NOT NULL, tool_count INTEGER NOT NULL, PRIMARY KEY (source, turn));
-                CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER, tool_text TEXT, ts_from TEXT, ts_to TEXT);
+                CREATE TABLE chunks (id INTEGER PRIMARY KEY, source TEXT NOT NULL, ordinal INTEGER NOT NULL, text TEXT NOT NULL, context_prefix TEXT, embed TEXT NOT NULL, embed_hash TEXT NOT NULL, line_from INTEGER, line_to INTEGER, tool_text TEXT, ts_from TEXT, ts_to TEXT);
                 CREATE INDEX chunks_source ON chunks (source);
                 CREATE INDEX chunks_embed ON chunks (embed_hash);
-                CREATE VIRTUAL TABLE raw_fts USING fts5 (header, dialogue, tools, tokenize = 'unicode61');
-                CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
-                INSERT INTO meta (key, value) VALUES ('schema', '{SchemaVersion}');
+                CREATE VIRTUAL TABLE raw_fts USING fts5 (header, context, dialogue, tools, tokenize = 'unicode61');
+                INSERT INTO main.meta (key, value) VALUES ('schema', '{SchemaVersion}');
                 """);
             return fresh;
         }
@@ -481,10 +712,22 @@ internal sealed partial class RawIndex : IDisposable
         }
     }
 
-    private SqliteConnection Connect()
+    private void AttachVectors(SqliteConnection connection)
+    {
+        connection.Execute("ATTACH DATABASE @path AS vec", new { path = _vectorsPath });
+        connection.Execute("PRAGMA vec.journal_mode = WAL;");
+    }
+
+    private static void DeleteDatabaseFiles(string path)
+    {
+        foreach (var suffix in (string[])["", "-wal", "-shm", "-journal"])
+            File.Delete(path + suffix);
+    }
+
+    private static SqliteConnection ConnectFile(string path)
     {
         // No pooling: a pooled handle would keep the file open after Dispose and block deleting it.
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _databasePath, Pooling = false }.ToString());
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         try
         {
             connection.Open();
@@ -497,5 +740,17 @@ internal sealed partial class RawIndex : IDisposable
             connection.Dispose();
             throw;
         }
+    }
+
+    private static string JoinNonEmpty(string separator, string? first, string? second, string? third)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrEmpty(first))
+            parts.Add(first);
+        if (!string.IsNullOrEmpty(second))
+            parts.Add(second);
+        if (!string.IsNullOrEmpty(third))
+            parts.Add(third);
+        return string.Join(separator, parts);
     }
 }

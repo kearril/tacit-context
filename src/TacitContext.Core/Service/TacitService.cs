@@ -65,7 +65,7 @@ internal sealed partial class TacitService : IAsyncDisposable
         _collector = new TranscriptCollector(settings.RawPath, settings.StatePath, settings.Machine.Name,
             TimeSpan.FromMinutes(settings.IdleMinutes), time, logger);
         // Built last of what holds a resource: an argument refused above leaves no open database behind.
-        Index = new RawIndex(settings.IndexPath, settings.RawPath, settings.Embedding?.Model);
+        Index = new RawIndex(settings.IndexPath, settings.RawPath, settings.Embedding?.Model, settings.VectorsPath);
         Context = new RepoSync("context", settings.ContextPath, settings.StatePath, logger, pulled: OnContextPulled);
         Raw = new RepoSync("raw", settings.RawPath, settings.StatePath, logger, pulled: OnRawPulled);
         Search = new RawSearch(
