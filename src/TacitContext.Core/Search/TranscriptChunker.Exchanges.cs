@@ -9,8 +9,7 @@ namespace TacitContext.Core.Search;
 /// <summary>
 /// Transcript chunking: groups raw JSONL entries into deterministic user -> tools -> assistant exchanges, packs them
 /// into exchange-aware windows (1,200 target / 1,600 hard cap) with 1-hour idle boundaries, attaches bounded user
-/// anchors and CJK-weighted short follow-up context on continuation pieces, and builds bounded head-tail sampled tool
-/// summaries for FTS5.
+/// anchors on continuation pieces of oversized exchanges, and builds bounded head-tail sampled tool summaries for FTS5.
 /// </summary>
 internal static partial class TranscriptChunker
 {
@@ -19,7 +18,7 @@ internal static partial class TranscriptChunker
     private const int MaxUserAnchorLength = 240;
     private const int UserAnchorHeadLength = 118;
     private const int UserAnchorTailLength = 118;
-    private const int ShortFollowUpMaxWeightedLength = 120;
+    private const int ShortFollowUpMaxChars = 60;
     private const int ShortFollowUpCarryLength = 160;
     private static readonly TimeSpan IdleChunkGap = TimeSpan.FromHours(1);
     internal const int MaxToolFtsLength = 3000;
@@ -143,25 +142,7 @@ internal static partial class TranscriptChunker
     }
 
     private static bool ShouldCarryPrevious(ExchangeGroup group, string? prevTail) =>
-        prevTail is { Length: > 0 } && IsShortFollowUp(group.UserText);
-
-    internal static bool IsShortFollowUp(string? userText)
-    {
-        if (string.IsNullOrEmpty(userText))
-            return false;
-        var collapsed = IndexText.CollapseWhitespace(userText);
-        if (collapsed.Length == 0)
-            return false;
-
-        var weighted = 0;
-        foreach (var c in collapsed)
-        {
-            weighted += IndexText.IsCjk(c) ? 5 : 2;
-            if (weighted > ShortFollowUpMaxWeightedLength)
-                return false;
-        }
-        return true;
-    }
+        prevTail is { Length: > 0 } && group.UserText is { Length: > 0 and <= ShortFollowUpMaxChars };
 
     private static bool ExceedsIdleGap(string? prevLastTs, string? curFirstTs)
     {
@@ -417,12 +398,9 @@ internal static partial class TranscriptChunker
         var userAnchorLine = group.UserText is { Length: > 0 } u
             ? "user: " + FormatUserAnchor(u)
             : null;
-        var continuationAnchor = prevCarryPrefix is { Length: > 0 } && userAnchorLine is not null
-            ? prevCarryPrefix + "\n" + userAnchorLine
-            : userAnchorLine;
 
-        // First sub-chunk can use up to TranscriptWindow (or MaxTranscriptChunk); continuation sub-chunks reserve space for continuationAnchor.
-        var continuationOverhead = continuationAnchor is not null ? continuationAnchor.Length + 1 : 0;
+        // First sub-chunk can use up to TranscriptWindow (or MaxTranscriptChunk); continuation sub-chunks reserve space for userAnchorLine.
+        var continuationOverhead = userAnchorLine is not null ? userAnchorLine.Length + 1 : 0;
         var continuationTarget = Math.Max(400, TranscriptWindow - continuationOverhead);
 
         // Expand any individual dialogue item that is too large to fit on its own.
@@ -487,10 +465,10 @@ internal static partial class TranscriptChunker
         {
             if (index == 0)
                 return prevCarryPrefix;
-            if (continuationAnchor is null)
+            if (userAnchorLine is null)
                 return null;
             var firstDialogue = items.FirstOrDefault(item => !item.IsTool);
-            return firstDialogue is { Role: "user" } ? null : continuationAnchor;
+            return firstDialogue is { Role: "user" } ? null : userAnchorLine;
         }
 
         void FlushSub()
