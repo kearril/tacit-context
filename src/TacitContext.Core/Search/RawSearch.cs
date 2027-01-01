@@ -254,14 +254,11 @@ internal sealed partial class RawSearch(
 
         var notes = new List<string>();
         var vector = await EmbedQueryAsync(query, notes, cancellationToken);
-        var pool = SelectRawPool(index.SearchRaw(query, vector, filter), RawPoolSize, RawReserveSessions, RawMaxChunksPerSession);
+        var pool = index.SearchRawPool(query, vector, filter, RawPoolSize, RawReserveSessions, RawMaxChunksPerSession);
         if (pool.Count == 0)
             return new RawSearchAnswer([], 0, notes);
 
-        var lookupTerms = ExtractVocabLookupTerms(query);
-        var (totalChunks, docFreqs) = index.GetDialogueDocumentFrequencies(lookupTerms);
-        var idfContext = totalChunks > 0 ? new ExcerptIdfContext(totalChunks, docFreqs) : null;
-        var items = DescribeRaw(pool, query, findClauses: null, idfContext);
+        var items = DescribeRaw(pool, query, findClauses: null, idfContext: null, deferDisplayFields: true);
         IReadOnlyDictionary<string, double>? probabilities = null;
         if (!hasDecision)
         {
@@ -278,14 +275,14 @@ internal sealed partial class RawSearch(
         if (probabilities is null)
         {
             var deduped = BestItemPerSession(items);
-            return new RawSearchAnswer(deduped.Take(limit).ToList(), deduped.Count, notes);
+            return new RawSearchAnswer(FinalizeSemanticCards(deduped.Take(limit).ToList(), query), deduped.Count, notes);
         }
 
         if (probabilities.GetValueOrDefault("none") >= abstainThreshold)
             return new RawSearchAnswer([], 0, notes);
 
         var matched = MergeRawDecisions(items, probabilities);
-        return new RawSearchAnswer(matched.Take(limit).ToList(), matched.Count, notes);
+        return new RawSearchAnswer(FinalizeSemanticCards(matched.Take(limit).ToList(), query), matched.Count, notes);
     }
 
     public static string? FormatConfidencePercent(double? probability)
@@ -412,15 +409,39 @@ internal sealed partial class RawSearch(
 
     private static string Key(int i) => "o" + (i + 1).ToString(CultureInfo.InvariantCulture);
 
+    private List<RawSearchItem> FinalizeSemanticCards(List<RawSearchItem> selected, string query)
+    {
+        if (selected.Count == 0)
+            return selected;
+
+        var lookupTerms = ExtractVocabLookupTerms(query);
+        var (totalChunks, docFreqs) = index.GetDialogueDocumentFrequencies(lookupTerms);
+        var idfContext = totalChunks > 0 ? new ExcerptIdfContext(totalChunks, docFreqs) : null;
+        var shortIds = index.ShortIds(selected.Select(item => item.Source).ToList());
+
+        for (var i = 0; i < selected.Count; i++)
+        {
+            var item = selected[i];
+            selected[i] = item with
+            {
+                ShortId = shortIds.GetValueOrDefault(item.Source),
+                Match = MatchExcerpt(item.ChunkText, query, RawMatchLength, RawMatchLead, findClauses: null, allowToolPlaceholder: false, idfContext: idfContext),
+            };
+        }
+
+        return selected;
+    }
+
     private List<RawSearchItem> DescribeRaw(
         IReadOnlyList<ChunkHit> pool,
         string query,
         IReadOnlyList<FindClause>? findClauses,
-        ExcerptIdfContext? idfContext)
+        ExcerptIdfContext? idfContext,
+        bool deferDisplayFields = false)
     {
         var sourceIds = pool.Select(hit => hit.Source).Distinct(StringComparer.Ordinal).ToList();
         var sessions = index.RawSessionsById(sourceIds);
-        var shortIds = index.ShortIds(sourceIds);
+        var shortIds = deferDisplayFields ? null : index.ShortIds(sourceIds);
         var zone = _time.LocalTimeZone;
 
         return pool.Select(hit =>
@@ -439,6 +460,9 @@ internal sealed partial class RawSearch(
             var matchedTool = findClauses is { Count: > 0 }
                 ? FindMatchedToolLine(hit.ToolText, headerText, hit.Text, findClauses)
                 : null;
+            var match = deferDisplayFields
+                ? ""
+                : MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead, findClauses, allowToolPlaceholder: matchedTool is { Length: > 0 }, idfContext: idfContext);
             return new RawSearchItem(
                 hit.Source,
                 hit.LineFrom,
@@ -446,13 +470,13 @@ internal sealed partial class RawSearch(
                 date,
                 project,
                 title,
-                MatchExcerpt(hit.Text, query, RawMatchLength, RawMatchLead, findClauses, allowToolPlaceholder: matchedTool is { Length: > 0 }, idfContext: idfContext),
+                match,
                 null,
                 hit.Text,
                 machine,
                 client,
                 hit.SessionHits,
-                shortIds.GetValueOrDefault(hit.Source),
+                shortIds?.GetValueOrDefault(hit.Source),
                 matchedTool,
                 SecondaryRange: null,
                 ToolText: hit.ToolText,

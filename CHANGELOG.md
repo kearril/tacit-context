@@ -9,7 +9,7 @@ Each release uses a `## <version> - <date>` heading; upcoming changes live under
 ## Unreleased
 
 ### Changed
-- **Separated vector cache and Schema v4 derived index**: moves embedding vectors into an independent `cache/vectors.db` so rebuilding `cache/index.db` on upgrade or corruption preserves existing vectors, while excluding synthetic context prefixes from `raw find` lexical matches.
+- **Separated unit-vector cache and Schema v5 derived index**: moves L2-normalized vectors into `cache/vectors.db` (Schema v2) with an in-memory paged SIMD vector index and dialogue term-frequency table, cutting 10k-chunk local search latency by over an order of magnitude and heap allocations by over 99% while preserving vectors across text-index rebuilds and excluding synthetic context prefixes from `raw find`.
 - **Corpus-weighted `raw search` excerpts and Chinese punctuation boundaries**: anchors 320-character previews using corpus term rarity and query coverage, and aligns long-turn splits and excerpt boundaries on Chinese sentence or pause punctuation and ASCII word breaks.
 - **Direct turn-based `raw locate` over JSONL transcripts**: scans the target session's JSONL file directly by logical turn with zero index lag, reporting the shortest matching line range per turn and local relevance ranking under `--sort relevance`.
 - **Improved `raw search` lexical tokenization and English stop-word filtering**: splits punctuated non-CJK terms into independent tokens and filters high-frequency English stop words with automatic fallback on all-stopword queries, reducing false candidates on long English prompts.

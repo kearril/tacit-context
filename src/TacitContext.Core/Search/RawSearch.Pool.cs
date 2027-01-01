@@ -123,6 +123,30 @@ internal sealed partial class RawSearch
         return items.Where(item => seen.Add(item.Source)).ToList();
     }
 
+    internal readonly record struct PoolCandidate(
+        long ChunkId,
+        string Source,
+        int Ordinal,
+        int? LineFrom,
+        int? LineTo,
+        double Rrf);
+
+    internal static List<PoolCandidate> SelectRawPoolCandidates(
+        IReadOnlyList<PoolCandidate> hits,
+        int poolSize = RawPoolSize,
+        int reserveSessions = RawReserveSessions,
+        int maxPerSession = RawMaxChunksPerSession)
+    {
+        var indices = SelectRawPoolIndices(
+            hits.Count,
+            i => hits[i].Source,
+            (a, b) => IsStronglyOverlapping(hits[a].Ordinal, hits[a].LineFrom, hits[a].LineTo, hits[b].Ordinal, hits[b].LineFrom, hits[b].LineTo),
+            poolSize,
+            reserveSessions,
+            maxPerSession);
+        return indices.Select(i => hits[i]).ToList();
+    }
+
     /// <summary>
     /// Reserve-then-Expand controlled multi-chunk pool selection for raw search:
     /// Phase A reserves up to <paramref name="reserveSessions"/> distinct sessions (top-1 chunk each);
@@ -137,21 +161,39 @@ internal sealed partial class RawSearch
         int reserveSessions = RawReserveSessions,
         int maxPerSession = RawMaxChunksPerSession)
     {
-        if (hits.Count == 0 || poolSize <= 0)
+        var indices = SelectRawPoolIndices(
+            hits.Count,
+            i => hits[i].Source,
+            (a, b) => IsStronglyOverlapping(hits[a], hits[b]),
+            poolSize,
+            reserveSessions,
+            maxPerSession);
+        return indices.Select(i => hits[i]).ToList();
+    }
+
+    private static List<int> SelectRawPoolIndices(
+        int hitCount,
+        Func<int, string> sourceOf,
+        Func<int, int, bool> stronglyOverlaps,
+        int poolSize,
+        int reserveSessions,
+        int maxPerSession)
+    {
+        if (hitCount == 0 || poolSize <= 0)
             return [];
 
         var reserveTarget = Math.Min(Math.Max(0, reserveSessions), poolSize);
-        var selectedIndices = new List<int>(Math.Min(poolSize, hits.Count));
+        var selectedIndices = new List<int>(Math.Min(poolSize, hitCount));
         var chosen = new HashSet<int>();
-        var perSession = new Dictionary<string, List<ChunkHit>>(StringComparer.Ordinal);
+        var perSession = new Dictionary<string, List<int>>(StringComparer.Ordinal);
 
         // Phase A: distinct-session reserve (top-1 chunk per session).
-        for (var i = 0; i < hits.Count && selectedIndices.Count < reserveTarget; i++)
+        for (var i = 0; i < hitCount && selectedIndices.Count < reserveTarget; i++)
         {
-            var hit = hits[i];
-            if (perSession.ContainsKey(hit.Source))
+            var source = sourceOf(i);
+            if (perSession.ContainsKey(source))
                 continue;
-            perSession[hit.Source] = [hit];
+            perSession[source] = [i];
             selectedIndices.Add(i);
             chosen.Add(i);
         }
@@ -159,16 +201,25 @@ internal sealed partial class RawSearch
         // Phase B: controlled second-chunk expansion for already-reserved sessions.
         if (selectedIndices.Count < poolSize && maxPerSession > 1)
         {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            for (var i = 0; i < hitCount && selectedIndices.Count < poolSize; i++)
             {
                 if (chosen.Contains(i))
                     continue;
-                var hit = hits[i];
-                if (!perSession.TryGetValue(hit.Source, out var existing) || existing.Count >= maxPerSession)
+                var source = sourceOf(i);
+                if (!perSession.TryGetValue(source, out var existing) || existing.Count >= maxPerSession)
                     continue;
-                if (existing.Any(prev => IsStronglyOverlapping(prev, hit)))
+                var overlaps = false;
+                for (var e = 0; e < existing.Count; e++)
+                {
+                    if (stronglyOverlaps(existing[e], i))
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (overlaps)
                     continue;
-                existing.Add(hit);
+                existing.Add(i);
                 selectedIndices.Add(i);
                 chosen.Add(i);
             }
@@ -177,21 +228,21 @@ internal sealed partial class RawSearch
         // Phase C: backfill any remaining slots with additional distinct sessions.
         if (selectedIndices.Count < poolSize)
         {
-            for (var i = 0; i < hits.Count && selectedIndices.Count < poolSize; i++)
+            for (var i = 0; i < hitCount && selectedIndices.Count < poolSize; i++)
             {
                 if (chosen.Contains(i))
                     continue;
-                var hit = hits[i];
-                if (perSession.ContainsKey(hit.Source))
+                var source = sourceOf(i);
+                if (perSession.ContainsKey(source))
                     continue;
-                perSession[hit.Source] = [hit];
+                perSession[source] = [i];
                 selectedIndices.Add(i);
                 chosen.Add(i);
             }
         }
 
         selectedIndices.Sort();
-        return selectedIndices.Select(i => hits[i]).ToList();
+        return selectedIndices;
     }
 
     /// <summary>
@@ -200,10 +251,15 @@ internal sealed partial class RawSearch
     /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
     /// for a distinct turn.
     /// </summary>
-    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b)
+    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b) =>
+        IsStronglyOverlapping(a.Ordinal, a.LineFrom, a.LineTo, b.Ordinal, b.LineFrom, b.LineTo);
+
+    internal static bool IsStronglyOverlapping(
+        int aOrdinal, int? aLineFrom, int? aLineTo,
+        int bOrdinal, int? bLineFrom, int? bLineTo)
     {
-        if (a.LineFrom is not { } aFrom || a.LineTo is not { } aTo || b.LineFrom is not { } bFrom || b.LineTo is not { } bTo)
-            return a.Ordinal == b.Ordinal;
+        if (aLineFrom is not { } aFrom || aLineTo is not { } aTo || bLineFrom is not { } bFrom || bLineTo is not { } bTo)
+            return aOrdinal == bOrdinal;
 
         var overlapStart = Math.Max(aFrom, bFrom);
         var overlapEnd = Math.Min(aTo, bTo);

@@ -48,11 +48,11 @@ public sealed class VectorsDbTests : IDisposable
         using (var idxConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             idxConn.Open();
-            Assert.Equal("4", idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal("5", idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Null(idxConn.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = 'embedding_model'"));
             var objects = idxConn.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToHashSet(StringComparer.Ordinal);
             Assert.Contains("raw_fts", objects);
-            Assert.Contains("raw_fts_vocab", objects);
+            Assert.DoesNotContain("raw_fts_vocab", objects);
             Assert.DoesNotContain("vectors", objects);
             var ftsCols = idxConn.Query<string>("SELECT name FROM pragma_table_info('raw_fts')").ToList();
             Assert.Equal(["header", "context", "dialogue", "tools"], ftsCols);
@@ -62,7 +62,7 @@ public sealed class VectorsDbTests : IDisposable
         {
             vecConn.Open();
             Assert.Equal("wal", vecConn.ExecuteScalar<string>("PRAGMA journal_mode")?.ToLowerInvariant());
-            Assert.Equal("1", vecConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal("2", vecConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Equal("embed-v1", vecConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'embedding_model'"));
             Assert.Equal("4", vecConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'embedding_dimensions'"));
             Assert.Equal(1, vecConn.ExecuteScalar<int>("SELECT count(*) FROM vectors"));
