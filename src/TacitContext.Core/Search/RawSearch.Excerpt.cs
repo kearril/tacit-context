@@ -30,7 +30,7 @@ internal sealed partial class RawSearch
         IReadOnlyList<CjkRunQueryUnit> CjkRunUnits);
 
     /// <summary>
-    /// Extracts the normalized non-CJK tokens and CJK bigrams needed from <c>raw_fts_vocab(col='dialogue')</c> for one
+    /// Extracts the normalized non-CJK tokens and CJK bigrams needed for dialogue document-frequency lookup on one
     /// <c>raw search</c> query. Single-character CJK runs are intentionally excluded because the index only records
     /// bigrams plus trailing characters, making single-char vocabulary counts unreliable.
     /// </summary>

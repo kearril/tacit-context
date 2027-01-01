@@ -753,15 +753,15 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
         service.Start(watch: false);
         await service.IdleAsync();
 
-        // cache/index.db is now v4 without legacy page/link tables; state/capture.db retains its watermark row untouched.
+        // cache/index.db is now v5 without legacy page/link/vocab tables; state/capture.db retains its watermark row untouched.
         using (var checkIndex = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = indexDb, Pooling = false }.ToString()))
         {
             checkIndex.Open();
             using var schemaCmd = checkIndex.CreateCommand();
             schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
-            Assert.Equal("4", (string?)schemaCmd.ExecuteScalar());
+            Assert.Equal("5", (string?)schemaCmd.ExecuteScalar());
             using var legacyTablesCmd = checkIndex.CreateCommand();
-            legacyTablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources', 'vectors')";
+            legacyTablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources', 'vectors', 'raw_fts_vocab')";
             Assert.Equal(0L, (long)legacyTablesCmd.ExecuteScalar()!);
         }
         Assert.True(File.Exists(settings.VectorsPath));

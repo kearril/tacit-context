@@ -444,6 +444,56 @@ internal static class IndexText
     }
 
     /// <summary>
+    /// Extracts the distinct FTS5 <c>unicode61</c> term set from text already transformed by <see cref="ForIndex"/>
+    /// (such as <c>raw_fts.dialogue</c>), preserving CJK/kana characters without applying Latin diacritic folding.
+    /// </summary>
+    internal static void CollectDistinctIndexedTerms(string indexedText, HashSet<string> target)
+    {
+        target.Clear();
+        var i = 0;
+        var len = indexedText.Length;
+        while (i < len)
+        {
+            if (IsCjk(indexedText[i]))
+            {
+                var start = i;
+                i++;
+                while (i < len && IsCjk(indexedText[i]))
+                    i++;
+                target.Add(indexedText[start..i]);
+                continue;
+            }
+
+            if (!Rune.TryGetRuneAt(indexedText, i, out var rune))
+            {
+                i++;
+                continue;
+            }
+            if (!IsUnicode61TokenRune(rune))
+            {
+                i += rune.Utf16SequenceLength;
+                continue;
+            }
+
+            var tokenStart = i;
+            i += rune.Utf16SequenceLength;
+            while (i < len && !IsCjk(indexedText[i]))
+            {
+                if (!Rune.TryGetRuneAt(indexedText, i, out var next))
+                    break;
+                if (IsUnicode61TokenRune(next) || Rune.GetUnicodeCategory(next) == UnicodeCategory.NonSpacingMark)
+                    i += next.Utf16SequenceLength;
+                else
+                    break;
+            }
+
+            var normalized = NormalizeUnicode61NonCjkToken(indexedText[tokenStart..i]);
+            if (normalized.Length > 0)
+                target.Add(normalized);
+        }
+    }
+
+    /// <summary>
     /// Extracts positioned, unicode61-normalized non-CJK tokens from <paramref name="text"/> with their original
     /// UTF-16 character spans, skipping CJK runs.
     /// </summary>

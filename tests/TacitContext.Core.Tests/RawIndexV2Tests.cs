@@ -286,7 +286,7 @@ public sealed class RawIndexV2Tests : IDisposable
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
-            Assert.Equal("4", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal("5", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions"));
         }
 

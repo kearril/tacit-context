@@ -90,9 +90,11 @@ internal sealed partial class RawSearch
         }
 
         var clauses = parsed.Clauses;
+        var needRelevanceTokens = parsedSort == RawLocateSort.Relevance;
         var matched = new List<MatchedLocateTurn>();
 
-        // Pre-tokenize every turn and evaluate clause coverage per entry.
+        // Pre-tokenize every turn and evaluate clause coverage per entry; only retain per-entry token bags when
+        // BM25F relevance sorting actually needs them.
         foreach (var turn in turns)
         {
             var turnClauseMatched = new bool[clauses.Count];
@@ -103,15 +105,18 @@ internal sealed partial class RawSearch
                 if (entry.Text.Length == 0)
                     continue;
                 var tokens = IndexText.TokenizeForLexicalMatch(entry.Text);
-                if (entry.Role == "tool")
+                if (needRelevanceTokens)
                 {
-                    turn.ToolEntryTokens.Add(tokens);
-                    turn.ToolTokenCount += tokens.Count;
-                }
-                else
-                {
-                    turn.DialogueEntryTokens.Add(tokens);
-                    turn.DialogueTokenCount += tokens.Count;
+                    if (entry.Role == "tool")
+                    {
+                        turn.ToolEntryTokens.Add(tokens);
+                        turn.ToolTokenCount += tokens.Count;
+                    }
+                    else
+                    {
+                        turn.DialogueEntryTokens.Add(tokens);
+                        turn.DialogueTokenCount += tokens.Count;
+                    }
                 }
 
                 List<int>? matchedInEntry = null;

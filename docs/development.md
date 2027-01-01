@@ -67,8 +67,8 @@ flowchart LR
 
 | 版本项 | 定义位置 | 当前值 | 递增触发条件与影响 |
 | :--- | :--- | :--- | :--- |
-| **派生索引 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`SchemaVersion`) | `"4"` | 变更 `cache/index.db` 表结构、回合切块、四栏索引或 `raw_fts_vocab` 时递增；启动比对不符仅重建 `cache/index.db`（保留 `cache/vectors.db` 与 `state/capture.db`） |
-| **向量缓存 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`VectorsSchemaVersion`) | `"1"` | 变更 `cache/vectors.db` 表结构或元数据键时递增；启动比对不符仅重建 `cache/vectors.db`（保留 `cache/index.db` 与 `state/capture.db`） |
+| **派生索引 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`SchemaVersion`) | `"5"` | 变更 `cache/index.db` 表结构、回合切块或四栏索引时递增；启动比对不符仅重建 `cache/index.db`（保留 `cache/vectors.db` 与 `state/capture.db`） |
+| **向量缓存 Schema** | `src/TacitContext.Core/Search/RawIndex.cs` (`VectorsSchemaVersion`) | `"2"` | 变更 `cache/vectors.db` 表结构、向量编码或元数据键时递增；启动比对不符仅重建 `cache/vectors.db`（保留 `cache/index.db` 与 `state/capture.db`） |
 | **采集插件协议** | `src/TacitContext.Core/Transcripts/TranscriptCollector.cs` (`ProtocolVersion`) | `"1.1"` | 对 `stdin` 请求或 `stdout` NDJSON 契约做破坏性变更时递增，并同步更新 [`capture-plugins.md`](capture-plugins.md) 与 `plugins/capture/` |
 | **OpenAPI 规范** | `src/TacitContext.Host/Api/TacitApi.cs` (`OpenApiVersion`) | `OpenApi3_1` | 随框架规范演进调整，HTTP 契约变更后同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts` |
 
