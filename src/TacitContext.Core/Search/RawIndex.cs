@@ -252,7 +252,9 @@ internal sealed partial class RawIndex : IDisposable
                         tsTo = chunk.TsTo,
                     },
                     transaction);
-                var indexedDialogue = IndexText.ForIndex(pureDialogue);
+                var ftsDialogue = chunk.DialogueFtsText ?? TranscriptChunker.StripStandardRolePrefixes(pureDialogue);
+                var ftsContext = contextPrefix is null ? "" : TranscriptChunker.StripStandardRolePrefixes(contextPrefix);
+                var indexedDialogue = IndexText.ForIndex(ftsDialogue);
                 newDialogues?.Add(indexedDialogue);
                 insertedChunks?.Add((chunkId, i, chunk.LineFrom, chunk.LineTo));
                 _connection.Execute(
@@ -261,7 +263,7 @@ internal sealed partial class RawIndex : IDisposable
                     {
                         chunkId,
                         header = IndexText.ForIndex(chunkHeader ?? ""),
-                        context = IndexText.ForIndex(contextPrefix ?? ""),
+                        context = IndexText.ForIndex(ftsContext),
                         dialogue = indexedDialogue,
                         tools = IndexText.ForIndex(chunk.ToolText ?? ""),
                     },

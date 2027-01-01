@@ -51,9 +51,13 @@ internal static class IndexText
         return output.ToString();
     }
 
+    /// <summary>Minimum corpus chunk count before DF-based high-frequency term pruning activates in FTS5 natural queries.</summary>
+    internal const int HighDfPruningMinChunks = 32;
+
     /// <summary>
-    /// Splits a natural-language query into deduplicated non-CJK tokens (filtering single-char ASCII and English stop
-    /// words, falling back to all non-CJK tokens when nothing else survives) plus single-char and multi-char CJK runs.
+    /// Splits a natural-language query into deduplicated non-CJK tokens (filtering single ASCII letters and English
+    /// stop words while retaining standalone digits, falling back to all non-CJK tokens when nothing else survives)
+    /// plus single-char and multi-char CJK runs.
     /// </summary>
     public static NaturalQueryTokens ParseNaturalQuery(string query)
     {
@@ -93,7 +97,7 @@ internal static class IndexText
                 if (nonCjkAllSeen.Add(normalized))
                     nonCjkAll.Add((token, normalized));
 
-                if (IsPureAsciiWord(token) && (token.Length == 1 || EnglishStopWords.Contains(token)))
+                if (IsPureAsciiWord(token) && ((token.Length == 1 && char.IsAsciiLetter(token[0])) || EnglishStopWords.Contains(token)))
                     continue;
                 if (nonCjkKeptSeen.Add(normalized))
                     nonCjkKept.Add((token, normalized));
@@ -106,10 +110,16 @@ internal static class IndexText
         return new NaturalQueryTokens(chosenNonCjk, singleCjk, cjkRuns);
     }
 
-    public static string? ForQuery(string query)
+    public static string? ForQuery(string query) =>
+        ForQuery(ParseNaturalQuery(query), totalChunks: 0, dialogueDf: null);
+
+    public static string? ForQuery(
+        NaturalQueryTokens parsed,
+        int totalChunks,
+        IReadOnlyDictionary<string, int>? dialogueDf)
     {
-        var parsed = ParseNaturalQuery(query);
-        var terms = new List<string>(parsed.NonCjk.Count + parsed.SingleCjk.Count + parsed.CjkRuns.Count * 2);
+        var candidates = new List<(string FtsExpr, string DfKey)>(
+            parsed.NonCjk.Count + parsed.SingleCjk.Count + parsed.CjkRuns.Count * 2);
 
         if (parsed.CjkRuns.Count > 0)
         {
@@ -119,18 +129,41 @@ internal static class IndexText
                 foreach (var bigram in Bigrams(run))
                 {
                     if (seenBigrams.Add(bigram))
-                        terms.Add(Phrase(bigram));
+                        candidates.Add((Phrase(bigram), bigram));
                 }
             }
         }
 
         foreach (var ch in parsed.SingleCjk)
-            terms.Add(Phrase(ch) + "*");
+            candidates.Add((Phrase(ch) + "*", ch));
 
-        foreach (var (raw, _) in parsed.NonCjk)
-            terms.Add(Phrase(raw));
+        foreach (var (raw, normalized) in parsed.NonCjk)
+            candidates.Add((Phrase(raw), normalized));
 
-        return terms.Count == 0 ? null : string.Join(" OR ", terms);
+        if (candidates.Count == 0)
+            return null;
+
+        if (totalChunks < HighDfPruningMinChunks || dialogueDf is null || candidates.Count == 1)
+            return string.Join(" OR ", candidates.Select(c => c.FtsExpr));
+
+        // Skip terms present in >= 50% of dialogue chunks (where SQLite FTS5 clamps BM25 IDF to ~1e-6), keeping at
+        // least the lowest-DF term so a query composed solely of ubiquitous terms never turns empty.
+        var kept = new List<string>(candidates.Count);
+        var minDf = int.MaxValue;
+        var minDfExpr = candidates[0].FtsExpr;
+        foreach (var (ftsExpr, dfKey) in candidates)
+        {
+            var df = dialogueDf.GetValueOrDefault(dfKey, 0);
+            if (df < minDf)
+            {
+                minDf = df;
+                minDfExpr = ftsExpr;
+            }
+            if ((long)df * 2 < totalChunks)
+                kept.Add(ftsExpr);
+        }
+
+        return kept.Count > 0 ? string.Join(" OR ", kept) : minDfExpr;
     }
 
     /// <summary>
@@ -510,7 +543,11 @@ internal static class IndexText
                 continue;
             }
 
-            var rune = Rune.GetRuneAt(text, i);
+            if (!Rune.TryGetRuneAt(text, i, out var rune))
+            {
+                i++;
+                continue;
+            }
             if (!IsUnicode61TokenRune(rune))
             {
                 i += rune.Utf16SequenceLength;
@@ -521,7 +558,8 @@ internal static class IndexText
             i += rune.Utf16SequenceLength;
             while (i < len && !IsCjk(text[i]))
             {
-                var next = Rune.GetRuneAt(text, i);
+                if (!Rune.TryGetRuneAt(text, i, out var next))
+                    break;
                 if (IsUnicode61TokenRune(next) || Rune.GetUnicodeCategory(next) == UnicodeCategory.NonSpacingMark)
                     i += next.Utf16SequenceLength;
                 else

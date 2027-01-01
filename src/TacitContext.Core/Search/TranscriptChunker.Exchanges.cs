@@ -579,6 +579,7 @@ internal static partial class TranscriptChunker
         var list = items as IList<ExchangeItem> ?? items.ToList();
         var displayBuilder = new StringBuilder();
         var dialogueBuilder = new StringBuilder();
+        var ftsDialogueBuilder = new StringBuilder();
 
         var lineFrom = int.MaxValue;
         var lineTo = 0;
@@ -597,6 +598,11 @@ internal static partial class TranscriptChunker
                 if (dialogueBuilder.Length > 0)
                     dialogueBuilder.Append('\n');
                 dialogueBuilder.Append(item.DisplayText);
+
+                if (ftsDialogueBuilder.Length > 0)
+                    ftsDialogueBuilder.Append('\n');
+                // Strip synthetic "user:" / "assistant:" role prefixes from FTS5 while preserving non-standard speaker names.
+                ftsDialogueBuilder.Append(item.Role is "user" or "assistant" ? item.RawText : item.DisplayText);
             }
             else if (item.ToolSummaries is { Count: > 0 })
             {
@@ -621,7 +627,31 @@ internal static partial class TranscriptChunker
             toolText,
             tsFrom,
             tsTo,
-            contextPrefix);
+            contextPrefix,
+            ftsDialogueBuilder.ToString());
+    }
+
+    /// <summary>
+    /// Strips leading synthetic <c>user: </c> and <c>assistant: </c> prefixes per line for FTS5 indexing while leaving
+    /// non-standard multi-party speaker names untouched.
+    /// </summary>
+    internal static string StripStandardRolePrefixes(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+        if (!text.Contains("user: ", StringComparison.Ordinal) && !text.Contains("assistant: ", StringComparison.Ordinal))
+            return text;
+
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.StartsWith("user: ", StringComparison.Ordinal))
+                lines[i] = line["user: ".Length..];
+            else if (line.StartsWith("assistant: ", StringComparison.Ordinal))
+                lines[i] = line["assistant: ".Length..];
+        }
+        return string.Join('\n', lines);
     }
 
     /// <summary>

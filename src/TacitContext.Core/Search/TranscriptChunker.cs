@@ -4,7 +4,9 @@ namespace TacitContext.Core.Search;
 /// A piece of a transcript as it is indexed, searched and returned. Lines are 1-based source file lines.
 /// <see cref="Text"/> carries the chunk's own dialogue and folded tool placeholders (never synthetic context prefixes),
 /// <see cref="ContextPrefix"/> carries any synthetic carry-tail or continuation user anchor,
-/// <see cref="EmbedText"/> holds pure dialogue for vector embeddings and FTS5 <c>dialogue</c> indexing,
+/// <see cref="EmbedText"/> holds pure dialogue with role labels for vector embeddings,
+/// <see cref="DialogueFtsText"/> holds pure dialogue with standard <c>user:</c>/<c>assistant:</c> prefixes stripped for
+/// FTS5 <c>dialogue</c> indexing (preserving non-standard speaker names),
 /// <see cref="ToolText"/> holds deduplicated, bounded tool summaries for FTS5 and inline tool-hit display, and
 /// <see cref="TsFrom"/>/<see cref="TsTo"/> record exact chunk-level UTC timestamps.
 /// </summary>
@@ -16,7 +18,8 @@ internal sealed record Chunk(
     string? ToolText = null,
     string? TsFrom = null,
     string? TsTo = null,
-    string? ContextPrefix = null);
+    string? ContextPrefix = null,
+    string? DialogueFtsText = null);
 
 /// <summary>One deterministic logical conversation exchange (user -> tools -> assistant) stored in raw_exchanges.</summary>
 internal sealed record RawExchange(
