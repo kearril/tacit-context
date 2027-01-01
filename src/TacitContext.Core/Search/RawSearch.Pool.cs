@@ -131,22 +131,6 @@ internal sealed partial class RawSearch
         int? LineTo,
         double Rrf);
 
-    internal static List<PoolCandidate> SelectRawPoolCandidates(
-        IReadOnlyList<PoolCandidate> hits,
-        int poolSize = RawPoolSize,
-        int reserveSessions = RawReserveSessions,
-        int maxPerSession = RawMaxChunksPerSession)
-    {
-        var indices = SelectRawPoolIndices(
-            hits.Count,
-            i => hits[i].Source,
-            (a, b) => IsStronglyOverlapping(hits[a].Ordinal, hits[a].LineFrom, hits[a].LineTo, hits[b].Ordinal, hits[b].LineFrom, hits[b].LineTo),
-            poolSize,
-            reserveSessions,
-            maxPerSession);
-        return indices.Select(i => hits[i]).ToList();
-    }
-
     /// <summary>
     /// Reserve-then-Expand controlled multi-chunk pool selection for raw search:
     /// Phase A reserves up to <paramref name="reserveSessions"/> distinct sessions (top-1 chunk each);
@@ -155,30 +139,13 @@ internal sealed partial class RawSearch
     /// Phase C fills any remaining slots with additional distinct sessions.
     /// Selected hits are returned in their original RRF order.
     /// </summary>
-    internal static List<ChunkHit> SelectRawPool(
-        IReadOnlyList<ChunkHit> hits,
+    internal static List<PoolCandidate> SelectRawPoolCandidates(
+        IReadOnlyList<PoolCandidate> hits,
         int poolSize = RawPoolSize,
         int reserveSessions = RawReserveSessions,
         int maxPerSession = RawMaxChunksPerSession)
     {
-        var indices = SelectRawPoolIndices(
-            hits.Count,
-            i => hits[i].Source,
-            (a, b) => IsStronglyOverlapping(hits[a], hits[b]),
-            poolSize,
-            reserveSessions,
-            maxPerSession);
-        return indices.Select(i => hits[i]).ToList();
-    }
-
-    private static List<int> SelectRawPoolIndices(
-        int hitCount,
-        Func<int, string> sourceOf,
-        Func<int, int, bool> stronglyOverlaps,
-        int poolSize,
-        int reserveSessions,
-        int maxPerSession)
-    {
+        var hitCount = hits.Count;
         if (hitCount == 0 || poolSize <= 0)
             return [];
 
@@ -190,7 +157,7 @@ internal sealed partial class RawSearch
         // Phase A: distinct-session reserve (top-1 chunk per session).
         for (var i = 0; i < hitCount && selectedIndices.Count < reserveTarget; i++)
         {
-            var source = sourceOf(i);
+            var source = hits[i].Source;
             if (perSession.ContainsKey(source))
                 continue;
             perSession[source] = [i];
@@ -205,13 +172,14 @@ internal sealed partial class RawSearch
             {
                 if (chosen.Contains(i))
                     continue;
-                var source = sourceOf(i);
-                if (!perSession.TryGetValue(source, out var existing) || existing.Count >= maxPerSession)
+                var candidate = hits[i];
+                if (!perSession.TryGetValue(candidate.Source, out var existing) || existing.Count >= maxPerSession)
                     continue;
                 var overlaps = false;
                 for (var e = 0; e < existing.Count; e++)
                 {
-                    if (stronglyOverlaps(existing[e], i))
+                    var prev = hits[existing[e]];
+                    if (IsStronglyOverlapping(prev.Ordinal, prev.LineFrom, prev.LineTo, candidate.Ordinal, candidate.LineFrom, candidate.LineTo))
                     {
                         overlaps = true;
                         break;
@@ -232,7 +200,7 @@ internal sealed partial class RawSearch
             {
                 if (chosen.Contains(i))
                     continue;
-                var source = sourceOf(i);
+                var source = hits[i].Source;
                 if (perSession.ContainsKey(source))
                     continue;
                 perSession[source] = [i];
@@ -242,7 +210,10 @@ internal sealed partial class RawSearch
         }
 
         selectedIndices.Sort();
-        return selectedIndices;
+        var result = new List<PoolCandidate>(selectedIndices.Count);
+        for (var i = 0; i < selectedIndices.Count; i++)
+            result.Add(hits[selectedIndices[i]]);
+        return result;
     }
 
     /// <summary>
@@ -251,9 +222,6 @@ internal sealed partial class RawSearch
     /// (sharing the same <c>[L, L]</c> span) from consuming both decision slots of a session, reserving the second slot
     /// for a distinct turn.
     /// </summary>
-    internal static bool IsStronglyOverlapping(ChunkHit a, ChunkHit b) =>
-        IsStronglyOverlapping(a.Ordinal, a.LineFrom, a.LineTo, b.Ordinal, b.LineFrom, b.LineTo);
-
     internal static bool IsStronglyOverlapping(
         int aOrdinal, int? aLineFrom, int? aLineTo,
         int bOrdinal, int? bLineFrom, int? bLineTo)

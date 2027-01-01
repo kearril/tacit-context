@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Dapper;
 using Microsoft.Data.Sqlite;
+using TacitContext.Core.Index;
 using TacitContext.Core.Search;
 using TacitContext.Core.Transcripts;
 
@@ -150,19 +151,24 @@ public sealed class RawIndexHotpathTests : IDisposable
             // Zero query vector produces 0 for every doc and breaks ties deterministically by (source, ordinal).
             var zeroHits = index.SearchRaw("zzz_no_fts_match", new float[dim], new RawFilter(), candidates: 5);
             Assert.Equal(sessionIds.Take(5).ToList(), zeroHits.Select(h => h.Source).ToList());
-        }
+            Assert.Equal(1, index.VectorCacheLoadCount);
 
-        // Reopen with a new dimension vector -> cache invalidates cleanly and serves the new dimension.
-        using (var reopened = new RawIndex(IndexDb, RawDir, "embed-v1"))
-        {
-            // Force a dimension change by adding one new session and embedding all pending with dim=5 after Rebuild.
-            reopened.Rebuild();
-            await reopened.FillVectorsAsync(
+            // Runtime dimension change on the SAME instance whose 73-dim vector cache is already loaded:
+            // adding a new session and embedding with dim=5 must clear vec.vectors, invalidate the loaded 73-dim cache,
+            // and serve 5-dim queries cleanly on the next search without reopening or calling Rebuild().
+            WriteSimpleTranscript("workstation/claude/2026-12/dim-change", "New session embedded with dim 5.");
+            index.Sync();
+            await index.FillVectorsAsync(
                 (texts, _) => Task.FromResult<float[][]?>(texts.Select((_, i) => new float[] { i + 1, 2, 3, 4, 5 }).ToArray()),
-                CancellationToken.None);
-            Assert.Equal(5, reopened.Dimensions);
-            var hits = reopened.SearchRaw("zzz_no_fts_match", [1, 2, 3, 4, 5], new RawFilter(), candidates: 5);
-            Assert.Equal(5, hits.Count);
+                CancellationToken.None,
+                batch: 1);
+            Assert.Equal(5, index.Dimensions);
+            // Searching immediately reloads the invalidated cache with the new 5-dim vectors.
+            var dim5Hits = index.SearchRaw("zzz_no_fts_match", [1, 2, 3, 4, 5], new RawFilter(), candidates: 5);
+            Assert.Equal(5, dim5Hits.Count);
+            Assert.Equal(2, index.VectorCacheLoadCount);
+            // Querying with the stale 73-dim vector returns empty rather than corrupting or crashing.
+            Assert.Empty(index.SearchRaw("zzz_no_fts_match", query, new RawFilter(), candidates: 5));
         }
     }
 
@@ -254,6 +260,32 @@ public sealed class RawIndexHotpathTests : IDisposable
         Assert.Equal(0, afterReuse.FreeSlots);
         Assert.Equal(1, index.VectorCacheLoadCount);
 
+        // In-place update of an existing session recycles its old vector slot and reuses it after re-embedding.
+        const string updatedId = "workstation/claude/2026-12/rep00";
+        WriteSimpleTranscript(updatedId, "In-place updated session body with brand new embedding.", cwd: "/work/rep");
+        index.Sync();
+        var afterInPlaceSync = index.VectorCacheSlotStats;
+        Assert.Equal(initialCount + 32 - 1, afterInPlaceSync.ActiveSlots);
+        Assert.Equal(1, afterInPlaceSync.FreeSlots);
+        Assert.Equal(1, index.VectorCacheLoadCount);
+
+        var updatedVec = new float[dim];
+        updatedVec[11] = 100f;
+        await index.FillVectorsAsync(
+            (texts, _) => Task.FromResult<float[][]?>(texts.Select(_ => updatedVec).ToArray()),
+            CancellationToken.None,
+            batch: 32);
+        var afterInPlaceEmbed = index.VectorCacheSlotStats;
+        Assert.Equal(initialCount + 32, afterInPlaceEmbed.ActiveSlots);
+        Assert.Equal(initialCount + 32, afterInPlaceEmbed.TotalSlots);
+        Assert.Equal(0, afterInPlaceEmbed.FreeSlots);
+        Assert.Equal(1, index.VectorCacheLoadCount);
+
+        var updatedQuery = new float[dim];
+        updatedQuery[11] = 1f;
+        var updatedHits = index.SearchRaw("zzz_no_fts_match", updatedQuery, new RawFilter(Cwd: "/work/rep"), candidates: 5);
+        Assert.Equal(updatedId, updatedHits[0].Source);
+
         // Deleted sessions never reappear in vector results, and machine filter restricts candidates cleanly.
         var filtered = index.SearchRaw("zzz_no_fts_match", query, new RawFilter(Machine: "dev-box"), candidates: 80);
         Assert.NotEmpty(filtered);
@@ -265,7 +297,7 @@ public sealed class RawIndexHotpathTests : IDisposable
     }
 
     [Fact]
-    public void Streaming_fts_search_matches_windowed_bm25_order_with_per_session_cap_and_filters()
+    public void Fts_search_matches_windowed_bm25_order_with_per_session_cap_and_filters()
     {
         // Build 6 sessions, each with 6 distinct chunks (> MaxPerSession=3) containing the shared term "quasar".
         var pad = new string('w', 1100);
@@ -374,6 +406,25 @@ public sealed class RawIndexHotpathTests : IDisposable
         var fromCold = cold.GetDialogueDocumentFrequencies(probeTerms);
         Assert.Equal(afterMutations.TotalChunks, fromCold.TotalChunks);
         Assert.Equal(afterMutations.DocFrequencies, fromCold.DocFrequencies);
+    }
+
+    [Fact]
+    public void CollectDistinctIndexedTerms_handles_unpaired_utf16_surrogates_without_throwing()
+    {
+        var rawWithSurrogates = "Broken \uD800 standalone and mid\uD800word beside alphatoken \uDC00 代理测试";
+        var indexed = IndexText.ForIndex(rawWithSurrogates);
+        var terms = new HashSet<string>(StringComparer.Ordinal);
+
+        IndexText.CollectDistinctIndexedTerms(indexed, terms);
+
+        Assert.Contains("broken", terms);
+        Assert.Contains("standalone", terms);
+        Assert.Contains("mid", terms);
+        Assert.Contains("word", terms);
+        Assert.Contains("alphatoken", terms);
+        Assert.Contains("代理", terms);
+        Assert.Contains("理测", terms);
+        Assert.Contains("测试", terms);
     }
 
     [Fact]

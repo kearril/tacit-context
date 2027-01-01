@@ -464,7 +464,11 @@ internal static class IndexText
                 continue;
             }
 
-            var rune = Rune.GetRuneAt(indexedText, i);
+            if (!Rune.TryGetRuneAt(indexedText, i, out var rune))
+            {
+                i++;
+                continue;
+            }
             if (!IsUnicode61TokenRune(rune))
             {
                 i += rune.Utf16SequenceLength;
@@ -475,7 +479,8 @@ internal static class IndexText
             i += rune.Utf16SequenceLength;
             while (i < len && !IsCjk(indexedText[i]))
             {
-                var next = Rune.GetRuneAt(indexedText, i);
+                if (!Rune.TryGetRuneAt(indexedText, i, out var next))
+                    break;
                 if (IsUnicode61TokenRune(next) || Rune.GetUnicodeCategory(next) == UnicodeCategory.NonSpacingMark)
                     i += next.Utf16SequenceLength;
                 else

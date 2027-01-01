@@ -31,7 +31,6 @@ internal sealed record RawSessionRow(
 internal sealed partial class RawIndex
 {
     internal const int DefaultRawChannelCandidates = 80;
-    internal const int DefaultRawMaxPerSessionPerChannel = 3;
     // Steeper RRF smoothing for raw's 80-candidate channels so deep dual-channel tail noise (rank 35-80) cannot outrank a top single-channel semantic hit.
     private const int RawRrfK = 15;
     private const string RawBm25 = "bm25(raw_fts, 0.35, 0.35, 1.0, 0.55)";
@@ -147,9 +146,8 @@ internal sealed partial class RawIndex
     }
 
     /// <summary>
-    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and per-channel
-    /// per-session caps (<see cref="DefaultRawMaxPerSessionPerChannel"/>), fused by RRF (k = 15) without mathematical
-    /// time decay.
+    /// Full-text and vector search over raw transcripts with SQL pre-filtering on raw_sessions and a fixed per-channel
+    /// Top-3 cap per session, fused by RRF (k = 15) without mathematical time decay.
     /// </summary>
     public IReadOnlyList<ChunkHit> SearchRaw(
         string query,
@@ -247,15 +245,9 @@ internal sealed partial class RawIndex
         if (match is not null)
         {
             _searchCache.BeginChannelTopK();
-            if (_ftsSearchCommand is null)
-            {
-                _ftsSearchCommand = _connection.CreateCommand();
-                _ftsSearchCommand.CommandText = $"SELECT rowid, {RawBm25} FROM raw_fts WHERE raw_fts MATCH @match";
-                _ftsMatchParam = _ftsSearchCommand.Parameters.Add("@match", Microsoft.Data.Sqlite.SqliteType.Text);
-                _ftsSearchCommand.Prepare();
-            }
-            _ftsMatchParam!.Value = match;
-            using var reader = _ftsSearchCommand.ExecuteReader();
+            var (ftsCommand, ftsMatchParam) = GetOrPrepareFtsSearchCommandLocked();
+            ftsMatchParam.Value = match;
+            using var reader = ftsCommand.ExecuteReader();
             while (reader.Read())
             {
                 var chunkId = reader.GetInt64(0);
@@ -280,6 +272,28 @@ internal sealed partial class RawIndex
         }
 
         return fused;
+    }
+
+    private (Microsoft.Data.Sqlite.SqliteCommand Command, Microsoft.Data.Sqlite.SqliteParameter MatchParam) GetOrPrepareFtsSearchCommandLocked()
+    {
+        if (_ftsSearchCommand is { } existingCmd && _ftsMatchParam is { } existingParam)
+            return (existingCmd, existingParam);
+
+        var cmd = _connection.CreateCommand();
+        try
+        {
+            cmd.CommandText = $"SELECT rowid, {RawBm25} FROM raw_fts WHERE raw_fts MATCH @match";
+            var param = cmd.Parameters.Add("@match", Microsoft.Data.Sqlite.SqliteType.Text);
+            cmd.Prepare();
+            _ftsSearchCommand = cmd;
+            _ftsMatchParam = param;
+            return (cmd, param);
+        }
+        catch
+        {
+            cmd.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
