@@ -19,7 +19,9 @@ internal sealed partial class RawSearch
     private static string RawOption(RawSearchItem item)
     {
         var meta = new List<string>(3);
-        if (item.Date is { Length: > 0 } date)
+        if (item.ChunkDateTime is { Length: > 0 } dt)
+            meta.Add(dt);
+        else if (item.Date is { Length: > 0 } date)
             meta.Add(date);
         meta.Add($"{item.Machine}/{item.Client}");
         if (item.Project is { Length: > 0 } project)

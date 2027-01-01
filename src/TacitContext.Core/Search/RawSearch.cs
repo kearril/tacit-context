@@ -63,7 +63,8 @@ internal sealed record RawSearchItem(
     string? MatchedTool = null,
     RawLineRange? SecondaryRange = null,
     string? ToolText = null,
-    string? ContextPrefix = null);
+    string? ContextPrefix = null,
+    string? ChunkDateTime = null);
 
 internal sealed record RawSearchAnswer(
     IReadOnlyList<RawSearchItem> Items,
@@ -172,9 +173,11 @@ internal sealed partial class RawSearch(
     public const string FullTextOnlyNotConfigured = "Note: full-text only (embedding model not configured).";
 
     private const string RawInstructions =
-        "The state is a question to a personal context. Each option is a dated excerpt from a past session transcript. "
-        + "Choose the excerpt that best helps answer the question. When multiple excerpts discuss the same topic and a newer "
-        + "date updates or supersedes an earlier conclusion, prefer the newer date. If no excerpt helps, choose none.";
+        "The state is a question to a personal context. Each option is a timestamped excerpt from a past session transcript. "
+        + "Choose the excerpt that most directly answers the question with specific reasons, parameters, or conclusions—"
+        + "prefer a direct answer over a newer excerpt that only mentions or summarizes the topic in passing. "
+        + "Only when multiple excerpts directly answer the same question and a newer timestamp updates or supersedes "
+        + "the earlier conclusion, prefer the newer one. If no excerpt helps, choose none.";
 
     private const string NoneText = "None of the excerpts helps answer the question.";
 
@@ -450,6 +453,7 @@ internal sealed partial class RawSearch(
             var parts = hit.Source.Split('/');
             var machine = row?.Machine ?? (parts.Length >= 1 ? parts[0] : "");
             var client = row?.Client ?? (parts.Length >= 2 ? parts[1] : "");
+            var chunkDateTime = RawTimeRange.FormatChunkDateTime(hit.TsFrom ?? "", hit.TsTo ?? "", zone);
             var date = RawTimeRange.FormatSessionDate(hit.TsFrom ?? "", hit.TsTo ?? "", zone)
                 ?? (row is null ? null : RawTimeRange.FormatSessionDate(row.Started, row.Ended, zone));
             var project = row is { Cwd.Length: > 0 } ? TranscriptFiles.ProjectName(row.Cwd) : null;
@@ -480,7 +484,8 @@ internal sealed partial class RawSearch(
                 matchedTool,
                 SecondaryRange: null,
                 ToolText: hit.ToolText,
-                ContextPrefix: hit.ContextPrefix);
+                ContextPrefix: hit.ContextPrefix,
+                ChunkDateTime: chunkDateTime);
         }).ToList();
     }
 }
