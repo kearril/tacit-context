@@ -539,7 +539,7 @@ internal sealed partial class RawSearch
             if (sentenceEndPos < 0 && TranscriptChunker.IsSentenceEndAt(text, i))
             {
                 var isCjkEnd = TranscriptChunker.IsCjkSentenceEnd(c);
-                var cand = AdvancePastClosing(text, i + 1, cap, asciiSentence: !isCjkEnd);
+                var cand = AdvancePastClosing(text, i + 1, text.Length, asciiSentence: !isCjkEnd);
                 if (!isCjkEnd)
                 {
                     while (cand < text.Length && text[cand] == ' ')
@@ -550,7 +550,7 @@ internal sealed partial class RawSearch
             }
             else if (pausePos < 0 && TranscriptChunker.IsCjkPause(c))
             {
-                var cand = AdvancePastClosing(text, i + 1, cap);
+                var cand = AdvancePastClosing(text, i + 1, text.Length);
                 if (cand <= cap)
                     pausePos = cand;
             }

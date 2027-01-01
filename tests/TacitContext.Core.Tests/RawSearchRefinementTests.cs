@@ -58,6 +58,17 @@ public sealed class RawSearchRefinementTests : IDisposable
         var laterOversizedFirst = oversized.Chunks.First(c => c.Text.Contains("Later?", StringComparison.Ordinal));
         Assert.Null(laterOversizedFirst.ContextPrefix);
 
+        // 2b. Oversized exchange followed DIRECTLY by a short follow-up >= 1h later (empty window -> must rely on
+        //     prevExchangeLastTs updated after EmitOversizedExchange).
+        var directAfterOversized = TranscriptChunker.TranscriptWithExchanges([
+            """{"ts":"2026-12-10T09:00:00Z","role":"user","text":"Oversized exchange before idle gap."}""",
+            $$"""{"ts":"2026-12-10T09:05:00Z","role":"assistant","text":{{JsonSerializer.Serialize(bigReply)}}}""",
+            """{"ts":"2026-12-10T10:05:00Z","role":"user","text":"Still there?"}""",
+            """{"ts":"2026-12-10T10:06:00Z","role":"assistant","text":"Fresh chunk with no carry after 60m."}""",
+        ]);
+        var directFollowUp = Assert.Single(directAfterOversized.Chunks, c => c.Text.Contains("Still there?", StringComparison.Ordinal));
+        Assert.Null(directFollowUp.ContextPrefix);
+
         // 3. Clock rollback (-90m signed diff) must NOT trigger a false idle split.
         var rollback = TranscriptChunker.TranscriptWithExchanges([
             """{"ts":"2026-12-10T12:00:00Z","role":"user","text":"Before clock adjustment."}""",
@@ -111,6 +122,13 @@ public sealed class RawSearchRefinementTests : IDisposable
         var targetIdx = twoSentences.IndexOf("Target", StringComparison.Ordinal);
         var snapped = RawSearch.SnapStart(twoSentences, start: 8, maxStart: targetIdx);
         Assert.Equal(targetIdx, snapped);
+
+        // When a closing quote sits right at cap after English '.', SnapStart must not land on the orphaned quote.
+        const string quotedAtCap = "prefix words \"done.\" Next sentence";
+        var closingQuoteIdx = quotedAtCap.IndexOf(".\"", StringComparison.Ordinal) + 1;
+        var quotedSnapped = RawSearch.SnapStart(quotedAtCap, start: 7, maxStart: closingQuoteIdx);
+        Assert.NotEqual(closingQuoteIdx, quotedSnapped);
+        Assert.NotEqual('"', quotedAtCap[quotedSnapped]);
 
         // SnapEnd prefers English sentence end over a closer space.
         const string endText = "First clause ends cleanly. Second clause keeps going with words";
@@ -258,6 +276,18 @@ public sealed class RawSearchRefinementTests : IDisposable
         var search = new RawSearch(index, (_, _) => Task.FromResult<float[][]?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyDictionary<string, double>?>(null), time: _home.Clock);
         Assert.Empty(search.FindRaw("assistant").Items);
         Assert.Single(search.FindRaw("Caroline").Items);
+
+        // Cross-field `raw find` with a role word ("assistant") in the tool line must still surface Tool:, because
+        // FindMatchedToolLine strips synthetic "user:"/"assistant:" prefixes to match raw_fts.dialogue.
+        const string roleToolId = "workstation/claude/2026-12/find-role-tool";
+        WriteTranscript(roleToolId, [
+            """{"ts":"2026-12-10T11:00:00Z","role":"user","text":"Run curl diagnostic now."}""",
+            """{"ts":"2026-12-10T11:00:05Z","role":"tool","summary":"Bash: my-assistant-cli --check"}""",
+            """{"ts":"2026-12-10T11:00:10Z","role":"assistant","text":"Diagnostic finished cleanly."}""",
+        ]);
+        index.Sync();
+        var roleToolHit = Assert.Single(search.FindRaw("assistant curl").Items);
+        Assert.Equal("Bash: my-assistant-cli --check", roleToolHit.MatchedTool);
     }
 
     [Fact]
@@ -323,8 +353,19 @@ public sealed class RawSearchRefinementTests : IDisposable
     [Fact]
     public void Excerpt_uses_cjk_df_plus_3_smoothing_256_occurrence_cap_and_no_natural_direct_shortcut()
     {
-        // 1. CJK bigram df+3.0 smoothing yields strictly lower weight than non-CJK df+0.5 at df=0.
-        Assert.True(RawSearch.ComputeSquaredLuceneIdf(100, 0, 3.0) < RawSearch.ComputeSquaredLuceneIdf(100, 0, 0.5));
+        // 1. End-to-end MatchExcerpt verification of CJK bigram df+3.0 smoothing:
+        //    N=100, non-CJK rareterm (df=1) has idf²=17.72; 2-char CJK phantom bigram "幻影" (df=0) has
+        //    idf²=12.54 under df+3.0 (loses to rareterm), whereas df+0.5 would give 28.18 (would wrongly win).
+        var smoothingIdf = new ExcerptIdfContext(
+            TotalChunks: 100,
+            DialogueDocFreqs: new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["rareterm"] = 1,
+                ["幻影"] = 0,
+            });
+        var smoothingText = "前半段意外出现跨词边界幻影两字。" + new string('x', 420) + "后半段详细讨论 rareterm 核心根因。";
+        var excerptSmooth = RawSearch.MatchExcerpt(smoothingText, "rareterm 幻影", maxLength: 140, lead: 40, idfContext: smoothingIdf);
+        Assert.Contains("rareterm 核心根因", excerptSmooth, StringComparison.Ordinal);
 
         // 2. Occurrence cap raised from 32 to 256: a dense multi-term match after 40 earlier repetitions still wins.
         var repeated = string.Concat(Enumerable.Repeat("alpha filler ", 45));

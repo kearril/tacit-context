@@ -296,7 +296,9 @@ internal sealed partial class RawSearch
         var hasHeader = !string.IsNullOrWhiteSpace(headerText);
         var hasDialogue = !string.IsNullOrWhiteSpace(dialogueText);
         var headerTokens = hasHeader ? IndexText.TokenizeForLexicalMatch(headerText!) : [];
-        var dialogueTokens = hasDialogue ? IndexText.TokenizeForLexicalMatch(dialogueText) : [];
+        var dialogueTokens = hasDialogue
+            ? IndexText.TokenizeForLexicalMatch(TranscriptChunker.StripStandardRolePrefixes(dialogueText))
+            : [];
 
         var missingFromBody = new HashSet<int>();
         for (var i = 0; i < clauses.Count; i++)
