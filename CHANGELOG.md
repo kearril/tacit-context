@@ -6,7 +6,7 @@ All notable user-visible changes are recorded here starting from `1.0.0`. The fo
 
 Each release uses a `## <version> - <date>` heading; upcoming changes live under `## Unreleased`. Major and minor releases open with a one-sentence summary, breaking changes or required migration steps sit in a top `> [!IMPORTANT]` callout, and entries are grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 
-## Unreleased
+## 2.6.1 - 2027-01-02
 
 ### Changed
 - **Separated vector cache and faster local search (Schema v6)**: moves stored vectors into a dedicated `cache/vectors.db` with an in-memory vector and term-frequency index, cutting 10k-chunk local search latency by over 10x and heap allocations by nearly 99%; the first upgrade rebuilds `cache/index.db` and populates `cache/vectors.db` automatically without touching `state/capture.db`, and subsequent text-index rebuilds preserve cached vectors while `raw find` excludes synthetic context prefixes.
