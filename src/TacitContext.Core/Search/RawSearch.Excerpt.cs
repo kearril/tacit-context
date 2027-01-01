@@ -575,9 +575,15 @@ internal sealed partial class RawSearch
         for (var i = start; i < limit; i++)
         {
             var c = text[i];
-            if (sentenceEndPos < 0 && TranscriptChunker.IsCjkSentenceEnd(c))
+            if (sentenceEndPos < 0 && TranscriptChunker.IsSentenceEndAt(text, i))
             {
-                var cand = AdvancePastClosing(text, i + 1, cap);
+                var isCjkEnd = TranscriptChunker.IsCjkSentenceEnd(c);
+                var cand = AdvancePastClosing(text, i + 1, cap, asciiSentence: !isCjkEnd);
+                if (!isCjkEnd)
+                {
+                    while (cand < text.Length && text[cand] == ' ')
+                        cand++;
+                }
                 if (cand <= cap)
                     sentenceEndPos = cand;
             }
@@ -628,9 +634,9 @@ internal sealed partial class RawSearch
         for (var i = end - 1; i >= floor; i--)
         {
             var c = text[i];
-            if (TranscriptChunker.IsCjkSentenceEnd(c))
+            if (TranscriptChunker.IsSentenceEndAt(text, i))
             {
-                var cand = AdvancePastClosing(text, i + 1, end);
+                var cand = AdvancePastClosing(text, i + 1, end, asciiSentence: !TranscriptChunker.IsCjkSentenceEnd(c));
                 if (cand >= minEnd)
                 {
                     sentenceEndPos = cand;
@@ -660,9 +666,11 @@ internal sealed partial class RawSearch
         return end;
     }
 
-    private static int AdvancePastClosing(string text, int index, int limit)
+    private static int AdvancePastClosing(string text, int index, int limit, bool asciiSentence = false)
     {
-        while (index < limit && TranscriptChunker.IsClosingQuoteOrBracket(text[index]))
+        while (index < limit && (asciiSentence
+            ? TranscriptChunker.IsSentenceClosingQuote(text[index])
+            : TranscriptChunker.IsClosingQuoteOrBracket(text[index])))
             index++;
         return index;
     }

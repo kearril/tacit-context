@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using TacitContext.Core.Index;
@@ -7,8 +8,9 @@ namespace TacitContext.Core.Search;
 
 /// <summary>
 /// Transcript chunking: groups raw JSONL entries into deterministic user -> tools -> assistant exchanges, packs them
-/// into exchange-aware windows (1,200 target / 1,600 hard cap), attaches bounded user anchors and role labels on
-/// continuation pieces of oversized exchanges, and builds bounded deduplicated tool summaries for FTS5.
+/// into exchange-aware windows (1,200 target / 1,600 hard cap) with 1-hour idle boundaries, attaches bounded user
+/// anchors and CJK-weighted short follow-up context on continuation pieces, and builds bounded head-tail sampled tool
+/// summaries for FTS5.
 /// </summary>
 internal static partial class TranscriptChunker
 {
@@ -17,9 +19,10 @@ internal static partial class TranscriptChunker
     private const int MaxUserAnchorLength = 240;
     private const int UserAnchorHeadLength = 118;
     private const int UserAnchorTailLength = 118;
-    private const int ShortFollowUpMaxChars = 60;
+    private const int ShortFollowUpMaxWeightedLength = 120;
     private const int ShortFollowUpCarryLength = 160;
-    internal const int MaxToolFtsLength = 1500;
+    private static readonly TimeSpan IdleChunkGap = TimeSpan.FromHours(1);
+    internal const int MaxToolFtsLength = 3000;
 
     internal sealed record ParsedTranscriptLine(int LineNumber, string Role, string? Ts, string Text);
 
@@ -44,6 +47,8 @@ internal static partial class TranscriptChunker
         public List<ExchangeItem> Items { get; } = [];
         public int DisplayLength { get; set; }
         public string? TailSummary { get; set; }
+        public string? TsFrom { get; set; }
+        public string? TsTo { get; set; }
     }
 
     public static TranscriptChunkResult TranscriptWithExchanges(IReadOnlyList<string> jsonl)
@@ -73,6 +78,7 @@ internal static partial class TranscriptChunker
         var windowLength = 0;
         string? windowCarryPrefix = null;
         string? prevExchangeTail = null;
+        string? prevExchangeLastTs = null;
 
         void FlushWindow()
         {
@@ -80,6 +86,7 @@ internal static partial class TranscriptChunker
                 return;
             chunks.Add(BuildChunkFromItems(window.SelectMany(g => g.Items), windowCarryPrefix));
             prevExchangeTail = window[^1].TailSummary;
+            prevExchangeLastTs = window[^1].TsTo;
             window.Clear();
             windowLength = 0;
             windowCarryPrefix = null;
@@ -87,12 +94,20 @@ internal static partial class TranscriptChunker
 
         foreach (var group in dialogueGroups)
         {
+            var lastTs = window.Count > 0 ? window[^1].TsTo : prevExchangeLastTs;
+            if (ExceedsIdleGap(lastTs, group.TsFrom))
+            {
+                FlushWindow();
+                prevExchangeTail = null;
+            }
+
             if (group.DisplayLength > MaxTranscriptChunk)
             {
                 FlushWindow();
                 var carry = ShouldCarryPrevious(group, prevExchangeTail) ? prevExchangeTail : null;
                 EmitOversizedExchange(group, carry, chunks);
                 prevExchangeTail = group.TailSummary;
+                prevExchangeLastTs = group.TsTo;
                 continue;
             }
 
@@ -128,8 +143,36 @@ internal static partial class TranscriptChunker
     }
 
     private static bool ShouldCarryPrevious(ExchangeGroup group, string? prevTail) =>
-        prevTail is { Length: > 0 }
-        && group.UserText is { Length: > 0 and <= ShortFollowUpMaxChars };
+        prevTail is { Length: > 0 } && IsShortFollowUp(group.UserText);
+
+    internal static bool IsShortFollowUp(string? userText)
+    {
+        if (string.IsNullOrEmpty(userText))
+            return false;
+        var collapsed = IndexText.CollapseWhitespace(userText);
+        if (collapsed.Length == 0)
+            return false;
+
+        var weighted = 0;
+        foreach (var c in collapsed)
+        {
+            weighted += IndexText.IsCjk(c) ? 5 : 2;
+            if (weighted > ShortFollowUpMaxWeightedLength)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ExceedsIdleGap(string? prevLastTs, string? curFirstTs)
+    {
+        if (string.IsNullOrEmpty(prevLastTs) || string.IsNullOrEmpty(curFirstTs))
+            return false;
+        if (!DateTimeOffset.TryParse(prevLastTs, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var prev)
+            || !DateTimeOffset.TryParse(curFirstTs, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var cur))
+            return false;
+        // Signed difference: clock rollback never triggers a spurious idle boundary.
+        return cur - prev >= IdleChunkGap;
+    }
 
     private static (List<ExchangeGroup> Groups, List<RawExchange> Exchanges) ParseExchangeGroups(IReadOnlyList<ParsedTranscriptLine> parsedLines)
     {
@@ -347,13 +390,20 @@ internal static partial class TranscriptChunker
         FlushTools();
 
         var totalLen = 0;
+        string? tsFrom = null;
+        string? tsTo = null;
         for (var i = 0; i < group.Items.Count; i++)
         {
             if (i > 0)
                 totalLen++;
-            totalLen += group.Items[i].DisplayText.Length;
+            var item = group.Items[i];
+            totalLen += item.DisplayText.Length;
+            MergeTimestamp(ref tsFrom, ref tsTo, item.TsFrom);
+            MergeTimestamp(ref tsFrom, ref tsTo, item.TsTo);
         }
         group.DisplayLength = totalLen;
+        group.TsFrom = tsFrom;
+        group.TsTo = tsTo;
 
         if (group.LastDialogueText is { Length: > 0 } tailText)
         {
@@ -367,9 +417,12 @@ internal static partial class TranscriptChunker
         var userAnchorLine = group.UserText is { Length: > 0 } u
             ? "user: " + FormatUserAnchor(u)
             : null;
+        var continuationAnchor = prevCarryPrefix is { Length: > 0 } && userAnchorLine is not null
+            ? prevCarryPrefix + "\n" + userAnchorLine
+            : userAnchorLine;
 
-        // First sub-chunk can use up to TranscriptWindow (or MaxTranscriptChunk); continuation sub-chunks reserve space for userAnchorLine.
-        var continuationOverhead = userAnchorLine is not null ? userAnchorLine.Length + 1 : 0;
+        // First sub-chunk can use up to TranscriptWindow (or MaxTranscriptChunk); continuation sub-chunks reserve space for continuationAnchor.
+        var continuationOverhead = continuationAnchor is not null ? continuationAnchor.Length + 1 : 0;
         var continuationTarget = Math.Max(400, TranscriptWindow - continuationOverhead);
 
         // Expand any individual dialogue item that is too large to fit on its own.
@@ -434,10 +487,10 @@ internal static partial class TranscriptChunker
         {
             if (index == 0)
                 return prevCarryPrefix;
-            if (userAnchorLine is null)
+            if (continuationAnchor is null)
                 return null;
             var firstDialogue = items.FirstOrDefault(item => !item.IsTool);
-            return firstDialogue is { Role: "user" } ? null : userAnchorLine;
+            return firstDialogue is { Role: "user" } ? null : continuationAnchor;
         }
 
         void FlushSub()
@@ -599,18 +652,40 @@ internal static partial class TranscriptChunker
             return collapsed;
 
         var start = collapsed.Length - (maxLength - 1);
-        if (start < collapsed.Length && char.IsLowSurrogate(collapsed[start]))
+        start = RawSearch.SnapStart(collapsed, start, Math.Min(collapsed.Length - 1, start + 24));
+        while (start < collapsed.Length && collapsed[start] == ' ')
             start++;
-        var space = collapsed.IndexOf(' ', start, Math.Min(16, collapsed.Length - start));
-        if (space > start && space + 1 < collapsed.Length)
-            start = space + 1;
         return "…" + collapsed[start..];
+    }
+
+    private sealed class ToolIndexDeque
+    {
+        private readonly List<int> _indices = [];
+        private int _head;
+        private int _tail = -1;
+        private bool _takeHead = true;
+
+        public bool HasMore => _head <= _tail;
+
+        public void Add(int index)
+        {
+            _indices.Add(index);
+            _tail = _indices.Count - 1;
+        }
+
+        public int PopAlternating()
+        {
+            var idx = _takeHead ? _indices[_head++] : _indices[_tail--];
+            _takeHead = !_takeHead;
+            return idx;
+        }
     }
 
     /// <summary>
     /// Deduplicates tool summaries and caps at <see cref="MaxToolFtsLength"/> characters (joined by '\n').
     /// When the deduplicated list exceeds the budget, deterministically round-robins across distinct tool-type
-    /// prefixes (before ':') in first-appearance order so long runs of one tool do not crowd out others.
+    /// prefixes (before ':') in first-appearance order, sampling head and tail alternately within each type so both
+    /// initial investigation and final verification commands survive truncation.
     /// </summary>
     internal static string? BuildToolText(IReadOnlyList<string> rawSummaries)
     {
@@ -637,38 +712,38 @@ internal static partial class TranscriptChunker
 
         // Group indices by tool type (prefix before ':') in first-appearance order.
         var groupOrder = new List<string>();
-        var queues = new Dictionary<string, Queue<int>>(StringComparer.OrdinalIgnoreCase);
+        var deques = new Dictionary<string, ToolIndexDeque>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < deduped.Count; i++)
         {
             var type = ToolTypeOf(deduped[i]);
-            if (!queues.TryGetValue(type, out var queue))
+            if (!deques.TryGetValue(type, out var deque))
             {
-                queue = new Queue<int>();
-                queues[type] = queue;
+                deque = new ToolIndexDeque();
+                deques[type] = deque;
                 groupOrder.Add(type);
             }
-            queue.Enqueue(i);
+            deque.Add(i);
         }
 
         var selectedIndices = new List<int>();
         var usedChars = 0;
-        var progressed = true;
-        while (progressed)
+        var anyPopped = true;
+        while (anyPopped)
         {
-            progressed = false;
+            anyPopped = false;
             foreach (var type in groupOrder)
             {
-                var queue = queues[type];
-                if (queue.Count == 0)
+                var deque = deques[type];
+                if (!deque.HasMore)
                     continue;
-                var idx = queue.Dequeue();
+                anyPopped = true;
+                var idx = deque.PopAlternating();
                 var text = deduped[idx];
                 var needed = (selectedIndices.Count > 0 ? 1 : 0) + text.Length;
                 if (usedChars + needed <= MaxToolFtsLength)
                 {
                     selectedIndices.Add(idx);
                     usedChars += needed;
-                    progressed = true;
                 }
                 else if (selectedIndices.Count == 0)
                 {

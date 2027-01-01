@@ -100,10 +100,64 @@ internal static partial class TranscriptChunker
 
     internal static bool IsClosingQuoteOrBracket(char c) => c is '”' or '’' or '」' or '』' or '）' or '】' or '》';
 
+    internal static bool IsSentenceClosingQuote(char c) => c is '"' or '\'' or ')' or ']' || IsClosingQuoteOrBracket(c);
+
+    /// <summary>
+    /// Returns true when <paramref name="text"/>[<paramref name="index"/>] is a CJK or English sentence-ending
+    /// punctuation mark, rejecting decimal/identifier dots, ellipses (<c>...</c>), line/space-prefixed Markdown
+    /// numbered list markers (<c>1. </c>), and common abbreviations (<c>e.g.</c>, <c>i.e.</c>, <c>vs.</c>).
+    /// </summary>
+    internal static bool IsSentenceEndAt(string text, int index)
+    {
+        var c = text[index];
+        if (IsCjkSentenceEnd(c))
+            return true;
+        if (c is not ('.' or '?' or '!'))
+            return false;
+
+        if (c == '.' && ((index > 0 && text[index - 1] == '.') || (index + 1 < text.Length && text[index + 1] == '.')))
+            return false;
+
+        var after = index + 1;
+        while (after < text.Length && IsSentenceClosingQuote(text[after]))
+            after++;
+        if (after < text.Length && !char.IsWhiteSpace(text[after]))
+            return false;
+
+        if (c == '.' && (IsNumberedListMarker(text, index) || IsCommonAbbreviation(text, index)))
+            return false;
+
+        return true;
+    }
+
+    private static bool IsNumberedListMarker(string text, int dotIndex)
+    {
+        var d = dotIndex - 1;
+        while (d >= 0 && char.IsAsciiDigit(text[d]))
+            d--;
+        // At least one digit immediately before '.', preceded by start-of-string or whitespace (so "HTTP/2. Next" is not treated as a list).
+        return d < dotIndex - 1 && (d < 0 || char.IsWhiteSpace(text[d]));
+    }
+
+    private static bool IsCommonAbbreviation(string text, int dotIndex) =>
+        MatchesAbbreviation(text, dotIndex, "e.g")
+        || MatchesAbbreviation(text, dotIndex, "i.e")
+        || MatchesAbbreviation(text, dotIndex, "vs");
+
+    private static bool MatchesAbbreviation(string text, int dotIndex, string abbr)
+    {
+        var start = dotIndex - abbr.Length;
+        if (start < 0)
+            return false;
+        if (start > 0 && char.IsAsciiLetter(text[start - 1]))
+            return false;
+        return text.AsSpan(start, abbr.Length).Equals(abbr.AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
     // A line longer than a piece is cut into near-equal parts so no tiny tail is left alone.
-    // Within the lookback window before the target cut, prefer CJK sentence-end punctuation > CJK pause punctuation >
-    // ASCII space; cut after CJK punctuation (absorbing trailing closing quotes/brackets within max) and keep UTF-16
-    // surrogate pairs intact.
+    // Within the lookback window before the target cut, prefer CJK/English sentence-end punctuation > CJK pause
+    // punctuation > ASCII space; absorb trailing closing quotes/brackets within max, skip trailing spaces after
+    // English sentence ends or space cuts, and keep UTF-16 surrogate pairs intact.
     internal static IEnumerable<string> Cut(string line, int max)
     {
         var start = 0;
@@ -120,7 +174,7 @@ internal static partial class TranscriptChunker
             for (var i = target - 1; i >= windowStart; i--)
             {
                 var c = line[i];
-                if (IsCjkSentenceEnd(c))
+                if (IsSentenceEndAt(line, i))
                 {
                     sentenceEnd = i;
                     break;
@@ -133,18 +187,25 @@ internal static partial class TranscriptChunker
 
             var hardCap = Math.Min(line.Length, start + max);
             int end;
-            var cutAtSpace = false;
-            var cjkBreak = sentenceEnd >= 0 ? sentenceEnd : pause;
-            if (cjkBreak >= 0)
+            var skipTrailingSpaces = false;
+            if (sentenceEnd >= 0)
             {
-                end = cjkBreak + 1;
+                var isCjkEnd = IsCjkSentenceEnd(line[sentenceEnd]);
+                end = sentenceEnd + 1;
+                while (end < hardCap && (isCjkEnd ? IsClosingQuoteOrBracket(line[end]) : IsSentenceClosingQuote(line[end])))
+                    end++;
+                skipTrailingSpaces = !isCjkEnd;
+            }
+            else if (pause >= 0)
+            {
+                end = pause + 1;
                 while (end < hardCap && IsClosingQuoteOrBracket(line[end]))
                     end++;
             }
             else if (space > start)
             {
                 end = space;
-                cutAtSpace = true;
+                skipTrailingSpaces = true;
             }
             else
             {
@@ -158,7 +219,7 @@ internal static partial class TranscriptChunker
 
             yield return line[start..end];
             start = end;
-            if (cutAtSpace)
+            if (skipTrailingSpaces)
             {
                 while (start < line.Length && line[start] == ' ')
                     start++;

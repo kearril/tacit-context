@@ -323,7 +323,7 @@ public sealed class SearchIndexTests : IDisposable
         check.Open();
         using var schemaCmd = check.CreateCommand();
         schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
-        Assert.Equal("5", (string?)schemaCmd.ExecuteScalar());
+        Assert.Equal(RawIndex.SchemaVersion, (string?)schemaCmd.ExecuteScalar());
         using var vocabCmd = check.CreateCommand();
         vocabCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name = 'raw_fts_vocab'";
         Assert.Equal(0L, (long)vocabCmd.ExecuteScalar()!);

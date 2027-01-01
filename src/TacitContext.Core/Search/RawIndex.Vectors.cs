@@ -152,18 +152,20 @@ internal sealed partial class RawIndex
         var expectedBytes = expectedDim * sizeof(float);
         var byteBuffer = new byte[expectedBytes];
         using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT c.id, c.source, c.ordinal, v.vector FROM chunks c JOIN vec.vectors v ON v.hash = c.embed_hash";
+        command.CommandText = "SELECT c.id, c.source, c.ordinal, c.line_from, c.line_to, v.vector FROM chunks c JOIN vec.vectors v ON v.hash = c.embed_hash";
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            var blobLength = reader.GetBytes(3, 0, null, 0, 0);
+            var blobLength = reader.GetBytes(5, 0, null, 0, 0);
             if (blobLength != expectedBytes)
                 continue;
-            reader.GetBytes(3, 0, byteBuffer, 0, expectedBytes);
+            reader.GetBytes(5, 0, byteBuffer, 0, expectedBytes);
             _searchCache.UpsertVector(
                 reader.GetInt64(0),
                 reader.GetString(1),
                 reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
                 MemoryMarshal.Cast<byte, float>(byteBuffer));
         }
 
@@ -196,19 +198,21 @@ internal sealed partial class RawIndex
         var expectedBytes = expectedDim * sizeof(float);
         var byteBuffer = new byte[expectedBytes];
         using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT c.id, c.ordinal, v.vector FROM chunks c JOIN vec.vectors v ON v.hash = c.embed_hash WHERE c.source = @source";
+        command.CommandText = "SELECT c.id, c.ordinal, c.line_from, c.line_to, v.vector FROM chunks c JOIN vec.vectors v ON v.hash = c.embed_hash WHERE c.source = @source";
         command.Parameters.AddWithValue("@source", source);
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            var blobLength = reader.GetBytes(2, 0, null, 0, 0);
+            var blobLength = reader.GetBytes(4, 0, null, 0, 0);
             if (blobLength != expectedBytes)
                 continue;
-            reader.GetBytes(2, 0, byteBuffer, 0, expectedBytes);
+            reader.GetBytes(4, 0, byteBuffer, 0, expectedBytes);
             _searchCache.UpsertVector(
                 reader.GetInt64(0),
                 source,
                 reader.GetInt32(1),
+                reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
                 MemoryMarshal.Cast<byte, float>(byteBuffer));
         }
     }
@@ -223,13 +227,21 @@ internal sealed partial class RawIndex
             byHash[hash] = vec;
 
         using var reader = _connection.ExecuteReader(
-            "SELECT id, source, ordinal, embed_hash FROM chunks WHERE embed_hash IN @hashes",
+            "SELECT id, source, ordinal, line_from, line_to, embed_hash FROM chunks WHERE embed_hash IN @hashes",
             new { hashes = byHash.Keys.ToArray() });
         while (reader.Read())
         {
-            var hash = reader.GetString(3);
+            var hash = reader.GetString(5);
             if (byHash.TryGetValue(hash, out var unitVector))
-                _searchCache.UpsertVector(reader.GetInt64(0), reader.GetString(1), reader.GetInt32(2), unitVector);
+            {
+                _searchCache.UpsertVector(
+                    reader.GetInt64(0),
+                    reader.GetString(1),
+                    reader.GetInt32(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    unitVector);
+            }
         }
     }
 
@@ -242,10 +254,11 @@ internal sealed partial class RawIndex
             public long ChunkId;
             public int SourceId;
             public int Ordinal;
+            public int SingleLine;
             public bool Active;
         }
 
-        private readonly record struct ScoredCandidate(long ChunkId, int SourceId, int Ordinal, double Score);
+        private readonly record struct ScoredCandidate(long ChunkId, int SourceId, int Ordinal, int SingleLine, double Score);
 
         private struct Top3SessionBucket
         {
@@ -389,7 +402,10 @@ internal sealed partial class RawIndex
             list.Clear();
         }
 
-        public void UpsertVector(long chunkId, string source, int ordinal, ReadOnlySpan<float> unitVector)
+        private static int SingleLineKey(int? lineFrom, int? lineTo) =>
+            lineFrom is { } line and > 0 && lineTo == line ? line : 0;
+
+        public void UpsertVector(long chunkId, string source, int ordinal, int? lineFrom, int? lineTo, ReadOnlySpan<float> unitVector)
         {
             if (unitVector.Length == 0)
                 return;
@@ -406,6 +422,7 @@ internal sealed partial class RawIndex
                 return;
 
             var sourceId = InternSource(source);
+            var singleLine = SingleLineKey(lineFrom, lineTo);
 
             int slotIndex;
             if (_freeSlots.Count > 0)
@@ -416,6 +433,7 @@ internal sealed partial class RawIndex
                     ChunkId = chunkId,
                     SourceId = sourceId,
                     Ordinal = ordinal,
+                    SingleLine = singleLine,
                     Active = true,
                 };
             }
@@ -430,6 +448,7 @@ internal sealed partial class RawIndex
                     ChunkId = chunkId,
                     SourceId = sourceId,
                     Ordinal = ordinal,
+                    SingleLine = singleLine,
                     Active = true,
                 });
             }
@@ -475,9 +494,12 @@ internal sealed partial class RawIndex
             _touchedSources.Clear();
         }
 
-        public void ConsiderChannelHit(long chunkId, int sourceId, int ordinal, double score)
+        public void ConsiderChannelHit(long chunkId, int sourceId, int ordinal, int? lineFrom, int? lineTo, double score) =>
+            ConsiderChannelHit(chunkId, sourceId, ordinal, SingleLineKey(lineFrom, lineTo), score);
+
+        private void ConsiderChannelHit(long chunkId, int sourceId, int ordinal, int singleLine, double score)
         {
-            var cand = new ScoredCandidate(chunkId, sourceId, ordinal, score);
+            var cand = new ScoredCandidate(chunkId, sourceId, ordinal, singleLine, score);
             ref var bucket = ref _top3Buckets[sourceId];
             if (bucket.Generation != _searchGeneration)
             {
@@ -542,7 +564,7 @@ internal sealed partial class RawIndex
                         continue;
 
                     var sim = DotProduct(slabSpan.Slice(local * dim, dim), querySpan);
-                    ConsiderChannelHit(slot.ChunkId, slot.SourceId, slot.Ordinal, sim);
+                    ConsiderChannelHit(slot.ChunkId, slot.SourceId, slot.Ordinal, slot.SingleLine, sim);
                 }
             }
 
@@ -551,6 +573,40 @@ internal sealed partial class RawIndex
 
         private static void InsertTop3(ref Top3SessionBucket bucket, ScoredCandidate cand)
         {
+            // Continuations split from one oversized line share [L, L]; compete in-place on a single slot so they
+            // cannot consume all 3 per-session channel slots and evict other turns.
+            if (cand.SingleLine > 0)
+            {
+                if (bucket.Best0.SingleLine == cand.SingleLine)
+                {
+                    if (IsBetterSameSource(cand, bucket.Best0))
+                        bucket.Best0 = cand;
+                    return;
+                }
+                if (bucket.Count >= 2 && bucket.Best1.SingleLine == cand.SingleLine)
+                {
+                    if (IsBetterSameSource(cand, bucket.Best1))
+                    {
+                        bucket.Best1 = cand;
+                        if (IsBetterSameSource(bucket.Best1, bucket.Best0))
+                            (bucket.Best0, bucket.Best1) = (bucket.Best1, bucket.Best0);
+                    }
+                    return;
+                }
+                if (bucket.Count >= 3 && bucket.Best2.SingleLine == cand.SingleLine)
+                {
+                    if (IsBetterSameSource(cand, bucket.Best2))
+                    {
+                        bucket.Best2 = cand;
+                        if (IsBetterSameSource(bucket.Best2, bucket.Best1))
+                            (bucket.Best1, bucket.Best2) = (bucket.Best2, bucket.Best1);
+                        if (IsBetterSameSource(bucket.Best1, bucket.Best0))
+                            (bucket.Best0, bucket.Best1) = (bucket.Best1, bucket.Best0);
+                    }
+                    return;
+                }
+            }
+
             if (bucket.Count == 1)
             {
                 if (IsBetterSameSource(cand, bucket.Best0))

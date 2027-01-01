@@ -256,7 +256,7 @@ internal sealed partial class RawIndex
                 if (!_searchCache.IsSourceAllowed(meta.SourceId, useFilter, filterGen))
                     continue;
                 // FTS5 bm25() returns negative scores (more negative = better); negate so higher is better.
-                _searchCache.ConsiderChannelHit(chunkId, meta.SourceId, meta.Ordinal, -reader.GetDouble(1));
+                _searchCache.ConsiderChannelHit(chunkId, meta.SourceId, meta.Ordinal, meta.LineFrom, meta.LineTo, -reader.GetDouble(1));
             }
 
             var ftsIds = _searchCache.FinishChannelTopK(candidates);

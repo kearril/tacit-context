@@ -36,7 +36,7 @@ internal sealed record ChunkHit(
 /// </summary>
 internal sealed partial class RawIndex : IDisposable
 {
-    internal const string SchemaVersion = "5";
+    internal const string SchemaVersion = "6";
     internal const string VectorsSchemaVersion = "2";
 
     private readonly string _rawPath;
