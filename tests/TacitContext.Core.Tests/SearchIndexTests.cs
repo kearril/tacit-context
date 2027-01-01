@@ -115,34 +115,66 @@ public sealed class SearchIndexTests : IDisposable
     public void Long_single_turn_is_split_without_dropping_text()
     {
         var words = string.Join(' ', Enumerable.Range(1, 600).Select(n => $"w{n}"));
-        Transcript("workstation/omp/2026-10/s2", ("assistant", words));
+        const string id = "workstation/omp/2026-10/s2";
+        Transcript(id, ("assistant", words));
         var index = Open();
 
         index.Sync();
 
-        var hits = index.SearchRaw("w1 w300 w600", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
-        Assert.True(hits.Count >= 2);
-        Assert.All(hits, hit => Assert.Equal((1, 1), (hit.LineFrom, hit.LineTo)));
-        Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
-        var restored = string.Join(' ', hits.Select(hit => hit.Text["assistant: ".Length..]));
+        using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT text, line_from, line_to FROM chunks WHERE source = @id ORDER BY ordinal";
+        cmd.Parameters.AddWithValue("@id", id);
+        var stored = new List<(string Text, int LineFrom, int LineTo)>();
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+                stored.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2)));
+        }
+
+        Assert.True(stored.Count >= 2);
+        Assert.All(stored, chunk => Assert.Equal((1, 1), (chunk.LineFrom, chunk.LineTo)));
+        Assert.All(stored, chunk => Assert.StartsWith("assistant: ", chunk.Text, StringComparison.Ordinal));
+        var restored = string.Join(' ', stored.Select(chunk => chunk.Text["assistant: ".Length..]));
         Assert.Equal(words.Split(' '), restored.Split(' '));
+
+        // Channel-level [L, L] dedup keeps only the best continuation for line 1 in a single channel query,
+        // while specific queries still reach both ends.
+        Assert.Single(index.SearchRaw("w1 w300 w600", null, new RawFilter()));
+        Assert.Contains("w1 ", Assert.Single(index.SearchRaw("w1", null, new RawFilter())).Text, StringComparison.Ordinal);
+        Assert.Contains("w600", Assert.Single(index.SearchRaw("w600", null, new RawFilter())).Text, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Long_unspaced_turn_is_cut_into_even_pieces_without_splitting_a_surrogate_pair()
     {
         var turn = new string('中', 849) + "😀" + new string('文', 850);
-        Transcript("workstation/claude/2026-10/s3", ("assistant", turn));
+        const string id = "workstation/claude/2026-10/s3";
+        Transcript(id, ("assistant", turn));
         var index = Open();
 
         index.Sync();
 
-        var hits = index.SearchRaw("中中 文文", null, new RawFilter()).OrderBy(hit => hit.Ordinal).ToList();
-        Assert.Equal(2, hits.Count);
-        Assert.All(hits, hit => Assert.StartsWith("assistant: ", hit.Text, StringComparison.Ordinal));
-        Assert.All(hits, hit => Assert.InRange(hit.Text.Length, 800, 950));
-        Assert.Equal(turn, string.Concat(hits.Select(hit => hit.Text["assistant: ".Length..])));
-        Assert.All(hits, hit => Assert.False(char.IsHighSurrogate(hit.Text[^1])));
+        using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT text FROM chunks WHERE source = @id ORDER BY ordinal";
+        cmd.Parameters.AddWithValue("@id", id);
+        var stored = new List<string>();
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+                stored.Add(reader.GetString(0));
+        }
+
+        Assert.Equal(2, stored.Count);
+        Assert.All(stored, text => Assert.StartsWith("assistant: ", text, StringComparison.Ordinal));
+        Assert.All(stored, text => Assert.InRange(text.Length, 800, 950));
+        Assert.Equal(turn, string.Concat(stored.Select(text => text["assistant: ".Length..])));
+        Assert.All(stored, text => Assert.False(char.IsHighSurrogate(text[^1])));
+
+        Assert.Single(index.SearchRaw("中中 文文", null, new RawFilter()));
     }
 
     [Fact]
@@ -323,7 +355,7 @@ public sealed class SearchIndexTests : IDisposable
         check.Open();
         using var schemaCmd = check.CreateCommand();
         schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
-        Assert.Equal("5", (string?)schemaCmd.ExecuteScalar());
+        Assert.Equal(RawIndex.SchemaVersion, (string?)schemaCmd.ExecuteScalar());
         using var vocabCmd = check.CreateCommand();
         vocabCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name = 'raw_fts_vocab'";
         Assert.Equal(0L, (long)vocabCmd.ExecuteScalar()!);

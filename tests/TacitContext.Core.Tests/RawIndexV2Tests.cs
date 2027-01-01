@@ -122,8 +122,10 @@ public sealed class RawIndexV2Tests : IDisposable
             """{"ts":"2026-11-10T09:00:00Z","role":"meta","title":"OpeningTopicOnly","cwd":"/work/my-app"}""",
             $$"""{"ts":"2026-11-10T09:00:00Z","role":"user","text":{{System.Text.Json.JsonSerializer.Serialize(userPrompt)}}}""",
             $$"""{"ts":"2026-11-10T09:05:00Z","role":"assistant","text":{{System.Text.Json.JsonSerializer.Serialize(assistantReply)}}}""",
-            """{"ts":"2026-11-11T11:00:00Z","role":"user","text":"Why did it fail?"}""",
-            $$"""{"ts":"2026-11-11T11:05:00Z","role":"assistant","text":"Because the pool held a stale handle after reconnect on day two. {{new string('b', 500)}}"}""",
+            """{"ts":"2026-11-10T09:10:00Z","role":"user","text":"Why did it fail?"}""",
+            $$"""{"ts":"2026-11-10T09:12:00Z","role":"assistant","text":"Because the pool held a stale handle after reconnect. {{new string('b', 500)}}"}""",
+            """{"ts":"2026-11-11T11:00:00Z","role":"user","text":"Check status?"}""",
+            $$"""{"ts":"2026-11-11T11:05:00Z","role":"assistant","text":"Day two check after idle gap stays isolated. {{new string('c', 500)}}"}""",
             $$"""{"ts":"2026-11-12T15:00:00Z","role":"user","text":"Switch topic to day three deployment pipeline {{new string('d', 400)}}"}""",
             $$"""{"ts":"2026-11-12T15:05:00Z","role":"assistant","text":"Day three release artifact verified with cosign attestations {{new string('e', 400)}}"}""",
         ]);
@@ -171,13 +173,19 @@ public sealed class RawIndexV2Tests : IDisposable
             }
         }
 
-        // 3. Short follow-up ("Why did it fail?", <=60 chars) starting a new chunk stores compact tail from previous exchange
-        //    in context_prefix while chunks.text starts directly with the follow-up dialogue.
-        var day2Chunk = Assert.Single(chunks, c => c.Text.Contains("Why did it fail?", StringComparison.Ordinal));
-        Assert.NotNull(day2Chunk.ContextPrefix);
-        Assert.StartsWith("assistant: …", day2Chunk.ContextPrefix!, StringComparison.Ordinal);
-        Assert.StartsWith("user: Why did it fail?", day2Chunk.Text, StringComparison.Ordinal);
-        Assert.Contains(day2Chunk.ContextPrefix!, day2Chunk.Embed, StringComparison.Ordinal);
+        // 3. Short follow-up ("Why did it fail?", within 1 hour) starting a new chunk stores compact tail from previous
+        //    exchange in context_prefix while chunks.text starts directly with the follow-up dialogue; a short prompt
+        //    after >= 1 hour ("Check status?" on day 2) must NOT carry across the idle boundary.
+        var followUpChunk = Assert.Single(chunks, c => c.Text.Contains("Why did it fail?", StringComparison.Ordinal));
+        Assert.NotNull(followUpChunk.ContextPrefix);
+        Assert.StartsWith("assistant: …", followUpChunk.ContextPrefix!, StringComparison.Ordinal);
+        Assert.StartsWith("user: Why did it fail?", followUpChunk.Text, StringComparison.Ordinal);
+        Assert.Contains(followUpChunk.ContextPrefix!, followUpChunk.Embed, StringComparison.Ordinal);
+        Assert.StartsWith("2026-11-10", followUpChunk.TsFrom, StringComparison.Ordinal);
+        Assert.StartsWith("2026-11-10", followUpChunk.TsTo, StringComparison.Ordinal);
+
+        var day2Chunk = Assert.Single(chunks, c => c.Text.Contains("Check status?", StringComparison.Ordinal));
+        Assert.Null(day2Chunk.ContextPrefix);
         Assert.StartsWith("2026-11-11", day2Chunk.TsFrom, StringComparison.Ordinal);
         Assert.StartsWith("2026-11-11", day2Chunk.TsTo, StringComparison.Ordinal);
 
@@ -286,7 +294,7 @@ public sealed class RawIndexV2Tests : IDisposable
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             conn.Open();
-            Assert.Equal("5", conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal(RawIndex.SchemaVersion, conn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Equal(1, conn.ExecuteScalar<int>("SELECT count(*) FROM raw_sessions"));
         }
 

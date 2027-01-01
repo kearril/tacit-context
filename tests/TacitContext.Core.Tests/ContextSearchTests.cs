@@ -450,8 +450,8 @@ public sealed class ContextSearchTests : IDisposable
         var hit = Assert.Single(full.Items);
         Assert.Equal("2026-11-18..2026-11-19", hit.Date);
         Assert.Equal("my_app", hit.Project);
-        Assert.Contains("[raw 2026-11-18..2026-11-19 | box-b/omp | my_app] New cache fix\n", _asked.Last()["o1"], StringComparison.Ordinal);
-        Assert.Contains("prefer the newer date", lastInstructions, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[raw 2026-11-18..2026-11-19 00:10 | box-b/omp | my_app] New cache fix\n", _asked.Last()["o1"], StringComparison.Ordinal);
+        Assert.Contains("prefer the newer one", lastInstructions, StringComparison.OrdinalIgnoreCase);
 
         // Invalid/reversed/overflow time ranges are refused with RequestInvalid.
         await Assert.ThrowsAsync<TacitException>(() => search.SearchRawAsync("cache_key", 5, new RawSearchOptions(Since: "5m"), CancellationToken.None));

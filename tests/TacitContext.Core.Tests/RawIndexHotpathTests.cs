@@ -510,7 +510,7 @@ public sealed class RawIndexHotpathTests : IDisposable
         using (var idxConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             idxConn.Open();
-            Assert.Equal("5", idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal(RawIndex.SchemaVersion, idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
         }
         using (var vecConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = VectorsDb, Pooling = false }.ToString()))
         {

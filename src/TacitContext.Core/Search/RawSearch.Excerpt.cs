@@ -12,7 +12,10 @@ internal sealed record ExcerptIdfContext(
 internal sealed partial class RawSearch
 {
     private const double SingleCjkFallbackWeight = 0.25;
+    private const double CjkBigramIdfSmoothing = 3.0;
+    private const double NonCjkIdfSmoothing = 0.5;
     private const double ScoreEpsilon = 1e-9;
+    private const int MaxOccurrencesPerTerm = 256;
     private const int SnapStartWindow = 24;
     private const int SnapEndWindow = 36;
 
@@ -124,9 +127,6 @@ internal sealed partial class RawSearch
         }
 
         var trimmed = IndexText.CollapseWhitespace(query);
-        if (trimmed.Length >= 2 && !IndexText.IsPureAsciiWord(trimmed) && FindDirectMatch(folded, trimmed) is { } direct)
-            return new ExcerptAnchor(direct - lead, direct, Math.Min(folded.Length, direct + trimmed.Length));
-
         var plan = BuildNaturalQueryPlan(trimmed, idfContext);
         if (FindWeightedNaturalWindow(folded, plan, maxLength, lead) is { } natural)
             return natural;
@@ -152,7 +152,7 @@ internal sealed partial class RawSearch
             {
                 var pos = 0;
                 var count = 0;
-                while (count < 32 && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+                while (count < MaxOccurrencesPerTerm && (pos = folded.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
                     events.Add((pos, pos + term.Length, c));
                     pos += Math.Max(1, term.Length);
@@ -186,7 +186,7 @@ internal sealed partial class RawSearch
                                 continue;
                             events.Add((tStart, tEnd, c));
                             foundAny = true;
-                            if (++count >= 32)
+                            if (++count >= MaxOccurrencesPerTerm)
                                 break;
                         }
                     }
@@ -204,7 +204,7 @@ internal sealed partial class RawSearch
         var parsed = IndexText.ParseNaturalQuery(query);
 
         var nonCjkUnits = parsed.NonCjk
-            .Select(item => new NonCjkQueryUnit(item.Normalized, ComputeTermWeight(item.Normalized, item.Raw, isCjk: false, idfContext)))
+            .Select(item => new NonCjkQueryUnit(item.Normalized, ComputeTermWeight(item.Normalized, isCjk: false, idfContext)))
             .ToList();
         var singleCjkUnits = parsed.SingleCjk
             .Select(text => new SingleCjkQueryUnit(text, SingleCjkFallbackWeight))
@@ -213,7 +213,7 @@ internal sealed partial class RawSearch
             .Select(run =>
             {
                 var bigrams = IndexText.Bigrams(run)
-                    .Select(bigram => (bigram, ComputeTermWeight(bigram, rawToken: bigram, isCjk: true, idfContext)))
+                    .Select(bigram => (bigram, ComputeTermWeight(bigram, isCjk: true, idfContext)))
                     .ToList();
                 return new CjkRunQueryUnit(run, bigrams);
             })
@@ -222,49 +222,27 @@ internal sealed partial class RawSearch
         return new NaturalQueryPlan(nonCjkUnits, singleCjkUnits, cjkRunUnits);
     }
 
-    internal static double ComputeSquaredLuceneIdf(int totalChunks, int docFreq)
+    internal static double ComputeSquaredLuceneIdf(int totalChunks, int docFreq, double denominatorOffset = NonCjkIdfSmoothing)
     {
         if (totalChunks <= 0)
             return 1.0;
         var df = Math.Clamp(docFreq, 0, totalChunks);
-        var idf = Math.Log(1.0 + (totalChunks - df + 0.5) / (df + 0.5));
+        var idf = Math.Log(1.0 + (totalChunks - df + 0.5) / (df + denominatorOffset));
         return idf * idf;
     }
 
-    private static double ComputeTermWeight(string normalizedTerm, string rawToken, bool isCjk, ExcerptIdfContext? idfContext)
+    private static double ComputeTermWeight(string normalizedTerm, bool isCjk, ExcerptIdfContext? idfContext)
     {
         if (idfContext is { TotalChunks: > 0 })
         {
             var df = idfContext.DialogueDocFreqs.GetValueOrDefault(normalizedTerm, 0);
-            return ComputeSquaredLuceneIdf(idfContext.TotalChunks, df);
+            return ComputeSquaredLuceneIdf(idfContext.TotalChunks, df, isCjk ? CjkBigramIdfSmoothing : NonCjkIdfSmoothing);
         }
 
-        // Index-free fallback weight table: longer ASCII/digit technical tokens outrank single CJK bigrams,
-        // while single-char CJK stays at SingleCjkFallbackWeight.
+        // Index-free fallback: non-CJK technical tokens outrank CJK bigrams, while single-char CJK stays at 0.25.
         if (isCjk)
             return 1.0;
-
-        var len = normalizedTerm.Length;
-        var weight = len switch
-        {
-            <= 2 => 1.2,
-            3 => 1.6,
-            _ => 2.2 + Math.Min(1.8, (len - 4) * 0.25),
-        };
-        if (HasDigitOrInternalUpper(rawToken))
-            weight += 0.5;
-        return weight;
-    }
-
-    private static bool HasDigitOrInternalUpper(string token)
-    {
-        for (var i = 0; i < token.Length; i++)
-        {
-            var c = token[i];
-            if (char.IsAsciiDigit(c) || (i > 0 && char.IsAsciiLetterUpper(c)))
-                return true;
-        }
-        return false;
+        return normalizedTerm.Length >= 4 ? 2.0 : 1.5;
     }
 
     private static ExcerptAnchor? FindWeightedNaturalWindow(
@@ -299,7 +277,7 @@ internal sealed partial class RawSearch
                 if (!indexByNormalized.TryGetValue(normalized, out var termId))
                     continue;
                 var count = perTermHits.GetValueOrDefault(termId);
-                if (count >= 32)
+                if (count >= MaxOccurrencesPerTerm)
                     continue;
                 perTermHits[termId] = count + 1;
                 events.Add((tStart, tEnd, termId));
@@ -447,7 +425,7 @@ internal sealed partial class RawSearch
     {
         var pos = 0;
         var count = 0;
-        while (count < 32 && (pos = folded.IndexOf(term, pos, StringComparison.Ordinal)) >= 0)
+        while (count < MaxOccurrencesPerTerm && (pos = folded.IndexOf(term, pos, StringComparison.Ordinal)) >= 0)
         {
             events.Add((pos, pos + term.Length, termId));
             pos += Math.Max(1, term.Length);
@@ -523,23 +501,6 @@ internal sealed partial class RawSearch
         return maxEnd;
     }
 
-    private static int? FindDirectMatch(string folded, string phrase)
-    {
-        var needStartBound = IsAsciiWord(phrase[0]);
-        var needEndBound = IsAsciiWord(phrase[^1]);
-        var pos = 0;
-        while ((pos = folded.IndexOf(phrase, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            var end = pos + phrase.Length;
-            var startOk = !needStartBound || pos == 0 || !IsAsciiWord(folded[pos - 1]);
-            var endOk = !needEndBound || end >= folded.Length || !IsAsciiWord(folded[end]);
-            if (startOk && endOk)
-                return pos;
-            pos++;
-        }
-        return null;
-    }
-
     internal static int SnapStart(string text, int start, int maxStart)
     {
         if (start < text.Length && char.IsLowSurrogate(text[start]))
@@ -575,15 +536,21 @@ internal sealed partial class RawSearch
         for (var i = start; i < limit; i++)
         {
             var c = text[i];
-            if (sentenceEndPos < 0 && TranscriptChunker.IsCjkSentenceEnd(c))
+            if (sentenceEndPos < 0 && TranscriptChunker.IsSentenceEndAt(text, i))
             {
-                var cand = AdvancePastClosing(text, i + 1, cap);
+                var isCjkEnd = TranscriptChunker.IsCjkSentenceEnd(c);
+                var cand = AdvancePastClosing(text, i + 1, text.Length, asciiSentence: !isCjkEnd);
+                if (!isCjkEnd)
+                {
+                    while (cand < text.Length && text[cand] == ' ')
+                        cand++;
+                }
                 if (cand <= cap)
                     sentenceEndPos = cand;
             }
             else if (pausePos < 0 && TranscriptChunker.IsCjkPause(c))
             {
-                var cand = AdvancePastClosing(text, i + 1, cap);
+                var cand = AdvancePastClosing(text, i + 1, text.Length);
                 if (cand <= cap)
                     pausePos = cand;
             }
@@ -628,9 +595,9 @@ internal sealed partial class RawSearch
         for (var i = end - 1; i >= floor; i--)
         {
             var c = text[i];
-            if (TranscriptChunker.IsCjkSentenceEnd(c))
+            if (TranscriptChunker.IsSentenceEndAt(text, i))
             {
-                var cand = AdvancePastClosing(text, i + 1, end);
+                var cand = AdvancePastClosing(text, i + 1, end, asciiSentence: !TranscriptChunker.IsCjkSentenceEnd(c));
                 if (cand >= minEnd)
                 {
                     sentenceEndPos = cand;
@@ -660,14 +627,14 @@ internal sealed partial class RawSearch
         return end;
     }
 
-    private static int AdvancePastClosing(string text, int index, int limit)
+    private static int AdvancePastClosing(string text, int index, int limit, bool asciiSentence = false)
     {
-        while (index < limit && TranscriptChunker.IsClosingQuoteOrBracket(text[index]))
+        while (index < limit && (asciiSentence
+            ? TranscriptChunker.IsSentenceClosingQuote(text[index])
+            : TranscriptChunker.IsClosingQuoteOrBracket(text[index])))
             index++;
         return index;
     }
-
-    private static bool IsAsciiWord(char c) => char.IsAsciiLetterOrDigit(c);
 
     [GeneratedRegex(@"\[\d+ tools?\]", RegexOptions.CultureInvariant)]
     private static partial Regex ToolPlaceholder();

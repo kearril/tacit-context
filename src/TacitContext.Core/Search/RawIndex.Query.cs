@@ -217,8 +217,9 @@ internal sealed partial class RawIndex
     {
         var fused = _fusedScratch;
         fused.Clear();
-        var match = IndexText.ForQuery(query);
-        if (match is null && vector is null)
+        var parsed = IndexText.ParseNaturalQuery(query);
+        var hasFtsTerms = parsed.NonCjk.Count > 0 || parsed.SingleCjk.Count > 0 || parsed.CjkRuns.Count > 0;
+        if (!hasFtsTerms && vector is null)
             return fused;
 
         var (where, args) = BuildRawFilterSql(filter);
@@ -233,8 +234,13 @@ internal sealed partial class RawIndex
                 return fused;
         }
 
-        if (match is not null)
+        string? match = null;
+        if (hasFtsTerms)
+        {
             EnsureChunkMetaLoadedLocked();
+            EnsureDialogueDfLoadedLocked();
+            match = IndexText.ForQuery(parsed, _dialogueTotalChunks, _dialogueDf);
+        }
         if (vector is not null)
             EnsureVectorCacheLoadedLocked();
 
@@ -256,7 +262,7 @@ internal sealed partial class RawIndex
                 if (!_searchCache.IsSourceAllowed(meta.SourceId, useFilter, filterGen))
                     continue;
                 // FTS5 bm25() returns negative scores (more negative = better); negate so higher is better.
-                _searchCache.ConsiderChannelHit(chunkId, meta.SourceId, meta.Ordinal, -reader.GetDouble(1));
+                _searchCache.ConsiderChannelHit(chunkId, meta.SourceId, meta.Ordinal, meta.LineFrom, meta.LineTo, -reader.GetDouble(1));
             }
 
             var ftsIds = _searchCache.FinishChannelTopK(candidates);

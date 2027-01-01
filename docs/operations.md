@@ -132,7 +132,7 @@ retrieval:
   - `tacit raw clear [<id>] [--client <name>] --yes`：严格限定清理本机 `raw/<this-machine>/`（`<id>` 支持 6 位及以上 hex 短句柄或完整规范路径，仍校验本机归属），提交 Git 删除变更并同步更新 `state/capture.db` 与索引；单删时保留 `cursor` 防复活。
   - 删除 `state/capture.db` 后，下次扫描会重读源端并依托 SHA-256 与碰撞规则平稳接管已有归档。
 - **服务日志**：仅 `tacit serve` 写入 `logs/tacit-YYYYMMDD.log`（保留 14 天，可经 `/api/logs` 或 Web 设置页查看），绝不记录上下文正文、对话原文或密钥；插件 `stderr` 会记入日志便于排障。
-- **索引自愈与重建**：`cache/index.db`（Schema v5，专职索引 `raw/`）与 `cache/vectors.db`（Schema v2，独立 WAL 预归一化向量缓存）打开时各自运行 `PRAGMA quick_check` 与 Schema 版本核对——仅 `index.db` 缺失、版本不符或损坏时只重建文本索引而保留已有向量，仅 `vectors.db` 缺失、版本不符、损坏或模型/维度变化时只重建向量库而保留文本索引；执行 `tacit reindex` 同时重置重建两库并后台补算向量（返回 `transcripts` 数量，绝不动 `state/capture.db`）。
+- **索引自愈与重建**：`cache/index.db`（Schema v6，专职索引 `raw/`）与 `cache/vectors.db`（Schema v2，独立 WAL 预归一化向量缓存）打开时各自运行 `PRAGMA quick_check` 与 Schema 版本核对——仅 `index.db` 缺失、版本不符或损坏时只重建文本索引而保留已有向量，仅 `vectors.db` 缺失、版本不符、损坏或模型/维度变化时只重建向量库而保留文本索引；执行 `tacit reindex` 同时重置重建两库并后台补算向量（返回 `transcripts` 数量，绝不动 `state/capture.db`）。
 
 ## 5. 排障速查
 

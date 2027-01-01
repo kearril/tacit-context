@@ -759,7 +759,7 @@ public sealed class TacitServiceTests : IClassFixture<TacitServiceFixture>, IAsy
             checkIndex.Open();
             using var schemaCmd = checkIndex.CreateCommand();
             schemaCmd.CommandText = "SELECT value FROM meta WHERE key = 'schema'";
-            Assert.Equal("5", (string?)schemaCmd.ExecuteScalar());
+            Assert.Equal(RawIndex.SchemaVersion, (string?)schemaCmd.ExecuteScalar());
             using var legacyTablesCmd = checkIndex.CreateCommand();
             legacyTablesCmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('pages_fts', 'links', 'sources', 'vectors', 'raw_fts_vocab')";
             Assert.Equal(0L, (long)legacyTablesCmd.ExecuteScalar()!);

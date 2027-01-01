@@ -57,9 +57,9 @@ public sealed class RawNavigationTests : IDisposable
             "\"sqlite\" OR \"postgres\" OR \"lock\" OR \"timeout\" OR \"auth\"",
             IndexText.ForQuery("sqlite/postgres lock-timeout (auth)"));
 
-        // English stop words and single-char ASCII tokens are filtered when real terms exist.
+        // English stop words and single ASCII letters are filtered while standalone digits stay intact.
         Assert.Equal(
-            "\"fix\" OR \"bug\" OR \"macOS\" OR \"steps\"",
+            "\"fix\" OR \"bug\" OR \"macOS\" OR \"2\" OR \"steps\"",
             IndexText.ForQuery("How to fix a bug on macOS in 2 steps?"));
 
         // Case and Latin diacritic variants deduplicate under unicode61 normalization.

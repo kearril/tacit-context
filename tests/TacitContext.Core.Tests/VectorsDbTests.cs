@@ -48,7 +48,7 @@ public sealed class VectorsDbTests : IDisposable
         using (var idxConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexDb, Pooling = false }.ToString()))
         {
             idxConn.Open();
-            Assert.Equal("5", idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
+            Assert.Equal(RawIndex.SchemaVersion, idxConn.ExecuteScalar<string>("SELECT value FROM meta WHERE key = 'schema'"));
             Assert.Null(idxConn.ExecuteScalar<string?>("SELECT value FROM meta WHERE key = 'embedding_model'"));
             var objects = idxConn.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToHashSet(StringComparer.Ordinal);
             Assert.Contains("raw_fts", objects);

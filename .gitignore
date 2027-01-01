@@ -24,6 +24,7 @@ web/licenses/
 # Local benchmark caches and run outputs
 benchmarks/.cache/
 benchmarks/results/
+benchmarks/private/
 
 # The throwaway instance `just web-dev` runs, and each developer's own dev settings
 .dev/
